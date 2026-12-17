@@ -124,11 +124,27 @@ VM (Docker)
 |---|---|---|
 | Server, thread system, desktop app and phone app (as remote clients), web UI parts the clients rely on | Unused features in the desktop app and web UI; desktop's local server / local agent mode (all execution is remote) | Provider adapter layer (wrapping T3's existing Claude/Codex code), sandbox runtime (exec via spawner), usage logging, optional usage dashboard |
 
+### Remote access without T3's relay
+
+T3 Code's hosted relay (**T3 Connect**) is not used: it is a third-party service tied to T3 accounts, with host limits, and nothing documents its use with forks. The fork relies only on **direct routes**, which T3 Code already supports:
+
+| Route | Use |
+|---|---|
+| **Tailscale** (recommended) | VM, desktop and phone on the same tailnet; `t3 serve --tailscale-serve` gives HTTPS via MagicDNS. Works from anywhere, no open ports. |
+| LAN | `t3 serve --lan` + `t3 pair` when on the same network. |
+| SSH | Desktop-managed SSH host (Settings → Environments). |
+| Public URL | Own domain behind a reverse proxy (HTTPS), if Tailscale is not an option. |
+
+In the fork, T3 Connect is **removed from the code** (not just unused), so the apps never fall back to it. Pairing stays: one-time pairing links/QR codes, treated as passwords.
+
+The fork includes its **own builds of the desktop and mobile apps** (`apps/desktop`, `apps/mobile` are in the repo), so the clients always match the fork's server protocol instead of depending on the official apps.
+
 **Rules for the fork**
 
 - Pin CLI versions in the image; upgrade deliberately.
 - Put additions in separate files/modules, avoid editing core.
 - Keep a `STRIPPED.md` log of what was removed and why.
+- **Own name and branding.** T3 Code's MIT license covers the code only, not its trademarks: forks must use their own branding and state clearly that they are unofficial.
 
 ### 3.1 Provider adapter layer
 
@@ -410,4 +426,5 @@ knowledge/
 - Does Qoder CLI expose token usage?
 - Toolchain images: which languages/stacks are needed?
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
+- Mobile app distribution: sideload / TestFlight / own store listing? (needs own app IDs and signing)
 - Open-sourcing: license (T3 Code is MIT, so its copyright notice must be kept), project name, and a clear note that each user is responsible for their providers' terms of service.
