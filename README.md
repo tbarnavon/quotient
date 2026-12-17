@@ -77,7 +77,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 | **Native subagent tools** | Disabled in every CLI session (orchestrator and workers): e.g. Claude Code `--disallowedTools Agent`, Codex `spawn_agent` / multi-agent features off, equivalents in Gemini and Qoder. No CLI may fan out internally. |
 | **Fork** | T3 Code's multiple user chats are kept. Only orchestrator-initiated fan-out (e.g. spawning several child threads from one chat) is removed. |
 
-Side benefits: cleaner per-call usage attribution and more predictable quota per chat. Since several chats can run at once, concurrent sessions of the same CLI remain possible (see open questions).
+Side benefits: cleaner per-call usage attribution and more predictable quota per chat. Concurrent chats on the same CLI are not a login problem: all CLIs live in the orchestrator with a single login store per CLI, and T3 Code already runs multiple conversations on one CLI (e.g. one Codex app-server process hosting several threads).
 
 ---
 
@@ -346,5 +346,4 @@ knowledge/
 - Which capabilities are actually available in each CLI (image gen, vision)?
 - Does Qoder CLI expose token usage?
 - Toolchain images: which languages/stacks are needed?
-- Concurrent sessions of the same CLI (from separate chats) sharing one login: does token refresh conflict?
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
