@@ -39,7 +39,7 @@ One remote orchestrator, powered by **any model the user chooses** (my default: 
 - **Cost-aware.** Knows, relatively, what will consume more quota than something else.
 - **Quota-aware.** Shifts work away from a subscription that is running low.
 - **Measured.** Every call is logged with its token usage so decisions are based on data.
-- **Fully remote.** Runs on a VM, accessed from anywhere through a web UI.
+- **Fully remote.** Server runs on a VM; I use it from the **T3 desktop app and phone app** as clients.
 
 ### Non-goals
 
@@ -95,12 +95,12 @@ Side benefits: cleaner per-call usage attribution and more predictable quota per
 
 ## 3. Architecture
 
-Base: a **stripped fork of [T3 Code](https://github.com/pingdotgg/t3code)** (MIT) running in server mode (`t3 serve`) with its web UI. Desktop/local-only parts are removed. T3's provider support is limited, so the fork adds **its own provider adapter layer** (see [3.1](#31-provider-adapter-layer)) that makes adding a CLI a matter of writing one adapter.
+Base: a **stripped fork of [T3 Code](https://github.com/pingdotgg/t3code)** (MIT) running in server mode (`t3 serve`) on the VM. The **desktop app and phone app are kept as clients** of that remote server; only the parts of the desktop app and web UI I don't use are stripped. T3's provider support is limited, so the fork adds **its own provider adapter layer** (see [3.1](#31-provider-adapter-layer)) that makes adding a CLI a matter of writing one adapter.
 
 ```
 VM (Docker)
 ├── orchestrator container          (long-lived)
-│     ├── T3 Code fork: server + web UI
+│     ├── T3 Code fork: server   ← desktop app + phone app connect here
 │     ├── CLIs: claude, codex, gemini, qoder   ← all logins live here, and only here
 │     ├── MCP: spawner   → start / exec / stop sandbox containers (one per chat at a time)
 │     ├── MCP: usage     → read/write usage.db
@@ -122,7 +122,7 @@ VM (Docker)
 
 | Keep | Remove | Add |
 |---|---|---|
-| Server, web UI, thread system | Desktop app, local-only features | Provider adapter layer (wrapping T3's existing Claude/Codex code), sandbox runtime (exec via spawner), usage logging, optional usage dashboard |
+| Server, thread system, desktop app and phone app (as remote clients), web UI parts the clients rely on | Unused features in the desktop app and web UI; desktop's local server / local agent mode (all execution is remote) | Provider adapter layer (wrapping T3's existing Claude/Codex code), sandbox runtime (exec via spawner), usage logging, optional usage dashboard |
 
 **Rules for the fork**
 
@@ -392,13 +392,13 @@ knowledge/
 | Phase | Deliverable |
 |---|---|
 | **0 — Spike** | Claude Code with shell disabled + MCP `exec` into a container + shared volume. Does it code as well? |
-| **1 — Fork** | Map T3 Code (`apps/server` adapters, thread lifecycle); strip desktop/local; `t3 serve` on the VM |
+| **1 — Fork** | Map T3 Code (`apps/server` adapters, thread lifecycle); list which desktop/web UI features I actually use and strip the rest; `t3 serve` on the VM; desktop + phone connected to it |
 | **2 — Sandboxes** | Spawner service + MCP tool; per-conversation containers; per-session Unix users |
 | **3 — Usage** | `usage.db`, logging per CLI, read-only SQL tool |
 | **4 — Knowledge** | `models.md` from real tests, guides, provider-neutral orchestrator instructions + per-CLI rendering |
 | **5 — Multi-CLI** | Adapter layer proven on Claude, then Codex as soon as I have ChatGPT; Gemini/Qoder only if I subscribe |
 | **6 — Eval & tune** | Eval set, quota weights, thresholds, weekly updater with approval |
-| **7 — Dashboard** | Optional usage page in the web UI |
+| **7 — Dashboard** | Optional usage page, visible in the desktop and phone apps |
 
 ---
 
