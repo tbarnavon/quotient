@@ -4,7 +4,7 @@
 
 One remote orchestrator, powered by the smartest available model (Claude Opus 5.5), that receives any prompt and decides whether to answer itself or delegate to another model running on one of my **existing subscriptions** (Claude, ChatGPT/Codex, Gemini, Qoder…), while being aware of **capabilities**, **relative cost** and **remaining quota**.
 
-> **The point is to manage my subscriptions smarter, not to parallelize work.** Each prompt should land on the subscription and model that gets it done well for the least quota, so I get more out of what I already pay for.
+> **The point is to manage my subscriptions smarter, not to parallelize work. Parallelism is banned from the project** (see [No parallelism](#no-parallelism-hard-rule)). Each prompt should land on the subscription and model that gets it done well for the least quota, so I get more out of what I already pay for.
 
 ---
 
@@ -41,7 +41,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 ### Non-goals
 
-- **Parallelizing work or going faster.** Fanning out to many agents is not the goal; delegation is about using the right subscription, not about speed.
+- **Parallelizing work or going faster.** Parallelism is banned, not just discouraged; delegation is about using the right subscription, not about speed.
 - Running 24/7 autonomous jobs. It runs **only when I ask**.
 - Reusing subscription OAuth tokens in third-party apps / proxies (ToS risk). Official CLIs only.
 - Exact quota accounting. Relative estimates are enough.
@@ -52,13 +52,31 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 | # | Principle | Why |
 |---|---|---|
-| 0 | **Subscription management, not parallelism** | Success = more done for the same quota across all subscriptions. |
+| 0 | **Subscription management, never parallelism** | Success = more done for the same quota across all subscriptions. Only one agent works at a time. |
 | 1 | **Opus by default, delegate only with a reason** | Delegation costs context and orchestrator tokens; it must buy something. |
 | 2 | **Context transfer > model choice** | A worker starts cold. A bad brief ruins a good model. |
 | 3 | **Stopping early is a valid result** | A fast "I'm blocked" report is cheaper than a forced bad solution. |
 | 4 | **Measure, don't guess** | `usage.db` decides what gets delegated by default. |
 | 5 | **Humans approve instruction changes** | Self-updating instructions are a prompt-injection surface. |
 | 6 | **Credentials never enter sandboxes** | Executed code is untrusted. |
+
+### No parallelism (hard rule)
+
+**At any moment, at most one agent is working** (the orchestrator or one worker, never both, never several workers). Prompts and tasks are handled one after another.
+
+**Why:** the project is about spending quota well. Parallel agents burn quota in bursts, make cost harder to attribute and predict, and add coordination overhead that buys only speed, which is not a goal.
+
+**Enforced in code, not just in prompts** (an instruction can be ignored, a lock cannot):
+
+| Layer | Enforcement |
+|---|---|
+| **Spawner** | Global lock: at most **one running** worker session/sandbox. A second `start` request is refused (or queued), never run alongside. |
+| **Orchestrator** | Waits for the current worker to finish or escalate before doing anything else. |
+| **Prompt queue** | If I send a new prompt while one is running, it is queued, not started. |
+| **Native subagent tools** | Disabled in every CLI session (orchestrator and workers): e.g. Claude Code `--disallowedTools Agent`, Codex `spawn_agent` / multi-agent features off, equivalents in Gemini and Qoder. No CLI may fan out internally. |
+| **Fork** | Any T3 Code feature that runs several threads/agents at once is removed or limited to one active thread. |
+
+Side benefits: no login-refresh races between concurrent sessions of the same CLI, cleaner per-call usage attribution, more predictable quota.
 
 ---
 
@@ -71,11 +89,11 @@ VM (Docker)
 ├── orchestrator container          (long-lived)
 │     ├── T3 Code fork: server + web UI
 │     ├── CLIs: claude, codex, gemini, qoder   ← all logins live here, and only here
-│     ├── MCP: spawner   → start / exec / stop sandbox containers
+│     ├── MCP: spawner   → start / exec / stop sandbox containers (one at a time)
 │     ├── MCP: usage     → read/write usage.db
 │     └── skills: routing, prompt rewriting, delegation brief
 │
-├── spawner                          only component with Docker access (whitelisted actions)
+├── spawner                          only component with Docker access (whitelisted actions, global lock: 1 running worker)
 │
 ├── conv-<id> containers             one per conversation: toolchain only, NO CLIs, NO logins
 │
@@ -118,6 +136,8 @@ orchestrator
 └── session B  cwd=/work/conv-B ──┼──→ conv-B sandbox
 ```
 
+Several conversations can *exist* (stopped, resumable), but only one is ever *running*.
+
 **Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes are light (per-toolchain images, not per-CLI), usage logging is centralised.
 
 **Caveats:**
@@ -141,7 +161,7 @@ Default: **Opus answers.** Delegate when one of these applies:
 | 4 | **Second opinion** | Cross-family review of code or a plan |
 | 5 | **Explicit request** | "Ask Gemini to…" |
 
-One task goes to one model at a time; the orchestrator does not split work across agents to go faster.
+One task goes to one model at a time. Splitting work across agents running at the same time is banned (see [No parallelism](#no-parallelism-hard-rule)).
 
 Do **not** delegate: short Q&A, tasks heavily dependent on conversation context, small edits where the brief would be longer than the work.
 
@@ -288,6 +308,7 @@ knowledge/
 | Sandboxes reach each other | Isolated networks; internet only |
 | Poisoned instruction updates | Updater proposes diffs, human approves |
 | Runaway loops burning quota | Per-prompt budget, ask above it |
+| Quota bursts from fan-out | Parallelism banned: spawner global lock, native subagent tools disabled |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |
 
 ---
@@ -323,6 +344,5 @@ knowledge/
 - Where does the VM run (Proxmox, VPS…)?
 - Which capabilities are actually available in each CLI (image gen, vision)?
 - Does Qoder CLI expose token usage?
-- Concurrent sessions of the same CLI sharing one login: does token refresh conflict?
 - Toolchain images: which languages/stacks are needed?
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
