@@ -248,7 +248,9 @@ Do **not** delegate: short Q&A, tasks heavily dependent on conversation context,
 
 **Variant:** for a prompt a cheaper model can fully handle, the orchestrator only triages and that model handles it end to end.
 
-**Budget per prompt:** max number of conversations and tokens; above it, ask me.
+**Budget per prompt:** max number of conversations and tokens; above it, ask me. Starts with a conservative default (a few delegated conversations per prompt), then tuned from `usage.db`.
+
+**Generated files:** images and previews are shown **inline in the chat**, with a download link for other files.
 
 ---
 
@@ -431,4 +433,5 @@ knowledge/
 - Sandbox image: usage is broad (code, research, images, everything), so start with **one general-purpose image** (common languages, build tools, media tools) and let chats install extras inside their sandbox. Split into specialised images only if it gets too big.
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
 - Mobile: **Android only** (signed APK, own app ID). No iOS build, no Apple developer account.
-- Open-sourcing: license (T3 Code is MIT, so its copyright notice must be kept), project name, and a clear note that each user is responsible for their providers' terms of service.
+- Desktop: **Linux and Windows** builds only (no macOS).
+- Open-sourcing: **MIT license** (decided; T3 Code's copyright notice kept), project name still to pick, and a clear note that each user is responsible for their providers' terms of service.
