@@ -4,6 +4,8 @@
 
 One remote orchestrator, powered by the smartest available model (Claude Opus 5.5), that receives any prompt and decides whether to answer itself or delegate to another model running on one of my **existing subscriptions** (Claude, ChatGPT/Codex, Gemini, Qoder…), while being aware of **capabilities**, **relative cost** and **remaining quota**.
 
+> **The point is to manage my subscriptions smarter, not to parallelize work.** Each prompt should land on the subscription and model that gets it done well for the least quota, so I get more out of what I already pay for.
+
 ---
 
 ## Table of contents
@@ -28,6 +30,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 ### Goals
 
+- **Get the most out of my subscriptions.** Spend each subscription's quota where it is worth the most, and avoid hitting limits on one while others sit unused.
 - **Use subscriptions, not API keys.** Drive the *official* CLIs (Claude Code, Codex CLI, Gemini CLI, Qoder CLI) in headless mode with my own logins.
 - **Smart master.** Opus 5.5 is the orchestrator and the default worker.
 - **Capability-aware.** Knows which model can do what (image generation, vision, long context, code…).
@@ -38,6 +41,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 ### Non-goals
 
+- **Parallelizing work or going faster.** Fanning out to many agents is not the goal; delegation is about using the right subscription, not about speed.
 - Running 24/7 autonomous jobs. It runs **only when I ask**.
 - Reusing subscription OAuth tokens in third-party apps / proxies (ToS risk). Official CLIs only.
 - Exact quota accounting. Relative estimates are enough.
@@ -48,6 +52,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 | # | Principle | Why |
 |---|---|---|
+| 0 | **Subscription management, not parallelism** | Success = more done for the same quota across all subscriptions. |
 | 1 | **Opus by default, delegate only with a reason** | Delegation costs context and orchestrator tokens; it must buy something. |
 | 2 | **Context transfer > model choice** | A worker starts cold. A bad brief ruins a good model. |
 | 3 | **Stopping early is a valid result** | A fast "I'm blocked" report is cheaper than a forced bad solution. |
@@ -130,12 +135,13 @@ Default: **Opus answers.** Delegate when one of these applies:
 
 | # | Trigger | Example |
 |---|---|---|
-| 1 | **Missing capability** | Image generation, a model clearly better at X per `models.md` |
-| 2 | **Large, splittable work** | Independent pieces run in parallel, each with a clear brief |
-| 3 | **Claude quota low** | Above ~70% of the window → shift to other subscriptions |
+| 1 | **Quota balancing** | Claude above ~70% of its window → shift work to a subscription with room left |
+| 2 | **Cheaper model is enough** | Sonnet-level task, large vs. its brief, verifiable ("implement feature + tests") → **full delegation to Sonnet**, with escalation |
+| 3 | **Missing capability** | Image generation, a model clearly better at X per `models.md` |
 | 4 | **Second opinion** | Cross-family review of code or a plan |
 | 5 | **Explicit request** | "Ask Gemini to…" |
-| 6 | **Sonnet-level task, large vs. its brief, verifiable** | "Implement feature + tests" → **full delegation to Sonnet**, with escalation |
+
+One task goes to one model at a time; the orchestrator does not split work across agents to go faster.
 
 Do **not** delegate: short Q&A, tasks heavily dependent on conversation context, small edits where the brief would be longer than the work.
 
@@ -290,7 +296,7 @@ knowledge/
 
 - **Eval set:** 10–20 typical prompts.
 - Run each with **Opus alone** vs. **orchestrated** (incl. full Sonnet delegation).
-- Compare **total tokens** (including orchestrator overhead) and **result quality**.
+- Compare **quota used per subscription** (including orchestrator overhead) and **result quality**. The headline metric: how much work I get done before any subscription hits its limit.
 - Task types where delegation wins at equal quality become default delegations in `models.md`.
 - Track escalation rates per model to tune the "3 failures" threshold.
 
