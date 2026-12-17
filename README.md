@@ -420,8 +420,9 @@ knowledge/
 
 ## 13. Open questions
 
-- Subscriptions: **Claude today, ChatGPT soon.** Which Claude tier and which ChatGPT plan (Plus/Pro)?
-- Where does the VM run (Proxmox, VPS…)?
+- Subscriptions: **Claude Pro today, ChatGPT soon** (which plan: Plus/Pro?).
+- On Claude Pro, quota is tight: should the default orchestrator be **Sonnet, escalating to Opus** for hard prompts, instead of Opus for everything? To decide with the eval set. Also verify Opus 5.5 availability/limits in Claude Code on Pro.
+- Host: any Linux machine with Docker (location doesn't matter). Size it for one orchestrator + a few light sandboxes.
 - Which capabilities are actually available in each CLI (image gen, vision)?
 - Does Qoder CLI expose token usage?
 - Toolchain images: which languages/stacks are needed?
