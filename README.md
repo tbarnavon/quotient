@@ -130,7 +130,7 @@ T3 Code's hosted relay (**T3 Connect**) is not used: it is a third-party service
 
 | Route | Use |
 |---|---|
-| **Tailscale** (recommended) | VM, desktop and phone on the same tailnet; `t3 serve --tailscale-serve` gives HTTPS via MagicDNS. Works from anywhere, no open ports. |
+| Tailscale (supported, optional) | VM, desktop and phone on the same tailnet; `t3 serve --tailscale-serve` gives HTTPS via MagicDNS. Kept for users who want it; not my setup. |
 | LAN | `t3 serve --lan` + `t3 pair` when on the same network. |
 | SSH | Desktop-managed SSH host (Settings → Environments). |
 | Public URL | Own domain behind a reverse proxy (HTTPS), if Tailscale is not an option. |
@@ -429,6 +429,6 @@ knowledge/
 - Does Qoder CLI expose token usage?
 - Sandbox image: usage is broad (code, research, images, everything), so start with **one general-purpose image** (common languages, build tools, media tools) and let chats install extras inside their sandbox. Split into specialised images only if it gets too big.
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
-- Tailscale vs. other direct routes (LAN, SSH, own domain): undecided; Tailscale recommended.
+- My own access route: not Tailscale (kept only as an option for others). LAN, SSH, own domain, or my own VPN?
 - Mobile app distribution: sideload / TestFlight / own store listing? (needs own app IDs and signing)
 - Open-sourcing: license (T3 Code is MIT, so its copyright notice must be kept), project name, and a clear note that each user is responsible for their providers' terms of service.
