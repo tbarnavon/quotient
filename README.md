@@ -1,0 +1,322 @@
+# LLM Orchestrator — Design Doc
+
+> Status: **idea / design** · Last updated: 2026-12-17
+
+One remote orchestrator, powered by the smartest available model (Claude Opus 5.5), that receives any prompt and decides whether to answer itself or delegate to another model running on one of my **existing subscriptions** (Claude, ChatGPT/Codex, Gemini, Qoder…), while being aware of **capabilities**, **relative cost** and **remaining quota**.
+
+---
+
+## Table of contents
+
+1. [Goals & non-goals](#1-goals--non-goals)
+2. [Core principles](#2-core-principles)
+3. [Architecture](#3-architecture)
+4. [Execution model: "fake" environments](#4-execution-model-fake-environments)
+5. [Routing policy](#5-routing-policy)
+6. [Delegation & escalation](#6-delegation--escalation)
+7. [Prompt rewriting](#7-prompt-rewriting)
+8. [Usage tracking](#8-usage-tracking)
+9. [Knowledge layer & updates](#9-knowledge-layer--updates)
+10. [Security](#10-security)
+11. [Evaluation](#11-evaluation)
+12. [Roadmap](#12-roadmap)
+13. [Open questions](#13-open-questions)
+
+---
+
+## 1. Goals & non-goals
+
+### Goals
+
+- **Use subscriptions, not API keys.** Drive the *official* CLIs (Claude Code, Codex CLI, Gemini CLI, Qoder CLI) in headless mode with my own logins.
+- **Smart master.** Opus 5.5 is the orchestrator and the default worker.
+- **Capability-aware.** Knows which model can do what (image generation, vision, long context, code…).
+- **Cost-aware.** Knows, relatively, what will consume more quota than something else.
+- **Quota-aware.** Shifts work away from a subscription that is running low.
+- **Measured.** Every call is logged with its token usage so decisions are based on data.
+- **Fully remote.** Runs on a VM, accessed from anywhere through a web UI.
+
+### Non-goals
+
+- Running 24/7 autonomous jobs. It runs **only when I ask**.
+- Reusing subscription OAuth tokens in third-party apps / proxies (ToS risk). Official CLIs only.
+- Exact quota accounting. Relative estimates are enough.
+
+---
+
+## 2. Core principles
+
+| # | Principle | Why |
+|---|---|---|
+| 1 | **Opus by default, delegate only with a reason** | Delegation costs context and orchestrator tokens; it must buy something. |
+| 2 | **Context transfer > model choice** | A worker starts cold. A bad brief ruins a good model. |
+| 3 | **Stopping early is a valid result** | A fast "I'm blocked" report is cheaper than a forced bad solution. |
+| 4 | **Measure, don't guess** | `usage.db` decides what gets delegated by default. |
+| 5 | **Humans approve instruction changes** | Self-updating instructions are a prompt-injection surface. |
+| 6 | **Credentials never enter sandboxes** | Executed code is untrusted. |
+
+---
+
+## 3. Architecture
+
+Base: a **stripped fork of [T3 Code](https://github.com/pingdotgg/t3code)** (MIT) running in server mode (`t3 serve`) with its web UI. Desktop/local-only parts are removed; **provider adapters are kept as untouched as possible** so upstream fixes can be cherry-picked.
+
+```
+VM (Docker)
+├── orchestrator container          (long-lived)
+│     ├── T3 Code fork: server + web UI
+│     ├── CLIs: claude, codex, gemini, qoder   ← all logins live here, and only here
+│     ├── MCP: spawner   → start / exec / stop sandbox containers
+│     ├── MCP: usage     → read/write usage.db
+│     └── skills: routing, prompt rewriting, delegation brief
+│
+├── spawner                          only component with Docker access (whitelisted actions)
+│
+├── conv-<id> containers             one per conversation: toolchain only, NO CLIs, NO logins
+│
+├── volumes
+│     ├── /work/conv-<id>            shared workspace (mounted in orchestrator AND sandbox)
+│     ├── knowledge/                 models.md, prompting guides, skills
+│     └── usage.db
+│
+└── updater (cron, weekly)           proposes diffs to knowledge/ → I approve
+```
+
+**Fork scope**
+
+| Keep | Remove | Add |
+|---|---|---|
+| Server, web UI, thread system, provider adapters | Desktop app, local-only features | Sandbox runtime (exec via spawner), usage logging, optional usage dashboard |
+
+**Rules for the fork**
+
+- Pin CLI versions in the image; upgrade deliberately.
+- Put additions in separate files/modules, avoid editing core.
+- Keep a `STRIPPED.md` log of what was removed and why.
+
+---
+
+## 4. Execution model: "fake" environments
+
+The CLIs run in the orchestrator, but their **effects** happen in a per-conversation sandbox container.
+
+| CLI action | How it's redirected |
+|---|---|
+| **Shell commands** | Native shell tool disabled (`--disallowedTools Bash`, `excludeTools`, …). Replaced by an MCP `exec(cmd)` tool → spawner → `docker exec conv-<id> bash -c "…"`. |
+| **File read/edit** | Native file tools kept (models are trained on them). The conversation volume is mounted at the **same path** (`/work/conv-<id>`) in the orchestrator and in the sandbox, so both see the same files. |
+| **Web fetch/search** | Runs in the orchestrator (not isolated — known limitation). |
+
+```
+orchestrator
+├── session A  cwd=/work/conv-A ──┐ same volume
+│      exec() → spawner ──────────┼──→ conv-A sandbox
+└── session B  cwd=/work/conv-B ──┼──→ conv-B sandbox
+```
+
+**Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes are light (per-toolchain images, not per-CLI), usage logging is centralised.
+
+**Caveats:**
+- CLI file tools run in the orchestrator → each session runs as **its own Unix user** limited to `/work/conv-<id>`; credentials readable only via a dedicated group; CLI deny rules as a second layer.
+- Built-in CLI sandboxes (e.g. Codex) must be relaxed — the container is the isolation.
+- Orchestrator is a single point of failure → sessions resumable (`--resume`), volumes outside the container.
+
+> **First milestone:** validate this with Claude Code alone (shell disabled + MCP exec + shared volume) and check it codes as well as with its native shell.
+
+---
+
+## 5. Routing policy
+
+Default: **Opus answers.** Delegate when one of these applies:
+
+| # | Trigger | Example |
+|---|---|---|
+| 1 | **Missing capability** | Image generation, a model clearly better at X per `models.md` |
+| 2 | **Large, splittable work** | Independent pieces run in parallel, each with a clear brief |
+| 3 | **Claude quota low** | Above ~70% of the window → shift to other subscriptions |
+| 4 | **Second opinion** | Cross-family review of code or a plan |
+| 5 | **Explicit request** | "Ask Gemini to…" |
+| 6 | **Sonnet-level task, large vs. its brief, verifiable** | "Implement feature + tests" → **full delegation to Sonnet**, with escalation |
+
+Do **not** delegate: short Q&A, tasks heavily dependent on conversation context, small edits where the brief would be longer than the work.
+
+**Variant:** for a prompt that is entirely Sonnet-level, Opus only triages and Sonnet handles it end to end.
+
+**Budget per prompt:** max number of conversations and tokens; above it, ask me.
+
+---
+
+## 6. Delegation & escalation
+
+Every brief includes the original prompt, the rewritten task, the relevant context/files, the expected output, and the escalation block below.
+
+### Three exits
+
+1. **Recon** — read brief + relevant files, change nothing → go, or report immediately.
+2. **Stop signals** (measurable, not "I feel stuck"):
+   - same failure 3× with different approaches
+   - needs a decision the brief doesn't cover
+   - real scope clearly larger than announced
+3. **Structured report** so the orchestrator resumes without redoing the investigation.
+
+### Escalation block (appended to every brief)
+
+```text
+Before you start, take a quick look: read the brief and the relevant files,
+without changing anything. If the brief is ambiguous or contradicts what you
+see, or if the task is clearly bigger than described, stop and report it
+right away. A fast report is more useful than a long attempt, because it
+lets the orchestrator send the task to the right model or clarify the brief.
+
+While you work, stop and report if:
+- the same problem fails 3 times despite different approaches,
+- you need a decision that the brief doesn't cover,
+- the real scope is clearly bigger than announced.
+
+Stopping in these cases is a good result, not a failure: the orchestrator
+would rather know quickly than get a forced solution. Otherwise, go all the
+way, including checking your own work (tests, build).
+
+If you stop, report:
+- STATUS: blocked | needs decision | scope too large
+- What you checked and what you found
+- What you tried, and why it failed
+- What would unblock you (information, decision, more capable model)
+- The state of the files (what was changed)
+```
+
+### Review policy
+
+- Read the summary + diff, not the full transcript (transcript available if needed).
+- Deep review only when stakes justify it (security, architecture, sensitive code).
+
+---
+
+## 7. Prompt rewriting
+
+- **Purpose:** add missing context and constraints, make the expected output explicit. Not style tricks — current models need fewer "techniques", and some old ones hurt.
+- **Per target model:** rewrite following that model's current prompting guide (`knowledge/guides/<provider>.md`).
+- **Always attach the original prompt** to avoid drifting from what I meant.
+- Explain *why* in instructions rather than shouting rules (Claude follows reasoned instructions better).
+
+---
+
+## 8. Usage tracking
+
+Every call goes through the orchestrator, which records usage from each CLI's JSON output.
+
+| CLI | Source |
+|---|---|
+| Claude Code | `claude -p --output-format json` (+ session logs as backup) |
+| Codex | `codex exec --json` turn events |
+| Gemini CLI | `--output-format json` → `stats` |
+| Qoder | TBD — fallback: estimate from text length, flagged `estimated` |
+
+> Field names change between CLI versions — verify at build time.
+
+### Schema (draft)
+
+```sql
+prompts(
+  id, ts, original_text, rewritten_summary, total_tokens
+)
+
+conversations(
+  id, prompt_id, cli, model, task_type,      -- code, image_gen, vision, research…
+  created_at, closed_at, status              -- ok / failed / quota_hit / escalated
+)
+
+calls(
+  id, conversation_id, ts, duration_ms,
+  input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+  estimated BOOLEAN,
+  outcome                                    -- ok / error / rate_limited
+)
+
+quota_snapshots(
+  ts, subscription, window, percent_used, source
+)
+```
+
+The orchestrator's own usage is logged too (`cli = 'orchestrator'`).
+
+### What it enables
+
+- **Breakdown:** tokens per subscription, task type, original prompt.
+- **Cost per task type:** average tokens per task per CLI → feeds `models.md`.
+- **Quota matching:** correlate tokens with `quota_snapshots` → per-model weights ("1M Opus tokens ≈ N% of the window"). Approximate, but enough to **rank** options.
+- **Rate-limit history:** when each subscription blocked and after how much.
+
+Access: read-only SQL tool for the orchestrator ("what used the most this week?"), optional dashboard page.
+
+---
+
+## 9. Knowledge layer & updates
+
+```
+knowledge/
+├── models.md            capabilities, context size, relative cost weight, quota window, strengths
+├── guides/
+│   ├── anthropic.md     current prompting best practices
+│   ├── openai.md
+│   ├── google.md
+│   └── qoder.md
+└── skills/
+    ├── routing/
+    ├── rewrite/
+    └── delegate/        brief template + escalation block
+```
+
+- **`models.md` is built from real CLI tests**, not marketing pages — CLIs expose less than the web apps (image gen, deep research, etc. may be missing).
+- Cost weights are **updated from `usage.db`**.
+- **Weekly updater** re-reads official prompting docs and **proposes a diff; I approve** before it applies.
+
+---
+
+## 10. Security
+
+| Risk | Mitigation |
+|---|---|
+| Executed code steals CLI credentials | Credentials only in orchestrator; sandboxes have none |
+| Prompt-injected agent reads credentials via file tools | Per-session Unix user, path deny rules |
+| LLM controls Docker | No socket in orchestrator; spawner exposes whitelisted actions only (images, CPU/RAM limits, no privileged) |
+| Sandboxes reach each other | Isolated networks; internet only |
+| Poisoned instruction updates | Updater proposes diffs, human approves |
+| Runaway loops burning quota | Per-prompt budget, ask above it |
+| ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |
+
+---
+
+## 11. Evaluation
+
+- **Eval set:** 10–20 typical prompts.
+- Run each with **Opus alone** vs. **orchestrated** (incl. full Sonnet delegation).
+- Compare **total tokens** (including orchestrator overhead) and **result quality**.
+- Task types where delegation wins at equal quality become default delegations in `models.md`.
+- Track escalation rates per model to tune the "3 failures" threshold.
+
+---
+
+## 12. Roadmap
+
+| Phase | Deliverable |
+|---|---|
+| **0 — Spike** | Claude Code with shell disabled + MCP `exec` into a container + shared volume. Does it code as well? |
+| **1 — Fork** | Map T3 Code (`apps/server` adapters, thread lifecycle); strip desktop/local; `t3 serve` on the VM |
+| **2 — Sandboxes** | Spawner service + MCP tool; per-conversation containers; per-session Unix users |
+| **3 — Usage** | `usage.db`, logging per CLI, read-only SQL tool |
+| **4 — Knowledge** | `models.md` from real tests, guides, routing/rewrite/delegate skills |
+| **5 — Multi-CLI** | Codex, Gemini, Qoder through the same exec pattern |
+| **6 — Eval & tune** | Eval set, quota weights, thresholds, weekly updater with approval |
+| **7 — Dashboard** | Optional usage page in the web UI |
+
+---
+
+## 13. Open questions
+
+- Which subscriptions exactly (Claude Max tier, ChatGPT Plus/Pro, Gemini, Qoder)?
+- Where does the VM run (Proxmox, VPS…)?
+- Which capabilities are actually available in each CLI (image gen, vision)?
+- Does Qoder CLI expose token usage?
+- Concurrent sessions of the same CLI sharing one login: does token refresh conflict?
+- Toolchain images: which languages/stacks are needed?
+- Quota snapshots: manual, or can `/usage`-style info be read automatically?
