@@ -13,6 +13,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 1. [Goals & non-goals](#1-goals--non-goals)
 2. [Core principles](#2-core-principles)
 3. [Architecture](#3-architecture)
+   - [3.1 Provider adapter layer](#31-provider-adapter-layer)
 4. [Execution model: "fake" environments](#4-execution-model-fake-environments)
 5. [Routing policy](#5-routing-policy)
 6. [Delegation & escalation](#6-delegation--escalation)
@@ -83,7 +84,7 @@ Side benefits: cleaner per-call usage attribution and more predictable quota per
 
 ## 3. Architecture
 
-Base: a **stripped fork of [T3 Code](https://github.com/pingdotgg/t3code)** (MIT) running in server mode (`t3 serve`) with its web UI. Desktop/local-only parts are removed; **provider adapters are kept as untouched as possible** so upstream fixes can be cherry-picked.
+Base: a **stripped fork of [T3 Code](https://github.com/pingdotgg/t3code)** (MIT) running in server mode (`t3 serve`) with its web UI. Desktop/local-only parts are removed. T3's provider support is limited, so the fork adds **its own provider adapter layer** (see [3.1](#31-provider-adapter-layer)) that makes adding a CLI a matter of writing one adapter.
 
 ```
 VM (Docker)
@@ -110,13 +111,39 @@ VM (Docker)
 
 | Keep | Remove | Add |
 |---|---|---|
-| Server, web UI, thread system, provider adapters | Desktop app, local-only features | Sandbox runtime (exec via spawner), usage logging, optional usage dashboard |
+| Server, web UI, thread system | Desktop app, local-only features | Provider adapter layer (wrapping T3's existing Claude/Codex code), sandbox runtime (exec via spawner), usage logging, optional usage dashboard |
 
 **Rules for the fork**
 
 - Pin CLI versions in the image; upgrade deliberately.
 - Put additions in separate files/modules, avoid editing core.
 - Keep a `STRIPPED.md` log of what was removed and why.
+
+### 3.1 Provider adapter layer
+
+Goal: support **many CLIs, better than T3 does**, with every provider behaving the same way for the orchestrator. Each CLI gets one adapter implementing a common interface:
+
+| Capability | What the adapter must provide |
+|---|---|
+| **Sessions** | Start, resume, send a message, stop. Several conversations on one CLI (multiplexed when the CLI supports it, e.g. Codex app-server). |
+| **Event stream** | Normalized events: text, tool call, tool result, error, done. |
+| **Usage** | Tokens per call extracted from the CLI's output → `usage.db` (or `estimated` fallback). |
+| **Limits** | Detect rate-limit / quota-exhausted errors and report them in one standard form. |
+| **Auth** | Logged in or not, and which plan, so the orchestrator never routes to a dead subscription. |
+| **Tool control** | Disable native shell and native subagents, plug in the MCP `exec` tool. |
+| **Capabilities** | Declares what it can do (vision, image gen, context size, models), cross-checked against `models.md`. |
+
+Adding a provider = writing one adapter + a `models.md` entry, with no change to routing, usage or sandbox code.
+
+**Provider order (based on my subscriptions):**
+
+| Priority | Provider | Status |
+|---|---|---|
+| 1 | **Claude Code** (Opus / Sonnet / Haiku) | Have it, works today |
+| 2 | **Codex** (ChatGPT) | Subscription planned soon |
+| 3+ | Gemini CLI, Qoder CLI, others | Later, only if I subscribe |
+
+**Until ChatGPT arrives**, the orchestrator already earns its keep inside Claude alone: routing between **Opus, Sonnet and Haiku** on the same subscription is the main quota lever. The multi-provider design is built from day one, but routing logic is exercised with Claude models first.
 
 ---
 
@@ -333,7 +360,7 @@ knowledge/
 | **2 — Sandboxes** | Spawner service + MCP tool; per-conversation containers; per-session Unix users |
 | **3 — Usage** | `usage.db`, logging per CLI, read-only SQL tool |
 | **4 — Knowledge** | `models.md` from real tests, guides, routing/rewrite/delegate skills |
-| **5 — Multi-CLI** | Codex, Gemini, Qoder through the same exec pattern |
+| **5 — Multi-CLI** | Adapter layer proven on Claude, then Codex as soon as I have ChatGPT; Gemini/Qoder only if I subscribe |
 | **6 — Eval & tune** | Eval set, quota weights, thresholds, weekly updater with approval |
 | **7 — Dashboard** | Optional usage page in the web UI |
 
@@ -341,7 +368,7 @@ knowledge/
 
 ## 13. Open questions
 
-- Which subscriptions exactly (Claude Max tier, ChatGPT Plus/Pro, Gemini, Qoder)?
+- Subscriptions: **Claude today, ChatGPT soon.** Which Claude tier and which ChatGPT plan (Plus/Pro)?
 - Where does the VM run (Proxmox, VPS…)?
 - Which capabilities are actually available in each CLI (image gen, vision)?
 - Does Qoder CLI expose token usage?
