@@ -108,10 +108,10 @@ VM (Docker)
 │
 ├── spawner                          only component with Docker access (whitelisted actions, per-chat lock: 1 running worker per chat)
 │
-├── conv-<id> containers             one per conversation: toolchain only, NO CLIs, NO logins
+├── conv-<id> containers             one per conversation: general-purpose toolchain, NO CLIs, NO logins
 │
 ├── volumes
-│     ├── /work/conv-<id>            shared workspace (mounted in orchestrator AND sandbox)
+│     ├── projects/ + scratch/       workspaces, same model as T3 Code (mounted in orchestrator AND sandbox)
 │     ├── knowledge/                 models.md, prompting guides, orchestrator instructions
 │     └── usage.db
 │
@@ -205,22 +205,24 @@ The CLIs run in the orchestrator, but their **effects** happen in a per-conversa
 | CLI action | How it's redirected |
 |---|---|
 | **Shell commands** | Native shell tool disabled (`--disallowedTools Bash`, `excludeTools`, …). Replaced by an MCP `exec(cmd)` tool → spawner → `docker exec conv-<id> bash -c "…"`. |
-| **File read/edit** | Native file tools kept (models are trained on them). The conversation volume is mounted at the **same path** (`/work/conv-<id>`) in the orchestrator and in the sandbox, so both see the same files. |
+| **File read/edit** | Native file tools kept (models are trained on them). The chat's workspace is mounted at the **same path** in the orchestrator and in the sandbox, so both see the same files. |
 | **Web fetch/search** | Runs in the orchestrator (not isolated — known limitation). |
 
 ```
 orchestrator
-├── session A  cwd=/work/conv-A ──┐ same volume
-│      exec() → spawner ──────────┼──→ conv-A sandbox
-└── session B  cwd=/work/conv-B ──┼──→ conv-B sandbox
+├── chat A  cwd=/projects/foo ──────┐ same path, same files
+│      exec() → spawner ───────────┼──→ conv-A sandbox (mounts /projects/foo)
+└── chat B  cwd=/scratch/2026-…-b ─┼──→ conv-B sandbox (mounts /scratch/2026-…-b)
 ```
+
+**Workspaces work exactly like T3 Code:** a chat belongs to a **project** (any folder, git or not, optional worktrees) or to a **scratch** folder for chats without a project. Nothing is tied to git. The sandbox mounts only that chat's folder. Chats in the same project share its folder, as in T3 Code.
 
 Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); separate chats can always run in parallel.
 
-**Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes are light (per-toolchain images, not per-CLI), usage logging is centralised.
+**Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes need no CLI (one general-purpose image), usage logging is centralised.
 
 **Caveats:**
-- CLI file tools run in the orchestrator → each session runs as **its own Unix user** limited to `/work/conv-<id>`; credentials readable only via a dedicated group; CLI deny rules as a second layer.
+- CLI file tools run in the orchestrator → each session runs as **its own Unix user** limited to its chat's workspace folder; credentials readable only via a dedicated group; CLI deny rules as a second layer.
 - Built-in CLI sandboxes (e.g. Codex) must be relaxed — the container is the isolation.
 - Orchestrator is a single point of failure → sessions resumable (`--resume`), volumes outside the container.
 
@@ -425,7 +427,8 @@ knowledge/
 - Host: any Linux machine with Docker (location doesn't matter). Size it for one orchestrator + a few light sandboxes.
 - Which capabilities are actually available in each CLI (image gen, vision)?
 - Does Qoder CLI expose token usage?
-- Toolchain images: which languages/stacks are needed?
+- Sandbox image: usage is broad (code, research, images, everything), so start with **one general-purpose image** (common languages, build tools, media tools) and let chats install extras inside their sandbox. Split into specialised images only if it gets too big.
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
+- Tailscale vs. other direct routes (LAN, SSH, own domain): undecided; Tailscale recommended.
 - Mobile app distribution: sideload / TestFlight / own store listing? (needs own app IDs and signing)
 - Open-sourcing: license (T3 Code is MIT, so its copyright notice must be kept), project name, and a clear note that each user is responsible for their providers' terms of service.
