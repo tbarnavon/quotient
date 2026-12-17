@@ -4,7 +4,7 @@
 
 One remote orchestrator, powered by **any model the user chooses** (my default: Claude Opus 5.5), that receives any prompt and decides whether to answer itself or delegate to another model running on one of my **existing subscriptions** (Claude, ChatGPT/Codex, Gemini, Qoder…), while being aware of **capabilities**, **relative cost** and **remaining quota**.
 
-> **The point is to manage my subscriptions smarter, not to parallelize work. The orchestrator never spawns agents in parallel** (see [No parallelism](#no-parallelism-hard-rule)). Each prompt should land on the subscription and model that gets it done well for the least quota, so I get more out of what I already pay for.
+> **The point is to manage my subscriptions smarter, not to parallelize work. By default, the orchestrator never spawns agents in parallel** (see [Parallelism](#parallelism-off-by-default)). Each prompt should land on the subscription and model that gets it done well for the least quota, so I get more out of what I already pay for.
 
 ---
 
@@ -43,7 +43,7 @@ One remote orchestrator, powered by **any model the user chooses** (my default: 
 
 ### Non-goals
 
-- **Parallelizing work or going faster.** The orchestrator is banned from spawning agents in parallel (I can still run several chats at once); delegation is about using the right subscription, not about speed.
+- **Parallelizing work or going faster.** Orchestrator parallelism is off by default and opt-in via a setting (I can always run several chats at once); delegation is about using the right subscription, not about speed.
 - Running 24/7 autonomous jobs. It runs **only when I ask**.
 - Reusing subscription OAuth tokens in third-party apps / proxies (ToS risk). Official CLIs only.
 - Exact quota accounting. Relative estimates are enough.
@@ -54,7 +54,7 @@ One remote orchestrator, powered by **any model the user chooses** (my default: 
 
 | # | Principle | Why |
 |---|---|---|
-| 0 | **Subscription management, never parallelism** | Success = more done for the same quota across all subscriptions. Within a chat, the orchestrator never runs more than one worker at a time. |
+| 0 | **Subscription management, not parallelism** | Success = more done for the same quota across all subscriptions. By default, the orchestrator runs one worker at a time per chat. |
 | 1 | **The orchestrator answers by default, delegate only with a reason** | Delegation costs context and orchestrator tokens; it must buy something. |
 | 2 | **Context transfer > model choice** | A worker starts cold. A bad brief ruins a good model. |
 | 3 | **Stopping early is a valid result** | A fast "I'm blocked" report is cheaper than a forced bad solution. |
@@ -62,22 +62,32 @@ One remote orchestrator, powered by **any model the user chooses** (my default: 
 | 5 | **Humans approve instruction changes** | Self-updating instructions are a prompt-injection surface. |
 | 6 | **Credentials never enter sandboxes** | Executed code is untrusted. |
 
-### No parallelism (hard rule)
+### Parallelism (off by default)
 
-**The orchestrator never spawns agents in parallel.** Within a chat, at most one worker runs at a time, and the orchestrator waits for it before doing anything else.
+**By default, the orchestrator never spawns agents in parallel.** Within a chat, at most one worker runs at a time, and the orchestrator waits for it before doing anything else.
 
-**Scope:** the ban covers only agents spawned by the orchestrator. **I can still run several chats at the same time**; each chat has its own orchestrator session and follows the rule on its own.
+It is a **setting**, not a hard-coded rule, so users who prefer speed can opt in:
 
-**Why:** the project is about spending quota well. Parallel agents burn quota in bursts, make cost harder to attribute and predict, and add coordination overhead that buys only speed, which is not a goal.
+```yaml
+orchestrator:
+  parallelism:
+    enabled: false          # default
+    max_workers: 1          # per chat; used only when enabled
+    native_subagents: false # allow CLIs' own subagent tools (Agent, spawn_agent…)
+```
 
-**Enforced in code, not just in prompts** (an instruction can be ignored, a lock cannot):
+**Scope:** the setting covers only agents spawned by the orchestrator. **I can still run several chats at the same time**; each chat has its own orchestrator session and follows the rule on its own.
+
+**Why off by default:** the project is about spending quota well. Parallel agents burn quota in bursts, make cost harder to attribute and predict, and add coordination overhead that buys only speed, which is not a goal.
+
+**Enforced in code, not just in prompts** (an instruction can be ignored, a lock cannot). The setting drives each layer:
 
 | Layer | Enforcement |
 |---|---|
-| **Spawner** | Lock **per chat**: at most one running worker per orchestrator session. A second `start` from the same chat is refused, never run alongside. Other chats are unaffected. |
-| **Orchestrator** | Waits for the current worker to finish or escalate before doing anything else. |
-| **Native subagent tools** | Disabled in every CLI session (orchestrator and workers): e.g. Claude Code `--disallowedTools Agent`, Codex `spawn_agent` / multi-agent features off, equivalents in Gemini and Qoder. No CLI may fan out internally. |
-| **Fork** | T3 Code's multiple user chats are kept. Only orchestrator-initiated fan-out (e.g. spawning several child threads from one chat) is removed. |
+| **Spawner** | Limit **per chat**: at most `max_workers` running workers per orchestrator session (1 when disabled). Requests above the limit are refused. Other chats are unaffected. |
+| **Orchestrator** | When disabled, waits for the current worker to finish or escalate before doing anything else. Its instructions are rendered with or without fan-out guidance depending on the setting. |
+| **Native subagent tools** | Unless `native_subagents: true`, disabled in every CLI session (orchestrator and workers): e.g. Claude Code `--disallowedTools Agent`, Codex `spawn_agent` / multi-agent features off, equivalents in Gemini and Qoder. No CLI may fan out internally. |
+| **Fork** | T3 Code's multiple user chats are kept. Orchestrator-initiated fan-out (several child threads from one chat) is gated by the setting instead of removed. |
 
 Side benefits: cleaner per-call usage attribution and more predictable quota per chat. Concurrent chats on the same CLI are not a login problem: all CLIs live in the orchestrator with a single login store per CLI, and T3 Code already runs multiple conversations on one CLI (e.g. one Codex app-server process hosting several threads).
 
@@ -189,7 +199,7 @@ orchestrator
 └── session B  cwd=/work/conv-B ──┼──→ conv-B sandbox
 ```
 
-Each chat runs at most one worker sandbox at a time; separate chats can run in parallel.
+Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); separate chats can always run in parallel.
 
 **Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes are light (per-toolchain images, not per-CLI), usage logging is centralised.
 
@@ -214,7 +224,7 @@ Default: **the orchestrator answers.** Delegate when one of these applies (examp
 | 4 | **Second opinion** | Cross-family review of code or a plan |
 | 5 | **Explicit request** | "Ask Gemini to…" |
 
-One task goes to one model at a time. Splitting work across agents running at the same time is banned (see [No parallelism](#no-parallelism-hard-rule)).
+By default, one task goes to one model at a time. Splitting work across agents running at the same time only happens if parallelism is enabled (see [No parallelism](#parallelism-off-by-default)).
 
 Do **not** delegate: short Q&A, tasks heavily dependent on conversation context, small edits where the brief would be longer than the work.
 
@@ -361,7 +371,7 @@ knowledge/
 | Sandboxes reach each other | Isolated networks; internet only |
 | Poisoned instruction updates | Updater proposes diffs, human approves |
 | Runaway loops burning quota | Per-prompt budget, ask above it |
-| Quota bursts from fan-out | Parallelism banned: per-chat spawner lock, native subagent tools disabled |
+| Quota bursts from fan-out | Parallelism off by default; when on, capped by `max_workers` and still bound by the per-prompt budget |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |
 
 ---
