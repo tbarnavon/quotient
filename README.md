@@ -1,6 +1,6 @@
 # LLM Orchestrator — Design Doc
 
-> Status: **idea / design** · Last updated: 2026-12-17
+> Status: **planning only (no code or tests yet)** · Last updated: 2026-12-17
 
 One remote orchestrator, powered by **any model the user chooses** (my default: Claude Opus 5.5), that receives any prompt and decides whether to answer itself or delegate to another model running on one of my **existing subscriptions** (Claude, ChatGPT/Codex, Gemini, Qoder…), while being aware of **capabilities**, **relative cost** and **remaining quota**.
 
@@ -133,7 +133,7 @@ T3 Code's hosted relay (**T3 Connect**) is not used: it is a third-party service
 | Tailscale (supported, optional) | VM, desktop and phone on the same tailnet; `t3 serve --tailscale-serve` gives HTTPS via MagicDNS. Kept for users who want it; not my setup. |
 | LAN | `t3 serve --lan` + `t3 pair` when on the same network. |
 | SSH | Desktop-managed SSH host (Settings → Environments). |
-| Public URL | Own domain behind a reverse proxy (HTTPS), if Tailscale is not an option. |
+| **Public URL (my setup)** | Own domain behind a reverse proxy (HTTPS). Exposed to the internet, so the proxy must add authentication on top of T3 pairing tokens (e.g. auth gateway, client certificates), plus rate limiting. |
 
 In the fork, T3 Connect is **removed from the code** (not just unused), so the apps never fall back to it. Pairing stays: one-time pairing links/QR codes, treated as passwords.
 
@@ -410,7 +410,8 @@ knowledge/
 | Phase | Deliverable |
 |---|---|
 | **0 — Spike** | Claude Code with shell disabled + MCP `exec` into a container + shared volume. Does it code as well? |
-| **1 — Fork** | Map T3 Code (`apps/server` adapters, thread lifecycle); list which desktop/web UI features I actually use and strip the rest; `t3 serve` on the VM; desktop + phone connected to it |
+| **1 — Fork** | Fork T3 Code into a new repo under its own name; this design doc moves into its `docs/`. |
+| **1b — Map** | Map T3 Code (`apps/server` adapters, thread lifecycle); list which desktop/web UI features I actually use and strip the rest; `t3 serve` on the VM; desktop + phone connected to it |
 | **2 — Sandboxes** | Spawner service + MCP tool; per-conversation containers; per-session Unix users |
 | **3 — Usage** | `usage.db`, logging per CLI, read-only SQL tool |
 | **4 — Knowledge** | `models.md` from real tests, guides, provider-neutral orchestrator instructions + per-CLI rendering |
@@ -429,6 +430,5 @@ knowledge/
 - Does Qoder CLI expose token usage?
 - Sandbox image: usage is broad (code, research, images, everything), so start with **one general-purpose image** (common languages, build tools, media tools) and let chats install extras inside their sandbox. Split into specialised images only if it gets too big.
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
-- My own access route: not Tailscale (kept only as an option for others). LAN, SSH, own domain, or my own VPN?
-- Mobile app distribution: sideload / TestFlight / own store listing? (needs own app IDs and signing)
+- Mobile: **Android only** (signed APK, own app ID). No iOS build, no Apple developer account.
 - Open-sourcing: license (T3 Code is MIT, so its copyright notice must be kept), project name, and a clear note that each user is responsible for their providers' terms of service.
