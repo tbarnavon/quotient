@@ -4,7 +4,7 @@
 
 One remote orchestrator, powered by the smartest available model (Claude Opus 5.5), that receives any prompt and decides whether to answer itself or delegate to another model running on one of my **existing subscriptions** (Claude, ChatGPT/Codex, Gemini, Qoder…), while being aware of **capabilities**, **relative cost** and **remaining quota**.
 
-> **The point is to manage my subscriptions smarter, not to parallelize work. Parallelism is banned from the project** (see [No parallelism](#no-parallelism-hard-rule)). Each prompt should land on the subscription and model that gets it done well for the least quota, so I get more out of what I already pay for.
+> **The point is to manage my subscriptions smarter, not to parallelize work. The orchestrator never spawns agents in parallel** (see [No parallelism](#no-parallelism-hard-rule)). Each prompt should land on the subscription and model that gets it done well for the least quota, so I get more out of what I already pay for.
 
 ---
 
@@ -41,7 +41,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 ### Non-goals
 
-- **Parallelizing work or going faster.** Parallelism is banned, not just discouraged; delegation is about using the right subscription, not about speed.
+- **Parallelizing work or going faster.** The orchestrator is banned from spawning agents in parallel (I can still run several chats at once); delegation is about using the right subscription, not about speed.
 - Running 24/7 autonomous jobs. It runs **only when I ask**.
 - Reusing subscription OAuth tokens in third-party apps / proxies (ToS risk). Official CLIs only.
 - Exact quota accounting. Relative estimates are enough.
@@ -52,7 +52,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 | # | Principle | Why |
 |---|---|---|
-| 0 | **Subscription management, never parallelism** | Success = more done for the same quota across all subscriptions. Only one agent works at a time. |
+| 0 | **Subscription management, never parallelism** | Success = more done for the same quota across all subscriptions. Within a chat, the orchestrator never runs more than one worker at a time. |
 | 1 | **Opus by default, delegate only with a reason** | Delegation costs context and orchestrator tokens; it must buy something. |
 | 2 | **Context transfer > model choice** | A worker starts cold. A bad brief ruins a good model. |
 | 3 | **Stopping early is a valid result** | A fast "I'm blocked" report is cheaper than a forced bad solution. |
@@ -62,7 +62,9 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 ### No parallelism (hard rule)
 
-**At any moment, at most one agent is working** (the orchestrator or one worker, never both, never several workers). Prompts and tasks are handled one after another.
+**The orchestrator never spawns agents in parallel.** Within a chat, at most one worker runs at a time, and the orchestrator waits for it before doing anything else.
+
+**Scope:** the ban covers only agents spawned by the orchestrator. **I can still run several chats at the same time**; each chat has its own orchestrator session and follows the rule on its own.
 
 **Why:** the project is about spending quota well. Parallel agents burn quota in bursts, make cost harder to attribute and predict, and add coordination overhead that buys only speed, which is not a goal.
 
@@ -70,13 +72,12 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 | Layer | Enforcement |
 |---|---|
-| **Spawner** | Global lock: at most **one running** worker session/sandbox. A second `start` request is refused (or queued), never run alongside. |
+| **Spawner** | Lock **per chat**: at most one running worker per orchestrator session. A second `start` from the same chat is refused, never run alongside. Other chats are unaffected. |
 | **Orchestrator** | Waits for the current worker to finish or escalate before doing anything else. |
-| **Prompt queue** | If I send a new prompt while one is running, it is queued, not started. |
 | **Native subagent tools** | Disabled in every CLI session (orchestrator and workers): e.g. Claude Code `--disallowedTools Agent`, Codex `spawn_agent` / multi-agent features off, equivalents in Gemini and Qoder. No CLI may fan out internally. |
-| **Fork** | Any T3 Code feature that runs several threads/agents at once is removed or limited to one active thread. |
+| **Fork** | T3 Code's multiple user chats are kept. Only orchestrator-initiated fan-out (e.g. spawning several child threads from one chat) is removed. |
 
-Side benefits: no login-refresh races between concurrent sessions of the same CLI, cleaner per-call usage attribution, more predictable quota.
+Side benefits: cleaner per-call usage attribution and more predictable quota per chat. Since several chats can run at once, concurrent sessions of the same CLI remain possible (see open questions).
 
 ---
 
@@ -89,11 +90,11 @@ VM (Docker)
 ├── orchestrator container          (long-lived)
 │     ├── T3 Code fork: server + web UI
 │     ├── CLIs: claude, codex, gemini, qoder   ← all logins live here, and only here
-│     ├── MCP: spawner   → start / exec / stop sandbox containers (one at a time)
+│     ├── MCP: spawner   → start / exec / stop sandbox containers (one per chat at a time)
 │     ├── MCP: usage     → read/write usage.db
 │     └── skills: routing, prompt rewriting, delegation brief
 │
-├── spawner                          only component with Docker access (whitelisted actions, global lock: 1 running worker)
+├── spawner                          only component with Docker access (whitelisted actions, per-chat lock: 1 running worker per chat)
 │
 ├── conv-<id> containers             one per conversation: toolchain only, NO CLIs, NO logins
 │
@@ -136,7 +137,7 @@ orchestrator
 └── session B  cwd=/work/conv-B ──┼──→ conv-B sandbox
 ```
 
-Several conversations can *exist* (stopped, resumable), but only one is ever *running*.
+Each chat runs at most one worker sandbox at a time; separate chats can run in parallel.
 
 **Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes are light (per-toolchain images, not per-CLI), usage logging is centralised.
 
@@ -308,7 +309,7 @@ knowledge/
 | Sandboxes reach each other | Isolated networks; internet only |
 | Poisoned instruction updates | Updater proposes diffs, human approves |
 | Runaway loops burning quota | Per-prompt budget, ask above it |
-| Quota bursts from fan-out | Parallelism banned: spawner global lock, native subagent tools disabled |
+| Quota bursts from fan-out | Parallelism banned: per-chat spawner lock, native subagent tools disabled |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |
 
 ---
@@ -345,4 +346,5 @@ knowledge/
 - Which capabilities are actually available in each CLI (image gen, vision)?
 - Does Qoder CLI expose token usage?
 - Toolchain images: which languages/stacks are needed?
+- Concurrent sessions of the same CLI (from separate chats) sharing one login: does token refresh conflict?
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
