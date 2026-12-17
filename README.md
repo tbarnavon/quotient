@@ -2,7 +2,7 @@
 
 > Status: **idea / design** · Last updated: 2026-12-17
 
-One remote orchestrator, powered by the smartest available model (Claude Opus 5.5), that receives any prompt and decides whether to answer itself or delegate to another model running on one of my **existing subscriptions** (Claude, ChatGPT/Codex, Gemini, Qoder…), while being aware of **capabilities**, **relative cost** and **remaining quota**.
+One remote orchestrator, powered by **any model the user chooses** (my default: Claude Opus 5.5), that receives any prompt and decides whether to answer itself or delegate to another model running on one of my **existing subscriptions** (Claude, ChatGPT/Codex, Gemini, Qoder…), while being aware of **capabilities**, **relative cost** and **remaining quota**.
 
 > **The point is to manage my subscriptions smarter, not to parallelize work. The orchestrator never spawns agents in parallel** (see [No parallelism](#no-parallelism-hard-rule)). Each prompt should land on the subscription and model that gets it done well for the least quota, so I get more out of what I already pay for.
 
@@ -14,6 +14,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 2. [Core principles](#2-core-principles)
 3. [Architecture](#3-architecture)
    - [3.1 Provider adapter layer](#31-provider-adapter-layer)
+   - [3.2 Choosing the orchestrator model](#32-choosing-the-orchestrator-model)
 4. [Execution model: "fake" environments](#4-execution-model-fake-environments)
 5. [Routing policy](#5-routing-policy)
 6. [Delegation & escalation](#6-delegation--escalation)
@@ -33,7 +34,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 
 - **Get the most out of my subscriptions.** Spend each subscription's quota where it is worth the most, and avoid hitting limits on one while others sit unused.
 - **Use subscriptions, not API keys.** Drive the *official* CLIs (Claude Code, Codex CLI, Gemini CLI, Qoder CLI) in headless mode with my own logins.
-- **Smart master.** Opus 5.5 is the orchestrator and the default worker.
+- **Model-agnostic master.** Any supported model can be the orchestrator, set in config. Mine is Opus 5.5, but the project is meant to be **open source**, and users may not want Claude.
 - **Capability-aware.** Knows which model can do what (image generation, vision, long context, code…).
 - **Cost-aware.** Knows, relatively, what will consume more quota than something else.
 - **Quota-aware.** Shifts work away from a subscription that is running low.
@@ -54,7 +55,7 @@ One remote orchestrator, powered by the smartest available model (Claude Opus 5.
 | # | Principle | Why |
 |---|---|---|
 | 0 | **Subscription management, never parallelism** | Success = more done for the same quota across all subscriptions. Within a chat, the orchestrator never runs more than one worker at a time. |
-| 1 | **Opus by default, delegate only with a reason** | Delegation costs context and orchestrator tokens; it must buy something. |
+| 1 | **The orchestrator answers by default, delegate only with a reason** | Delegation costs context and orchestrator tokens; it must buy something. |
 | 2 | **Context transfer > model choice** | A worker starts cold. A bad brief ruins a good model. |
 | 3 | **Stopping early is a valid result** | A fast "I'm blocked" report is cheaper than a forced bad solution. |
 | 4 | **Measure, don't guess** | `usage.db` decides what gets delegated by default. |
@@ -93,7 +94,7 @@ VM (Docker)
 │     ├── CLIs: claude, codex, gemini, qoder   ← all logins live here, and only here
 │     ├── MCP: spawner   → start / exec / stop sandbox containers (one per chat at a time)
 │     ├── MCP: usage     → read/write usage.db
-│     └── skills: routing, prompt rewriting, delegation brief
+│     └── orchestrator instructions: routing, prompt rewriting, delegation brief (provider-neutral)
 │
 ├── spawner                          only component with Docker access (whitelisted actions, per-chat lock: 1 running worker per chat)
 │
@@ -101,7 +102,7 @@ VM (Docker)
 │
 ├── volumes
 │     ├── /work/conv-<id>            shared workspace (mounted in orchestrator AND sandbox)
-│     ├── knowledge/                 models.md, prompting guides, skills
+│     ├── knowledge/                 models.md, prompting guides, orchestrator instructions
 │     └── usage.db
 │
 └── updater (cron, weekly)           proposes diffs to knowledge/ → I approve
@@ -143,6 +144,30 @@ Adding a provider = writing one adapter + a `models.md` entry, with no change to
 | 2 | **Codex** (ChatGPT) | Subscription planned soon |
 | 3+ | Gemini CLI, Qoder CLI, others | Later, only if I subscribe |
 
+### 3.2 Choosing the orchestrator model
+
+The orchestrator is **not tied to Claude**. Any provider with an adapter can fill the role, selected in config:
+
+```yaml
+orchestrator:
+  provider: claude        # claude | codex | gemini | qoder | …
+  model: opus-5.5
+```
+
+**Requirements** (declared by the adapter as `can_orchestrate`):
+- headless mode with resumable sessions,
+- MCP tool support (spawner, `exec`, usage),
+- reliable tool calling and long-context reasoning.
+
+Adapters that don't meet these can still be **workers**, just not the orchestrator.
+
+**Keeping it provider-neutral:**
+- **One source of truth for instructions** (`knowledge/orchestrator/`), written in plain Markdown, not Claude-only "skills". The adapter renders it into whatever the CLI reads: `CLAUDE.md` for Claude Code, `AGENTS.md` for Codex, `GEMINI.md` for Gemini, or a system prompt.
+- **No Claude-specific tool names** in routing logic. Everything goes through the adapter interface.
+- **Self-routing is normal:** the orchestrator's own provider appears in `models.md` like any other, so a Codex orchestrator can delegate to GPT-mini, and a Claude orchestrator to Sonnet.
+- **The prompting guide matters both ways:** instructions are tuned to the orchestrator's model, and briefs are rewritten for the *target* model.
+- **The eval set compares orchestrator models**, so users can see which one routes best for their subscriptions.
+
 **Until ChatGPT arrives**, the orchestrator already earns its keep inside Claude alone: routing between **Opus, Sonnet and Haiku** on the same subscription is the main quota lever. The multi-provider design is built from day one, but routing logic is exercised with Claude models first.
 
 ---
@@ -179,12 +204,12 @@ Each chat runs at most one worker sandbox at a time; separate chats can run in p
 
 ## 5. Routing policy
 
-Default: **Opus answers.** Delegate when one of these applies:
+Default: **the orchestrator answers.** Delegate when one of these applies (examples below assume a Claude orchestrator):
 
 | # | Trigger | Example |
 |---|---|---|
-| 1 | **Quota balancing** | Claude above ~70% of its window → shift work to a subscription with room left |
-| 2 | **Cheaper model is enough** | Sonnet-level task, large vs. its brief, verifiable ("implement feature + tests") → **full delegation to Sonnet**, with escalation |
+| 1 | **Quota balancing** | Orchestrator's subscription above ~70% of its window → shift work to a subscription with room left |
+| 2 | **Cheaper model is enough** | Task a cheaper model can handle (e.g. Sonnet), large vs. its brief, verifiable ("implement feature + tests") → **full delegation to Sonnet**, with escalation |
 | 3 | **Missing capability** | Image generation, a model clearly better at X per `models.md` |
 | 4 | **Second opinion** | Cross-family review of code or a plan |
 | 5 | **Explicit request** | "Ask Gemini to…" |
@@ -193,7 +218,7 @@ One task goes to one model at a time. Splitting work across agents running at th
 
 Do **not** delegate: short Q&A, tasks heavily dependent on conversation context, small edits where the brief would be longer than the work.
 
-**Variant:** for a prompt that is entirely Sonnet-level, Opus only triages and Sonnet handles it end to end.
+**Variant:** for a prompt a cheaper model can fully handle, the orchestrator only triages and that model handles it end to end.
 
 **Budget per prompt:** max number of conversations and tokens; above it, ask me.
 
@@ -314,10 +339,10 @@ knowledge/
 │   ├── openai.md
 │   ├── google.md
 │   └── qoder.md
-└── skills/
-    ├── routing/
-    ├── rewrite/
-    └── delegate/        brief template + escalation block
+└── orchestrator/        provider-neutral Markdown, rendered per CLI (CLAUDE.md / AGENTS.md / GEMINI.md…)
+    ├── routing.md
+    ├── rewrite.md
+    └── delegate.md      brief template + escalation block
 ```
 
 - **`models.md` is built from real CLI tests**, not marketing pages — CLIs expose less than the web apps (image gen, deep research, etc. may be missing).
@@ -344,7 +369,8 @@ knowledge/
 ## 11. Evaluation
 
 - **Eval set:** 10–20 typical prompts.
-- Run each with **Opus alone** vs. **orchestrated** (incl. full Sonnet delegation).
+- Run each with **the orchestrator model alone** vs. **orchestrated** (incl. full delegation to cheaper models).
+- Run the same set with **different orchestrator models** to compare routing quality.
 - Compare **quota used per subscription** (including orchestrator overhead) and **result quality**. The headline metric: how much work I get done before any subscription hits its limit.
 - Task types where delegation wins at equal quality become default delegations in `models.md`.
 - Track escalation rates per model to tune the "3 failures" threshold.
@@ -359,7 +385,7 @@ knowledge/
 | **1 — Fork** | Map T3 Code (`apps/server` adapters, thread lifecycle); strip desktop/local; `t3 serve` on the VM |
 | **2 — Sandboxes** | Spawner service + MCP tool; per-conversation containers; per-session Unix users |
 | **3 — Usage** | `usage.db`, logging per CLI, read-only SQL tool |
-| **4 — Knowledge** | `models.md` from real tests, guides, routing/rewrite/delegate skills |
+| **4 — Knowledge** | `models.md` from real tests, guides, provider-neutral orchestrator instructions + per-CLI rendering |
 | **5 — Multi-CLI** | Adapter layer proven on Claude, then Codex as soon as I have ChatGPT; Gemini/Qoder only if I subscribe |
 | **6 — Eval & tune** | Eval set, quota weights, thresholds, weekly updater with approval |
 | **7 — Dashboard** | Optional usage page in the web UI |
@@ -374,3 +400,4 @@ knowledge/
 - Does Qoder CLI expose token usage?
 - Toolchain images: which languages/stacks are needed?
 - Quota snapshots: manual, or can `/usage`-style info be read automatically?
+- Open-sourcing: license (T3 Code is MIT, so its copyright notice must be kept), project name, and a clear note that each user is responsible for their providers' terms of service.
