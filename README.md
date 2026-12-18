@@ -369,7 +369,7 @@ The orchestrator learns about it in two ways:
 | **Push** | The server injects a short note into the orchestrator's context | Only when a **threshold is crossed**, not every turn |
 
 **Push thresholds** (configurable):
-- a subscription window crosses 50%, 75%, 90%,
+- a subscription window crosses **every 5% step** (5%, 10%, 15%…; step configurable),
 - this conversation crosses 50% / 80% of its per-prompt budget,
 - a subscription gets rate-limited or recovers.
 
@@ -380,7 +380,12 @@ The orchestrator learns about it in two ways:
 [usage] This conversation: 41k tokens · 2/4 delegations · 55% of budget
 ```
 
-Why thresholds and not every turn: a usage note on every message would itself burn tokens and clutter the context. Crossing points are when a routing decision can actually change. The hard limits (budget, switch threshold) are still **enforced in code**; the notes only let the orchestrator plan ahead instead of hitting a wall.
+Why 5% steps: a note is ~30 tokens, so even 20 notes per window cost almost nothing, and fine-grained updates let the orchestrator plan earlier. To keep it clean:
+- **at most one note per turn**, carrying only the latest values (several steps crossed during one turn are merged),
+- delivered at the **start of the orchestrator's next turn**, never mid-generation,
+- no note if nothing crossed a step.
+
+Crossing points are when a routing decision can change. The hard limits (budget, switch threshold) are still **enforced in code**; the notes only let the orchestrator plan ahead instead of hitting a wall.
 
 
 ---
