@@ -87,8 +87,8 @@ T3 sends mobile push through T3 Connect, which is removed, so the fork sends its
 
 | Option | How | Trade-off |
 |---|---|---|
-| **FCM, own Firebase project (recommended for Android)** | The server sends directly to Firebase Cloud Messaging using a service-account key stored on the VM. The app registers its FCM token with the server. | Free and reliable. The Expo app already supports it. Needs Google Play services, which Android delivers through Google anyway. |
-| UnifiedPush + self-hosted ntfy (option) | ntfy runs on the VM behind the same proxy; the app registers as a UnifiedPush client. | No Google at all, good for de-Googled phones. React Native support needs checking, and the ntfy app (or an embedded distributor) must stay running. |
+| **FCM, own Firebase project (chosen)** | The server sends directly to Firebase Cloud Messaging using a service-account key stored on the VM. The app registers its FCM token with the server. | Free and reliable. The Expo app already supports it. Needs Google Play services, which Android delivers through Google anyway. |
+| UnifiedPush + self-hosted ntfy (possible later, for other users) | ntfy runs on the VM behind the same proxy; the app registers as a UnifiedPush client. | No Google at all, good for de-Googled phones. React Native support needs checking, and the ntfy app (or an embedded distributor) must stay running. |
 | Desktop | OS notifications from the desktop app while it's connected. | Already in T3; no change. |
 
 Payloads carry no content, only "thread X needs you" plus an ID; the app fetches the details over the authenticated connection. This keeps prompts and code out of Google's servers.
