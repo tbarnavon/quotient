@@ -1,0 +1,35 @@
+services:
+  orchestrator:
+    build:
+      context: .
+      target: orchestrator
+    init: true
+    restart: unless-stopped
+    ports: ["127.0.0.1:4317:4317"]
+    environment:
+      QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
+      QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set a different spawner token}
+    volumes:
+      - ./quotient.yaml:/app/quotient.yaml:ro
+      - /projects:/projects
+      - data:/data
+      - claude-home:/home/node
+      - sessions:/sessions
+    depends_on: [spawner]
+  spawner:
+    build:
+      context: .
+      target: spawner
+    init: true
+    restart: unless-stopped
+    environment:
+      QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set QUOTIENT_SPAWNER_TOKEN}
+    volumes:
+      - ./quotient.yaml:/app/quotient.yaml:ro
+      - /projects:/projects
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [default]
+volumes:
+  data:
+  claude-home:
+  sessions:

@@ -1,0 +1,144 @@
+import type { ExpoConfig } from "expo/config";
+import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+
+const repoEnv = loadRepoEnv();
+Object.assign(process.env, repoEnv);
+process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
+const variant = repoEnv.APP_VARIANT ?? "production";
+if (!["development", "preview", "production"].includes(variant))
+  throw new Error("Invalid APP_VARIANT");
+const suffix = variant === "production" ? "" : `.${variant}`;
+const microphonePermission = "Allow Quotient to use your microphone for voice input.";
+const config: ExpoConfig = {
+  name: variant === "production" ? "Quotient" : `Quotient ${variant}`,
+  slug: "quotient",
+  platforms: ["android"],
+  scheme: `quotient${suffix.replace(".", "-")}`,
+  version: "0.0.1",
+  runtimeVersion: { policy: "appVersion" },
+  orientation: "portrait",
+  icon: "../../assets/quotient.png",
+  userInterfaceStyle: "automatic",
+  updates: { enabled: false },
+  android: {
+    package: `dev.quotient.app${suffix}`,
+    icon: "../../assets/quotient.png",
+    adaptiveIcon: { foregroundImage: "../../assets/quotient.png", backgroundColor: "#171b24" },
+    predictiveBackGestureEnabled: true,
+    blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
+  },
+  plugins: [
+    "expo-asset",
+    "expo-secure-store",
+    "expo-sqlite",
+    "expo-web-browser",
+    [
+      "expo-font",
+      {
+        android: {
+          fonts: [
+            {
+              fontFamily: "DMSans-Regular",
+              fontDefinitions: [
+                {
+                  path: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
+                  weight: 400,
+                },
+              ],
+            },
+            {
+              fontFamily: "DMSans-Medium",
+              fontDefinitions: [
+                { path: "@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf", weight: 500 },
+              ],
+            },
+            {
+              fontFamily: "DMSans-Bold",
+              fontDefinitions: [
+                { path: "@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf", weight: 700 },
+              ],
+            },
+            {
+              fontFamily: "MesloLGS-NF-Regular",
+              fontDefinitions: [
+                { path: "./assets/fonts/MesloLGS-NF-Regular.ttf", weight: 400 },
+                { path: "./assets/fonts/MesloLGS-NF-Bold.ttf", weight: 700 },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+    [
+      "expo-sharing",
+      {
+        ios: { enabled: false },
+        android: { enabled: true, singleShareMimeTypes: ["*/*"], multipleShareMimeTypes: ["*/*"] },
+      },
+    ],
+    ["expo-notifications", { icon: "./assets/android-notification-icon.png", color: "#171b24" }],
+    [
+      "expo-quick-actions",
+      {
+        androidIcons: {
+          shortcut_icon: {
+            foregroundImage: "../../assets/quotient.png",
+            backgroundColor: "#171b24",
+          },
+        },
+      },
+    ],
+    [
+      "expo-audio",
+      {
+        microphonePermission,
+        recordAudioAndroid: true,
+        enableBackgroundPlayback: true,
+        enableBackgroundRecording: false,
+      },
+    ],
+    [
+      "expo-camera",
+      {
+        cameraPermission: "Allow Quotient to scan pairing QR codes and capture attachments.",
+        microphonePermission,
+        barcodeScannerEnabled: true,
+        recordAudioAndroid: true,
+      },
+    ],
+    ["expo-image-picker", { photosPermission: false, microphonePermission }],
+    [
+      "expo-splash-screen",
+      {
+        backgroundColor: "#ffffff",
+        dark: { backgroundColor: "#171b24" },
+        image: "../../assets/quotient.png",
+        imageWidth: 160,
+      },
+    ],
+    [
+      "expo-build-properties",
+      {
+        android: { minSdkVersion: 24, extraProguardRules: "-dontwarn kotlin.MustUseReturnValues" },
+      },
+    ],
+    ["expo-sensors", { motionPermission: false }],
+    "./plugins/withAndroidNetworkSecurityConfig.cjs",
+    "./plugins/withAndroidGradleHeap.cjs",
+    "./plugins/withAndroidInputBackground.cjs",
+    "./plugins/withAndroidModernPopupMenu.cjs",
+    "./plugins/withAndroidModernAlertDialog.cjs",
+    "./plugins/withAndroidPredictiveBackCompat.cjs",
+    "./plugins/withAndroidWindowDisplayMetrics.cjs",
+    "./plugins/withAndroidTabletOrientation.cjs",
+    "./plugins/withAndroidFreshLaunchIntent.cjs",
+  ],
+  extra: {
+    appVariant: variant,
+    relay: { url: null },
+    clerk: { publishableKey: null, jwtTemplate: null },
+    observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
+  },
+  experiments: { reactCompiler: true },
+};
+export default config;

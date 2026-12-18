@@ -1,0 +1,48 @@
+data_dir: /data/quotient
+workspace_roots:
+  - /projects
+server:
+  host: 0.0.0.0
+  port: 4317
+orchestrator:
+  model: claude-opus
+  parallelism:
+    enabled: false
+    max_workers: 1
+    native_subagents: false
+sessions:
+  launcher: /usr/local/bin/quotient-session
+  home_root: /sessions
+  credential_home: /home/node
+models:
+  - id: claude-opus
+    provider: claude
+    model: opus
+    relative_cost: 3
+    capabilities: [text, code]
+  - id: claude-sonnet
+    provider: claude
+    model: sonnet
+    relative_cost: 1
+    capabilities: [text, code]
+  - id: claude-haiku
+    provider: claude
+    model: haiku
+    relative_cost: 0.3
+    capabilities: [text, code]
+budget:
+  max_tokens: 100000
+  max_delegations: 3
+  timeout_ms: 600000
+  max_tool_calls: 100
+quota:
+  step_percent: 5
+  switch_percent: 90
+spawner:
+  url: http://spawner:4318/
+  host: 0.0.0.0
+  port: 4318
+  image: quotient-sandbox:0.0.1
+  network: none
+  uid: 1000
+  gid: 1000

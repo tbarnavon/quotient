@@ -1,0 +1,34 @@
+{
+  "name": "quotient-orchestrator",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "quotient": "dist/src/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "start": "node dist/src/cli.js",
+    "fork:install": "pnpm --dir t3 install --ignore-scripts --frozen-lockfile",
+    "fork:icons": "node t3/scripts/quotient-icons.mjs",
+    "fork:build": "pnpm --dir t3 run build:quotient",
+    "fork:setup": "npm run build && node dist/src/cli.js t3-setup",
+    "fork:start": "npm run build && node dist/src/cli.js t3",
+    "fork:dev": "npm run build && node dist/src/cli.js t3 --dev"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

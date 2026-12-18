@@ -1,0 +1,94 @@
+name: Desktop clients
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 't3/**'
+      - '.github/workflows/client-desktop.yml'
+  pull_request:
+    paths:
+      - 't3/**'
+      - '.github/workflows/client-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            platform: win
+            arch: x64
+            target: nsis
+            rust-target: x86_64-pc-windows-msvc
+            extension: exe
+          - runner: macos-15
+            platform: mac
+            arch: arm64
+            target: dmg
+            rust-target: aarch64-apple-darwin
+            extension: dmg
+          - runner: macos-15
+            platform: mac
+            arch: x64
+            target: dmg
+            rust-target: x86_64-apple-darwin
+            extension: dmg
+    defaults:
+      run:
+        shell: bash
+        working-directory: t3
+    env:
+      CI: 'true'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      T3CODE_DESKTOP_SIGNED: 'false'
+      T3CODE_TELEMETRY_ENABLED: 'false'
+      DO_NOT_TRACK: '1'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+          cache: pnpm
+          cache-dependency-path: t3/pnpm-lock.yaml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up Rust native helper target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add '${{ matrix.rust-target }}'
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Package unsigned installer
+        run: >-
+          pnpm run dist:desktop:artifact --platform '${{ matrix.platform }}'
+          --target '${{ matrix.target }}' --arch '${{ matrix.arch }}'
+          --output-dir release/ci --verbose
+      - name: Upload unsigned installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: quotient-${{ matrix.platform }}-${{ matrix.arch }}-unsigned
+          path: t3/release/ci/*.${{ matrix.extension }}
+          if-no-files-found: error
+          retention-days: 14

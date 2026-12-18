@@ -1,0 +1,115 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, symlink, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { configSchema } from '../src/config.js';
+import { containerArgs, DockerSpawner, workspace, type CommandResult } from '../src/spawner.js';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { LinuxSessions, sessionEnv } from '../src/sessions.js';
+import { Store } from '../src/store.js';
+import { CliProvider } from '../src/providers.js';
+
+const ok: CommandResult = { stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false };
+async function root(t: any): Promise<string> { const dir = await mkdtemp(join(tmpdir(), 'quotient-sandbox-')); t.after(() => rm(dir, { recursive: true, force: true })); return dir; }
+
+test('workspace rejects sibling prefixes, symlink escapes, root and mount metacharacters', async t => {
+  const dir = await root(t); const project = join(dir, 'project'); const sibling = join(dir, 'project-other');
+  await mkdir(project); await mkdir(sibling); await symlink(sibling, join(project, 'escape'));
+  assert.equal(await workspace(project, [project]), project);
+  await assert.rejects(workspace(sibling, [project]), /outside/);
+  await assert.rejects(workspace(join(project, 'escape'), [project]), /outside/);
+  await assert.rejects(workspace('/', ['/']), /Unsafe/);
+  const comma = join(project, 'bad,name'); await mkdir(comma); await assert.rejects(workspace(comma, [project]), /Unsafe/);
+});
+
+test('container policy is unprivileged, networkless, bounded and credential-free', () => {
+  const config = configSchema.parse({ workspace_roots: ['/projects'] });
+  const args = containerArgs(config, randomUUID(), '/projects/foo');
+  assert.ok(args.includes('--read-only')); assert.ok(args.includes('ALL')); assert.ok(args.includes('no-new-privileges'));
+  assert.equal(args[args.indexOf('--network') + 1], 'none');
+  assert.equal(args[args.indexOf('--user') + 1], '1000:1000');
+  assert.ok(!args.includes('--privileged'));
+  assert.doesNotMatch(args.join(' '), /docker.sock|\.claude|ANTHROPIC|QUOTIENT_TOKEN/);
+});
+
+test('spawner accepts only whitelisted operations and rejects concurrent exec', async t => {
+  const dir = await root(t); const config = configSchema.parse({ workspace_roots: [dir] });
+  const calls: string[][] = []; let release: (() => void) | undefined;
+  const spawner = new DockerSpawner(config, async args => {
+    calls.push(args);
+    if (args[0] === 'exec') await new Promise<void>(r => { release = r; });
+    return ok;
+  });
+  const id = randomUUID();
+  await assert.rejects(spawner.action({ action: 'create', id: '../oops', workspace: dir }));
+  await assert.rejects(spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: dir, image: 'evil' }));
+  await spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: dir });
+  const running = spawner.action({ action: 'exec', id, command: 'echo hi' });
+  await assert.rejects(spawner.action({ action: 'exec', id, command: 'pwd' }), /already running/);
+  release!(); await running;
+  await spawner.action({ action: 'stop', id });
+  assert.equal(calls.at(-1)?.[0], 'rm');
+  await assert.rejects(spawner.action({ action: 'exec', id, command: 'pwd' }), /Unknown sandbox/);
+});
+
+test('spawner reserves per-chat worker slots during creation and keeps other chats independent', async t => {
+  const dir = await root(t), chat = randomUUID(); const ids = [randomUUID(), randomUUID(), randomUUID()];
+  let unblock!: () => void; const gate = new Promise<void>(resolve => { unblock = resolve; });
+  let started!: () => void; const ready = new Promise<void>(resolve => { started = resolve; });
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir], orchestrator: { parallelism: { enabled: true, max_workers: 2, native_subagents: false } } }), async args => {
+    if (args[0] === 'run' && args.includes(`quotient-${ids[0]}`)) { started(); await gate; }
+    return ok;
+  });
+  const first = spawner.action({ action: 'create', id: ids[0], chat_id: chat, role: 'worker', workspace: dir });
+  await ready;
+  await spawner.action({ action: 'create', id: ids[1], chat_id: chat, role: 'worker', workspace: dir });
+  await assert.rejects(spawner.action({ action: 'create', id: ids[2], chat_id: chat, role: 'worker', workspace: dir }), /sandbox limit/);
+  await spawner.action({ action: 'create', id: randomUUID(), chat_id: randomUUID(), role: 'worker', workspace: dir });
+  unblock(); await first;
+  await spawner.action({ action: 'stop', id: ids[0] });
+  await spawner.action({ action: 'create', id: ids[2], chat_id: chat, role: 'worker', workspace: dir });
+  await spawner.close();
+});
+
+test('Docker timeout removes the container rather than leaving background execution', async t => {
+  const dir = await root(t); const calls: string[][] = [];
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => { calls.push(args); return args[0] === 'exec' ? { ...ok, timedOut: true, exitCode: null } : ok; });
+  const id = randomUUID(); await spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: dir });
+  await spawner.action({ action: 'exec', id, command: 'sleep 100', timeout_ms: 100 });
+  assert.deepEqual(calls.at(-1), ['rm', '-f', `quotient-${id}`]);
+  await assert.rejects(spawner.action({ action: 'stop', id }), /Unknown sandbox/);
+});
+
+test('native Linux boundary permits workspace files and rejects outside paths, symlinks, truncation and rename', async t => {
+  if (process.platform !== 'linux') return t.skip('Linux kernel boundary');
+  const dir = await root(t), project = join(dir, 'project'), home = join(dir, 'home'), launcher = join(dir, 'session');
+  await mkdir(project); await mkdir(home); await writeFile(join(dir, 'secret'), 'private');
+  await symlink(dir, join(project, 'escape'));
+  execFileSync('cc', ['-O2', '-Wall', '-Wextra', '-Werror', fileURLToPath(new URL('../../native/session.c', import.meta.url)), '-o', launcher]);
+  const check = spawnSync(launcher, ['--check'], { encoding: 'utf8' });
+  if (check.status !== 0) { assert.equal(check.status, 125); assert.match(check.stderr, /Landlock/); return t.skip('Kernel disables Landlock; fail-closed check passed'); }
+  const code = `import os,sys\nroot=sys.argv[1]\np='native.txt'\nopen(p,'w').write('native-ok')\nassert open(p).read()=='native-ok'\nfor path in [root+'/secret', 'escape/secret', root+'/home-other/state']:\n try: open(path).read()\n except PermissionError: pass\n else: raise AssertionError('outside read allowed')\nfor operation in [lambda: open(root+'/created','w'), lambda: os.truncate(root+'/secret',0), lambda: os.rename(p,root+'/moved')]:\n try: operation()\n except (PermissionError,OSError): pass\n else: raise AssertionError('outside mutation allowed')\nassert os.listdir('.')==['escape','native.txt'] or set(os.listdir('.'))=={'escape','native.txt'}\nprint('boundary-ok')`;
+  await mkdir(join(dir, 'home-other')); await writeFile(join(dir, 'home-other/state'), 'another-session');
+  const result = spawnSync(launcher, [String(process.getuid!()), String(process.getgid!()), project, home, '--', '/usr/bin/python3', '-I', '-c', code, dir], { encoding: 'utf8', env: sessionEnv(home) });
+  assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /boundary-ok/);
+  const forbidden = spawnSync(launcher, ['0', '0', project, home, '--', '/usr/bin/true'], { encoding: 'utf8' });
+  assert.equal(forbidden.status, 125);
+});
+
+test('CLI identities survive reopen, cannot switch workspaces, and native sessions never fall back', async t => {
+  const dir = await root(t); let store = new Store(dir);
+  const identity = randomUUID(), uid = store.sessionIdentity(identity, '/projects/a');
+  assert.equal(uid, 200001); assert.notEqual(store.sessionIdentity(randomUUID(), '/projects/a'), uid);
+  assert.throws(() => store.sessionIdentity(identity, '/projects/b'), /another workspace/);
+  store.close(); store = new Store(dir); t.after(() => store.close());
+  assert.equal(store.sessionIdentity(identity, '/projects/a'), uid);
+  if (process.getuid?.() !== 0) await assert.rejects(new LinuxSessions(configSchema.parse({ workspace_roots: [dir] }), store).check(), /no same-user fallback/);
+  const events = []; for await (const event of new CliProvider('claude').run({ model: 'haiku', prompt: 'hi', instructions: '', cwd: dir, mcpUrl: '', mcpToken: '', role: 'orchestrator', signal: AbortSignal.timeout(1000) })) events.push(event);
+  assert.match(JSON.stringify(events), /no same-user fallback/);
+  process.env.QUOTIENT_TOKEN = 'never-forward';
+  assert.equal(sessionEnv(dir).QUOTIENT_TOKEN, undefined); assert.equal(sessionEnv(dir).ANTHROPIC_API_KEY, undefined);
+  delete process.env.QUOTIENT_TOKEN;
+});
