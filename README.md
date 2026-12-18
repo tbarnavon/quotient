@@ -13,7 +13,7 @@ One remote orchestrator, powered by **any model the user chooses** (my default: 
 
 - **Orchestrator:** any model with an adapter (default Claude Opus 5.5); answers itself unless delegating clearly saves quota or adds a capability.
 - **Workers:** official CLIs (Claude Code, Codex, Gemini, Qoder…) on my own subscriptions, one worker at a time per chat by default.
-- **Base:** stripped, rebranded fork of T3 Code; desktop (Linux, Windows) and Android apps as remote clients; no T3 relay.
+- **Base:** stripped, rebranded fork of T3 Code; desktop (Linux, Windows, macOS) and Android apps as remote clients; no T3 relay; self-hosted push.
 - **Isolation:** CLIs and logins in one orchestrator container; commands run in per-chat sandbox containers.
 - **Quota-aware:** every call logged in `usage.db`; orchestrator notified at every 5% of a quota window.
 
