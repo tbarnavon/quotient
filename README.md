@@ -236,7 +236,7 @@ Default: **the orchestrator answers.** Delegate when one of these applies (examp
 
 | # | Trigger | Example |
 |---|---|---|
-| 1 | **Quota balancing** | Orchestrator's subscription above ~70% of its window → shift work to a subscription with room left |
+| 1 | **Quota balancing** | Orchestrator's subscription above **90%** of its window (configurable) → shift work to a subscription with room left |
 | 2 | **Cheaper model is enough** | Task a cheaper model can handle (e.g. Sonnet), large vs. its brief, verifiable ("implement feature + tests") → **full delegation to Sonnet**, with escalation |
 | 3 | **Missing capability** | Image generation, a model clearly better at X per `models.md` |
 | 4 | **Second opinion** | Cross-family review of code or a plan |
@@ -357,6 +357,32 @@ The orchestrator's own usage is logged too (`cli = 'orchestrator'`).
 
 Access: read-only SQL tool for the orchestrator ("what used the most this week?"), optional dashboard page.
 
+### Quota awareness: pull + push
+
+Quota is tracked **automatically**, from every source available: the CLIs' usage commands (e.g. `/usage`), rate-limit errors, and token-based estimates in between.
+
+The orchestrator learns about it in two ways:
+
+| Mode | How | When |
+|---|---|---|
+| **Pull** | MCP tool `get_usage()` → current % per subscription window, plus what this conversation has used so far | Whenever the orchestrator wants detail before a decision |
+| **Push** | The server injects a short note into the orchestrator's context | Only when a **threshold is crossed**, not every turn |
+
+**Push thresholds** (configurable):
+- a subscription window crosses 50%, 75%, 90%,
+- this conversation crosses 50% / 80% of its per-prompt budget,
+- a subscription gets rate-limited or recovers.
+
+**Push note format**, kept to a line or two so it costs almost nothing:
+
+```text
+[usage] Claude Pro 5h window: 76% (was 52%) · resets in 1h40
+[usage] This conversation: 41k tokens · 2/4 delegations · 55% of budget
+```
+
+Why thresholds and not every turn: a usage note on every message would itself burn tokens and clutter the context. Crossing points are when a routing decision can actually change. The hard limits (budget, switch threshold) are still **enforced in code**; the notes only let the orchestrator plan ahead instead of hitting a wall.
+
+
 ---
 
 ## 9. Knowledge layer & updates
@@ -425,13 +451,14 @@ knowledge/
 
 ## 13. Open questions
 
-- Subscriptions: **Claude Pro today, ChatGPT soon** (which plan: Plus/Pro?).
-- On Claude Pro, quota is tight: should the default orchestrator be **Sonnet, escalating to Opus** for hard prompts, instead of Opus for everything? To decide with the eval set. Also verify Opus 5.5 availability/limits in Claude Code on Pro.
+- Subscriptions: **Claude Pro today, ChatGPT Plus soon.**
+- Default orchestrator on Claude Pro (Opus always vs. **Sonnet, escalating to Opus**): **decided by the eval set**, Opus until then. Also verify Opus 5.5 availability/limits in Claude Code on Pro.
 - Host: any Linux machine with Docker (location doesn't matter). Size it for one orchestrator + a few light sandboxes.
 - Which capabilities are actually available in each CLI (image gen, vision)?
 - Does Qoder CLI expose token usage?
 - Sandbox image: usage is broad (code, research, images, everything), so start with **one general-purpose image** (common languages, build tools, media tools) and let chats install extras inside their sandbox. Split into specialised images only if it gets too big.
-- Quota snapshots: manual, or can `/usage`-style info be read automatically?
+- Quota: **automatic, pull + push** (see [Quota awareness](#quota-awareness-pull--push)). To check: what each CLI's usage command actually exposes in headless mode.
+- Switch threshold set to **90%**: little headroom for direct use outside the orchestrator, and quota estimates are approximate, so watch for limits being hit early; lower it if that happens.
 - Mobile: **Android only** (signed APK, own app ID). No iOS build, no Apple developer account.
 - Desktop: **Linux and Windows** builds only (no macOS).
 - Open-sourcing: **MIT license** (decided; T3 Code's copyright notice kept), project name still to pick, and a clear note that each user is responsible for their providers' terms of service.
