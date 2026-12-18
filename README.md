@@ -1,4 +1,4 @@
-# LLM Orchestrator — Design Doc
+# Qotient — Design Doc
 
 > Status: **planning only (no code or tests yet)** · Last updated: 2026-12-17
 
@@ -461,7 +461,7 @@ knowledge/
 | Phase | Deliverable |
 |---|---|
 | **0 — Spike** | Claude Code with shell disabled + MCP `exec` into a container + shared volume. Does it code as well? |
-| **1 — Fork** | Fork T3 Code into a new repo under its own name; this design doc moves into its `docs/`. |
+| **1 — Fork** | Fork T3 Code into a new repo named **qotient**, described as "a fork of T3 Code" (unofficial); this design doc moves into its `docs/`. |
 | **1b — Map** | Map T3 Code (`apps/server` adapters, thread lifecycle); list which desktop/web UI features I actually use and strip the rest; `t3 serve` on the VM; desktop + phone connected to it |
 | **2 — Sandboxes** | Spawner service + MCP tool; per-conversation containers; per-session Unix users |
 | **3 — Usage** | `usage.db`, logging per CLI, read-only SQL tool |
@@ -484,4 +484,4 @@ knowledge/
 - Switch threshold set to **90%**: little headroom for direct use outside the orchestrator, and quota estimates are approximate, so watch for limits being hit early; lower it if that happens.
 - Mobile: **Android only** (signed APK, own app ID). No iOS build, no Apple developer account.
 - Desktop: **Linux and Windows** builds only (no macOS).
-- Open-sourcing: **MIT license** (decided; T3 Code's copyright notice kept), project name still to pick, and a clear note that each user is responsible for their providers' terms of service.
+- Open-sourcing: **MIT license** (decided; T3 Code's copyright notice kept), project name **Qotient** (decided; free on npm and GitHub at time of check, `qotient.dev/.app/.io` had no DNS), and a clear note that each user is responsible for their providers' terms of service.
