@@ -293,6 +293,24 @@ If you stop, report:
 - The state of the files (what was changed)
 ```
 
+### Worker status
+
+The orchestrator can check on a running worker at three levels, cheapest first:
+
+| Level | How | Cost to the worker |
+|---|---|---|
+| **1. Passive snapshot** (default) | `get_worker_status(id)`: the server builds it from the worker's event stream (current step, last tool calls, files changed, tokens used, elapsed time, time since last progress, repeated failures). | **None**: the worker is not touched. |
+| **2. Worker progress notes** | The worker calls a `report_progress(step, done, next)` MCP tool at milestones (asked for in every brief). Shown in the snapshot. | A few tokens per milestone. |
+| **3. Ask the worker** | `ask_worker(id, question)` sends a message into its session, answered at its next turn boundary. | Real tokens + interrupts its flow. **Rare use only.** |
+
+**Waiting with check-ins.** Since the orchestrator waits for its worker (parallelism off), it uses `wait_worker(id, timeout)`: it returns when the worker finishes or escalates, or after the timeout with a status snapshot, so the orchestrator can keep waiting, redirect or stop.
+
+**Control actions:**
+- `redirect_worker(id, instruction)`: new instruction delivered at the next turn boundary.
+- `stop_worker(id)`: stop it; files stay as they are and the snapshot is kept for the report.
+
+**Automatic alerts** (pushed like usage notes): no progress for N minutes, the same command failing repeatedly, or the worker's tokens passing its share of the budget. The orchestrator hears about a stuck worker without having to ask.
+
 ### Review policy
 
 - Read the summary + diff, not the full transcript (transcript available if needed).
