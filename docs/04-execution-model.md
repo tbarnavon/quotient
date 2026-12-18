@@ -1,0 +1,37 @@
+# Execution model
+
+[← Providers & orchestrator model](03-providers.md) · [Index](../README.md) · [Routing policy →](05-routing.md)
+
+---
+
+The CLIs run in the orchestrator, but their **effects** happen in a per-conversation sandbox container.
+
+| CLI action | How it's redirected |
+|---|---|
+| **Shell commands** | Native shell tool disabled (`--disallowedTools Bash`, `excludeTools`, …). Replaced by an MCP `exec(cmd)` tool → spawner → `docker exec conv-<id> bash -c "…"`. |
+| **File read/edit** | Native file tools kept (models are trained on them). The chat's workspace is mounted at the **same path** in the orchestrator and in the sandbox, so both see the same files. |
+| **Web fetch/search** | Runs in the orchestrator (not isolated — known limitation). |
+
+```
+orchestrator
+├── chat A  cwd=/projects/foo ──────┐ same path, same files
+│      exec() → spawner ───────────┼──→ conv-A sandbox (mounts /projects/foo)
+└── chat B  cwd=/scratch/2026-…-b ─┼──→ conv-B sandbox (mounts /scratch/2026-…-b)
+```
+
+**Workspaces work exactly like T3 Code:** a chat belongs to a **project** (any folder, git or not, optional worktrees) or to a **scratch** folder for chats without a project. Nothing is tied to git. The sandbox mounts only that chat's folder. Chats in the same project share its folder, as in T3 Code.
+
+Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); separate chats can always run in parallel.
+
+**Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes need no CLI (one general-purpose image), usage logging is centralised.
+
+**Caveats:**
+- CLI file tools run in the orchestrator → each session runs as **its own Unix user** limited to its chat's workspace folder; credentials readable only via a dedicated group; CLI deny rules as a second layer.
+- Built-in CLI sandboxes (e.g. Codex) must be relaxed — the container is the isolation.
+- Orchestrator is a single point of failure → sessions resumable (`--resume`), volumes outside the container.
+
+> **First milestone:** validate this with Claude Code alone (shell disabled + MCP exec + shared volume) and check it codes as well as with its native shell.
+
+---
+
+[← Providers & orchestrator model](03-providers.md) · [Index](../README.md) · [Routing policy →](05-routing.md)

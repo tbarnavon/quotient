@@ -1,0 +1,85 @@
+# Usage & quota
+
+[← Prompt rewriting](07-prompt-rewriting.md) · [Index](../README.md) · [Knowledge layer →](09-knowledge.md)
+
+---
+
+Every call goes through the orchestrator, which records usage from each CLI's JSON output.
+
+| CLI | Source |
+|---|---|
+| Claude Code | `claude -p --output-format json` (+ session logs as backup) |
+| Codex | `codex exec --json` turn events |
+| Gemini CLI | `--output-format json` → `stats` |
+| Qoder | TBD — fallback: estimate from text length, flagged `estimated` |
+
+> Field names change between CLI versions — verify at build time.
+
+## Schema (draft)
+
+```sql
+prompts(
+  id, ts, original_text, rewritten_summary, total_tokens
+)
+
+conversations(
+  id, prompt_id, cli, model, task_type,      -- code, image_gen, vision, research…
+  created_at, closed_at, status              -- ok / failed / quota_hit / escalated
+)
+
+calls(
+  id, conversation_id, ts, duration_ms,
+  input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+  estimated BOOLEAN,
+  outcome                                    -- ok / error / rate_limited
+)
+
+quota_snapshots(
+  ts, subscription, window, percent_used, source
+)
+```
+
+The orchestrator's own usage is logged too (`cli = 'orchestrator'`).
+
+## What it enables
+
+- **Breakdown:** tokens per subscription, task type, original prompt.
+- **Cost per task type:** average tokens per task per CLI → feeds `models.md`.
+- **Quota matching:** correlate tokens with `quota_snapshots` → per-model weights ("1M Opus tokens ≈ N% of the window"). Approximate, but enough to **rank** options.
+- **Rate-limit history:** when each subscription blocked and after how much.
+
+Access: read-only SQL tool for the orchestrator ("what used the most this week?"), optional dashboard page.
+
+## Quota awareness: pull + push
+
+Quota is tracked **automatically**, from every source available: the CLIs' usage commands (e.g. `/usage`), rate-limit errors, and token-based estimates in between.
+
+The orchestrator learns about it in two ways:
+
+| Mode | How | When |
+|---|---|---|
+| **Pull** | MCP tool `get_usage()` → current % per subscription window, plus what this conversation has used so far | Whenever the orchestrator wants detail before a decision |
+| **Push** | The server injects a short note into the orchestrator's context | Only when a **threshold is crossed**, not every turn |
+
+**Push thresholds** (configurable):
+- a subscription window crosses **every 5% step** (5%, 10%, 15%…; step configurable),
+- this conversation crosses 50% / 80% of its per-prompt budget,
+- a subscription gets rate-limited or recovers.
+
+**Push note format**, kept to a line or two so it costs almost nothing:
+
+```text
+[usage] Claude Pro 5h window: 76% (was 52%) · resets in 1h40
+[usage] This conversation: 41k tokens · 2/4 delegations · 55% of budget
+```
+
+Why 5% steps: a note is ~30 tokens, so even 20 notes per window cost almost nothing, and fine-grained updates let the orchestrator plan earlier. To keep it clean:
+- **at most one note per turn**, carrying only the latest values (several steps crossed during one turn are merged),
+- delivered at the **start of the orchestrator's next turn**, never mid-generation,
+- no note if nothing crossed a step.
+
+Crossing points are when a routing decision can change. The hard limits (budget, switch threshold) are still **enforced in code**; the notes only let the orchestrator plan ahead instead of hitting a wall.
+
+---
+
+[← Prompt rewriting](07-prompt-rewriting.md) · [Index](../README.md) · [Knowledge layer →](09-knowledge.md)

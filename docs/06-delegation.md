@@ -1,0 +1,69 @@
+# Delegation & escalation
+
+[← Routing policy](05-routing.md) · [Index](../README.md) · [Prompt rewriting →](07-prompt-rewriting.md)
+
+---
+
+Every brief includes the original prompt, the rewritten task, the relevant context/files, the expected output, and the escalation block below.
+
+## Three exits
+
+1. **Recon** — read brief + relevant files, change nothing → go, or report immediately.
+2. **Stop signals** (measurable, not "I feel stuck"):
+   - same failure 3× with different approaches
+   - needs a decision the brief doesn't cover
+   - real scope clearly larger than announced
+3. **Structured report** so the orchestrator resumes without redoing the investigation.
+
+## Escalation block (appended to every brief)
+
+```text
+Before you start, take a quick look: read the brief and the relevant files,
+without changing anything. If the brief is ambiguous or contradicts what you
+see, or if the task is clearly bigger than described, stop and report it
+right away. A fast report is more useful than a long attempt, because it
+lets the orchestrator send the task to the right model or clarify the brief.
+
+While you work, stop and report if:
+- the same problem fails 3 times despite different approaches,
+- you need a decision that the brief doesn't cover,
+- the real scope is clearly bigger than announced.
+
+Stopping in these cases is a good result, not a failure: the orchestrator
+would rather know quickly than get a forced solution. Otherwise, go all the
+way, including checking your own work (tests, build).
+
+If you stop, report:
+- STATUS: blocked | needs decision | scope too large
+- What you checked and what you found
+- What you tried, and why it failed
+- What would unblock you (information, decision, more capable model)
+- The state of the files (what was changed)
+```
+
+## Worker status
+
+The orchestrator can check on a running worker at three levels, cheapest first:
+
+| Level | How | Cost to the worker |
+|---|---|---|
+| **1. Passive snapshot** (default) | `get_worker_status(id)`: the server builds it from the worker's event stream (current step, last tool calls, files changed, tokens used, elapsed time, time since last progress, repeated failures). | **None**: the worker is not touched. |
+| **2. Worker progress notes** | The worker calls a `report_progress(step, done, next)` MCP tool at milestones (asked for in every brief). Shown in the snapshot. | A few tokens per milestone. |
+| **3. Ask the worker** | `ask_worker(id, question)` sends a message into its session, answered at its next turn boundary. | Real tokens + interrupts its flow. **Rare use only.** |
+
+**Waiting with check-ins.** Since the orchestrator waits for its worker (parallelism off), it uses `wait_worker(id, timeout)`: it returns when the worker finishes or escalates, or after the timeout with a status snapshot, so the orchestrator can keep waiting, redirect or stop.
+
+**Control actions:**
+- `redirect_worker(id, instruction)`: new instruction delivered at the next turn boundary.
+- `stop_worker(id)`: stop it; files stay as they are and the snapshot is kept for the report.
+
+**Automatic alerts** (pushed like usage notes): no progress for N minutes, the same command failing repeatedly, or the worker's tokens passing its share of the budget. The orchestrator hears about a stuck worker without having to ask.
+
+## Review policy
+
+- Read the summary + diff, not the full transcript (transcript available if needed).
+- Deep review only when stakes justify it (security, architecture, sensitive code).
+
+---
+
+[← Routing policy](05-routing.md) · [Index](../README.md) · [Prompt rewriting →](07-prompt-rewriting.md)
