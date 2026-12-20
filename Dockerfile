@@ -1,4 +1,4 @@
-FROM node:24.23.0-bookworm-slim AS build
+FROM node:24.24.0-trixie-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -8,9 +8,13 @@ COPY native ./native
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev && cc -O2 -Wall -Wextra -Werror native/session.c -o /app/quotient-session
 RUN npm run build && npm prune --omit=dev --ignore-scripts
 
-FROM node:24.23.0-bookworm-slim AS base
+FROM debian:trixie-slim AS runtime
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates libstdc++6 && rm -rf /var/lib/apt/lists/*
+
+FROM runtime AS base
 WORKDIR /app
 ENV NODE_ENV=production QUOTIENT_CONFIG=/app/quotient.yaml
+COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
@@ -20,30 +24,48 @@ FROM base AS spawner
 RUN apt-get update && apt-get install -y --no-install-recommends docker.io && rm -rf /var/lib/apt/lists/*
 CMD ["node", "dist/src/cli.js", "spawner"]
 
+FROM node:24.24.0-trixie-slim AS provider-build
+RUN npm install -g @anthropic-ai/claude-code@2.1.337 @openai/codex@0.174.0 @qoder-ai/qodercli@1.2.1 @moonshot-ai/kimi-code@2.9.0
+
 FROM base AS orchestrator
 COPY --from=build /app/quotient-session /usr/local/bin/quotient-session
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates bsdutils && rm -rf /var/lib/apt/lists/* \
-    && npm install -g @anthropic-ai/claude-code@2.1.337 @openai/codex@0.174.0 @qoder-ai/qodercli@1.1.107 @moonshot-ai/kimi-code@2.9.0 \
+COPY --from=provider-build /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
+COPY --from=provider-build /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
+COPY --from=provider-build /usr/local/lib/node_modules/@qoder-ai /usr/local/lib/node_modules/@qoder-ai
+COPY --from=provider-build /usr/local/lib/node_modules/@moonshot-ai /usr/local/lib/node_modules/@moonshot-ai
+RUN apt-get update && apt-get install -y --no-install-recommends bsdutils && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home --shell /bin/bash node \
+    && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude \
+    && ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
+    && ln -s /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qoder-npm-dispatcher.cjs /usr/local/bin/qoder \
+    && ln -s /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qodercli.js /usr/local/bin/qodercli \
+    && ln -s /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs /usr/local/bin/kimi \
     && mkdir -p /data/quotient /projects /scratch /sessions && chmod 0711 /sessions && chmod 0755 /usr/local/bin/quotient-session
 RUN codex_binary="$(find /usr/local/lib/node_modules/@openai/codex/node_modules -path '*/vendor/*/bin/codex' -type f -print -quit)" && test -x "$codex_binary" && ln -s "$codex_binary" /usr/local/bin/quotient-codex
 ENV HOME=/home/node
 CMD ["node", "dist/src/cli.js", "serve"]
 
-FROM node:26.14.0-bookworm-slim AS fork-base
+FROM node:26.15.1-trixie-slim AS fork-build
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/*
-
-FROM fork-base AS fork-build
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential python3 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git build-essential python3 && rm -rf /var/lib/apt/lists/*
 RUN npm install -g pnpm@12.26.0
 COPY t3 ./t3
 RUN pnpm --dir t3 install --ignore-scripts --frozen-lockfile && pnpm --dir t3 rebuild node-pty
 RUN pnpm --dir t3 run build:quotient
+RUN pnpm --dir t3 --filter quotient-t3 --prod deploy --legacy --ignore-scripts /opt/quotient-t3 \
+    && if [ -d t3/apps/server/node_modules/node-pty/build ]; then \
+      mkdir -p /opt/quotient-t3/node_modules/node-pty/build \
+      && cp -a t3/apps/server/node_modules/node-pty/build/. /opt/quotient-t3/node_modules/node-pty/build/; \
+    fi \
+    && cd /opt/quotient-t3 && node -e 'require("node-pty")'
 
-FROM fork-base AS client
+FROM runtime AS client
+WORKDIR /app
 ENV NODE_ENV=production QUOTIENT_CONFIG=/app/quotient.yaml
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+COPY --from=fork-build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
-COPY --from=fork-build /app/t3 ./t3
+COPY --from=fork-build /opt/quotient-t3 ./t3/apps/server
 CMD ["node", "dist/src/cli.js", "t3", "--fork-home", "/fork-state", "--url", "http://orchestrator:4317", "--host", "0.0.0.0", "--port", "4319", "--no-browser"]

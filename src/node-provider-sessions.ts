@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 export type NodeProvider = 'qoder' | 'kimi';
 const packages = {
-  qoder: { name: '@qoder-ai/qodercli', version: '1.1.107', entry: 'bundle/qodercli.js' },
+  qoder: { name: '@qoder-ai/qodercli', version: '1.2.1', entry: 'bundle/qodercli.js' },
   kimi: { name: '@moonshot-ai/kimi-code', version: '2.9.0', entry: 'dist/main.mjs' },
 };
 

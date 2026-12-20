@@ -84,11 +84,11 @@ Lookups are bounded to 45 seconds, concurrent requests are deduplicated per acco
 
 ## T3 client fork
 
-The nested workspace requires Node **26.14.0** and pnpm **12.26.0** on `PATH`; the core still supports Node 24+. Use a separate toolchain rather than changing your system Node. An optional local install is picked up by the launcher:
+The nested workspace supports Node 26.14+ on the Node 26 release line and uses pnpm **12.26.0**. Use Node **26.15.1** for the same patched version as the client image. The core supports Node 24+. An optional local install is picked up by the launcher:
 
 ```sh
 mkdir -p .quotient/toolchain
-npm install --prefix .quotient/toolchain --no-save node@26.14.0
+npm install --prefix .quotient/toolchain --no-save node@26.15.1
 export PATH="$PWD/.quotient/toolchain/node_modules/node/bin:$PATH"
 npm run fork:install
 pnpm --dir t3 rebuild node-pty
@@ -167,7 +167,7 @@ docker compose run --rm --no-deps orchestrator codex -c 'cli_auth_credentials_st
 
 For a named Codex account, set its `credential_home` to the directory containing `.codex/auth.json` and reference the account ID from the model. Selecting that model as `orchestrator.model` makes Codex the default. Live login refresh and workspace coding remain to be verified on a Docker host.
 
-To enable Qoder CLI **1.1.107** or Kimi Code **2.9.0**, uncomment the provider entry in `sessions` and add a model as shown in [quotient.example.yaml](quotient.example.yaml). Use the native model ID from your subscription. Qoder uses its headless JSON stream and Kimi uses its native ACP server. Both use a private login home and the same scoped workspace tools. Kimi token accounting uses estimates when the CLI reports only context usage.
+To enable Qoder CLI **1.2.1** or Kimi Code **2.9.0**, uncomment the provider entry in `sessions` and add a model as shown in [quotient.example.yaml](quotient.example.yaml). Use the native model ID from your subscription. Qoder uses its headless JSON stream and Kimi uses its native ACP server. Both use a private login home and the same scoped workspace tools. Kimi token accounting uses estimates when the CLI reports only context usage.
 
 ```sh
 docker compose run --rm --no-deps orchestrator qodercli login
