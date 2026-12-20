@@ -1,3 +1,4 @@
+import * as SplashScreen from "expo-splash-screen";
 import { useSyncExternalStore } from "react";
 
 const state = { hidden: false, welcomeHeld: false };
@@ -18,8 +19,11 @@ function subscribe(listener: () => void) {
   };
 }
 
-export function markLaunchSplashHidden() {
+export function hideLaunchSplash(): boolean {
+  if (state.hidden) return false;
+  SplashScreen.hide();
   update({ hidden: true, welcomeHeld: false });
+  return true;
 }
 
 /** Whether the native launch splash is gone, so animations behind it are visible. */

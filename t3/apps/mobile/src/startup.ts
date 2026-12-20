@@ -1,6 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import * as SplashScreen from "expo-splash-screen";
 import { Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
@@ -22,10 +21,6 @@ const EARLY_STARTUP_CAP_MS = 25;
 // first native HTTP request before App's module graph occupies the JS thread.
 const CONNECTION_KICKOFF_YIELD_MS = 4;
 
-void SplashScreen.preventAutoHideAsync().catch(() => {});
-// The iOS splash shows the welcome art; Home fades in under it rather than cutting. Welcome
-// covers the splash with an identical first frame, so the fade is invisible there.
-if (Platform.OS === "ios") SplashScreen.setOptions({ fade: true, duration: 250 });
 prewarmDpopProofKeyPair();
 
 /**

@@ -2,7 +2,6 @@ import { installPermissionUpdateNotice } from "./features/connection/permissionU
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
-import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -85,9 +84,9 @@ import {
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
 import {
+  hideLaunchSplash,
   holdLaunchSplashForWelcome,
   launchSplashWelcomeHeld,
-  markLaunchSplashHidden,
   useLaunchSplashWelcomeHeld,
 } from "./lib/launch-splash";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
@@ -337,8 +336,7 @@ function SplashScreenCoordinator({
     if (welcomeHeld || launchSplashWelcomeHeld()) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
-    void SplashScreen.hide();
-    markLaunchSplashHidden();
+    hideLaunchSplash();
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
 
   return null;

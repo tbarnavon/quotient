@@ -5,13 +5,15 @@ import "./src/features/development/behavior-probe-entry";
 import "./src/i18n/intl-polyfills";
 import "./src/features/files/text-decoder-polyfill";
 import "./src/i18n/initializeI18n";
-// Record errors thrown while the rest of the app loads.
-import "./src/features/observability/observe";
-// Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
-import { waitForEarlyStartup } from "./src/startup";
+import { hideLaunchSplash } from "./src/lib/launch-splash";
 import { registerRootComponent } from "expo";
+import * as SplashScreen from "expo-splash-screen";
+import { useGT } from "gt-react-native";
 import { createElement, useEffect, useState, type ComponentType } from "react";
-import { LogBox } from "react-native";
+import { LogBox, Platform, Text, View } from "react-native";
+
+void SplashScreen.preventAutoHideAsync().catch(() => {});
+if (Platform.OS === "ios") SplashScreen.setOptions({ fade: true, duration: 250 });
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   LogBox.ignoreAllLogs();
@@ -19,6 +21,9 @@ if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
 
 let loadedApp: ComponentType | null = null;
 let loadAppPromise: Promise<ComponentType> | null = null;
+
+// Start outside the app providers, which can wait for storage before the splash coordinator mounts.
+const ANDROID_SPLASH_LIMIT_MS = 3_500;
 
 function loadApp(): ComponentType {
   if (loadedApp !== null) return loadedApp;
@@ -31,24 +36,64 @@ function loadApp(): ComponentType {
 }
 
 function startAppLoad(): Promise<ComponentType> {
-  loadAppPromise ??= waitForEarlyStartup().then(loadApp);
+  loadAppPromise ??= Promise.resolve().then(() => {
+    require("./src/features/observability/observe");
+    const { waitForEarlyStartup } = require("./src/startup") as typeof import("./src/startup");
+    return waitForEarlyStartup().then(loadApp);
+  });
   return loadAppPromise;
 }
 
-void startAppLoad();
+// LaunchRoot handles the rejection after it mounts.
+void startAppLoad().catch(() => {});
+
+function LaunchFailure() {
+  const gt = useGT();
+  return createElement(
+    View,
+    {
+      onLayout: hideLaunchSplash,
+      style: { flex: 1, justifyContent: "center", padding: 24, backgroundColor: "#171b24" },
+    },
+    createElement(
+      Text,
+      { accessibilityRole: "alert", style: { color: "white", fontSize: 16 } },
+      gt`This screen couldn't be displayed`,
+    ),
+  );
+}
 
 function LaunchRoot() {
   const [App, setApp] = useState<ComponentType | null>(() => loadedApp);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const timer = setTimeout(() => {
+      if (hideLaunchSplash()) console.warn("Quotient Android launch splash timed out");
+    }, ANDROID_SPLASH_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reflects the shared bootstrap promise in the registered root
   useEffect(() => {
     if (App !== null) return;
     let active = true;
-    void startAppLoad().then((resolved) => {
-      if (active) setApp(() => resolved);
-    });
+    void startAppLoad().then(
+      (resolved) => {
+        if (active) setApp(() => resolved);
+      },
+      (error: unknown) => {
+        if (!active) return;
+        console.error("Quotient startup failed", error);
+        setFailed(true);
+      },
+    );
     return () => {
       active = false;
     };
   }, [App]);
+  if (failed) return createElement(LaunchFailure);
   return App === null ? null : createElement(App);
 }
 
