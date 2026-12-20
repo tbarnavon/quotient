@@ -26,7 +26,8 @@ Adding a provider = writing one adapter + a `models.md` entry, with no change to
 |---|---|---|
 | 1 | **Claude Code** (Opus / Sonnet / Haiku) | Have it, works today |
 | 2 | **Codex** (ChatGPT) | Subscription planned soon |
-| 3+ | Gemini CLI, Qoder CLI, others | Later, only if I subscribe |
+| 3 | **Qoder CLI** | Dedicated headless adapter |
+| 4 | **Kimi Code** | Dedicated native ACP adapter |
 
 ## Choosing the orchestrator model
 
@@ -34,9 +35,11 @@ The orchestrator is **not tied to Claude**. Any provider with an adapter can fil
 
 ```yaml
 orchestrator:
-  provider: claude        # claude | codex | gemini | qoder | …
-  model: opus-5.5
+  provider: claude        # claude | codex | qoder | kimi
+  model: claude-opus
 ```
+
+Quotient accepts Claude, Codex, Qoder and Kimi execution models. Codex, Qoder and Kimi require explicit CLI entries in `sessions`. A new execution provider needs its own adapter and enforced tool boundary before it appears in the model catalog.
 
 **Requirements** (declared by the adapter as `can_orchestrate`):
 - headless mode with resumable sessions,

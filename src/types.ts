@@ -1,3 +1,10 @@
+export const taskTypes = ['general', 'code', 'research', 'vision', 'review', 'analysis'] as const;
+export type TaskType = typeof taskTypes[number];
+export const generationOperations = ['commit', 'pr', 'branch', 'title', 'review', 'transcription'] as const;
+export type GenerationOperation = typeof generationOperations[number];
+export const orchestratorSelection = 'quotient-orchestrator';
+export const orchestratorModes = ['efficient', 'fast'] as const;
+export type OrchestratorMode = typeof orchestratorModes[number];
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; estimated: boolean };
 export const emptyUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, estimated: false });
 export const totalUsage = (u: Usage): number => u.input + u.output + u.cacheRead + u.cacheWrite;
@@ -9,15 +16,33 @@ export type ProviderEvent =
   | { type: 'tool_result'; error: boolean }
   | { type: 'usage'; usage: Usage }
   | { type: 'quota'; quota: Quota }
-  | { type: 'error'; message: string; rateLimited?: boolean }
+  | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number }
   | { type: 'done' };
 export type RunRequest = {
   model: string; prompt: string; instructions: string; cwd: string; sessionId?: string; identity?: string;
-  isolatedHome?: string;
+  isolatedHome?: string; provider?: string; account?: string;
+  toolNames?: readonly string[];
   mcpUrl: string; mcpToken: string; role: 'orchestrator' | 'worker'; signal: AbortSignal;
 };
+export type ProviderCapabilities = { canOrchestrate: boolean; nativeFiles: boolean; nativeSubagents: boolean; compact: boolean; image: boolean; audio: boolean; embeddedContext: boolean };
 export interface Provider {
+  readonly capabilities: ProviderCapabilities;
   run(request: RunRequest): AsyncIterable<ProviderEvent>;
-  auth(): Promise<{ loggedIn: boolean; detail: string }>;
+  auth(account?: string): Promise<{ loggedIn: boolean; detail: string; plan?: string; account?: string }>;
 }
 export type Event = { type: string; [key: string]: unknown };
+
+export type OrchestratorSummary = {
+  mode: OrchestratorMode;
+  status: string;
+  coordinator: { model: string; provider: string; account?: string; tokens: number; estimatedTokens: number };
+  workers: { id: string; model: string; provider: string; account?: string; reason?: string; status: string; tokens: number; estimatedTokens: number; failures: number }[];
+  usage: { measured: Usage; estimated: Usage; totalTokens: number };
+  elapsedMs: number;
+  parallel: { maxWorkers: number; peakWorkers: number };
+  retries: number;
+  workerFailures: number;
+  quotaHolds: number;
+  decision?: string;
+  quotas: Quota[];
+};

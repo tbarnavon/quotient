@@ -1,0 +1,54 @@
+data_dir: /data/quotient
+knowledge_dir: /app/knowledge
+scratch_root: /var/tmp/quotient-test/scratch
+workspace_roots:
+  - /var/tmp/quotient-test/projects
+server:
+  host: 0.0.0.0
+  port: 4317
+spawner:
+  url: http://spawner:4318/
+  host: 0.0.0.0
+  image: quotient-sandbox:test
+  gid: 1000
+sessions:
+  codex_binary: /usr/local/bin/quotient-codex
+  qoder_entry: /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qodercli.js
+  kimi_entry: /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs
+accounts:
+  - id: second
+    provider: qoder
+    credential_home: /home/node/accounts/qoder-second
+orchestrator:
+  model: qoder-efficient
+  parallelism:
+    enabled: true
+    max_workers: 2
+    native_subagents: false
+models:
+  - id: qoder-efficient
+    provider: qoder
+    model: Efficient
+    relative_cost: 1
+    capabilities: [text, code]
+  - id: qoder-second
+    provider: qoder
+    model: Efficient
+    account: second
+    relative_cost: 1
+    capabilities: [text, code]
+  - id: claude-sonnet
+    provider: claude
+    model: sonnet
+    relative_cost: 1
+    capabilities: [text, code]
+  - id: codex-main
+    provider: codex
+    model: gpt-5.3-codex
+    relative_cost: 1
+    capabilities: [text, code]
+  - id: kimi-main
+    provider: kimi
+    model: kimi-code/kimi-for-coding
+    relative_cost: 1
+    capabilities: [text, code]

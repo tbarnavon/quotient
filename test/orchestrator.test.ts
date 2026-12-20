@@ -1,24 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { configSchema } from '../src/config.js';
 import { Store } from '../src/store.js';
 import { Orchestrator } from '../src/orchestrator.js';
-import { emptyUsage, type Provider, type ProviderEvent, type RunRequest, type Event } from '../src/types.js';
+import { OrchestratorRunInterrupted } from '../src/orchestrator-run.js';
+import { emptyUsage, orchestratorSelection, type Provider, type ProviderEvent, type RunRequest, type Event } from '../src/types.js';
 import type { Sandbox } from '../src/spawner.js';
 
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { resolve, promise }; }
 function setup(t: any, run: (r: RunRequest) => AsyncIterable<ProviderEvent>, budget: object = {}, orchestrator: object = {}, sandboxOverride?: Sandbox) {
-  const dir = mkdtempSync(join(tmpdir(), 'quotient-engine-'));
-  const store = new Store(dir); const config = configSchema.parse({ workspace_roots: [dir], budget, orchestrator });
+  const root = mkdtempSync(join(tmpdir(), 'quotient-engine-')), dir = join(root, 'project'); mkdirSync(dir);
+  const store = new Store(join(root, 'state')); const config = configSchema.parse({ workspace_roots: [dir], budget, orchestrator, permissions: { default_mode: 'full-access', approval_timeout_ms: 1000 } });
   const calls: string[] = [];
   const sandbox: Sandbox = { create: async () => { calls.push('create'); }, exec: async (_id, command) => { calls.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; }, stop: async () => { calls.push('stop'); } };
-  const provider: Provider = { run, auth: async () => ({ loggedIn: true, detail: 'test' }) };
+  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false }, run, auth: async () => ({ loggedIn: true, detail: 'test' }) };
   const engine = new Orchestrator(config, store, { claude: provider }, sandboxOverride ?? sandbox, 'http://localhost/tools');
-  t.after(async () => { await engine.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
-  return { engine, store, calls, chat: store.createChat(dir, 'claude-opus') };
+  t.after(async () => { await engine.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
+  return { engine, store, calls, chat: store.createChat(dir, orchestratorSelection) };
 }
 
 test('one active turn per chat, independent chats run concurrently, cancellation persists', async t => {
@@ -35,6 +36,68 @@ test('one active turn per chat, independent chats run concurrently, cancellation
   s.engine.stop(s.chat.id); s.engine.stop(chat2.id);
   assert.equal(await one, 'cancelled'); assert.equal(await two, 'cancelled');
   assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM prompts WHERE status='cancelled'").get()!.n, 2);
+});
+
+test('a reopened store preserves completed work and reconciles interrupted writes and approvals', async t => {
+  const s = setup(t, async function* () { yield { type: 'done' }; });
+  const run = s.store.startOrchestratorRun(s.chat.id, 'original workspace request', 'code', id => ({
+    id, rootId: id, mode: 'efficient', coordinator: 'claude-opus', status: 'running', workers: [], approvals: [],
+  }));
+  const completed = { id: 'finished', model: 'claude-haiku', task: 'inspect', status: 'ok', step: 'done', done: 'checked files', next: '', summary: 'existing result', changedFiles: [] };
+  run.workers.push(completed, { ...completed, id: 'unfinished', status: 'running', pendingEffect: 'Write', sandboxUsed: true });
+  const approval = s.store.createApproval(s.chat.id, run.id, 'tool', { operation: 'Write' });
+  run.approvals.push({ id: approval.id, kind: 'tool', status: 'pending', workerId: 'unfinished' });
+  s.store.saveOrchestratorRun(run);
+  const reopened = new Store(dirname(s.store.path));
+  t.after(() => reopened.close());
+  const checkpoint = reopened.orchestratorCheckpoint(s.chat.id)!;
+  assert.equal(checkpoint.original, 'original workspace request');
+  assert.equal(checkpoint.attempts[0].status, 'interrupted');
+  assert.deepEqual(checkpoint.attempts[0].workers[0], completed);
+  assert.equal(checkpoint.attempts[0].workers[1].status, 'interrupted');
+  assert.equal(checkpoint.attempts[0].workers[1].pendingEffect, 'Write');
+  assert.equal(checkpoint.attempts[0].approvals[0].status, 'interrupted');
+  assert.deepEqual(reopened.approvals(s.chat.id), []);
+  const cleaned: string[] = [];
+  const sandbox: Sandbox = {
+    create: async () => { throw new Error('No sandbox should be created for recovery'); },
+    exec: async () => { throw new Error('No prior command should be replayed'); },
+    stop: async id => { cleaned.push(id); },
+  };
+  const provider: Provider = {
+    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false },
+    auth: async () => ({ loggedIn: true, detail: 'test' }),
+    run: async function* (request) {
+      assert.deepEqual(cleaned, ['unfinished']);
+      assert.match(request.prompt, /original workspace request/);
+      assert.match(request.prompt, /existing result/);
+      assert.match(request.prompt, /uncertain effects/);
+      yield { type: 'done' };
+    },
+  };
+  const recovered = new Orchestrator(s.engine.config, reopened, { claude: provider }, sandbox);
+  assert.equal(await recovered.turn(s.chat.id, 'Continue where you left off.', () => {}), 'ok');
+  assert.equal(reopened.orchestratorRuns(s.chat.id).at(-1)?.resumedWithUncertainEffects, true);
+});
+
+test('disconnecting during a native write keeps the pending operation visible for recovery', async t => {
+  const ready = deferred();
+  const stop = new AbortController();
+  const s = setup(t, async function* (request) {
+    await s.engine.nativeTool(request.mcpToken, { phase: 'before', id: 'write-1', name: 'Write', path: 'example.txt' });
+    ready.resolve();
+    await new Promise<void>(resolve => request.signal.addEventListener('abort', () => resolve(), { once: true }));
+    request.signal.throwIfAborted();
+    yield { type: 'done' };
+  });
+  const turn = s.engine.turn(s.chat.id, 'write example', () => {}, stop.signal);
+  await ready.promise;
+  assert.equal(s.store.orchestratorRuns(s.chat.id)[0].pendingEffect, 'Write');
+  stop.abort(new OrchestratorRunInterrupted('Disconnected'));
+  assert.equal(await turn, 'interrupted');
+  const saved = s.store.orchestratorCheckpoint(s.chat.id)?.attempts[0];
+  assert.equal(saved?.status, 'interrupted');
+  assert.equal(saved?.pendingEffect, 'Write');
 });
 
 test('delegation is serial, scoped, waits without worker tokens and preserves original', async t => {
@@ -61,7 +124,8 @@ test('delegation is serial, scoped, waits without worker tokens and preserves or
   });
   const events: Event[] = [];
   assert.equal(await s.engine.turn(s.chat.id, 'original request', e => events.push(e)), 'ok');
-  assert.deepEqual(s.calls, ['create', 'pwd', 'stop']);
+  assert.deepEqual(s.calls, ['create', 'pwd']);
+  await s.engine.close(); assert.deepEqual(s.calls, ['create', 'pwd', 'stop']);
   assert.equal(events.at(-1)?.tokens, 35); assert.equal(events.at(-1)?.delegations, 1);
   assert.equal(s.engine.hasContext(workerToken), false);
   await assert.rejects(s.engine.tool(workerToken, 'get_usage', {}), /Expired/);
@@ -91,36 +155,42 @@ test('opt-in workers run concurrently within their cap and own separate conversa
     exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }),
     stop: async id => { stops.push(id); },
   });
+  s.engine.setOrchestratorMode(s.chat.id, 'fast');
   assert.equal(await s.engine.turn(s.chat.id, 'work', () => {}), 'ok');
   assert.equal(creations.length, 3); assert.equal(new Set(creations).size, 3);
-  assert.ok(!creations.includes(s.chat.id)); assert.deepEqual(new Set(stops), new Set(creations));
+  assert.ok(creations.includes(s.chat.id)); assert.equal(stops.length, 2);
+  await s.engine.close(); assert.deepEqual(new Set(stops), new Set(creations));
 });
 
 test('quota gate rejects workers on the same exhausted subscription and budget caps delegation', async t => {
   let s: ReturnType<typeof setup>;
   s = setup(t, async function* (r) {
     await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: 'do work', context: '' }), /quota switch/);
-    yield { type: 'text', text: 'wait for reset' }; yield { type: 'done' };
+    await s.engine.tool(r.mcpToken, 'record_quota_decision', { reason: 'Finish with the evidence already collected.' });
+    yield { type: 'text', text: 'finished using available evidence' }; yield { type: 'done' };
   });
   s.store.quota({ subscription: 'claude', window: 'seven_day', percent: 96, resetsAt: Date.now() + 100000, limited: false, source: 'cli' });
-  assert.equal(await s.engine.turn(s.chat.id, 'work', () => {}), 'ok');
+  const events: Event[] = [];
+  assert.equal(await s.engine.turn(s.chat.id, 'work', event => events.push(event)), 'ok');
+  assert.equal(s.store.orchestratorRuns(s.chat.id)[0].decision, 'Finish with the evidence already collected.');
+  assert.match(JSON.stringify(events.find(event => event.type === 'orchestrator_summary')), /Finish with the evidence already collected/);
   assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n, 0);
   let limited: ReturnType<typeof setup>;
   limited = setup(t, async function* (r) {
     await assert.rejects(limited.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: 'do work', context: '' }), /Delegation budget/);
     yield { type: 'done' };
   }, { max_delegations: 0 });
-  assert.equal(await limited.engine.turn(limited.chat.id, 'work', () => {}), 'ok');
+  assert.equal(await limited.engine.turn(limited.chat.id, 'work', e => { if (e.type === 'approval_required') limited.engine.approve(limited.chat.id, String(e.id), false); }), 'budget_exhausted');
 });
 
 test('observed token limit aborts further model work and records tokens', async t => {
   const s = setup(t, async function* (r) {
-    yield { type: 'usage', usage: { ...emptyUsage(), input: 110 } };
+    yield { type: 'usage', usage: { ...emptyUsage(), input: 11000 } };
     r.signal.throwIfAborted(); yield { type: 'text', text: 'must not appear' };
-  }, { max_tokens: 100 });
+  }, { max_tokens: 10000 });
   const events: Event[] = [];
   assert.equal(await s.engine.turn(s.chat.id, 'work', e => events.push(e)), 'budget_exhausted');
-  assert.ok(!events.some(e => e.text === 'must not appear')); assert.equal(events.at(-1)?.tokens, 110);
+  assert.ok(!events.some(e => e.text === 'must not appear')); assert.equal(events.at(-1)?.tokens, 11000);
 });
 
 test('tool-call cap cancels runaway work and failed provider results are not success', async t => {
@@ -150,6 +220,193 @@ test('native file gates reserve one operation, reject escapes and share the MCP 
   await assert.rejects(s.engine.nativeTool(cap, { phase: 'before', id: 'old', name: 'Read', path: '.' }), /Expired/);
 });
 
+test('fallback estimates cannot exceed the prompt cap and remain successful', async t => {
+  const s = setup(t, async function* () { yield { type: 'text', text: 'x'.repeat(80000) }; yield { type: 'done' }; }, { max_tokens: 10000 });
+  const events: Event[] = [];
+  assert.equal(await s.engine.turn(s.chat.id, 'short', e => { events.push(e); if (e.type === 'approval_required') s.engine.approve(s.chat.id, String(e.id), false); }), 'budget_exhausted');
+  assert.ok(Number(events.at(-1)?.tokens) > 20000);
+  const call = s.store.db.prepare('SELECT outcome,estimated FROM calls').get()!;
+  assert.equal(call.outcome, 'budget_exhausted'); assert.equal(call.estimated, 1);
+});
+
+test('only a scoped human approval can increase the active prompt budget', async t => {
+  const s = setup(t, async function* (r) {
+    yield { type: 'usage', usage: { ...emptyUsage(), input: 11000 } };
+    r.signal.throwIfAborted(); yield { type: 'done' };
+  }, { max_tokens: 10000 });
+  const other = s.store.createChat(s.chat.workspace, 'claude-opus');
+  let id = '';
+  assert.equal(await s.engine.turn(s.chat.id, 'work', e => {
+    if (e.type === 'approval_required') {
+      id = String(e.id);
+      assert.throws(() => s.engine.approve(other.id, id, true), /not found/);
+      s.engine.approve(s.chat.id, id, true);
+    }
+  }), 'ok');
+  assert.equal(s.store.approval(id)?.status, 'approved');
+  assert.equal(s.engine.config.budget.max_tokens, 10000);
+  assert.throws(() => s.engine.approve(s.chat.id, id, true), /not found/);
+});
+
+test('supervised writes and commands require approval, and cancellation settles requests', async t => {
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    await s.engine.nativeTool(r.mcpToken, { phase: 'before', id: 'write', name: 'Write', path: 'new.txt' });
+    await s.engine.nativeTool(r.mcpToken, { phase: 'after', id: 'write', name: 'Write', path: 'new.txt' });
+    await s.engine.tool(r.mcpToken, 'exec', { command: 'approved' });
+    yield { type: 'done' };
+  });
+  s.engine.setMode(s.chat.id, 'supervised');
+  const ids: string[] = [];
+  assert.equal(await s.engine.turn(s.chat.id, 'work', e => {
+    if (e.type === 'approval_required') {
+      assert.ok(!s.calls.length); ids.push(String(e.id)); s.engine.approve(s.chat.id, String(e.id), true);
+    }
+  }), 'ok');
+  assert.equal(ids.length, 2); assert.deepEqual(s.calls, ['create', 'approved']);
+  assert.equal(await s.engine.turn(s.chat.id, 'cancel', e => { if (e.type === 'approval_required') s.engine.stop(s.chat.id); }), 'cancelled');
+  assert.equal(s.store.approvals(s.chat.id).length, 0);
+  assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM approvals WHERE status='cancelled'").get()!.n, 1);
+});
+
+test('chat runtimes persist across turns and close without removing workspace files', async t => {
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) { await s.engine.tool(r.mcpToken, 'exec', { command: 'persistent' }); yield { type: 'done' }; });
+  assert.equal(await s.engine.turn(s.chat.id, 'one', () => {}), 'ok');
+  assert.equal(await s.engine.turn(s.chat.id, 'two', () => {}), 'ok');
+  assert.deepEqual(s.calls, ['create', 'persistent', 'persistent']);
+  await s.engine.closeChatRuntime(s.chat.id); assert.deepEqual(s.calls, ['create', 'persistent', 'persistent', 'stop']);
+  assert.equal(await s.engine.turn(s.chat.id, 'three', () => {}), 'ok'); assert.deepEqual(s.calls.slice(-2), ['create', 'persistent']);
+});
+
+test('runtime idle expiry closes owned resources before the next turn', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  let s: ReturnType<typeof setup>; s = setup(t, async function* (r) { await s.engine.tool(r.mcpToken, 'exec', { command: 'work' }); yield { type: 'done' }; });
+  s.engine.config.runtime.idle_timeout_ms = 1000;
+  assert.equal(await s.engine.turn(s.chat.id, 'one', () => {}), 'ok');
+  t.mock.timers.tick(1001);
+  assert.equal(await s.engine.turn(s.chat.id, 'two', () => {}), 'ok');
+  assert.deepEqual(s.calls, ['create', 'work', 'stop', 'create', 'work']);
+});
+
+test('repeated execution failures are detected across changed commands', async t => {
+  let s: ReturnType<typeof setup>; s = setup(t, async function* (r) {
+    for (const command of ['npm test', 'npm test -- --run', 'npm test -- --verbose']) await s.engine.tool(r.mcpToken, 'exec', { command });
+    r.signal.throwIfAborted(); yield { type: 'done' };
+  }, {}, {}, { create: async () => {}, exec: async () => ({ stdout: '', stderr: 'Cannot find module /workspace/test.ts at line 12', exitCode: 1, timedOut: false, truncated: false }), stop: async () => {} });
+  const events: Event[] = []; assert.equal(await s.engine.turn(s.chat.id, 'work', event => events.push(event)), 'error');
+  assert.ok(events.some(event => event.type === 'execution_alert' && event.kind === 'repeated_failure'));
+});
+
+test('scratch chats are isolated, persistent and need no git repository', async t => {
+  const s = setup(t, async function* () { yield { type: 'done' }; });
+  s.engine.config.scratch_root = join(s.chat.workspace, 'scratch');
+  const first = await s.engine.createChat(), second = await s.engine.createChat();
+  assert.notEqual(first.workspace, second.workspace); assert.equal(first.workspace_kind, 'scratch');
+  assert.equal(s.store.chat(first.id)?.workspace, first.workspace);
+  assert.equal(await s.engine.turn(first.id, 'hello', () => {}), 'ok');
+  await assert.rejects(s.engine.createChat('/'), /outside/);
+});
+
+test('worker messages run at turn boundaries with stable identity, session and accounting', async t => {
+  let s: ReturnType<typeof setup>; const ready = deferred(), release = deferred(); let workerCalls = 0; let identity = '';
+  s = setup(t, async function* (r) {
+    if (r.role === 'worker') {
+      workerCalls++; assert.equal(r.identity, identity || r.identity); identity = r.identity!;
+      if (workerCalls === 1) {
+        assert.equal(r.sessionId, undefined); yield { type: 'session', id: 'worker-session' };
+        await s.engine.tool(r.mcpToken, 'report_progress', { step: 'editing', done: 'inspected', next: 'verify' });
+        await s.engine.nativeTool(r.mcpToken, { phase: 'before', id: 'file', name: 'Write', path: 'result.txt' });
+        await s.engine.nativeTool(r.mcpToken, { phase: 'after', id: 'file', name: 'Write', path: 'result.txt' });
+        ready.resolve(); await release.promise;
+      } else {
+        assert.equal(r.sessionId, 'worker-session'); assert.match(r.prompt, /ORIGINAL USER PROMPT/);
+        assert.match(r.prompt, workerCalls === 2 ? /What did you verify/ : /Also check edge cases/);
+      }
+      yield { type: 'usage', usage: { ...emptyUsage(), input: 10 } }; yield { type: 'text', text: `reply ${workerCalls}` }; yield { type: 'done' }; return;
+    }
+    const w = await s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'work', context: '' }) as { id: string };
+    await ready.promise;
+    await s.engine.tool(r.mcpToken, 'ask_worker', { id: w.id, question: 'What did you verify?' }); assert.equal(workerCalls, 1);
+    release.resolve();
+    const first = await s.engine.tool(r.mcpToken, 'wait_worker', { id: w.id }) as { tokens: number; done: string; next: string; changedFiles: string[] };
+    assert.equal(first.tokens, 20); assert.equal(first.done, 'inspected'); assert.equal(first.next, 'verify'); assert.deepEqual(first.changedFiles, ['result.txt']);
+    await s.engine.tool(r.mcpToken, 'redirect_worker', { id: w.id, instruction: 'Also check edge cases' });
+    const last = await s.engine.tool(r.mcpToken, 'wait_worker', { id: w.id }) as { tokens: number; summary: string };
+    assert.equal(last.tokens, 30); assert.equal(last.summary, 'reply 3'); yield { type: 'done' };
+  });
+  const events: Event[] = [];
+  assert.equal(await s.engine.turn(s.chat.id, 'original request', e => events.push(e)), 'ok');
+  assert.equal(workerCalls, 3); assert.equal(events.filter(e => e.type === 'worker_message_delivered').length, 2);
+  assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n, 3);
+});
+
+test('provider accounts isolate quota gates, usage and incompatible native resumes', async t => {
+  let s: ReturnType<typeof setup>; let runs = 0;
+  s = setup(t, async function* (r) {
+    runs++;
+    if (r.role === 'worker') { assert.equal(r.account, 'second'); yield { type: 'done' }; return; }
+    if (runs === 1) { assert.equal(r.sessionId, undefined); yield { type: 'session', id: 'first-session' }; }
+    else { assert.equal(r.account, 'second'); assert.equal(r.sessionId, undefined); }
+    const w = await s.engine.tool(r.mcpToken, 'start_worker', { model: 'second-model', task: 'inspect', context: '' }) as { id: string };
+    await s.engine.tool(r.mcpToken, 'wait_worker', { id: w.id }); yield { type: 'done' };
+  });
+  s.engine.config.accounts.push({ id: 'second', provider: 'claude', credential_home: '/second' });
+  s.engine.config.models.push({ ...s.engine.config.models[0], id: 'second-model', account: 'second' });
+  s.store.quota({ subscription: 'claude', window: 'five_hour', percent: 100, resetsAt: Date.now() + 100000, limited: true, source: 'cli' });
+  assert.equal(await s.engine.turn(s.chat.id, 'one', () => {}), 'ok');
+  s.engine.config.orchestrator.model = 'second-model';
+  assert.equal(await s.engine.turn(s.chat.id, 'two', () => {}), 'ok');
+  assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE account='second'").get()!.n, 3);
+});
+
+test('Efficient stays serial with parallelism enabled, and selecting a model disables delegation', async t => {
+  const gate = deferred();
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    if (r.role === 'worker') { await gate.promise; yield { type: 'done' }; return; }
+    if (r.model === 'haiku') {
+      assert.match(r.instructions, /direct execution/);
+      assert.ok(!r.toolNames?.includes('start_worker'));
+      await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-opus', task: 'inspect', context: '' }), /unavailable/);
+    } else {
+      assert.match(r.instructions, /Efficient mode/);
+      assert.match(r.instructions, /stronger model upfront/);
+      const request = { model: 'claude-haiku', task: 'inspect', context: '' };
+      const worker = await s.engine.tool(r.mcpToken, 'start_worker', request) as { id: string };
+      try { await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', request), /Wait for the current worker/); }
+      finally { gate.resolve(); }
+      await s.engine.tool(r.mcpToken, 'wait_worker', { id: worker.id });
+    }
+    yield { type: 'done' };
+  }, {}, { parallelism: { enabled: true, max_workers: 2, native_subagents: false } });
+  assert.equal(await s.engine.turn(s.chat.id, 'inspect', () => {}), 'ok');
+  s.engine.setModel(s.chat.id, 'claude-haiku');
+  assert.equal(await s.engine.turn(s.chat.id, 'inspect', () => {}), 'ok');
+  assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n, 1);
+});
+
+test('account configuration changes cannot resume an incompatible stored session', async t => {
+  let calls = 0;
+  const s = setup(t, async function* (r) {
+    calls++;
+    assert.equal(r.sessionId, calls === 2 ? 'native-session' : undefined);
+    yield { type: 'session', id: 'native-session' }; yield { type: 'done' };
+  });
+  assert.equal(await s.engine.turn(s.chat.id, 'one', () => {}), 'ok');
+  assert.equal(await s.engine.turn(s.chat.id, 'two', () => {}), 'ok');
+  s.engine.config.accounts.push({ id: 'changed', provider: 'claude', credential_home: '/changed' });
+  s.engine.config.models[0].account = 'changed';
+  assert.equal(await s.engine.turn(s.chat.id, 'three', () => {}), 'ok');
+  assert.equal(s.store.chat(s.chat.id)?.session_key, 'claude/changed');
+});
+
+test('unsafe native subagent opt-in fails before a provider call', async t => {
+  let runs = 0;
+  const s = setup(t, async function* () { runs++; yield { type: 'done' }; }, {}, { parallelism: { enabled: true, max_workers: 2, native_subagents: true } });
+  await assert.rejects(s.engine.turn(s.chat.id, 'work', () => {}), /cannot enforce native subagent/); assert.equal(runs, 0);
+});
+
 test('worker escalation is terminal and reports changes without another model', async t => {
   let s: ReturnType<typeof setup>;
   s = setup(t, async function* (r) {
@@ -163,4 +420,39 @@ test('worker escalation is terminal and reports changes without another model', 
     yield { type: 'text', text: 'Please choose schema' }; yield { type: 'done' };
   });
   assert.equal(await s.engine.turn(s.chat.id, 'work', () => {}), 'ok');
+});
+
+test('orchestrator summary persists before terminal done and separates measured and estimated route usage', async t => {
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    if (r.role === 'worker') { yield { type: 'text', text: 'worker output' }; return; }
+    const worker = await s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'inspect', context: '', reason: 'Small inspection fits this model' }) as { id: string };
+    await s.engine.tool(r.mcpToken, 'wait_worker', { id: worker.id });
+    yield { type: 'usage', usage: { ...emptyUsage(), input: 10, output: 5 } };
+  });
+  const events: Event[] = [];
+  assert.equal(await s.engine.turn(s.chat.id, 'inspect', event => events.push(event)), 'ok');
+  const summaries = events.filter(event => event.type === 'orchestrator_summary');
+  assert.equal(summaries.length, 1);
+  const summary = summaries[0]!.summary as import('../src/types.js').OrchestratorSummary;
+  assert.equal(summary.coordinator.tokens, 15);
+  assert.equal(summary.coordinator.estimatedTokens, 0);
+  assert.equal(summary.usage.measured.input, 10);
+  assert.ok(summary.usage.estimated.input > 0);
+  assert.equal(summary.workers[0]!.reason, 'Small inspection fits this model');
+  assert.equal(summary.workers[0]!.estimatedTokens, summary.workers[0]!.tokens);
+  assert.equal(summary.parallel.peakWorkers, 1);
+  assert.equal(summary.workerFailures, 0);
+  assert.equal(events.at(-1)!.type, 'done');
+  assert.equal(events.at(-2)!.type, 'orchestrator_summary');
+  const persisted = s.store.db.prepare("SELECT payload FROM events WHERE prompt_id=? AND json_extract(payload,'$.type')='orchestrator_summary'").get(summaries[0]!.promptId as string);
+  assert.deepEqual(JSON.parse(persisted!.payload as string), summaries[0]);
+});
+
+test('explicit direct turns omit orchestrator summaries', async t => {
+  const s = setup(t, async function* () { yield { type: 'text', text: 'direct' }; });
+  const chat = s.store.createChat(s.chat.workspace, 'claude-opus');
+  const events: Event[] = [];
+  await s.engine.turn(chat.id, 'hello', event => events.push(event));
+  assert.equal(events.some(event => event.type === 'orchestrator_summary'), false);
 });

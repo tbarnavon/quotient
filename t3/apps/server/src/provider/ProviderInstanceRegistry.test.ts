@@ -49,6 +49,8 @@ import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
 import { ProviderDriverError } from "./Errors.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
+import * as ClaudeAdapterSupport from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import * as CodexAdapterSupport from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -213,7 +215,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     Layer.provideMerge(layerBaseInfra),
   );
   const layerBase = ProviderHostLive.layer.pipe(Layer.provideMerge(layerBaseDeps));
-  const layerTest = ProviderOrchestrationAdapterInfrastructure.layer.pipe(
+  const layerTest = Layer.mergeAll(
+    ProviderOrchestrationAdapterInfrastructure.layer,
+    ClaudeAdapterSupport.layerQueryRunner,
+    CodexAdapterSupport.layerAppServerClientFactory,
+  ).pipe(
     Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(PortScanner.layerTest),
     Layer.provideMerge(layerBase),

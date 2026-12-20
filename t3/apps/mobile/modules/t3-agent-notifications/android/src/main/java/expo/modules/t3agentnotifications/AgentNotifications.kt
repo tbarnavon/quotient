@@ -21,10 +21,10 @@ import java.security.MessageDigest
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
-    if (remoteMessage.data["t3_kind"] == "agent_activity") {
-      AgentNotifications.receive(this, remoteMessage.data)
-    } else {
-      super.onMessageReceived(remoteMessage)
+    when (remoteMessage.data["t3_kind"]) {
+      "agent_activity" -> AgentNotifications.receive(this, remoteMessage.data)
+      "quotient_private_push" -> AgentNotifications.receivePrivatePush(this, remoteMessage.data)
+      else -> super.onMessageReceived(remoteMessage)
     }
   }
 }
@@ -43,6 +43,8 @@ class AgentActivityExpiryReceiver : BroadcastReceiver() {
 
 /** Handles data pushes natively so delivery does not depend on a running JS bridge. */
 object AgentNotifications {
+  private const val PRIVATE_PUSH_STORE = "quotient-private-push"
+  private const val PRIVATE_PUSH_CHANNEL = "quotient-private-runs"
   private const val STORE = "t3-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
@@ -53,6 +55,63 @@ object AgentNotifications {
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
   private const val MAX_LIFETIME_MS = 24 * 60 * 60 * 1000L
+
+  @Synchronized
+  fun configurePrivatePush(context: Context, environment: String, scheme: String?) {
+    val prefs = context.getSharedPreferences(PRIVATE_PUSH_STORE, Context.MODE_PRIVATE)
+    if (scheme != null) {
+      prefs.edit().putString("scheme:$environment", scheme).apply()
+    } else {
+      prefs.edit().remove("scheme:$environment").apply()
+      val prefix = "$PRIVATE_PUSH_STORE:${Uri.encode(environment)}:"
+      manager(context).activeNotifications.filter { it.tag?.startsWith(prefix) == true }
+        .forEach { manager(context).cancel(it.tag, it.id) }
+    }
+  }
+
+  @Synchronized
+  fun receivePrivatePush(context: Context, data: Map<String, String>) {
+    val environment = boundedId(data["environmentId"]) ?: return
+    val thread = boundedId(data["threadId"]) ?: return
+    val event = boundedId(data["eventId"]) ?: return
+    val prefs = context.getSharedPreferences(PRIVATE_PUSH_STORE, Context.MODE_PRIVATE)
+    val scheme = prefs.getString("scheme:$environment", null) ?: return
+    val seenKey = "seen:$environment"
+    val seen = prefs.getString(seenKey, null)?.lines().orEmpty()
+    if (event in seen) return
+    val path = "/threads/${Uri.encode(environment)}/${Uri.encode(thread)}"
+    val foreground = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    if (foreground && (data["kind"] != "approval" || path == threadOnScreen)) return
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+    val message = when (data["kind"]) {
+      "approval" -> R.string.quotient_push_approval
+      "completed" -> R.string.quotient_push_completed
+      "blocked" -> R.string.quotient_push_blocked
+      "quota" -> R.string.quotient_push_quota
+      else -> return
+    }
+    val approvalId = if (data["kind"] == "approval") boundedId(data["requestId"]) ?: return else null
+    if (Build.VERSION.SDK_INT >= 26) {
+      manager(context).createNotificationChannel(
+        NotificationChannel(PRIVATE_PUSH_CHANNEL, context.getString(R.string.quotient_push_channel), NotificationManager.IMPORTANCE_HIGH)
+      )
+    }
+    val tag = "$PRIVATE_PUSH_STORE:${Uri.encode(environment)}:$event"
+    val open = contentIntent(context, scheme, path, tag.hashCode(), approvalId) ?: return
+    val notification = base(context, PRIVATE_PUSH_CHANNEL)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setContentTitle(context.getString(R.string.quotient_push_title))
+      .setContentText(context.getString(message))
+      .setContentIntent(open)
+      .setAutoCancel(true)
+      .setOnlyAlertOnce(true)
+      .build()
+    manager(context).notify(tag, 0, notification)
+    prefs.edit().putString(seenKey, (seen.takeLast(127) + event).joinToString("\n")).apply()
+  }
+
+  private fun boundedId(value: String?): String? =
+    value?.takeIf { it.isNotBlank() && it.length <= 256 && it.none { ch -> ch.isISOControl() } }
 
   @Synchronized
   fun configure(
@@ -424,13 +483,16 @@ object AgentNotifications {
     context: Context,
     scheme: String,
     path: String?,
-    id: Int
+    id: Int,
+    approvalId: String? = null
   ): PendingIntent? {
     val threadPath = path?.takeIf { it.startsWith("/threads/") }
     val route = threadPath?.takeUnless { it.contains('?') || it.contains('#') } ?: "/"
     val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
       ?: return null
-    intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse("$scheme:/$route"))
+    val uri = Uri.parse("$scheme:/$route").buildUpon()
+    if (approvalId != null) uri.appendQueryParameter("approvalId", approvalId)
+    intent.setAction(Intent.ACTION_VIEW).setData(uri.build())
       .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     return PendingIntent.getActivity(
       context,

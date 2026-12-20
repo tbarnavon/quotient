@@ -1,6 +1,9 @@
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import type { Config } from './config.js';
 import type { SessionRuntime } from './sessions.js';
 import { capture, lines } from './process.js';
+import { providerLimit } from './provider-limits.js';
 import { emptyUsage, type Provider, type ProviderEvent, type RunRequest, type Usage, type Quota } from './types.js';
 
 type Json = Record<string, any>;
@@ -36,7 +39,10 @@ export function claudeEvents(e: Json): ProviderEvent[] {
   if (e.type === 'result') {
     const result: ProviderEvent[] = [];
     if (e.usage) result.push({ type: 'usage', usage: parseUsage(e.usage) });
-    if (e.is_error) result.push({ type: 'error', message: (e.errors ?? [e.result ?? e.subtype ?? 'Claude failed']).join('; '), rateLimited: /rate.?limit|quota/i.test(JSON.stringify(e)) });
+    if (e.is_error) {
+      const message = Array.isArray(e.errors) ? e.errors.join('; ') : String(e.errors ?? e.result ?? e.subtype ?? 'Provider failed');
+      result.push({ type: 'error', message, ...providerLimit(message, e) });
+    }
     result.push({ type: 'done' });
     return result;
   }
@@ -47,8 +53,16 @@ export function codexEvents(e: Json): ProviderEvent[] {
   if (e.type === 'item.completed' && e.item?.type === 'agent_message') return [{ type: 'text', text: e.item.text }];
   if (e.type === 'item.started' && e.item?.type === 'mcp_tool_call') return [{ type: 'tool', name: e.item.tool, input: e.item.arguments }];
   if (e.type === 'item.completed' && e.item?.type === 'mcp_tool_call') return [{ type: 'tool_result', error: e.item.status === 'failed' || Boolean(e.item.error) }];
-  if (e.type === 'turn.completed') return [{ type: 'usage', usage: { ...emptyUsage(), input: Math.max(0, tokens(e.usage?.input_tokens) - tokens(e.usage?.cached_input_tokens)), cacheRead: tokens(e.usage?.cached_input_tokens), output: tokens(e.usage?.output_tokens) } }, { type: 'done' }];
-  if (e.type === 'turn.failed' || e.type === 'error') return [{ type: 'error', message: e.error?.message ?? e.message ?? 'Codex failed', rateLimited: /rate.?limit|quota/i.test(JSON.stringify(e)) }];
+  if (e.type === 'turn.completed') {
+    const usage: ProviderEvent[] = typeof e.usage?.input_tokens === 'number' && typeof e.usage?.output_tokens === 'number'
+      ? [{ type: 'usage', usage: { ...emptyUsage(), input: Math.max(0, tokens(e.usage.input_tokens) - tokens(e.usage.cached_input_tokens)), cacheRead: tokens(e.usage.cached_input_tokens), output: tokens(e.usage.output_tokens) } }]
+      : [];
+    return [...usage, { type: 'done' }];
+  }
+  if (e.type === 'turn.failed' || e.type === 'error') {
+    const message = e.error?.message ?? e.message ?? 'Codex failed';
+    return [{ type: 'error', message, ...providerLimit(message, e.error ?? e) }];
+  }
   return [];
 }
 export function providerEnv(): NodeJS.ProcessEnv {
@@ -61,12 +75,12 @@ export function providerEnv(): NodeJS.ProcessEnv {
   return env;
 }
 export function claudeArgs(r: RunRequest): string[] {
-  const mcp = JSON.stringify({ mcpServers: { quotient: { command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role } } } });
+  const mcp = JSON.stringify({ mcpServers: { quotient: { command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role, ...(r.toolNames ? { QUOTIENT_MCP_TOOLS: r.toolNames.join(',') } : {}) } } } });
   if (!r.isolatedHome) throw new Error('Native file tools require an isolated CLI session');
   const files = 'Read,Write,Edit,Glob,Grep,NotebookEdit';
   const connection = Buffer.from(JSON.stringify({ url: new URL('/native-tools', r.mcpUrl).href, token: r.mcpToken })).toString('base64');
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  const hook = (phase: string) => ({ matcher: 'Read|Write|Edit|Glob|Grep|NotebookEdit', hooks: [{ type: 'command', command: [process.execPath, fileURLToPath(new URL('./native-hook.js', import.meta.url)), connection, phase].map(quote).join(' '), timeout: 15 }] });
+  const hook = (phase: string) => ({ matcher: 'Read|Write|Edit|Glob|Grep|NotebookEdit', hooks: [{ type: 'command', command: [process.execPath, fileURLToPath(new URL('./native-hook.js', import.meta.url)), connection, phase].map(quote).join(' '), timeout: 650 }] });
   return ['-p', '--output-format', 'stream-json', '--verbose', '--model', r.model,
     '--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--tools', files, '--disallowedTools', 'Bash,PowerShell,Agent,Task,WebFetch,WebSearch,Skill',
@@ -76,35 +90,49 @@ export function claudeArgs(r: RunRequest): string[] {
     ...(r.sessionId ? ['--resume', r.sessionId] : [])];
 }
 export function codexArgs(r: RunRequest): string[] {
-  const mcpPath = fileURLToPath(new URL('./mcp.js', import.meta.url));
+  if (!r.isolatedHome) throw new Error('Codex requires an isolated CLI session');
+  if (r.sessionId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(r.sessionId)) throw new Error('Invalid Codex session ID');
   const configs = [
-    'features.shell_tool=false', 'features.unified_exec=false', 'features.multi_agent=false', 'features.multi_agent_v2=false',
-    'features.apps=false', 'features.browser_use=false', 'web_search="disabled"',
+    'features.shell_tool=false', 'features.unified_exec=false', 'features.shell_snapshot=false',
+    'features.multi_agent=false', 'features.multi_agent_v2=false', 'features.hooks=false',
+    'features.apps=false', 'features.plugins=false', 'features.browser_use=false', 'features.goals=false',
+    'features.code_mode=false', 'features.request_permissions_tool=false', 'web_search="disabled"',
     'approval_policy="never"', 'sandbox_mode="read-only"',
-    `mcp_servers.quotient.command=${JSON.stringify(process.execPath)}`,
-    `mcp_servers.quotient.args=${JSON.stringify([mcpPath])}`,
-    `mcp_servers.quotient.env={QUOTIENT_MCP_URL=${JSON.stringify(r.mcpUrl)},QUOTIENT_MCP_TOKEN=${JSON.stringify(r.mcpToken)},QUOTIENT_MCP_ROLE=${JSON.stringify(r.role)}}`,
+    'forced_login_method="chatgpt"', 'cli_auth_credentials_store="file"', 'check_for_update_on_startup=false',
+    `mcp_servers.quotient.url=${JSON.stringify(new URL('/codex-tools', r.mcpUrl).href)}`,
+    'mcp_servers.quotient.bearer_token_env_var="QUOTIENT_MCP_TOKEN"',
+    'mcp_servers.quotient.required=true', 'mcp_servers.quotient.tool_timeout_sec=650',
   ];
-  return ['exec', ...(r.sessionId ? ['resume', r.sessionId] : []), '--json', '--skip-git-repo-check', '--model', r.model, ...configs.flatMap(c => ['-c', c]), '-'];
+  return ['exec', ...(r.sessionId ? ['resume'] : []), '--ignore-user-config', '--ignore-rules', '--strict-config', '--json', '--skip-git-repo-check', '--model', r.model, ...configs.flatMap(c => ['-c', c]), ...(r.sessionId ? [r.sessionId] : []), '-'];
 }
 export class CliProvider implements Provider {
-  constructor(readonly name: 'claude' | 'codex', private command: string = name, private sessions?: SessionRuntime) {}
-  async auth(): Promise<{ loggedIn: boolean; detail: string }> {
+  get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false }; }
+  constructor(readonly name: 'claude' | 'codex', private command: string = name, private sessions?: SessionRuntime, private accounts: Config['accounts'] = [], private defaultHome?: string) {}
+  async auth(accountId?: string): Promise<{ loggedIn: boolean; detail: string; account?: string; plan?: string }> {
+    const account = accountId ? this.accounts.find(a => a.id === accountId && a.provider === this.name) : undefined;
+    if (accountId && !account) return { loggedIn: false, detail: 'Unknown provider account' };
     try {
-      const out = await capture(this.command, this.name === 'claude' ? ['auth', 'status'] : ['login', 'status']);
-      if (this.name === 'claude') return { loggedIn: JSON.parse(out).loggedIn === true, detail: 'Official Claude CLI login status' };
-      return { loggedIn: /logged in/i.test(out) && !/not logged in/i.test(out), detail: out };
+      const env = providerEnv();
+      const home = account?.credential_home ?? this.defaultHome;
+      if (home) { env.HOME = home; env.CLAUDE_CONFIG_DIR = join(home, '.claude'); env.CODEX_HOME = join(home, '.codex'); }
+      const out = await capture(this.command, this.name === 'claude' ? ['auth', 'status'] : ['-c', 'cli_auth_credentials_store="file"', 'login', 'status'], 10000, env);
+      if (this.name === 'claude') {
+        const status = JSON.parse(out);
+        return { loggedIn: status.loggedIn === true, detail: 'Official Claude CLI login status', ...(accountId ? { account: accountId } : {}), ...(typeof status.subscriptionType === 'string' ? { plan: status.subscriptionType } : {}) };
+      }
+      return { loggedIn: /logged in using chatgpt/i.test(out), detail: 'Official Codex CLI ChatGPT login status', ...(accountId ? { account: accountId } : {}) };
     } catch (e) { return { loggedIn: false, detail: String(e) }; }
   }
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
-    if (this.name !== 'claude') { yield { type: 'error', message: 'Codex execution is disabled until its native tools are isolated' }; return; }
     if (!this.sessions) { yield { type: 'error', message: 'Isolated CLI session runtime unavailable; no same-user fallback' }; return; }
     const prompt = this.name === 'claude' ? r.prompt : `${r.instructions}\n\n${r.prompt}`;
     let done = false;
+    let claudeResultFailed = false;
+    let codexTurnFailed = false;
     let accounted = emptyUsage();
     const messages = new Set<string>();
     try {
-      const launch = await this.sessions.prepare(r, this.command, claudeArgs);
+      const launch = await this.sessions.prepare({ ...r, provider: this.name }, this.command, this.name === 'claude' ? claudeArgs : codexArgs);
       for await (const line of lines(launch.command, launch.args, { cwd: r.cwd, env: launch.env, signal: r.signal }, prompt)) {
         let event: Json;
         try { event = JSON.parse(line); } catch { throw new Error('Provider emitted invalid JSON'); }
@@ -122,7 +150,10 @@ export class CliProvider implements Provider {
             accounted = { input: accounted.input + delta.input, output: accounted.output + delta.output, cacheRead: accounted.cacheRead + delta.cacheRead, cacheWrite: accounted.cacheWrite + delta.cacheWrite, estimated: false };
             yield { type: 'usage', usage: delta };
           } else {
-            if (normalized.type === 'done') done = true;
+            if (this.name === 'codex' && event.type === 'turn.failed') codexTurnFailed = true;
+            if (this.name === 'claude' && event.type === 'result' && normalized.type === 'error') claudeResultFailed = true;
+            if (normalized.type === 'done' || codexTurnFailed) done = true;
+            if (normalized.type === 'error' && r.mcpToken) normalized.message = normalized.message.replaceAll(r.mcpToken, '[redacted]');
             yield normalized;
           }
         }
@@ -130,8 +161,9 @@ export class CliProvider implements Provider {
       if (!done) yield { type: 'error', message: 'Provider exited without a terminal result' };
     } catch (e) {
       if (r.signal.aborted) throw e;
-      yield { type: 'error', message: e instanceof Error ? e.message : String(e) };
+      if (codexTurnFailed || claudeResultFailed) return;
+      const message = e instanceof Error ? e.message : String(e);
+      yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message) };
     }
   }
 }
-export function providers(sessions?: SessionRuntime): Record<'claude' | 'codex', Provider> { return { claude: new CliProvider('claude', 'claude', sessions), codex: new CliProvider('codex') }; }

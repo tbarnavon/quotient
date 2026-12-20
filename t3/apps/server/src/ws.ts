@@ -2,7 +2,9 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  UsageReadError,
 } from "@t3tools/contracts";
+import * as PrivateAndroidPush from "./notifications/PrivateAndroidPush.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -52,7 +54,6 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
-  ProviderDriverKind,
   type RpcScopeAuthorization,
   type ScheduledTaskListResult,
   WorkflowRequestError,
@@ -72,9 +73,6 @@ import {
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
   type MessageId,
-  type AcpRegistryDisableProviderInput,
-  type AcpRegistryListProvidersInput,
-  type AcpRegistrySetProviderInput,
   OrchestrationGetFullThreadDiffError,
   OrchestrationSearchThreadsError,
   OrchestrationV2SearchThreadError,
@@ -233,10 +231,7 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
-import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -247,7 +242,6 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -324,7 +318,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
-import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
@@ -1233,12 +1226,15 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
+  WS_METHODS.serverSetOrchestratorModel,
+  WS_METHODS.serverGetQuotientUsageDashboard,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
 const SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS = [
   WS_METHODS.serverProbe,
   WS_METHODS.serverReportClientActivity,
+  WS_METHODS.serverPrivateAndroidPush,
   WS_METHODS.subscribeServerLifecycle,
   WS_METHODS.serverGetResourceTelemetryHistory,
   WS_METHODS.serverRetryResourceTelemetry,
@@ -2482,6 +2478,34 @@ export const layerServerConfigWsRpc = (options: {
           Effect.fnUntraced(function* (rule) {
             return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
+        [WS_METHODS.serverSetOrchestratorModel]: Effect.fnUntraced(function* (input) {
+          const instance = yield* providerInstances.getInstance(input.instanceId);
+          const error = (detail: string) =>
+            new ProviderSetupError({
+              instanceId: input.instanceId,
+              operation: "set-orchestrator-model",
+              detail,
+            });
+          if (!instance?.enabled || !instance.setOrchestratorModel) {
+            return yield* error("This provider does not expose an Orchestrator model setting.");
+          }
+          yield* instance
+            .setOrchestratorModel(input.model)
+            .pipe(Effect.mapError((failure) => error(failure.detail)));
+        }),
+        [WS_METHODS.serverGetQuotientUsageDashboard]: Effect.fnUntraced(function* ({
+          instanceId,
+          window,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientUsageDashboard) {
+            return yield* new UsageReadError({
+              reason: "scanFailed",
+              detail: "This provider does not expose a Quotient usage dashboard.",
+            });
+          }
+          return yield* instance.readQuotientUsageDashboard(window);
+        }),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -2830,6 +2854,7 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
+      const privatePush = yield* Effect.serviceOption(PrivateAndroidPush.PrivateAndroidPush);
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
       yield* Effect.addFinalizer(() =>
         Ref.get(rpcClientIds).pipe(
@@ -2844,6 +2869,11 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
         ),
       );
       return ServerLifecycleAndTelemetryWsRpcGroup.of({
+        [WS_METHODS.serverPrivateAndroidPush]: (input) =>
+          Option.match(privatePush, {
+            onNone: () => Effect.succeed({ available: false, enabled: false }),
+            onSome: (service) => service.registration(currentSessionId, input),
+          }),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
@@ -3423,10 +3453,12 @@ const layerWsRpc = (
         const portDiscovery = yield* PortScanner.PortDiscovery;
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-        const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
-        const acpRegistryRuntimeCoordinator =
-          yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-        const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+        const unsupportedAcpRegistry = Effect.fail(
+          new AcpRegistryOperationError({
+            reason: "registry_unavailable",
+            message: "Quotient supports explicitly configured providers only.",
+          }),
+        );
         const providerMaintenanceRunner =
           yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
         const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -3454,7 +3486,6 @@ const layerWsRpc = (
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
         const secretCheck = yield* SecretCheck.SecretCheck;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
-        const textGenerators = yield* TextGenerators.TextGenerators;
         const sourceControlRepositories =
           yield* SourceControlRepositoryService.SourceControlRepositoryService;
         const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;
@@ -3486,98 +3517,6 @@ const layerWsRpc = (
             ? effect
             : Effect.fail(rpcAuthorizationError(requiredScope));
 
-        const listAcpRegistryProviders = Effect.fn("ws.acpRegistry.listProviders")(function* (
-          input: AcpRegistryListProvidersInput,
-        ) {
-          const project = yield* acpRegistrySessions.project(input.projectId);
-          const { instance, manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
-          const snapshot = yield* instance.snapshot.getSnapshot;
-          if (snapshot.configurableProviders !== true) {
-            return yield* new AcpRegistryOperationError({
-              reason: "providers_unsupported",
-              message: "The ACP agent does not advertise provider configuration.",
-            });
-          }
-          return yield* manager.listProviders(project.workspaceRoot);
-        });
-
-        const setAcpRegistryProvider = Effect.fn("ws.acpRegistry.setProvider")(function* (
-          input: AcpRegistrySetProviderInput,
-        ) {
-          const project = yield* acpRegistrySessions.project(input.projectId);
-          const { manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
-          if (input.headers !== undefined && Object.keys(input.headers).length > 32) {
-            return yield* new AcpRegistryOperationError({
-              reason: "provider_configuration_failed",
-              message: "ACP provider configuration accepts at most 32 headers.",
-            });
-          }
-          const listed = yield* manager.listProviders(project.workspaceRoot);
-          const provider = listed.providers.find(
-            (candidate) => candidate.providerId === input.providerId,
-          );
-          if (provider === undefined || !provider.supported.includes(input.apiType)) {
-            return yield* new AcpRegistryOperationError({
-              reason: "provider_configuration_failed",
-              message: `Provider ${input.providerId} does not support ${input.apiType}.`,
-            });
-          }
-          yield* providerSessionManager.closeInstance(input.instanceId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new AcpRegistryOperationError({
-                  reason: "provider_configuration_failed",
-                  message: "Could not stop live sessions before updating the ACP provider.",
-                  cause,
-                }),
-            ),
-          );
-          yield* manager.setProvider({
-            cwd: project.workspaceRoot,
-            providerId: input.providerId,
-            apiType: input.apiType,
-            baseUrl: input.baseUrl,
-            ...(input.headers === undefined ? {} : { headers: input.headers }),
-          });
-          yield* providerRegistry.refreshInstance(input.instanceId);
-          return { configured: true } as const;
-        });
-
-        const disableAcpRegistryProvider = Effect.fn("ws.acpRegistry.disableProvider")(function* (
-          input: AcpRegistryDisableProviderInput,
-        ) {
-          const project = yield* acpRegistrySessions.project(input.projectId);
-          const { manager } = yield* acpRegistrySessions.sessionManager(input.instanceId);
-          const listed = yield* manager.listProviders(project.workspaceRoot);
-          const provider = listed.providers.find(
-            (candidate) => candidate.providerId === input.providerId,
-          );
-          if (provider === undefined || provider.required) {
-            return yield* new AcpRegistryOperationError({
-              reason: "provider_configuration_failed",
-              message:
-                provider === undefined
-                  ? `Provider ${input.providerId} was not advertised by the ACP agent.`
-                  : `Provider ${input.providerId} is required and cannot be disabled.`,
-            });
-          }
-          yield* providerSessionManager.closeInstance(input.instanceId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new AcpRegistryOperationError({
-                  reason: "provider_configuration_failed",
-                  message: "Could not stop live sessions before disabling the ACP provider.",
-                  cause,
-                }),
-            ),
-          );
-          yield* manager.disableProvider({
-            cwd: project.workspaceRoot,
-            providerId: input.providerId,
-          });
-          yield* providerRegistry.refreshInstance(input.instanceId);
-          return { disabled: true } as const;
-        });
         const refreshStatusForCwd = (cwd: string) => refreshGitStatus(vcsStatusBroadcaster, cwd);
 
         const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
@@ -4018,120 +3957,17 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
             ),
-          [WS_METHODS.serverSearchAcpRegistry]: (input) =>
-            acpRegistryCatalog
-              .search(input)
-              .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
-          [WS_METHODS.serverPrepareAcpRegistryAgent]: (input) =>
-            Effect.annotateCurrentSpan({ "acp_registry.agent_id": input.agentId }).pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  const blocked = ManagedProviders.disallowedDriverReason(
-                    serverSettings.managedPolicy,
-                    ProviderDriverKind.make("acpRegistry"),
-                  );
-                  return blocked === undefined
-                    ? acpRegistryCatalog
-                        .prepare(input)
-                        .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError))
-                    : Effect.fail(
-                        new AcpRegistryOperationError({
-                          reason: "install_failed",
-                          message: blocked,
-                        }),
-                      );
-                }),
-              ),
-            ),
-          [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: (input) =>
-            Effect.annotateCurrentSpan({ "acp_registry.agent_id": input.agentId }).pipe(
-              Effect.andThen(
-                acpRegistryCatalog
-                  .uninstallManagedBinary(input)
-                  .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
-              ),
-            ),
-          [WS_METHODS.serverAcceptAcpRegistryUrlAuth]: (input) =>
-            Effect.annotateCurrentSpan({ "provider.instance_id": input.instanceId }).pipe(
-              Effect.andThen(
-                acpRegistryRuntimeCoordinator
-                  .acceptUrlAuthentication(input)
-                  .pipe(Effect.map((accepted) => ({ accepted }))),
-              ),
-            ),
-          [WS_METHODS.serverListAcpRegistrySessions]: (input) =>
-            Effect.annotateCurrentSpan({
-              "provider.instance_id": input.instanceId,
-              "project.id": input.projectId,
-            }).pipe(Effect.andThen(acpRegistrySessions.listSessions(input))),
-          [WS_METHODS.serverImportAcpRegistrySession]: (input) =>
-            Effect.annotateCurrentSpan({
-              "provider.instance_id": input.instanceId,
-              "project.id": input.projectId,
-            }).pipe(Effect.andThen(acpRegistrySessions.importSession(input))),
-          [WS_METHODS.serverDeleteAcpRegistrySession]: (input) =>
-            Effect.annotateCurrentSpan({
-              "provider.instance_id": input.instanceId,
-              "project.id": input.projectId,
-            }).pipe(Effect.andThen(acpRegistrySessions.deleteSession(input))),
-          [WS_METHODS.serverListAcpRegistryProviders]: (input) =>
-            Effect.annotateCurrentSpan({
-              "provider.instance_id": input.instanceId,
-              "project.id": input.projectId,
-            }).pipe(Effect.andThen(listAcpRegistryProviders(input))),
-          [WS_METHODS.serverSetAcpRegistryProvider]: (input) =>
-            Effect.annotateCurrentSpan({
-              "provider.instance_id": input.instanceId,
-              "project.id": input.projectId,
-            }).pipe(Effect.andThen(setAcpRegistryProvider(input))),
-          [WS_METHODS.serverDisableAcpRegistryProvider]: (input) =>
-            Effect.annotateCurrentSpan({
-              "provider.instance_id": input.instanceId,
-              "project.id": input.projectId,
-            }).pipe(Effect.andThen(disableAcpRegistryProvider(input))),
-          [WS_METHODS.serverLogoutAcpRegistry]: (input) =>
-            Effect.annotateCurrentSpan({ "provider.instance_id": input.instanceId }).pipe(
-              Effect.andThen(
-                Effect.gen(function* () {
-                  const { instance, manager } = yield* acpRegistrySessions.sessionManager(
-                    input.instanceId,
-                  );
-                  const snapshot = yield* instance.snapshot.getSnapshot;
-                  if (snapshot.auth.canLogout !== true) {
-                    return yield* new AcpRegistryOperationError({
-                      reason: "logout_unsupported",
-                      message: "The ACP agent does not advertise logout.",
-                    });
-                  }
-                  if (instance.auth) {
-                    yield* providerAuth.logout(input).pipe(
-                      Effect.mapError(
-                        (cause) =>
-                          new AcpRegistryOperationError({
-                            reason: "logout_failed",
-                            message: "Could not sign out of the ACP agent.",
-                            cause,
-                          }),
-                      ),
-                    );
-                  } else {
-                    yield* providerSessionManager.closeInstance(input.instanceId).pipe(
-                      Effect.mapError(
-                        (cause) =>
-                          new AcpRegistryOperationError({
-                            reason: "logout_failed",
-                            message: "Could not stop live sessions before ACP logout.",
-                            cause,
-                          }),
-                      ),
-                    );
-                    yield* manager.logout(config.cwd);
-                  }
-                  yield* providerRegistry.refreshInstance(input.instanceId);
-                  return { loggedOut: true } as const;
-                }),
-              ),
-            ),
+          [WS_METHODS.serverSearchAcpRegistry]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverPrepareAcpRegistryAgent]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverAcceptAcpRegistryUrlAuth]: () => Effect.succeed({ accepted: false }),
+          [WS_METHODS.serverListAcpRegistrySessions]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverImportAcpRegistrySession]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverDeleteAcpRegistrySession]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverListAcpRegistryProviders]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverSetAcpRegistryProvider]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverDisableAcpRegistryProvider]: () => unsupportedAcpRegistry,
+          [WS_METHODS.serverLogoutAcpRegistry]: () => unsupportedAcpRegistry,
           [WS_METHODS.serverGetProviderRuntimeModeLimits]: Effect.fnUntraced(function* (input) {
             return {
               limits: yield* providerRegistry.runtimeModeLimits({
@@ -4369,7 +4205,6 @@ const layerWsRpc = (
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
-          [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
           [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
           [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
@@ -5190,6 +5025,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const privateAndroidPush = yield* PrivateAndroidPush.PrivateAndroidPush;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5210,8 +5046,10 @@ export const layer = Layer.unwrap(
             ).pipe(
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
-              Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+              Layer.provide(
+                Layer.succeed(PrivateAndroidPush.PrivateAndroidPush, privateAndroidPush),
+              ),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
                 Layer.succeed(

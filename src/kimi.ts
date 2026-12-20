@@ -1,0 +1,108 @@
+import { z } from 'zod';
+import { lines } from './process.js';
+import { kimiSessionConfig, savedLogin } from './node-provider-sessions.js';
+import { providerLimit } from './provider-limits.js';
+import type { SessionLaunch, SessionRuntime } from './sessions.js';
+import type { Provider, ProviderEvent, RunRequest } from './types.js';
+
+const sessionIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
+const rpcMessage = z.object({
+  jsonrpc: z.literal('2.0'), id: z.union([z.number(), z.string(), z.null()]).optional(),
+  method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(),
+  error: z.object({ code: z.number(), message: z.string(), data: z.unknown().optional() }).optional(),
+});
+const permission = z.object({
+  toolCall: z.object({ title: z.string() }),
+  options: z.array(z.object({ optionId: z.string(), kind: z.string() })),
+});
+const sessionUpdate = z.object({ sessionId: z.string(), update: z.object({
+  sessionUpdate: z.string(), title: z.string().optional(), status: z.string().optional(), rawInput: z.unknown().optional(),
+  content: z.object({ type: z.string(), text: z.string().optional() }).optional(),
+}) });
+
+export class KimiProvider implements Provider {
+  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false };
+  constructor(private entry: string, private sessions: SessionRuntime | undefined, private home: (account?: string) => string,
+    private quotaReset?: (launch: SessionLaunch, signal: AbortSignal) => Promise<number | undefined>) {}
+  async auth(account?: string) { return await savedLogin(this.home, account, async home => (await kimiSessionConfig(home)).credential, 'Kimi'); }
+
+  async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
+    if (!this.sessions) { yield { type: 'error', message: 'Isolated Kimi session runtime unavailable' }; return; }
+    let send!: (line: string) => void;
+    const request = (id: number, method: string, params: unknown) => send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+    const respond = (id: number | string | null, result: unknown) => send(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    try {
+      let id = r.sessionId === undefined ? undefined : sessionIdSchema.parse(r.sessionId);
+      const launch = await this.sessions.prepare({ ...r, provider: 'kimi' }, this.entry, () => ['acp']);
+      const mcpServers = [{ name: 'quotient', type: 'http', url: new URL('/kimi-tools', r.mcpUrl).href,
+        headers: [{ name: 'Authorization', value: `Bearer ${r.mcpToken}` }] }];
+      let phase = 1;
+      let limited: Extract<ProviderEvent, { type: 'error' }> | undefined;
+      for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? launch.home, env: launch.env, signal: r.signal }, write => {
+        send = write;
+        request(1, 'initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'quotient', version: '0.0.1' } });
+      })) {
+        const message = rpcMessage.parse(JSON.parse(line));
+        if (message.method && message.id !== undefined) {
+          if (message.method === 'session/request_permission') {
+            const parsed = permission.safeParse(message.params);
+            const allow = parsed.success && parsed.data.toolCall.title.startsWith('mcp__quotient__')
+              ? parsed.data.options.find(option => option.kind === 'allow_once') : undefined;
+            respond(message.id, { outcome: allow ? { outcome: 'selected', optionId: allow.optionId } : { outcome: 'cancelled' } });
+          } else send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Native client operation unavailable' } }));
+          continue;
+        }
+        if (message.method === 'session/update' && phase === 5) {
+          const parsed = sessionUpdate.safeParse(message.params);
+          if (!parsed.success || parsed.data.sessionId !== id) continue;
+          const update = parsed.data.update;
+          if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) yield { type: 'text', text: update.content.text };
+          if (update.sessionUpdate === 'tool_call' && update.title) yield { type: 'tool', name: update.title, input: update.rawInput };
+          if (update.sessionUpdate === 'tool_call_update' && (update.status === 'completed' || update.status === 'failed')) yield { type: 'tool_result', error: update.status === 'failed' };
+          continue;
+        }
+        if (message.id !== phase || message.method) continue;
+        if (message.error) {
+          const detail = r.mcpToken ? message.error.message.replaceAll(r.mcpToken, '[redacted]') : message.error.message;
+          const failure = { type: 'error', message: detail, ...providerLimit(detail, message.error.data) } as const;
+          if (phase === 5 && failure.rateLimited && failure.resetAt === undefined && this.quotaReset) {
+            limited = failure;
+            break;
+          }
+          yield failure;
+          return;
+        }
+        phase++;
+        if (message.id === 1) {
+          if (z.object({ protocolVersion: z.literal(1) }).safeParse(message.result).success === false) throw new Error('Unsupported Kimi ACP protocol');
+          request(2, id ? 'session/resume' : 'session/new', { cwd: launch.cwd ?? launch.home, mcpServers, ...(id ? { sessionId: id } : {}) });
+        } else if (message.id === 2) {
+          id ??= z.object({ sessionId: sessionIdSchema }).parse(message.result).sessionId;
+          yield { type: 'session', id };
+          request(3, 'session/set_config_option', { sessionId: id, configId: 'model', value: launch.model ?? r.model });
+        } else if (message.id === 3) {
+          request(4, 'session/set_mode', { sessionId: id, modeId: 'default' });
+        } else if (message.id === 4) {
+          const text = `${r.instructions}\n\n${r.prompt}`;
+          request(5, 'session/prompt', { sessionId: id, prompt: [{ type: 'text', text }] });
+        } else if (message.id === 5) {
+          const { stopReason } = z.object({ stopReason: z.string() }).parse(message.result);
+          if (stopReason !== 'end_turn') yield { type: 'error', message: `Kimi stopped with ${stopReason}` };
+          yield { type: 'done' };
+          return;
+        }
+      }
+      if (limited && this.quotaReset) {
+        const resetAt = await this.quotaReset({ ...launch, args: launch.args.slice(0, -1) }, r.signal).catch(() => undefined);
+        r.signal.throwIfAborted();
+        yield resetAt === undefined ? limited : { ...limited, resetAt };
+        return;
+      }
+      yield { type: 'error', message: 'Kimi exited without a terminal result' };
+    } catch (error) {
+      if (r.signal.aborted) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message) };
+    }
+  }
+}

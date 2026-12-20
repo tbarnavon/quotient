@@ -4,6 +4,7 @@
 
 import type { ElementContent } from "hast";
 import type { PhrasingContent } from "mdast";
+import "remark-math";
 import { decodeString } from "micromark-util-decode-string";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {

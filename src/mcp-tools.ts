@@ -1,0 +1,37 @@
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { toolSchemas } from './orchestrator.js';
+
+const descriptions: Record<string, string> = {
+  exec: 'Run a shell command inside the network-disabled chat sandbox. No host execution.',
+  publish_artifact: 'Record an immutable downloadable copy of a generated file owned by this chat workspace. Maximum 16 MiB. Files outside the workspace and credential files are rejected.',
+  get_usage: 'Read usage, quota windows, model catalog and current prompt budget.',
+  read_sql: 'Query usage.db with read-only SELECTs over calls, conversations, quota_snapshots and non-content prompt columns. No mutations, attached databases, extensions, transcripts or approval details. Limited to 200 rows, 256 KiB and 2 seconds.',
+  record_task: 'Record a faithful rewritten task summary and task type for usage analysis without changing the original user prompt. Do not add unstated requirements.',
+  request_budget: 'Request an explicit human-approved prompt budget increase. No increase occurs without approval.',
+  start_worker: 'Start a worker within the configured per-chat cap (one by default) with a self-contained task and context/files/expected output. Include a concise routing reason for the selected model and subscription. Original prompt is attached automatically. Wait before your own workspace work.',
+  pause_for_quota: 'After workers finish, save this run for continuation when an observed quota block prevents further useful progress. Supply the blocked model ID and explain why waiting fits this task. Quotient uses the observed reset time when available.',
+  record_quota_decision: 'Record how and why you continued after an observed quota block, for the user’s Orchestrator summary.',
+  get_worker_status: 'Passive worker snapshot; does not interrupt or spend worker tokens.',
+  ask_worker: 'Queue a question for the next worker turn boundary. The reply consumes the shared prompt budget; wait_worker for completion.',
+  redirect_worker: 'Queue revised instructions for the next worker turn boundary without interrupting an in-flight tool. The original user prompt is preserved.',
+  wait_worker: 'Wait for the worker to complete/escalate, or return its snapshot on timeout.',
+  stop_worker: 'Cancel the worker; workspace changes remain.',
+  report_progress: 'Record the current milestone, completed work and next step.',
+  escalate: 'Stop and report a blocker, missing decision or underestimated scope.',
+};
+export function makeToolServer(names: readonly string[], call: (name: string, args: unknown) => Promise<unknown>): Server {
+  const server = new Server({ name: 'quotient', version: '0.0.1' }, { capabilities: { tools: {} } });
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: names.map(name => ({
+    name, description: descriptions[name], inputSchema: z.toJSONSchema(toolSchemas[name as keyof typeof toolSchemas]) as { type: 'object' },
+  })) }));
+  server.setRequestHandler(CallToolRequestSchema, async request => {
+    try {
+      if (!names.includes(request.params.name)) throw new Error('Tool unavailable');
+      const result = await call(request.params.name, request.params.arguments ?? {});
+      return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+    } catch (e) { return { isError: true, content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }] }; }
+  });
+  return server;
+}

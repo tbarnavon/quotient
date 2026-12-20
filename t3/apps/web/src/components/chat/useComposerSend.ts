@@ -1,4 +1,3 @@
-import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -118,10 +117,8 @@ import {
   approvalRedirectNotice,
   composerDraftContentChanged,
   loadBalancingSendWarning,
-  multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
-import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
@@ -150,21 +147,13 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
-import {
-  draftFanoutSelectionsAtom,
-  draftSendState,
-  type MultipleModelTarget,
-  resolveMultipleModelTargets,
-  prepareTurnAttachments,
-  restoreComposerDraft,
-} from "./chatViewSend";
+import { draftSendState, prepareTurnAttachments, restoreComposerDraft } from "./chatViewSend";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
-import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
@@ -244,7 +233,6 @@ interface ComposerSendInput {
   readonly activeMessageCount: number;
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
-  readonly isGitRepo: boolean;
   /** Undefined until the project folder's Git status has loaded. */
   readonly knownIsGitRepo: boolean | undefined;
   readonly phase: SessionPhase;
@@ -258,7 +246,6 @@ interface ComposerSendInput {
     readonly currentBranch: string;
   } | null;
   readonly logicalProjectEnvironments: ReturnType<typeof useLogicalProjectEnvironments>;
-  readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly promptRef: { current: string };
@@ -350,7 +337,6 @@ export function useComposerSend(input: ComposerSendInput) {
     activeMessageCount,
     isServerThread,
     isLocalDraftThread,
-    isGitRepo,
     knownIsGitRepo,
     phase,
     runtimeMode,
@@ -359,7 +345,6 @@ export function useComposerSend(input: ComposerSendInput) {
     startFromOrigin,
     localCheckoutBranchMismatch,
     logicalProjectEnvironments,
-    providerInstanceEntries,
     composerRef,
     composerDraftTarget,
     promptRef,
@@ -429,22 +414,7 @@ export function useComposerSend(input: ComposerSendInput) {
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
-  const sendToMultipleModels = useMultipleModelSend({
-    environmentId,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    draftId,
-    composerDraftTarget,
-    composerRef,
-    promptRef,
-    runtimeMode,
-    startFromOrigin,
-    worktreeRepositories,
-    resetLocalDispatch,
-    setThreadError,
-  });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
-  const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
   const pendingApprovalsRef = useRef(pendingApprovals);
@@ -799,42 +769,10 @@ export function useComposerSend(input: ComposerSendInput) {
       notifyDirectAnnotationAttached();
       return;
     }
-    const multipleModelSelections = sendCtx.multipleModelSelections;
     const approvalFeedbackTarget = pendingApprovalsRef.current.find(
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
     );
-    const multipleModelBlock =
-      multipleModelSelections === null
-        ? null
-        : multipleModelSendBlock({
-            selectionCount: multipleModelSelections.length,
-            serverSupportsWorktreeBootstrap:
-              readEnvironmentPresentation(activeThread.environmentId)?.serverConfig?.environment
-                .capabilities.requiredWorktreeBootstrap === true,
-            isLocalDraftThread,
-            isGitRepo,
-            branch: activeThreadBranch,
-          });
-    if (multipleModelBlock === "server-outdated") {
-      setThreadError(
-        activeThread.id,
-        m(msg("Update this server before starting multiple models.")),
-      );
-      return;
-    }
-    if (multipleModelBlock === "needs-new-git-thread") {
-      toastManager.add(
-        stackedThreadToast({
-          type: "warning",
-          title: m(msg("Choose models and a base branch")),
-          description: m(
-            msg("Multiple models need a new thread in a Git project. Each gets its own worktree."),
-          ),
-        }),
-      );
-      return;
-    }
     const {
       images: sendContextImages,
       files: composerFiles,
@@ -927,7 +865,7 @@ export function useComposerSend(input: ComposerSendInput) {
       composerEnvironmentContexts.length === 0
         ? parseCodexFeedbackCommand(trimmed)
         : null;
-    if (feedbackCommand && multipleModelSelections === null) {
+    if (feedbackCommand) {
       if (!isServerThread || activeThread.activeProviderThreadId === null) {
         toastManager.add(
           stackedThreadToast({
@@ -1123,7 +1061,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // A project may set its worktrees up with its own commands, which run only once a person
     // has approved their text. Asking takes as long as the user does, so the draft is compared
     // across it like any other wait before a send.
-    if (prepareWorktree || multipleModelSelections !== null) {
+    if (prepareWorktree) {
       const draftBeforeApproval = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
@@ -1203,27 +1141,6 @@ export function useComposerSend(input: ComposerSendInput) {
     const readLiveAttachmentCapabilities = () =>
       liveAttachmentCapabilities(environmentId, composerFilesSnapshot, m);
 
-    const multipleTargets: MultipleModelTarget[] = [];
-    for (const resolved of resolveMultipleModelTargets(
-      {
-        selections: multipleModelSelections ?? [],
-        providerInstanceEntries,
-        messageText: messageTextForSend,
-      },
-      m,
-    )) {
-      if ("error" in resolved) {
-        setThreadError(threadIdForSend, resolved.error);
-        return;
-      }
-      if (
-        isCurrentRouteThread() &&
-        composerRef.current?.validateProviderInput(resolved.text) === false
-      )
-        return;
-      multipleTargets.push(resolved);
-    }
-
     const draftBeforePreparation = useComposerDraftStore
       .getState()
       .getComposerDraft(composerDraftTarget);
@@ -1234,7 +1151,6 @@ export function useComposerSend(input: ComposerSendInput) {
       return composerDraftContentChanged(draftBeforePreparation, draft);
     };
     sendInFlightRef.current = true;
-    const sendGeneration = ++composerSendGenerationRef.current;
     const attachmentCapabilitiesBeforeUpload = readLiveAttachmentCapabilities();
     if (attachmentCapabilitiesBeforeUpload.fileBlockReason !== null) {
       sendInFlightRef.current = false;
@@ -1250,7 +1166,6 @@ export function useComposerSend(input: ComposerSendInput) {
 
     if (
       isCurrentRouteThread() &&
-      multipleModelSelections === null &&
       shouldDockDraftHeroForSubmission({ isDraftHeroState, activeThreadKey, submissionIntent }) &&
       activeThreadKey
     ) {
@@ -1471,17 +1386,13 @@ export function useComposerSend(input: ComposerSendInput) {
     } else if (isCurrentRouteThread()) {
       beginLocalDispatch({
         providerInstanceId: ctxSelectedModelSelection.instanceId,
-        preparingWorktree: multipleModelSelections !== null || prepareWorktree,
+        preparingWorktree: prepareWorktree,
         submissionIntent:
           submissionIntent === "background" && !isLocalDraftThread
             ? "foreground"
             : submissionIntent,
       });
-      beginWorktreeSetup(
-        multipleModelSelections === null && prepareWorktree
-          ? { environmentId, threadId: threadIdForSend }
-          : null,
-      );
+      beginWorktreeSetup(prepareWorktree ? { environmentId, threadId: threadIdForSend } : null);
     }
 
     const turnAttachmentsPromise = prepareTurnAttachments({
@@ -1490,24 +1401,6 @@ export function useComposerSend(input: ComposerSendInput) {
       usesAttachmentUploads: turnUsesAttachmentUploads,
       draftTarget: composerDraftTarget,
     });
-    if (multipleModelSelections !== null) {
-      await sendToMultipleModels({
-        threadId: threadIdForSend,
-        project: activeProject,
-        branch: activeThreadBranch!,
-        selections: multipleModelSelections,
-        targets: multipleTargets,
-        sendSnapshot,
-        createdAt: messageCreatedAt,
-        attachmentsPromise: turnAttachmentsPromise,
-        usesAttachmentUploads: turnUsesAttachmentUploads,
-        readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
-        buildOutgoingMessageContext,
-        isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
-        draftChangedDuringPreparation,
-      });
-      return;
-    }
     const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
     if (!shouldQueueBehindActiveRun) {
       anchorNewTurn(
@@ -1991,8 +1884,6 @@ export function useComposerSend(input: ComposerSendInput) {
   };
   const waitBeforeSend = async <T>(pending: Promise<T>) => {
     const finishWatching = watchComposerSendEdits(composerDraftTarget);
-    const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
-    const fanoutSelections = appAtomRegistry.get(fanoutSelectionsAtom);
     sendInFlightRef.current = true;
     const result = await pending
       .catch((error: unknown) => {
@@ -2002,12 +1893,7 @@ export function useComposerSend(input: ComposerSendInput) {
       .finally(() => {
         sendInFlightRef.current = false;
       });
-    const watchedStatus = finishWatching();
-    const draftStatus =
-      watchedStatus === "ready" &&
-      !Equal.equals(fanoutSelections, appAtomRegistry.get(fanoutSelectionsAtom))
-        ? "edited"
-        : watchedStatus;
+    const draftStatus = finishWatching();
     const sameRoute = currentRouteThreadKeyRef.current === routeThreadKey;
     if (draftStatus === "edited") reportDraftChangedBeforeSend();
     return { result, draftReady: draftStatus === "ready", sameRoute };

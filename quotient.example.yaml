@@ -1,17 +1,34 @@
 data_dir: /data/quotient
+knowledge_dir: /app/knowledge
+knowledge_sources: []
+scratch_root: /scratch
+runtime:
+  idle_timeout_ms: 300000
+permissions:
+  default_mode: supervised
+  approval_timeout_ms: 60000
+workers:
+  idle_timeout_ms: 60000
+  max_messages: 10
+accounts: []
 workspace_roots:
   - /projects
 server:
   host: 0.0.0.0
   port: 4317
 orchestrator:
+  provider: claude
   model: claude-opus
   parallelism:
+    # Fast is available when enabled is true and max_workers is at least 2.
     enabled: false
     max_workers: 1
     native_subagents: false
 sessions:
   launcher: /usr/local/bin/quotient-session
+  # codex_binary: /usr/local/bin/quotient-codex
+  # qoder_entry: /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qodercli.js
+  # kimi_entry: /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs
   home_root: /sessions
   credential_home: /home/node
 models:
@@ -30,6 +47,22 @@ models:
     model: haiku
     relative_cost: 0.3
     capabilities: [text, code]
+  # To add a Codex model, configure codex_binary above and use your native CLI model ID.
+  # - id: codex-main
+  #   provider: codex
+  #   model: <codex-model-id>
+  #   relative_cost: 1
+  #   capabilities: [text, code]
+  # - id: qoder-main
+  #   provider: qoder
+  #   model: <qoder-model-id>
+  #   relative_cost: 1
+  #   capabilities: [text, code]
+  # - id: kimi-main
+  #   provider: kimi
+  #   model: kimi-code/kimi-for-coding
+  #   relative_cost: 1
+  #   capabilities: [text, code]
 budget:
   max_tokens: 100000
   max_delegations: 3
@@ -38,11 +71,11 @@ budget:
 quota:
   step_percent: 5
   switch_percent: 90
+  budget_thresholds: [50, 80]
 spawner:
   url: http://spawner:4318/
   host: 0.0.0.0
   port: 4318
   image: quotient-sandbox:0.0.1
   network: none
-  uid: 1000
   gid: 1000

@@ -1,0 +1,800 @@
+// oxlint-disable effecttsgo/node-builtin-import -- private connections require O_NOFOLLOW, positional reads and descriptor ownership checks
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import {
+  ProviderDriverKind,
+  QuotientUsageDashboard,
+  type QuotientUsageWindow,
+  TextGenerationError,
+  UsageReadError,
+  type ServerProvider,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
+import {
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
+} from "@t3tools/provider-acp/server/adapter";
+import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import {
+  defaultProviderContinuationIdentity,
+  type ProviderDriver,
+  type ProviderDriverCreateInput,
+} from "@t3tools/provider-core/server/driver";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import * as AcpErrors from "effect-acp/errors";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import {
+  buildCommitMessagePrompt,
+  buildPrContentPrompt,
+  buildBranchNamePrompt,
+  buildThreadTitlePrompt,
+} from "@t3tools/provider-core/server/textGenerationPrompts";
+import {
+  sanitizeCommitSubject,
+  sanitizePrTitle,
+} from "@t3tools/provider-core/server/textGenerationUtils";
+import { generatedThreadTitle } from "@t3tools/provider-core/server/textGenerationOperations";
+import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
+import type { ModelSelection } from "@t3tools/contracts";
+import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
+import { applyUsageLimitsUpdate, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { QuotientSettings } from "../settings.ts";
+
+const DRIVER = ProviderDriverKind.make("quotient");
+const Connection = Schema.Struct({
+  url: Schema.String,
+  token: Schema.String,
+  configPath: Schema.String,
+});
+const FailureData = Schema.Struct({
+  quotient: Schema.Struct({ status: Schema.String, resetAt: Schema.optional(Schema.String) }),
+});
+const Catalog = Schema.Struct({
+  defaultModel: Schema.String,
+  orchestratorModel: Schema.optionalKey(Schema.String),
+  models: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.optional(Schema.String),
+      provider: Schema.String,
+      account: Schema.optional(Schema.String),
+      can_orchestrate: Schema.Boolean,
+      orchestrator_modes: Schema.optional(Schema.Array(Schema.Literals(["efficient", "fast"]))),
+    }),
+  ),
+  quotas: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        subscription: Schema.String,
+        window: Schema.String,
+        percent: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+        resetsAt: Schema.NullOr(
+          Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 8640000000000000 })),
+        ),
+        limited: Schema.Boolean,
+        source: Schema.String,
+      }),
+    ),
+  ),
+});
+
+const decodeConnection = Schema.decodeUnknownSync(Connection);
+const decodeCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(Catalog));
+const decodeOrchestratorModel = Schema.decodeUnknownEffect(Schema.Struct({ model: Schema.String }));
+const decodeUsageDashboard = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(QuotientUsageDashboard),
+);
+const isUsageReadError = Schema.is(UsageReadError);
+
+function dashboardRange(window: QuotientUsageWindow) {
+  const midnight = (day: string, offsetDays: number) =>
+    DateTime.make(`${day}T00:00:00Z`).pipe(
+      Option.flatMap((date) =>
+        DateTime.makeZoned(DateTime.add(date, { days: offsetDays }), {
+          timeZone: window.timeZone,
+          adjustForTimeZone: true,
+        }),
+      ),
+    );
+  const start: Option.Option<DateTime.DateTime> =
+    window.resolution === "hour"
+      ? window.sinceTime === undefined
+        ? Option.none()
+        : DateTime.make(window.sinceTime)
+      : midnight(window.sinceDay, 0);
+  const finish: Option.Option<DateTime.DateTime> =
+    window.resolution === "hour"
+      ? window.untilTime === undefined
+        ? Option.none()
+        : DateTime.make(window.untilTime)
+      : midnight(window.untilDay, 1);
+  if (Option.isNone(start) || Option.isNone(finish)) return undefined;
+  return { from: DateTime.toEpochMillis(start.value), to: DateTime.toEpochMillis(finish.value) };
+}
+const decodeSettings = Schema.decodeSync(QuotientSettings);
+const isRequestError = Schema.is(AcpErrors.AcpRequestError);
+const isFailureData = Schema.is(FailureData);
+const isProviderDriverError = Schema.is(ProviderDriverError);
+const GenerationResponse = Schema.Struct({ status: Schema.String, text: Schema.String });
+const decodeGeneration = Schema.decodeUnknownEffect(Schema.fromJsonString(GenerationResponse));
+const decodeCommit = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      subject: Schema.NonEmptyString,
+      body: Schema.String,
+      branch: Schema.optional(Schema.NonEmptyString),
+    }),
+  ),
+);
+const decodePr = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ title: Schema.NonEmptyString, body: Schema.String })),
+);
+const decodeBranch = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ branch: Schema.NonEmptyString })),
+);
+const decodeTitle = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      title: Schema.NonEmptyString,
+      needsRefinement: Schema.optional(Schema.Boolean),
+    }),
+  ),
+);
+const decodeTranscription = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ transcription: Schema.String })),
+);
+
+export const QuotientCapabilities = {
+  ...AcpProviderCapabilities,
+  sessions: {
+    ...AcpProviderCapabilities.sessions,
+    supportsModelSwitchInSession: true,
+    supportsRuntimeModeSwitchInSession: true,
+  },
+  threads: {
+    ...AcpProviderCapabilities.threads,
+    canReadThreadSnapshot: true,
+    canRollbackThread: false,
+  },
+  turns: { ...AcpProviderCapabilities.turns, supportsSteeringByInterruptRestart: false },
+  planning: {
+    ...AcpProviderCapabilities.planning,
+    emitsPlanUpdated: false,
+    emitsTodoList: false,
+    supportsStructuredQuestions: false,
+  },
+  context: {
+    ...AcpProviderCapabilities.context,
+    canGenerateSummaries: false,
+    supportsDeltaHandoff: false,
+    supportsFullThreadHandoff: false,
+  },
+  checkpointing: {
+    ...AcpProviderCapabilities.checkpointing,
+    providerRollbackReturnsSnapshot: false,
+    providerCanReadConversationSnapshot: true,
+  },
+};
+
+export function quotientUsageLimits(
+  data: typeof Catalog.Type,
+  checkedAt: string,
+): ServerProviderUsageLimits | undefined {
+  if (!data.quotas) return undefined;
+  const windows: ServerProviderUsageWindow[] = [];
+  for (const quota of data.quotas) {
+    if (quota.percent === null) continue;
+    const modelIds = data.models
+      .filter(
+        (model) =>
+          (model.account ? `${model.provider}/${model.account}` : model.provider) ===
+          quota.subscription,
+      )
+      .map((model) => model.id);
+    if (!modelIds.length) continue;
+    const kind =
+      quota.window === "session" || quota.window === "weekly" || quota.window === "monthly"
+        ? quota.window
+        : "other";
+    windows.push({
+      id: `${quota.subscription}/${quota.window}`,
+      kind,
+      label: `${quota.subscription}: ${quota.window}`,
+      usedPercent: quota.percent,
+      modelIds,
+      ...(quota.resetsAt !== null
+        ? { resetsAt: DateTime.formatIso(DateTime.makeUnsafe(quota.resetsAt)) }
+        : {}),
+    });
+  }
+  return { checkedAt, windows };
+}
+
+export function makeQuotientFlavor(): Omit<AcpAdapterFlavor, "makeRuntime"> {
+  return {
+    driver: DRIVER,
+    capabilities: QuotientCapabilities,
+    alwaysSetModel: true,
+    supportsMcpTools: false,
+    promptMeta: ({ message, inlineContextLength, restartContinuationOfRunId }) =>
+      restartContinuationOfRunId !== undefined ||
+      message.text.slice(inlineContextLength ?? 0).trim() === "Continue where you left off."
+        ? { "quotient/resumeRun": true }
+        : undefined,
+    sessionModeForPolicy: (policy) =>
+      policy.runtimeMode === "full-access"
+        ? "full-access"
+        : policy.runtimeMode === "auto-accept-edits"
+          ? "auto-edits"
+          : "supervised",
+    runtimeModeForSessionMode: (mode) =>
+      mode === "supervised"
+        ? "approval-required"
+        : mode === "auto-edits"
+          ? "auto-accept-edits"
+          : mode === "full-access"
+            ? "full-access"
+            : undefined,
+    lockSessionModeToPolicy: true,
+    permissionDisposition: () => "ask",
+    reportsPerTurnPromptUsage: true,
+    promptFailure: (cause) => {
+      if (isRequestError(cause) && isFailureData(cause.data)) {
+        const status = cause.data.quotient.status;
+        return makeProviderFailure({
+          cause,
+          class: status === "quota_hit" ? "usage_limit" : "provider_error",
+          resetAt: cause.data.quotient.resetAt ?? null,
+          code: `quotient/${status}`,
+          retryable: false,
+        });
+      }
+      return makeProviderFailure({ cause });
+    },
+  };
+}
+
+async function readConnection(config: QuotientSettings) {
+  if (![config.connectionFile, config.cliPath, config.nodePath].every(NodePath.isAbsolute))
+    throw new Error("Configure Quotient using its core launcher");
+  const file = await NodeFSP.open(
+    config.connectionFile,
+    NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
+  );
+  let text: string;
+  try {
+    const stat = await file.stat();
+    if (
+      !stat.isFile() ||
+      stat.size > 65536 ||
+      stat.mode & 0o077 ||
+      (process.getuid && stat.uid !== process.getuid())
+    )
+      throw new Error("Unsafe Quotient connection file");
+    const bytes = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    if (offset !== stat.size) throw new Error("Quotient connection file changed");
+    text = bytes.subarray(0, offset).toString("utf8");
+  } finally {
+    await file.close();
+  }
+  const connection = decodeConnection(JSON.parse(text));
+  const url = new URL(connection.url);
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    connection.token.length < 32 ||
+    !NodePath.isAbsolute(connection.configPath)
+  )
+    throw new Error("Invalid Quotient connection");
+  return { url: url.href.replace(/\/$/, ""), token: connection.token };
+}
+
+class QuotientConnectionError extends Schema.TaggedError<QuotientConnectionError>()(
+  "QuotientConnectionError",
+  { detail: Schema.String },
+) {}
+
+const catalog = Effect.fn("QuotientDriver.catalog")(
+  function* (config: QuotientSettings) {
+    const connection = yield* Effect.tryPromise({
+      try: () => readConnection(config),
+      catch: () => new QuotientConnectionError({ detail: "Invalid private connection" }),
+    });
+    const request = HttpClientRequest.get(`${connection.url}/models`).pipe(
+      HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`),
+    );
+    const response = yield* HttpClient.execute(request).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+    );
+    const output = yield* response.stream.pipe(
+      Stream.runFoldEffect(
+        (): Buffer => Buffer.alloc(0),
+        (previous, chunk) =>
+          previous.length + chunk.length > 65536
+            ? Effect.fail(new QuotientConnectionError({ detail: "Catalog exceeds its limit" }))
+            : Effect.succeed(Buffer.concat([previous, chunk])),
+      ),
+    );
+    return yield* decodeCatalog(output.toString("utf8"));
+  },
+  Effect.timeout("4 seconds"),
+  Effect.provide(FetchHttpClient.layer),
+  Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+  Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+);
+
+const create = Effect.fn("QuotientDriver.create")(function* (
+  input: ProviderDriverCreateInput<QuotientSettings>,
+) {
+  const { instanceId, displayName, accentColor, enabled, config } = input;
+  const identity = defaultProviderContinuationIdentity({ driverKind: DRIVER, instanceId });
+  const snapshot = (
+    checkedAt: string,
+    data?: typeof Catalog.Type,
+    message?: string,
+    usageAccess = false,
+  ): ServerProvider => ({
+    instanceId,
+    driver: DRIVER,
+    ...(displayName ? { displayName } : {}),
+    ...(accentColor ? { accentColor } : {}),
+    continuation: { groupKey: identity.continuationKey },
+    enabled,
+    installed: data !== undefined,
+    version: null,
+    status: !enabled ? "disabled" : data ? "ready" : "error",
+    auth: { status: "unknown" },
+    checkedAt,
+    ...(message ? { message } : {}),
+    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+    supportsConversationRollback: false,
+    supportsTextGeneration: true,
+    ...(data?.orchestratorModel ? { orchestratorModel: data.orchestratorModel } : {}),
+    reportsContextWindow: false,
+    setup: { canAuthenticate: false, canInstall: false },
+    models: (data?.models ?? [])
+      .filter((model) => model.can_orchestrate)
+      .map((model) => ({
+        slug: model.id,
+        name: model.name ?? (model.account ? `${model.id} (${model.account})` : model.id),
+        isCustom: false,
+        isDefault: model.id === data?.defaultModel,
+        capabilities: model.orchestrator_modes
+          ? {
+              optionDescriptors: [
+                {
+                  id: "orchestrator-mode",
+                  label: "Orchestration",
+                  type: "select" as const,
+                  currentValue: "efficient",
+                  options: model.orchestrator_modes.map((mode) => ({
+                    id: mode,
+                    label: mode === "fast" ? "Fast" : "Efficient",
+                    isDefault: mode === "efficient",
+                  })),
+                },
+              ],
+            }
+          : null,
+        supportsTextGeneration: model.orchestrator_modes === undefined,
+      })),
+    slashCommands: [],
+    skills: [],
+    ...(data
+      ? {
+          usageLimits: usageAccess
+            ? quotientUsageLimits(data, checkedAt)
+            : { checkedAt, windows: [], needsUsageAccess: true },
+        }
+      : {}),
+  });
+  const current = yield* SubscriptionRef.make(
+    snapshot(
+      DateTime.formatIso(yield* DateTime.now),
+      undefined,
+      enabled ? "Checking Quotient core" : undefined,
+    ),
+  );
+  const settingsLock = yield* Semaphore.make(1);
+  const refresh = enabled
+    ? settingsLock.withPermit(
+        Effect.gen(function* () {
+          const usageAccess = yield* input.usageAccess ?? Effect.succeed(false);
+          const checkedAt = DateTime.formatIso(yield* DateTime.now);
+          const value = yield* catalog(config).pipe(
+            Effect.map((data) => snapshot(checkedAt, data, undefined, usageAccess)),
+            Effect.orElseSucceed(() =>
+              snapshot(
+                checkedAt,
+                undefined,
+                "Quotient core is unavailable or its connection is invalid",
+              ),
+            ),
+          );
+          yield* SubscriptionRef.set(current, value);
+          return value;
+        }),
+      )
+    : SubscriptionRef.get(current);
+  yield* refresh;
+  const orchestrationAdapter = yield* makeLazyProviderAdapter({
+    instanceId,
+    driver: DRIVER,
+    getCapabilities: () => Effect.succeed(QuotientCapabilities),
+    planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
+    loadModule: () => import("@t3tools/provider-acp/server/adapter"),
+    create: Effect.fn("QuotientDriver.createAdapter")(function* () {
+      const selfInvocation = yield* resolveSelfInvocation();
+      return yield* makeAcpAdapter({
+        instanceId,
+        selfInvocation,
+        clientTerminals: { shellCommands: false },
+        flavor: {
+          ...makeQuotientFlavor(),
+          makeRuntime: (runtime) =>
+            AcpSessionRuntime.make({
+              ...runtime,
+              mcpServers: [],
+              acpMcpServers: [],
+              httpMcpServers: [],
+              clientCapabilities: {},
+              authenticateOnAuthRequired: false,
+              spawn: {
+                command: config.nodePath,
+                args: [config.cliPath, "acp", "--connection", config.connectionFile],
+                env: { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" },
+                extendEnv: false,
+              },
+            }),
+        },
+      });
+    }),
+  });
+  const unavailable = (operation: string) =>
+    Effect.fail(
+      new TextGenerationError({
+        operation,
+        detail: "Accountable Quotient text generation is not available",
+      }),
+    );
+  const setOrchestratorModel = Effect.fn("QuotientDriver.setOrchestratorModel")(
+    function* (model: string) {
+      const currentProvider = yield* SubscriptionRef.get(current);
+      if (
+        !currentProvider.orchestratorModel ||
+        !currentProvider.models.some(
+          (candidate) => candidate.slug === model && candidate.supportsTextGeneration,
+        )
+      ) {
+        return yield* new ProviderDriverError({
+          driver: DRIVER,
+          instanceId,
+          detail: "Select a configured model for the Orchestrator.",
+        });
+      }
+      const connection = yield* Effect.tryPromise({
+        try: () => readConnection(config),
+        catch: () => new QuotientConnectionError({ detail: "Invalid private connection" }),
+      });
+      const request = yield* HttpClientRequest.patch(
+        `${connection.url}/settings/orchestrator`,
+      ).pipe(
+        HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`),
+        HttpClientRequest.bodyJson({ model }),
+      );
+      const response = yield* HttpClient.execute(request).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+      );
+      const saved = yield* Effect.flatMap(response.json, decodeOrchestratorModel);
+      yield* SubscriptionRef.update(current, (previous) => ({
+        ...previous,
+        orchestratorModel: saved.model,
+      }));
+    },
+    Effect.timeout("4 seconds"),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.mapError((cause) =>
+      isProviderDriverError(cause)
+        ? cause
+        : new ProviderDriverError({
+            driver: DRIVER,
+            instanceId,
+            detail: "Could not save the Orchestrator model.",
+            cause,
+          }),
+    ),
+    settingsLock.withPermit,
+  );
+  const readQuotientUsageDashboard = Effect.fn("QuotientDriver.readQuotientUsageDashboard")(
+    function* (window: QuotientUsageWindow) {
+      if (!(yield* input.usageAccess ?? Effect.succeed(false))) {
+        return yield* new UsageReadError({
+          reason: "scanFailed",
+          detail: "Usage access is disabled for this Quotient instance.",
+        });
+      }
+      const range = dashboardRange(window);
+      if (!range || range.to <= range.from) {
+        return yield* new UsageReadError({
+          reason: "invalidWindow",
+          detail: "Choose a valid usage window.",
+        });
+      }
+      const connection = yield* Effect.tryPromise({
+        try: () => readConnection(config),
+        catch: () => new QuotientConnectionError({ detail: "Invalid private connection" }),
+      });
+      const response = yield* HttpClient.execute(
+        HttpClientRequest.get(
+          `${connection.url}/usage/dashboard?from=${range.from}&to=${range.to}`,
+        ).pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`)),
+      ).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+      return yield* response.text.pipe(Effect.flatMap(decodeUsageDashboard));
+    },
+    Effect.timeout("5 seconds"),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.mapError((cause) =>
+      isUsageReadError(cause)
+        ? cause
+        : new UsageReadError({
+            reason: "scanFailed",
+            detail: "Could not read the Quotient usage dashboard.",
+            cause,
+          }),
+    ),
+  );
+  const generate = Effect.fn("QuotientDriver.generate")(
+    function* (
+      input: { cwd: string; modelSelection: ModelSelection },
+      prompt: string,
+      operation: string,
+    ) {
+      if (!enabled)
+        return yield* new TextGenerationError({ operation, detail: "Quotient is disabled" });
+      if (Object.keys(input.modelSelection.options ?? {}).length > 0)
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Quotient auxiliary model options are not supported",
+        });
+      const connection = yield* Effect.tryPromise({
+        try: () => readConnection(config),
+        catch: () => new QuotientConnectionError({ detail: "Invalid private connection" }),
+      });
+      const request = yield* HttpClientRequest.post(`${connection.url}/generate`).pipe(
+        HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`),
+        HttpClientRequest.bodyJson({
+          ...(operation === "transcription" ? {} : { workspace: input.cwd }),
+          model: input.modelSelection.model,
+          prompt,
+          operation,
+        }),
+      );
+      const response = yield* HttpClient.execute(request).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+      );
+      const output = yield* response.stream.pipe(
+        Stream.runFoldEffect(
+          (): Buffer => Buffer.alloc(0),
+          (previous, chunk) =>
+            previous.length + chunk.length > 2 * 1024 * 1024
+              ? Effect.fail(
+                  new QuotientConnectionError({ detail: "Generation response exceeds its limit" }),
+                )
+              : Effect.succeed(Buffer.concat([previous, chunk])),
+        ),
+      );
+      const result = yield* decodeGeneration(output.toString("utf8"));
+      if (result.status !== "ok")
+        return yield* new TextGenerationError({
+          operation,
+          detail: `Quotient generation ended: ${result.status}`,
+        });
+      return result.text;
+    },
+    Effect.timeout("120 seconds"),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.mapError(
+      (cause) =>
+        new TextGenerationError({
+          operation: "generate",
+          detail: "Quotient auxiliary generation failed; inspect its recorded core turn",
+          cause,
+        }),
+    ),
+  );
+  const textGeneration: ProviderTextGeneration = {
+    generateTranscriptionPostProcessing: (input) =>
+      generate(
+        input,
+        `Return JSON with key transcription. Post-process the supplied transcription using these instructions, without doing the described work:\n${input.prompt}`,
+        "transcription",
+      ).pipe(
+        Effect.flatMap(decodeTranscription),
+        Effect.mapError(
+          (cause) =>
+            new TextGenerationError({
+              cause,
+              operation: "generateTranscriptionPostProcessing",
+              detail: "Quotient transcription post-processing failed",
+            }),
+        ),
+      ),
+    generateCommitMessage: (input) =>
+      generate(input, buildCommitMessagePrompt(input).prompt, "commit").pipe(
+        Effect.flatMap(decodeCommit),
+        Effect.map((result) => ({
+          subject: sanitizeCommitSubject(result.subject),
+          body: result.body.trim(),
+          ...(result.branch === undefined
+            ? {}
+            : { branch: sanitizeFeatureBranchName(result.branch) }),
+        })),
+        Effect.mapError(
+          (cause) =>
+            new TextGenerationError({
+              cause,
+              operation: "generateCommitMessage",
+              detail: "Quotient commit-message generation failed",
+            }),
+        ),
+      ),
+    generatePrContent: (input) =>
+      generate(input, buildPrContentPrompt(input).prompt, "pr").pipe(
+        Effect.flatMap(decodePr),
+        Effect.map((result) => ({
+          title: sanitizePrTitle(result.title),
+          body: result.body.trim(),
+        })),
+        Effect.mapError(
+          (cause) =>
+            new TextGenerationError({
+              cause,
+              operation: "generatePrContent",
+              detail: "Quotient PR-content generation failed",
+            }),
+        ),
+      ),
+    generateBranchName: (input) =>
+      input.attachments?.length
+        ? unavailable("generateBranchName")
+        : generate(input, buildBranchNamePrompt(input).prompt, "branch").pipe(
+            Effect.flatMap(decodeBranch),
+            Effect.map((result) => ({
+              branch: formatGeneratedBranchName(result.branch, input.naming),
+            })),
+            Effect.mapError(
+              (cause) =>
+                new TextGenerationError({
+                  cause,
+                  operation: "generateBranchName",
+                  detail: "Quotient branch-name generation failed",
+                }),
+            ),
+          ),
+    generateThreadTitle: (input) =>
+      input.attachments?.length
+        ? unavailable("generateThreadTitle")
+        : generate(input, buildThreadTitlePrompt(input).prompt, "title").pipe(
+            Effect.flatMap(decodeTitle),
+            Effect.flatMap((result) =>
+              Effect.gen(function* () {
+                const title = yield* generatedThreadTitle(result.title);
+                return { ...result, title };
+              }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new TextGenerationError({
+                  cause,
+                  operation: "generateThreadTitle",
+                  detail: "Quotient title generation failed",
+                }),
+            ),
+          ),
+    generateReviewGuide: () => unavailable("generateReviewGuide"),
+  };
+  return {
+    instanceId,
+    driverKind: DRIVER,
+    continuationIdentity: identity,
+    displayName,
+    accentColor,
+    enabled,
+    orchestrationAdapter,
+    textGeneration,
+    ...(enabled ? { setOrchestratorModel, readQuotientUsageDashboard } : {}),
+    snapshot: {
+      resolveMaintenance: () =>
+        Effect.succeed({ provider: DRIVER, packageName: null, update: null }),
+      getSnapshot: SubscriptionRef.get(current),
+      refresh,
+      streamChanges: SubscriptionRef.changes(current),
+      applyUsageLimits: Effect.fn("QuotientDriver.applyUsageLimits")(function* (
+        update: ProviderUsageLimitsReport,
+      ) {
+        const allowed = yield* input.usageAccess ?? Effect.succeed(false);
+        yield* SubscriptionRef.update(current, (previous) => {
+          if (
+            allowed &&
+            previous.usageLimits &&
+            Date.parse(update.checkedAt) < Date.parse(previous.usageLimits.checkedAt)
+          )
+            return previous;
+          const usageLimits =
+            !allowed || update.needsUsageAccess
+              ? { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
+              : update.complete
+                ? makeUsageLimits(update)
+                : applyUsageLimitsUpdate({
+                    previous: previous.usageLimits,
+                    update,
+                    checkedAt: update.checkedAt,
+                  });
+          return {
+            ...previous,
+            usageLimits,
+            auth: {
+              status: previous.auth.status,
+              ...(allowed && !update.needsUsageAccess && (update.authLabel ?? previous.auth.label)
+                ? { label: update.authLabel ?? previous.auth.label }
+                : {}),
+            },
+          };
+        });
+      }),
+    },
+  };
+});
+
+export type QuotientDriverEnv = Effect.Services<ReturnType<typeof create>>;
+export const QuotientDriver: ProviderDriver<QuotientSettings, QuotientDriverEnv> = {
+  driverKind: DRIVER,
+  metadata: { displayName: "Quotient", supportsMultipleInstances: true, hasDefaultInstance: false },
+  configSchema: QuotientSettings,
+  defaultConfig: () => decodeSettings({}),
+  create: (input) =>
+    create(input).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER,
+            instanceId: input.instanceId,
+            detail: "Could not create Quotient provider",
+            cause,
+          }),
+      ),
+    ),
+};

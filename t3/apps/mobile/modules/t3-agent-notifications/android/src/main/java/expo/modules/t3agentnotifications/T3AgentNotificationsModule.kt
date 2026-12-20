@@ -34,6 +34,10 @@ class T3AgentNotificationsModule : Module() {
       AgentNotifications.setThreadOnScreen(path)
     }
 
+    Function("configurePrivatePush") { environment: String, scheme: String? ->
+      appContext.reactContext?.let { AgentNotifications.configurePrivatePush(it, environment, scheme) }
+    }
+
     Function("openLiveUpdateSettings") {
       val context = appContext.reactContext
       if (context == null || Build.VERSION.SDK_INT < 36) {

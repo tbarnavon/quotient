@@ -83,7 +83,7 @@ The fork includes its **own builds of the desktop and mobile apps** (`apps/deskt
 
 ## Push notifications
 
-T3 sends mobile push through T3 Connect, which is removed, so the fork sends its own. Events: worker finished or failed, approval needed, quota threshold crossed (optional).
+Quotient sends Android push directly from the paired T3 server. Alerts cover pending approvals, completed or blocked runs, and quota resets that require a manual resume. Worker results appear in the run activity.
 
 | Option | How | Trade-off |
 |---|---|---|
@@ -91,7 +91,7 @@ T3 sends mobile push through T3 Connect, which is removed, so the fork sends its
 | UnifiedPush + self-hosted ntfy (possible later, for other users) | ntfy runs on the VM behind the same proxy; the app registers as a UnifiedPush client. | No Google at all, good for de-Googled phones. React Native support needs checking, and the ntfy app (or an embedded distributor) must stay running. |
 | Desktop | OS notifications from the desktop app while it's connected. | Already in T3; no change. |
 
-Payloads carry no content, only "thread X needs you" plus an ID; the app fetches the details over the authenticated connection. This keeps prompts and code out of Google's servers.
+FCM data contains routing identifiers and the event kind. The Android app supplies the notification text and opens the paired thread over its authenticated connection. The server stores its delivery queue and registration against the pairing session so it can recover pending sends after restart and stop sending to revoked sessions.
 
 ## Rules for the fork
 

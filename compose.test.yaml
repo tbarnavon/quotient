@@ -1,0 +1,87 @@
+name: quotient-test
+
+x-projects: &projects
+  type: bind
+  source: /var/tmp/quotient-test/projects
+  target: /var/tmp/quotient-test/projects
+  bind:
+    create_host_path: false
+x-scratch: &scratch
+  type: bind
+  source: /var/tmp/quotient-test/scratch
+  target: /var/tmp/quotient-test/scratch
+  bind:
+    create_host_path: false
+x-config: &config ./quotient.test.yaml:/app/quotient.yaml:ro
+
+services:
+  sandbox-image:
+    image: quotient-sandbox:test
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    command: ["true"]
+  spawner:
+    build:
+      context: .
+      target: spawner
+    init: true
+    depends_on:
+      sandbox-image:
+        condition: service_completed_successfully
+    environment:
+      QUOTIENT_INSTALLATION: ${COMPOSE_PROJECT_NAME}
+      QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_TEST_SPAWNER_TOKEN:?Set a separate test spawner token}
+    volumes:
+      - *config
+      - *projects
+      - *scratch
+      - /var/run/docker.sock:/var/run/docker.sock
+  orchestrator:
+    build:
+      context: .
+      target: orchestrator
+    init: true
+    depends_on: [spawner]
+    ports: ["127.0.0.1:44317:4317"]
+    environment:
+      QUOTIENT_TOKEN: ${QUOTIENT_TEST_TOKEN:?Set a test API token}
+      QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_TEST_SPAWNER_TOKEN:?Set a separate test spawner token}
+    volumes:
+      - *config
+      - *projects
+      - *scratch
+      - state:/data
+      - credentials:/home/node
+      - sessions:/sessions
+    networks: [default, client]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health',{headers:{authorization:'Bearer '+process.env.QUOTIENT_TOKEN},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  client:
+    build:
+      context: .
+      target: client
+    init: true
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    ports: ["127.0.0.1:44319:4319"]
+    environment:
+      QUOTIENT_TOKEN: ${QUOTIENT_TEST_TOKEN:?Set a test API token}
+    volumes:
+      - *config
+      - *projects
+      - *scratch
+      - fork-state:/fork-state
+    networks: [client]
+
+volumes:
+  state:
+  credentials:
+  sessions:
+  fork-state:
+networks:
+  client:

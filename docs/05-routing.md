@@ -4,7 +4,9 @@
 
 ---
 
-Default: **the orchestrator answers.** Delegate when one of these applies (examples below assume a Claude orchestrator):
+**Orchestrator** is the default picker choice. The configured orchestrator LLM chooses whether to answer itself or delegate to a configured model and subscription. **Efficient** minimizes total effort at the required quality bar. It can select a stronger worker upfront to avoid expensive rework. **Fast** prioritizes elapsed time and can use independent workers concurrently when parallelism is enabled. Choose a specific model and subscription for direct execution.
+
+The orchestrator considers delegation when one of these applies (examples below assume a Claude orchestrator):
 
 | # | Trigger | Example |
 |---|---|---|
@@ -14,7 +16,7 @@ Default: **the orchestrator answers.** Delegate when one of these applies (examp
 | 4 | **Second opinion** | Cross-family review of code or a plan |
 | 5 | **Explicit request** | "Ask Gemini to…" |
 
-By default, one task goes to one model at a time. Splitting work across agents running at the same time only happens if parallelism is enabled (see [Parallelism](01-goals-and-principles.md#parallelism-off-by-default)).
+Efficient uses one worker at a time. Fast requires parallelism and at least two configured workers (see [Parallelism](01-goals-and-principles.md#parallelism-off-by-default)).
 
 Do **not** delegate: short Q&A, tasks heavily dependent on conversation context, small edits where the brief would be longer than the work.
 

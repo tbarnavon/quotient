@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -12,27 +12,58 @@ import { configSchema } from '../src/config.js';
 import { apiServer, listen } from '../src/server.js';
 import { Store } from '../src/store.js';
 import { Orchestrator } from '../src/orchestrator.js';
-import { configureFork } from '../src/t3.js';
-import type { Provider, RunRequest, ProviderEvent } from '../src/types.js';
+import { configureFork, readBridgeConnection } from '../src/t3.js';
+import { orchestratorSelection, type Provider, type RunRequest, type ProviderEvent } from '../src/types.js';
 
 const token = 'not-a-real-secret-for-acp-tests-123456789';
 async function fixture(t: TestContext) {
-  const path = mkdtempSync(join(tmpdir(), 'quotient-acp-')); const store = new Store(path);
+  const root = mkdtempSync(join(tmpdir(), 'quotient-acp-')), path = join(root, 'project'); mkdirSync(path); const store = new Store(join(root, 'state'));
   const config = configSchema.parse({ workspace_roots: [path] }); let engine: Orchestrator;
+  const resetAt = Date.now() + 60_000;
   const provider: Provider = {
+    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false },
     auth: async () => ({ loggedIn: true, detail: 'fixture' }),
     run: async function* (r: RunRequest): AsyncGenerator<ProviderEvent> {
       yield { type: 'session', id: 'provider-session' };
+      if (r.prompt.includes('save inventory') && r.prompt.includes('Saved worker evidence:')) {
+        assert.match(r.prompt, /inventory result/);
+        assert.match(r.prompt, /Client continuation context:[\s\S]*T3 runtime instructions/);
+        yield { type: 'text', text: 'continued from inventory' };
+        yield { type: 'done' }; return;
+      }
+      if (r.role === 'worker' && r.prompt.includes('save inventory')) {
+        if (r.model === 'sonnet') yield { type: 'error', message: 'worker quota', rateLimited: true, resetAt };
+        else yield { type: 'text', text: 'inventory result' };
+        yield { type: 'done' }; return;
+      }
+      if (r.role === 'orchestrator' && r.prompt.includes('save inventory')) {
+        await assert.rejects(engine.tool(r.mcpToken, 'pause_for_quota', { model: 'claude-haiku', reason: 'Too early' }), /no observed quota block/);
+        for (const model of ['claude-haiku', 'claude-sonnet']) {
+          const worker = await engine.tool(r.mcpToken, 'start_worker', { model, task: 'inventory', context: '' }) as { id: string };
+          await engine.tool(r.mcpToken, 'wait_worker', { id: worker.id });
+        }
+        await engine.tool(r.mcpToken, 'pause_for_quota', { model: 'claude-sonnet', reason: 'Wait for the validation model.' });
+        yield { type: 'done' }; return;
+      }
       if (r.prompt.includes('wait')) {
         yield { type: 'text', text: 'waiting' };
         await new Promise<void>(resolve => r.signal.addEventListener('abort', () => resolve(), { once: true })); r.signal.throwIfAborted();
       }
       if (r.role === 'orchestrator' && r.prompt.includes('delegate')) {
-        const worker = await engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'inspect', context: 'fixture' }) as { id: string };
+        const worker = await engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'inspect', context: 'fixture', reason: 'Ask for an independent inspection.' }) as { id: string };
         await engine.tool(r.mcpToken, 'wait_worker', { id: worker.id });
       }
+      if (r.prompt.includes('permission')) {
+        await engine.nativeTool(r.mcpToken, { phase: 'before', id: 'write', name: 'Write', path: 'new.txt' });
+        await engine.nativeTool(r.mcpToken, { phase: 'after', id: 'write', name: 'Write', path: 'new.txt' });
+      }
       if (r.prompt.trim() === 'fail') { yield { type: 'error', message: 'quota exceeded', rateLimited: true }; }
+      else if (r.prompt.trim().endsWith('timed quota')) {
+        yield { type: 'quota', quota: { subscription: 'claude', window: 'five_hour', percent: 100, resetsAt: resetAt, limited: true, source: 'cli' } };
+        yield { type: 'error', message: 'provider request rejected' };
+      }
       else yield { type: 'text', text: r.role === 'worker' ? 'worker result' : `answer ${r.model}` };
+      if (r.prompt.includes('measured') || (r.role === 'orchestrator' && r.prompt.includes('routing summary'))) yield { type: 'usage', usage: { input: 10, output: 3, cacheRead: 4, cacheWrite: 2, estimated: false } };
       yield { type: 'done' };
     },
   };
@@ -41,18 +72,75 @@ async function fixture(t: TestContext) {
   });
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  t.after(async () => { await engine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); rmSync(path, { recursive: true, force: true }); });
+  t.after(async () => { await engine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); rmSync(root, { recursive: true, force: true }); });
   const messages: any[] = []; let next = 0;
   const bridge = new AcpBridge(config, url, token, m => messages.push(m));
   const call = async (method: string, params: unknown) => { const id = ++next; await bridge.dispatch({ jsonrpc: '2.0', id, method, params }); return messages.find(m => m.id === id); };
   await call('initialize', { protocolVersion: 2 });
   const opened = await call('session/new', { cwd: path, mcpServers: [{ command: 'never-execute-this', args: [] }] });
   assert.ok(opened.result, JSON.stringify(opened));
-  return { bridge, call, messages, id: opened.result.sessionId as string, path, config, url, store };
+  return { bridge, call, messages, id: opened.result.sessionId as string, path, config, url, store, resetAt };
 }
+
+test('ACP quota failures carry the provider reset time and keep the session for resume', async t => {
+  const f = await fixture(t);
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'timed quota' }] });
+  assert.deepEqual(response.error.data.quotient, { status: 'quota_hit', resetAt: new Date(f.resetAt).toISOString() });
+  assert.equal(f.store.chat(f.id)?.session_id, 'provider-session');
+  assert.ok(f.store.quotas().some(q => q.window === 'unknown' && q.limited));
+  assert.ok(f.store.quotas(f.resetAt).every(q => !q.limited));
+});
+
+test('usage dashboard requires authentication and reports persisted Orchestrator attempts', async t => {
+  const f = await fixture(t);
+  await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'measured' }] });
+  const url = `${f.url}/usage/dashboard`;
+  const unauthorized = await fetch(url);
+  assert.equal(unauthorized.status, 401);
+  await unauthorized.body?.cancel();
+  const response = await fetch(`${url}?to=${Date.now() + 1}`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(response.status, 200);
+  const report = await response.json() as { modes: { runs: number; completed: number; measuredTokens: number }[] };
+  assert.equal(report.modes[0].runs, 1);
+  assert.equal(report.modes[0].completed, 1);
+  assert.equal(report.modes[0].measuredTokens, 19);
+});
+
+test('ACP resumes a saved Orchestrator run with completed worker evidence and updates one activity row', async t => {
+  const f = await fixture(t);
+  const start = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'save inventory' }] });
+  assert.deepEqual(start.error.data.quotient, { status: 'quota_hit', resetAt: new Date(f.resetAt).toISOString() });
+  const [paused] = f.store.orchestratorRuns(f.id);
+  assert.deepEqual(paused.workers.map(worker => worker.status), ['ok', 'quota_hit']);
+  const toolCallId = `quotient-run:${paused.id}`;
+  const frames = f.messages.map(message => message.params?.update).filter(update => update?.toolCallId === toolCallId);
+  assert.equal(frames[0].sessionUpdate, 'tool_call');
+  assert.ok(frames.some(update => /queued/.test(update.rawOutput)));
+  assert.ok(frames.some(update => /running/.test(update.rawOutput)));
+  assert.match(frames.at(-1).rawOutput, /Wait for the validation model/);
+  assert.ok(frames.slice(1).every(update => update.sessionUpdate === 'tool_call_update'));
+  f.store.quota({ subscription: 'claude', window: 'unknown', percent: 0, resetsAt: null, limited: false, source: 'cli' });
+  const completed = await f.call('session/prompt', {
+    sessionId: f.id, _meta: { 'quotient/resumeRun': true },
+    prompt: [{ type: 'text', text: 'Continue where you left off.' }, { type: 'text', text: 'T3 runtime instructions' }],
+  });
+  assert.equal(completed.result.stopReason, 'end_turn');
+  const runs = f.store.orchestratorRuns(f.id);
+  assert.equal(runs[1].resumedFrom, paused.id);
+  assert.equal(runs[1].rootId, paused.id);
+  assert.deepEqual(runs[1].workers, []);
+  const index = f.messages.length;
+  await f.call('session/load', { sessionId: f.id, cwd: f.path, mcpServers: [] });
+  const loaded = f.messages.slice(index).map(message => message.params?.update).find(update => update?.toolCallId === toolCallId);
+  assert.equal(loaded.rawOutput, frames.at(-1).rawOutput);
+});
 
 test('ACP sessions, model selection and persistent history use the core API', async t => {
   const f = await fixture(t);
+  f.config.models.push({ id: 'unavailable-model', provider: 'codex', model: 'native', relative_cost: 1, capabilities: ['text'], strengths: [] });
+  const second = await f.call('session/new', { cwd: f.path, mcpServers: [] });
+  assert.ok(!second.result.models.availableModels.some((model: { modelId: string }) => model.modelId === 'unavailable-model'));
+  assert.equal((await f.call('session/set_model', { sessionId: f.id, modelId: 'unavailable-model' })).error.code, -32602);
   assert.equal((await f.call('session/set_model', { sessionId: f.id, modelId: 'claude-haiku' })).result && f.store.chat(f.id)?.model, 'claude-haiku');
   assert.equal((await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'hello' }] })).result.stopReason, 'end_turn');
   assert.ok(f.messages.some(m => m.params?.update.content?.text === 'answer haiku'));
@@ -65,10 +153,71 @@ test('ACP sessions, model selection and persistent history use the core API', as
   assert.ok(messages.some(m => m.params?.update.content?.text === 'answer haiku'));
 });
 
+test('ACP shows a stable Orchestrator summary with routing and usage in live and loaded turns', async t => {
+  const f = await fixture(t);
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'delegate routing summary' }] });
+  assert.equal(response.result.stopReason, 'end_turn');
+  const summary = (messages: typeof f.messages) => messages.filter(message => message.params?.update.title === 'Orchestrator summary');
+  const [live] = summary(f.messages);
+  assert.equal(summary(f.messages).length, 1);
+  assert.equal(live.params.update.status, 'completed');
+  assert.match(live.params.update.rawOutput, /Coordinator: claude-opus .*19 tokens/);
+  assert.match(live.params.update.rawOutput, /claude-haiku .*\d+ estimated/);
+  assert.match(live.params.update.rawOutput, /Reason: Ask for an independent inspection\./);
+  assert.ok(f.messages.indexOf(live) < f.messages.indexOf(response));
+  const replay: typeof f.messages = [];
+  const resumed = new AcpBridge(f.config, f.url, token, message => replay.push(message));
+  await resumed.dispatch({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1 } });
+  await resumed.dispatch({ jsonrpc: '2.0', id: 2, method: 'session/load', params: { sessionId: f.id, cwd: f.path, mcpServers: [] } });
+  assert.ok(replay.find(message => message.id === 2)?.result);
+  assert.deepEqual(summary(replay).map(frame => frame.params.update), [live.params.update]);
+  await f.call('session/set_model', { sessionId: f.id, modelId: 'claude-sonnet' });
+  await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'direct' }] });
+  assert.equal(summary(f.messages).length, 1);
+});
+
+test('ACP exposes Orchestrator as the default and Fast only with parallel workers enabled', async t => {
+  const f = await fixture(t);
+  assert.equal(f.store.chat(f.id)?.model, orchestratorSelection);
+  const choose = (value: string) => f.call('session/set_config_option', { sessionId: f.id, configId: 'orchestrator-mode', value });
+  assert.equal((await choose('fast')).error.code, -32602);
+  const efficient = (await choose('efficient')).result.configOptions.find((option: { id: string }) => option.id === 'orchestrator-mode');
+  assert.equal(efficient.currentValue, 'efficient');
+  assert.deepEqual(efficient.options.map((option: { value: string }) => option.value), ['efficient']);
+  f.config.orchestrator.parallelism.enabled = true;
+  f.config.orchestrator.parallelism.max_workers = 2;
+  assert.ok((await choose('fast')).result);
+  assert.equal(f.store.chat(f.id)?.orchestrator_mode, 'fast');
+  const direct = await f.call('session/set_config_option', { sessionId: f.id, configId: 'model', value: 'claude-haiku' });
+  assert.ok(!direct.result.configOptions.some((option: { id: string }) => option.id === 'orchestrator-mode'));
+  assert.equal((await choose('fast')).error.code, -32602);
+});
+
+test('the authenticated Orchestrator model setting affects subsequent Orchestrator turns, not direct selections', async t => {
+  const f = await fixture(t);
+  const update = (model: string, credential?: string) => fetch(`${f.url}/settings/orchestrator`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...(credential ? { Authorization: `Bearer ${credential}` } : {}) },
+    body: JSON.stringify({ model }),
+  });
+  assert.equal((await update('claude-haiku')).status, 401);
+  assert.equal((await update(orchestratorSelection, token)).status, 400);
+  assert.deepEqual(await (await update('claude-haiku', token)).json(), { model: 'claude-haiku' });
+  assert.equal(f.store.orchestratorModel(), 'claude-haiku');
+  const prompt = () => f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'hello' }] });
+  assert.equal((await prompt()).result.stopReason, 'end_turn');
+  assert.ok(f.messages.some(message => message.params?.update.content?.text === 'answer haiku'));
+  await f.call('session/set_model', { sessionId: f.id, modelId: 'claude-sonnet' });
+  assert.equal((await prompt()).result.stopReason, 'end_turn');
+  assert.ok(f.messages.some(message => message.params?.update.content?.text === 'answer sonnet'));
+});
+
 test('worker output and role-specific done do not finish the parent ACP prompt', async t => {
   const f = await fixture(t);
-  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'delegate' }] });
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'delegate measured' }] });
   assert.equal(response.result.stopReason, 'end_turn');
+  assert.deepEqual(response.result.usage, { totalTokens: 19, inputTokens: 16, outputTokens: 3, cachedReadTokens: 4, cachedWriteTokens: 2 });
+  assert.ok(!f.messages.some(m => m.params?.update.sessionUpdate === 'usage_update'));
   assert.ok(f.messages.some(m => m.params?.update.sessionUpdate === 'tool_call' && /Worker/.test(m.params.update.title)));
   assert.ok(f.messages.some(m => m.params?.update.sessionUpdate === 'tool_call_update' && m.params.update.status === 'completed'));
   assert.ok(!f.messages.some(m => m.params?.update.sessionUpdate === 'agent_message_chunk' && m.params.update.content.text === 'worker result'));
@@ -78,7 +227,9 @@ test('worker output and role-specific done do not finish the parent ACP prompt',
 test('ACP rejects unsupported attachments, methods, invalid envelopes and concurrent turns', async t => {
   const f = await fixture(t);
   assert.equal((await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'image', data: 'x', mimeType: 'image/png' }] })).error.code, -32602);
-  assert.equal((await f.call('session/set_mode', { sessionId: f.id, modeId: 'unsafe' })).error.code, -32601);
+  assert.equal((await f.call('session/set_mode', { sessionId: f.id, modeId: 'unsafe' })).error.code, -32602);
+  assert.ok((await f.call('session/set_mode', { sessionId: f.id, modeId: 'auto-edits' })).result);
+  assert.equal(f.store.chat(f.id)?.runtime_mode, 'auto-edits');
   assert.equal((await f.call('session/new', { cwd: f.path, mcpServers: [], additionalDirectories: ['/'] })).error.code, -32602);
   await f.bridge.dispatch({ jsonrpc: '1.0' }); assert.equal(f.messages.at(-1).error.code, -32600);
 });
@@ -99,14 +250,53 @@ test('cancellation is concurrent with prompt dispatch and settles tools and the 
   await prompt; assert.equal(messages.find(m => m.id === 3).result.stopReason, 'cancelled');
 });
 
+test('ACP forwards genuine permission requests and preserves approval or denial', async t => {
+  const f = await fixture(t);
+  let bridge: AcpBridge, allowed = true;
+  const messages: any[] = [];
+  bridge = new AcpBridge(f.config, f.url, token, m => {
+    messages.push(m);
+    if (m.method === 'session/request_permission') void bridge.dispatch({ jsonrpc: '2.0', id: m.id, result: { outcome: { outcome: 'selected', optionId: allowed ? 'approve' : 'deny' } } });
+  });
+  await bridge.dispatch({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1 } });
+  await bridge.dispatch({ jsonrpc: '2.0', id: 2, method: 'session/load', params: { sessionId: f.id, cwd: f.path, mcpServers: [] } });
+  await bridge.dispatch({ jsonrpc: '2.0', id: 3, method: 'session/prompt', params: { sessionId: f.id, prompt: [{ type: 'text', text: 'permission' }] } });
+  assert.equal(messages.find(m => m.id === 3).result.stopReason, 'end_turn');
+  assert.ok(messages.some(m => m.method === 'session/request_permission'));
+  allowed = false;
+  await bridge.dispatch({ jsonrpc: '2.0', id: 4, method: 'session/prompt', params: { sessionId: f.id, prompt: [{ type: 'text', text: 'permission' }] } });
+  assert.match(messages.find(m => m.id === 4).error.message, /denied/);
+  assert.equal(f.store.approvals(f.id).length, 0);
+});
+
 test('provider failures and absent top-level terminal events are ACP errors', async t => {
   const f = await fixture(t);
-  assert.match((await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'fail' }] })).error.message, /quota/);
-  const server = createServer((req, res) => { res.end(req.url === '/chats' ? JSON.stringify({ id: f.id, model: 'claude-opus', workspace: f.path }) : JSON.stringify({ type: 'done', role: 'worker' }) + '\n'); });
+  const failed = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'fail' }] });
+  assert.match(failed.error.message, /quota/); assert.equal(failed.error.data.quotient.status, 'quota_hit');
+  const server = createServer((req, res) => { res.end(req.url === '/models' ? JSON.stringify({ defaultModel: 'claude-opus', models: [{ id: 'claude-opus', provider: 'claude', can_orchestrate: true }] }) : req.url === '/chats' ? JSON.stringify({ id: f.id, model: 'claude-opus', workspace: f.path }) : JSON.stringify({ type: 'done', role: 'worker' }) + '\n'); });
   await listen(server, 0, '127.0.0.1'); t.after(() => { server.closeAllConnections(); server.close(); });
   const messages: any[] = []; const bridge = new AcpBridge(f.config, `http://127.0.0.1:${(server.address() as { port: number }).port}`, token, m => messages.push(m));
   for (const [id, method, params] of [[1, 'initialize', { protocolVersion: 1 }], [2, 'session/new', { cwd: f.path, mcpServers: [] }], [3, 'session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'hello' }] }]] as const) await bridge.dispatch({ jsonrpc: '2.0', id, method, params });
   assert.match(messages.find(m => m.id === 3).error.message, /top-level/);
+});
+
+test('fork configuration refuses symlinks and the live installation without overwriting targets', t => {
+  const path = mkdtempSync(join(tmpdir(), 'quotient-fork-state-'));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  const config = configSchema.parse({ workspace_roots: [path] }), configPath = join(path, 'config.yaml');
+  const home = configureFork(config, configPath, 'http://127.0.0.1:12345', token, join(path, 'fork'));
+  symlinkSync(home, join(path, 'alias'));
+  assert.throws(() => configureFork(config, configPath, 'http://127.0.0.1:12345', token, join(path, 'alias')), /symlinks/);
+  assert.throws(() => configureFork(config, configPath, 'http://127.0.0.1:12345', token, join(homedir(), '.t3', 'userdata')), /live T3/);
+  const target = join(path, 'target'); writeFileSync(target, 'untouched');
+  unlinkSync(join(home, 'bridge.json')); symlinkSync(target, join(home, 'bridge.json'));
+  assert.throws(() => configureFork(config, configPath, 'http://127.0.0.1:12345', token, home), /Unsafe/);
+  assert.throws(() => readBridgeConnection(join(home, 'bridge.json')));
+  assert.equal(readFileSync(target, 'utf8'), 'untouched');
+  unlinkSync(join(home, 'bridge.json'));
+  unlinkSync(join(home, 'userdata/settings.json')); symlinkSync(target, join(home, 'userdata/settings.json'));
+  assert.throws(() => configureFork(config, configPath, 'http://127.0.0.1:12345', token, home));
+  assert.equal(readFileSync(target, 'utf8'), 'untouched');
 });
 
 test('fork setup keeps credentials out of settings and the actual ACP CLI speaks clean NDJSON', async t => {
@@ -114,8 +304,22 @@ test('fork setup keeps credentials out of settings and the actual ACP CLI speaks
   writeFileSync(configPath, `workspace_roots:\n  - ${f.path}\n`);
   const home = configureFork(f.config, configPath, f.url, token, join(f.path, 't3'));
   const settings = readFileSync(join(home, 'userdata/settings.json'), 'utf8');
-  assert.ok(!settings.includes(token)); assert.equal(JSON.parse(settings).providerInstances.claudeAgent.enabled, false);
+  assert.ok(!settings.includes(token)); assert.deepEqual(Object.keys(JSON.parse(settings).providerInstances), ['quotient']); assert.equal(JSON.parse(settings).providerInstances.quotient.driver, 'quotient');
   assert.equal(statSync(join(home, 'bridge.json')).mode & 0o777, 0o600);
+  writeFileSync(join(home, 'userdata/settings.json'), JSON.stringify({ theme: 'dark', textGenerators: { retired: { apiKey: 'retired-fixture' } }, providerInstances: { quotient: { driver: 'acpRegistry', usageAccess: 'denied' } } }));
+  configureFork(f.config, configPath, f.url, token, home);
+  const migrated = JSON.parse(readFileSync(join(home, 'userdata/settings.json'), 'utf8'));
+  assert.equal(migrated.theme, 'dark'); assert.equal(migrated.providerInstances.quotient.driver, 'quotient');
+  assert.equal(migrated.providerInstances.quotient.usageAccess, 'denied');
+  assert.ok(!Object.hasOwn(migrated, 'textGenerators'));
+  const previousBridge = readFileSync(join(home, 'bridge.json'), 'utf8');
+  for (const instance of [{ driver: 'unknown' }, { enabled: true }]) {
+    const unsupported = JSON.stringify({ theme: 'dark', providerInstances: { quotient: instance } });
+    writeFileSync(join(home, 'userdata/settings.json'), unsupported);
+    assert.throws(() => configureFork(f.config, configPath, f.url, token, home), /refusing to replace/);
+    assert.equal(readFileSync(join(home, 'userdata/settings.json'), 'utf8'), unsupported);
+    assert.equal(readFileSync(join(home, 'bridge.json'), 'utf8'), previousBridge);
+  }
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/cli.js', import.meta.url)), 'acp', '--connection', join(home, 'bridge.json')], { stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => child.kill('SIGTERM')); child.stderr.resume();
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();

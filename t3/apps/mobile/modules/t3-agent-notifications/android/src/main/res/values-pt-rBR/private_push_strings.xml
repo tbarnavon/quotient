@@ -1,0 +1,7 @@
+<resources>
+    <string name="quotient_push_channel">Alertas de execução do Quotient</string>
+    <string name="quotient_push_approval">Há uma aprovação pendente.</string>
+    <string name="quotient_push_completed">Uma execução foi concluída.</string>
+    <string name="quotient_push_blocked">Uma execução precisa da sua atenção.</string>
+    <string name="quotient_push_quota">Já é possível retomar uma execução.</string>
+</resources>

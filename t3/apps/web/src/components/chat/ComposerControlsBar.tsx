@@ -1,4 +1,5 @@
 import type { ChatComposerProps } from "./ChatComposer";
+import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
@@ -6,14 +7,9 @@ import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
-import {
-  ComposerFooterModeControls,
-  ComposerModelPicker,
-  type RuntimeModeOption,
-} from "./ComposerFooterControls";
+import { ComposerFooterModeControls, type RuntimeModeOption } from "./ComposerFooterControls";
 import {
   type EnvironmentId,
-  type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type RuntimeMode,
@@ -71,10 +67,6 @@ export function ComposerControlsBar(props: {
   onAddProvider: (() => void) | undefined;
   providerCatalogPending: boolean;
   isSendBusy: boolean;
-  multipleModelsEnabled: boolean;
-  multipleModelSelections: ChatComposerProps["multipleModelSelections"];
-  onMultipleModelSelectionsChange: ChatComposerProps["onMultipleModelSelectionsChange"];
-  selectedModelSelection: ModelSelection;
   onProviderModelSelect: ChatComposerProps["onProviderModelSelect"];
   activeThreadModelSelection: ChatComposerProps["activeThreadModelSelection"];
   selectedModelForPickerWithCustomFallback: string;
@@ -116,10 +108,6 @@ export function ComposerControlsBar(props: {
     onAddProvider,
     providerCatalogPending,
     isSendBusy,
-    multipleModelsEnabled,
-    multipleModelSelections,
-    onMultipleModelSelectionsChange,
-    selectedModelSelection,
     onProviderModelSelect,
     activeThreadModelSelection,
     selectedModelForPickerWithCustomFallback,
@@ -187,7 +175,7 @@ export function ComposerControlsBar(props: {
     : [];
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
-    <ComposerModelPicker
+    <ProviderModelPicker
       environmentId={environmentId}
       workspaceCwd={props.workspaceCwd}
       compact={false}
@@ -195,11 +183,7 @@ export function ComposerControlsBar(props: {
       // The trigger grows away from this edge when its model or effort label changes.
       popupAlign={composerControlsCollapsed ? "start" : "end"}
       disabled={providerCatalogPending || isSendBusy}
-      multipleModelsEnabled={multipleModelsEnabled}
-      multipleModelSelections={multipleModelSelections}
-      onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
-      selectedModelSelection={selectedModelSelection}
-      onProviderModelSelect={onProviderModelSelect}
+      onInstanceModelChange={onProviderModelSelect}
       activeInstanceId={
         providerCatalogPending
           ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)

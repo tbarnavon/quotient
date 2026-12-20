@@ -2,9 +2,9 @@
 
 > **v0: Claude-first core and unofficial T3 client fork** · 2026-12-18 · MIT
 
-Manage existing subscriptions smarter, not faster. The orchestrator answers by default and delegates only when a cheaper model, quota balancing, a capability or an explicit request justifies it. One turn per chat and one worker by default; capped worker parallelism is opt-in. Separate chats may run concurrently.
+Choose **Orchestrator** to let an LLM select models and subscriptions for the task. **Efficient** is the default and minimizes total effort and quota while meeting the task’s quality bar. **Fast** prioritizes completion time and can run independent workers in parallel when enabled. Choose a specific model to run it directly. Separate chats may run concurrently.
 
-This repository contains the execution core and the actual T3 source fork in `t3/`, pinned to `fd984a52213a027cbe6713fbd8408e4e2e38d5ea`. Quotient is **unofficial and not affiliated with, endorsed by, or maintained by T3 Tools, Inc.** The client uses its own branding and an authenticated ACP bridge to the core. Native installers and Firebase push are not delivered in this milestone. See [fork scope and boundaries](t3/STRIPPED.md).
+This repository contains the execution core and the actual T3 source fork in `t3/`, pinned to `fd984a52213a027cbe6713fbd8408e4e2e38d5ea`. Quotient is **unofficial and not affiliated with, endorsed by, or maintained by T3 Tools, Inc.** The client uses its own branding and an authenticated ACP bridge to the core. See [fork scope and boundaries](t3/STRIPPED.md).
 
 ## Included
 
@@ -13,9 +13,12 @@ This repository contains the execution core and the actual T3 source fork in `t3
 - Native Claude Read/Write/Edit/Glob/Grep/NotebookEdit in a Linux session boundary; scoped MCP shell execution, usage and worker start/status/wait/stop, progress and escalation tools.
 - Persistent per-session Unix identities and private CLI homes, Landlock ABI 3+, native restricted mode and pre-execution capability/budget checks. No same-user model-execution fallback.
 - Per-chat and per-tool locks, no recursive delegation, observed-token/tool-call/delegation/time limits, quota-window notes at 5% steps. Unknown quota stays unknown; expired windows do not become fictional zero-percent estimates.
+- Expandable **Orchestrator summaries** in chat activity. Each reports the coordinating model and subscription, worker choices and their stated reasons, measured and estimated tokens, elapsed time, parallel worker count and observed quota holds. Direct-model turns skip the summary.
+- **Orchestrator run** activity shows worker progress, approvals and quota blocks as they happen. Run checkpoints keep completed worker results across restarts. After an interruption or a quota failure, send `Continue where you left off.` in the same Orchestrator chat. If a command or edit may have been interrupted, the run flags it for inspection before work is repeated. Earlier approvals never authorize a recovered operation.
 - Separate Docker spawner, fixed image, workspace-root allowlist, no credentials/socket in sandboxes, no native CLI tools, no host-shell fallback.
 - On-demand Qoder and Kimi Code subscription usage lookup, separate from model execution; successful observations persist alongside token accounting.
-- Codex stream-event parser and argument builder. **Codex execution is disabled** until its native file tools can be isolated; Gemini/Qoder/Kimi model execution is not implemented.
+- Dedicated execution adapters for Claude Code, Codex, Qoder CLI and Kimi Code. Codex, Qoder and Kimi each require an explicit executable entry and use scoped MCP tools for project access.
+- Resume at reset in the T3 client when an ACP provider supplies a reset time or an exhausted quota window supplies one. A limit without a known reset can be resumed manually.
 
 ## Local development
 
@@ -66,15 +69,18 @@ With the core API running:
 
 ```sh
 npm start -- usage --provider qoder
+npm start -- usage --provider qoder --account work
 npm start -- usage --provider kimi
 npm start -- usage
 ```
 
-Install and sign in to the official CLIs on the **API server**. Lookup was tested with Qoder CLI **1.2.0**, Kimi Code **2.9.0**, and Linux's `script` utility. Trusted executable paths can be set in `quotient.yaml` as `usage_lookup: { qoder: /absolute/path/to/qodercli, kimi: /absolute/path/to/kimi }`; remote clients cannot choose executables.
+Sign in to the official CLIs on the **API server**. Lookup was previously checked with Qoder CLI **1.2.0**, Kimi Code **2.9.0**, and Linux's `script` utility. The Compose image includes the execution versions below. Set trusted usage executables with `usage_lookup: { qoder: /absolute/path/to/qodercli, kimi: /absolute/path/to/kimi }`.
 
-Qoder's JSON status checks login; its native `/usage` view supplies plan/add-on credit pools through a temporary PTY. The statusline route did not emit credits during testing and is not used. Qoder's text format may change, and this lookup requires Linux. Kimi's official `web --json` service provides subscription windows through its authenticated loopback usage endpoint. Its ephemeral local token stays in memory; the official CLI owns cloud authentication. Kimi K3 shares account subscription windows: this is not a fabricated model-specific quota or per-chat token count.
+Quotient refreshes configured Qoder accounts on startup and every minute using each account's configured credential home. The Qoder CLI's usage control request reads account-wide usage and its current credit pools without sending a model prompt. Older or unavailable structured responses fall back to `/usage` via a Linux PTY. Routing uses the reported account-wide limit and the configured switch threshold. An exhausted individual credit pool does not block routing. Plan expiration does not establish a credit-reset schedule.
 
-Neither lookup submits a model prompt, extracts subscription OAuth tokens, or adds MCP tools. Lookups are bounded to 45 seconds, concurrent requests are deduplicated, and results are cached for 30 seconds. Read the returned `status` (`ok`, `login_required`, or `unavailable`); missing/expired percentages stay unknown. Credit amounts are provider-reported observations with an `observedAt` timestamp, not spending estimates. Successful snapshots appear in ordinary `usage` and existing usage consumers; lookup failures do not overwrite the last successful observation. Qoder/Kimi are not installed in the supplied Docker image.
+Kimi's official `web --json` service provides subscription windows through its authenticated loopback usage endpoint. Its ephemeral local token stays in memory, and the official CLI owns cloud authentication.
+
+Lookups are bounded to 45 seconds, concurrent requests are deduplicated per account, and results are cached for 30 seconds. Read the returned `status` (`ok`, `login_required`, or `unavailable`). Successful provider snapshots appear in ordinary `usage` with an `observedAt` timestamp. Qoder percentages become unknown after three minutes without a fresh snapshot.
 
 ## T3 client fork
 
@@ -98,17 +104,46 @@ npm run fork:setup -- --config quotient.yaml
 npm run fork:start -- --config quotient.yaml --port 4319 --host 127.0.0.1
 ```
 
-Open the pairing URL printed by the fork server in your browser; pairing links are credentials, so keep them private. Select an existing project whose directory is allowed by `workspace_roots`, then use the **Quotient** provider and a configured Claude model. Text prompts stream through the core; attachments are rejected by the bridge. Use the same configured absolute workspace paths on the server and in the core. Models, history and cancellation use the core's persistent chat IDs.
+Open the pairing URL printed by the fork server in your browser and keep the link private. Select a project allowed by `workspace_roots`. The Quotient model picker defaults to **Orchestrator** with **Efficient** selected. **Fast** appears when `orchestrator.parallelism.enabled` is true and `max_workers` is at least two. In **Settings → Providers → Quotient**, use **Orchestrator model** to choose which model coordinates both modes. The server saves the selection and uses it from the next Orchestrator turn. Until a model is saved, Quotient uses `orchestrator.model` from its YAML configuration. The coordinator decides when to answer directly or delegate to the configured models and subscriptions. Choose a named model in the picker for direct execution. Text prompts stream through the core, which owns chat history and cancellation. Use the same absolute workspace paths on the server and in the core.
 
-`npm run fork:dev -- --config quotient.yaml` starts the upstream development runner with an explicit isolated home and no live-database seeding. `.quotient/t3/bridge.json` holds the API credential with mode `0600`; it is server-side, never shipped to web/mobile clients. Existing fork settings are not overwritten on each launch. Do not use `~/.t3/userdata` or upstream release/update scripts. Keep the fork server private; use TLS and additional access controls for remote connections.
+`npm run fork:dev -- --config quotient.yaml` starts the upstream development runner with an explicit isolated home and no live-database seeding. `.quotient/t3/bridge.json` holds the API credential with mode `0600`; it is server-side, never shipped to web/mobile clients. The launcher preserves unrelated settings and configures the dedicated Quotient driver and model defaults on each launch. A denied usage-access setting stays denied. Do not use `~/.t3/userdata` or upstream release/update scripts. Keep the fork server private; use TLS and additional access controls for remote connections.
 
 Desktop is configured as a remote client, with local/WSL backends and auto-updates disabled. Android source uses `dev.quotient.app`, its own scheme, no upstream EAS ownership and no OTA updates; producing a signed APK requires your own signing setup. Neither native desktop installers nor an Android device build have been verified.
 
-**User-operated terminal, git/worktree, file editing and integration actions in the T3 UI run on the host.** Only model-side tools routed through Quotient use its sandbox policy. The client server and its human operators are trusted; initial native-provider disabling does not prevent an operator from changing settings. Hosted Connect/Clerk/telemetry and automatic text generation are disabled, but tightly coupled upstream subsystems remain in source. See [STRIPPED.md](t3/STRIPPED.md) and [fork attribution](t3/README.md).
+**User-operated terminal, git/worktree, file editing and integration actions in the T3 UI run on the host.** Only model-side tools routed through Quotient use its sandbox policy. The client server and its human operators are trusted. The production server registers the dedicated Quotient driver. Titles are generated on request, and source-control writing and voice cleanup use the configured subscription model. The production server omits hosted Connect, guest, external-agent MCP, peer-pairing, device proxy, telemetry proxy and webhook HTTP routes. Some upstream RPCs, client surfaces and source packages remain. See [STRIPPED.md](t3/STRIPPED.md) and [fork attribution](t3/README.md).
 
 ## Docker deployment
 
-One Linux Docker host, one spawner instance. Host workspace paths must match mount paths **exactly** in both services and sandboxes. The supplied Compose file uses `/projects`; provision workspace directories and files as writable by the configured sandbox GID (default 1000), including group-writable existing files and group-writable/searchable directories. Session processes share that workspace group and use umask 0002; Landlock restricts them to the selected project despite shared group access. Quotient does **not** recursively change host-mounted ownership, modes or ACLs. Do not use a directory containing credentials as a workspace root.
+### Disposable test stack
+
+Run this on a Linux host with Docker Engine and Compose. The stack builds the core, T3 client, spawner, and sandbox images from the checkout. It uses its own volumes and binds the API and T3 client to loopback ports `44317` and `44319`. The workspace and scratch directories have identical host and container paths so the spawner can bind them into model sandboxes.
+
+```sh
+sudo install -d -o "$(id -u)" -g 1000 -m 2775 \
+  /var/tmp/quotient-test/projects /var/tmp/quotient-test/projects/smoke \
+  /var/tmp/quotient-test/scratch
+export QUOTIENT_TEST_TOKEN="$(openssl rand -hex 32)"
+export QUOTIENT_TEST_SPAWNER_TOKEN="$(openssl rand -hex 32)"
+docker compose -f compose.test.yaml up -d --build
+docker compose -f compose.test.yaml exec orchestrator qodercli login
+docker compose -f compose.test.yaml exec client node t3/apps/server/dist/bin.mjs auth pairing create \
+  --base-dir /fork-state --base-url http://127.0.0.1:44319
+```
+
+Open the pairing link and use `/var/tmp/quotient-test/projects/smoke` as the workspace. The test config defaults to Qoder with Efficient and Fast available. For a second Qoder subscription, sign into the named account from a separate credential home. The quota commands below make no model calls.
+
+```sh
+docker compose -f compose.test.yaml exec orchestrator sh -c \
+  'install -d -m 700 /home/node/accounts/qoder-second && HOME=/home/node/accounts/qoder-second QODER_CONFIG_DIR=/home/node/accounts/qoder-second/.qoder qodercli login'
+docker compose -f compose.test.yaml exec orchestrator node dist/src/cli.js usage --provider qoder
+docker compose -f compose.test.yaml exec orchestrator node dist/src/cli.js usage --provider qoder --account second
+```
+
+Open **Usage → Quotient usage** and refresh to see both snapshots. The same test config exposes Claude, Codex, and Kimi after you sign into each CLI in the orchestrator container. Use the login commands below with `docker compose -f compose.test.yaml exec orchestrator`. Use `docker compose -f compose.test.yaml down` to stop the stack and preserve its sessions and usage for a restart check.
+
+### Standard deployment
+
+One Linux Docker host, one spawner instance. Host workspace paths must match mount paths **exactly** across the fork server, core, spawner and sandboxes. The supplied Compose file uses `/projects`; provision workspace directories and files as writable by the configured sandbox GID (default 1000), including group-writable existing files and group-writable/searchable directories. Session processes share that workspace group and use umask 0002; Landlock restricts them to the selected project despite shared group access. Quotient does **not** recursively change host-mounted ownership, modes or ACLs. Do not use a directory containing credentials as a workspace root.
 
 ```sh
 cp quotient.example.yaml quotient.yaml
@@ -117,13 +152,36 @@ docker build -f Dockerfile.sandbox -t quotient-sandbox:0.0.1 .
 docker compose build
 docker compose run --rm --no-deps orchestrator claude auth login
 docker compose up -d
+docker compose exec client node t3/apps/server/dist/bin.mjs auth pairing create \
+  --base-dir /fork-state --base-url http://127.0.0.1:4319
 ```
 
-The operator's native Claude login is persisted in `claude-home`; transcripts/usage in `data`; private per-session CLI homes in `sessions`. The login's `.claude/.credentials.json` and `.claude.json` must not be world-readable. On first use, native state is copied opaquely into the selected private home with its dedicated UID/credential group; the official CLI owns authentication and refresh there, and resume reuses that home. Quotient does not implement OAuth calls or merge refreshed credentials back into the operator login. Keep the data and sessions volumes together: immutable identity bindings reject mismatched restored state. Only the spawner has the Docker socket. Only the API is published, on host loopback `127.0.0.1:4317`; use a TLS reverse proxy with additional authentication and rate limiting for remote access. Never publicly expose the spawner. The API bearer token grants control of projects and access to transcripts, so treat it as a password.
+Compose builds the core and the fork server as separate services. The core API binds to host loopback on port `4317` and the fork server on `4319`. Use the printed one-time pairing link with the browser or a remote client. For remote access, put a TLS reverse proxy with additional authentication and rate limiting in front of port `4319`, and use the proxy's public URL as `--base-url` when creating a pairing link. Keep the core API and spawner private.
 
-Sandboxes have no network, read-only root filesystems, a temporary `/tmp`, dropped capabilities, no-new-privileges, 1 CPU, 1 GiB RAM and 128 processes. Only the selected project is mounted writable. Node, Python, git, build tools and ffmpeg are included; dependency downloads and installing extra system tools are intentionally unavailable in v0. Prepare dependencies in the project or extend the sandbox image deliberately. Each model conversation owns its own sandbox, which is stopped when that conversation ends; project files survive but `/tmp` does not. The spawner independently caps concurrent worker containers per chat, including containers still being created. Chats sharing a project share its files; project-level races are not prevented.
+To enable Codex, set `sessions.codex_binary` to `/usr/local/bin/quotient-codex` and add a `provider: codex` model using your Codex model ID. The core image pins Codex CLI 0.174.0. Use the official CLI to save a ChatGPT login in the persisted credential home:
 
-On restart the spawner removes leftover containers labeled `quotient.managed=true`; do not run multiple Quotient spawners on the same daemon. SQLite marks unfinished calls/prompts interrupted and preserves CLI session IDs. Services stop active work on SIGTERM. Back up the data and login volumes securely.
+```sh
+docker compose run --rm --no-deps orchestrator codex -c 'cli_auth_credentials_store="file"' login --device-auth
+```
+
+For a named Codex account, set its `credential_home` to the directory containing `.codex/auth.json` and reference the account ID from the model. Selecting that model as `orchestrator.model` makes Codex the default. Live login refresh and workspace coding remain to be verified on a Docker host.
+
+To enable Qoder CLI **1.1.107** or Kimi Code **2.9.0**, uncomment the provider entry in `sessions` and add a model as shown in [quotient.example.yaml](quotient.example.yaml). Use the native model ID from your subscription. Qoder uses its headless JSON stream and Kimi uses its native ACP server. Both use a private login home and the same scoped workspace tools. Kimi token accounting uses estimates when the CLI reports only context usage.
+
+```sh
+docker compose run --rm --no-deps orchestrator qodercli login
+docker compose run --rm --no-deps orchestrator kimi login
+```
+
+Named accounts can point `credential_home` at a separate private login directory containing `.qoder` or `.kimi-code`. Reference the account ID in each model that should use it.
+
+When Kimi reports a quota failure without a reset timestamp, Quotient checks the same private login's native usage endpoint for exhausted windows. Resume at reset becomes available when the provider supplies usable timing.
+
+The operator's native Claude login is persisted in `claude-home`, transcripts and usage in `data`, private per-session CLI homes in `sessions`, and fork settings and pairing state in `fork-state`. The login's `.claude/.credentials.json` and `.claude.json` must not be world-readable. On first use, native state is copied opaquely into the selected private home with its dedicated UID and credential group. The official CLI owns authentication and refresh there, and resume reuses that home. Quotient does not implement OAuth calls or merge refreshed credentials back into the operator login. Keep the data and sessions volumes together so immutable identity bindings can reject mismatched restored state. Only the spawner has the Docker socket. The API bearer token grants control of projects and access to transcripts, so treat it as a password.
+
+Sandboxes have no network, read-only root filesystems, a temporary `/tmp`, dropped capabilities, no-new-privileges, 1 CPU, 1 GiB RAM and 128 processes. Only the selected project is mounted writable. Node, Python, git, build tools and ffmpeg are included; dependency downloads and installing extra system tools are intentionally unavailable in v0. Prepare dependencies in the project or extend the sandbox image deliberately. Each sandbox runs with its conversation’s persisted Unix UID. Successful chat turns can reuse the chat sandbox until its idle timeout. Worker sandboxes close when workers finish. Stopping a sandbox clears `/tmp` and preserves project files. The spawner independently caps concurrent worker containers per chat, including containers still being created. Chats sharing a project share its files; project-level races are not prevented.
+
+On restart the spawner removes containers labeled for its installation. Compose scopes recovery by project name and configured data directory. Standalone spawners with identical data-directory strings on the same daemon need distinct, stable `QUOTIENT_INSTALLATION` values. SQLite marks unfinished calls/prompts interrupted and preserves CLI session IDs. Services stop active work on SIGTERM. Back up the data and login volumes securely.
 
 ## API
 
@@ -132,29 +190,40 @@ Every endpoint needs `Authorization: Bearer <QUOTIENT_TOKEN>`, except `/tools` a
 | Method | Path | Input / output |
 |---|---|---|
 | GET | `/health` | Version |
+| PATCH | `/settings/orchestrator` | `{ "model": "claude-sonnet" }` → save the coordinating model |
 | GET | `/chats` | Persistent chat list |
-| POST | `/chats` | `{ "workspace": "/projects/example", "model": "claude-opus" }` → chat |
-| GET | `/chats/:id` | Chat, prompts and events for ACP history |
-| PATCH | `/chats/:id` | `{ "model": "claude-haiku" }`; rejects changes during a turn |
-| POST | `/chats/:id/turns` | `{ "prompt": "..." }` → newline-delimited JSON events |
+| POST | `/chats` | `{ "workspace": "/projects/example" }` → Efficient Orchestrator chat. Pass `model` for direct execution or `orchestrator_mode: fast` when enabled. |
+| GET | `/chats/:id` | Chat, prompts, events and run checkpoints for ACP history |
+| PATCH | `/chats/:id` | Change `model` or `orchestrator_mode` between turns |
+| POST | `/chats/:id/turns` | `{ "prompt": "..." }` → newline-delimited JSON events. Pass `resume: true` to continue the latest interrupted or quota-blocked Orchestrator run. |
 | POST | `/chats/:id/stop` | Cancel active turn |
 | GET | `/chats/:id/events` | Persisted events |
+| GET | `/chats/:id/runs` | Saved Orchestrator runs, also available via `runs --chat UUID` |
 | GET | `/usage` | Token totals, current quota windows and last successful subscription observations |
+| GET | `/usage/dashboard` | Subscription totals and Efficient/Fast run metrics. Accepts a start-inclusive `from` and end-exclusive `to` in epoch milliseconds. |
 | GET | `/usage/qoder` or `/usage/kimi` | On-demand native subscription lookup; same bearer authentication |
 
 The final prompt event is `{"type":"done","status":"ok",...}` **without a role**. Provider-level `done` events have a role and do not terminate the prompt stream. Worker events carry `workerId`. A 409 rejects a simultaneous turn in the same chat. Keep one API process per database: locking is process-local, not distributed.
 
+Orchestrator turns write an `orchestrator_summary` event before the final `done`. The chat and CLI use this event for the per-turn routing and usage breakdown. Repeated tool failures count observed attempts after the first failure. Quota observations describe reported subscription windows.
+
+The `orchestrator_run` stream event updates the run activity row. The LLM coordinator can replan or pause after it observes a worker quota block. A pause with a known reset uses T3’s existing **Resume at reset** flow. Each continuation is a new turn linked to the saved run with a fresh turn budget.
+
+Open **Usage** on web, desktop, or Android to see **Quotient usage** for the selected environment and period. The dashboard reads stored usage and the latest reported quota windows. Mode comparisons include failed and cancelled attempts, and a resumed turn counts as a separate attempt. Average elapsed time uses recorded wall-clock timing, including for parallel runs. Subscription totals include recorded direct-model and auxiliary calls, while mode totals cover Orchestrator turns.
+
+## Android push setup
+
+1. In your own Firebase project, enable the Cloud Messaging API and add an Android app for `dev.quotient.app`. Use the matching `.development` or `.preview` package for those builds. Set `QUOTIENT_ANDROID_GOOGLE_SERVICES_FILE` to the downloaded `google-services.json` path before Android prebuild and rebuild the APK. For the GitHub Actions APK, set the repository variable `QUOTIENT_ANDROID_GOOGLE_SERVICES_JSON` to the Android app configuration. [Expo Android configuration](https://docs.expo.dev/push-notifications/fcm-credentials/)
+2. Set `QUOTIENT_FCM_CREDENTIALS_FILE` in the T3 server environment to the path of a service-account JSON key with permission to send FCM messages for that project. For Docker Compose, mount it read-only and set the in-container path on the `client` service. Keep the key out of the APK and the repository. Restart the server after configuring it. [FCM server authorization](https://firebase.google.com/docs/cloud-messaging/send/v1-api)
+3. Pair Android with the server, then open **Settings → Notifications** and turn on alerts for that environment. Approvals open the matching request when it is still pending. Finished runs alert in the background. Automatic quota resumes stay quiet.
+
 ## Verification and limits
 
-39 core/ACP automated tests cover configuration, SQLite recovery, event/usage parsing, quota/reset notes, serial/default and opt-in capped workers, budgets, escalation, cancellation, HTTP auth, real stdio MCP/native-hook subprocesses, per-conversation sandbox ownership, path/symlink rejection and subprocess termination. The compiled launcher also passed a real Linux Landlock test for workspace file operations, outside-file reads/truncation/rename and other session homes; this test does not prove distinct-UID deployment or native credential refresh. Native usage tests also cover missing telemetry, authentication, cache/deduplication, persistence, redirects, output bounds, timeouts and child cleanup. Both real provider lookup commands passed through the authenticated API and persisted snapshots, with zero model calls recorded. A real-Claude smoke test passed through the CLI and HTTP API, called MCP `get_usage`, returned `ok` and recorded real tokens plus five-hour/weekly quota percentages.
+The core suite covers budgets, approvals, Linux filesystem isolation, worker interactions, scratch chats, read-only usage queries, artifact ownership, evaluation fixtures, and the approval-based knowledge updater. Use `npm test` for local verification. Fixture tests use an injected Docker runner. Native sandbox execution, credential refresh across resumed sessions, and the coding-quality evaluation still need a Docker host and an authenticated provider.
 
-The server/web and desktop bundles built successfully, and 40 targeted fork regression tests passed. The real web client passed authenticated connection, permitted project creation, a Haiku response through the ACP/core bridge, history restoration, model listing and cancellation checks in Chromium with isolated data. The fork's format/lint/type-check command failed before analysis because its native formatter exited 132; it is not a passing check.
+Token accounting uses CLI telemetry when available and marks text-length estimates when it is missing. A provider can spend tokens before its telemetry arrives, so a response can overshoot its budget. Quota notes are delivered at the next user turn. `get_usage` is available within a turn. Relative model costs remain uncalibrated.
 
-**Docker is unavailable in the implementation environment. Docker builds, container isolation and the live coding spike have not been verified.** Container tests use an injected Docker runner; they are not evidence of live isolation or coding quality. Run the spike on your Docker host before relying on this for coding.
-
-Token budgets stop work when telemetry arrives, not before a provider spends tokens; a response can overshoot the limit. Missing telemetry uses a flagged text-length estimate, never claims zero-cost success. Tool count, time and delegation limits are hard caps. Quota routing is model-directed with a code gate on worker launches; unknown quota does not block a provider, and direct answers remain possible when a subscription is low. There is no measured token-to-quota estimator yet. Quota notes are delivered at the next user turn, not injected mid-generation; use `get_usage` within a turn.
-
-Native shell, skills and native subagents remain disabled in Claude. Native file tools now replace the MCP file wrappers, with private Unix sessions, Landlock, restricted mode and trusted native pre/post-tool hooks. The complete distinct-UID/credential-refresh/resume and native-file-plus-MCP-shell coding spike still needs validation in Docker. Worker parallelism is opt-in and capped at both layers; internet-only sandbox egress and scratch-chat creation are not implemented yet. Worker redirect/interactive questions, automatic instruction updates, evaluation claims and push notifications are also pending. The imported client fork is a first milestone, not complete removal of every upstream subsystem. Users are responsible for their providers' terms of service. No remote repository creation or publishing is part of v0.
+Native Claude file tools use a private Unix identity, Landlock, and pre/post-tool hooks. The Codex process runs outside the project directory with its private CLI home and a single executable allowed by Landlock. Both adapters send workspace commands through the sandbox. Networkless sandboxes are the only supported mode. The fork still needs complete upstream source stripping, Android FCM push, and client wiring for core attachments and artifacts. Native installer and Android device validation remain outstanding.
 
 ## Design docs (target architecture)
 

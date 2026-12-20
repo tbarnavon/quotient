@@ -22,6 +22,11 @@ import { useWorkspaceEnvironments } from "../../state/workspace";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { relayManagedEnvironmentIds } from "./environmentSections";
+import {
+  configurePrivateAndroidPush,
+  supportsPrivateAndroidPush,
+} from "../agent-awareness/androidNotifications";
+import { registerPrivateAndroidPush } from "../agent-awareness/privatePushRegistration";
 
 export interface RelayEnvironmentView {
   readonly environment: RelayClientEnvironmentRecord;
@@ -88,8 +93,25 @@ export function useConnectionController() {
         }),
       }),
     );
-  const removeEnvironment = (environmentId: EnvironmentId) =>
-    removeEnvironmentMutation(environmentId);
+  const removeEnvironment = async (environmentId: EnvironmentId) => {
+    if (supportsPrivateAndroidPush()) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 1500);
+      configurePrivateAndroidPush(environmentId, false);
+      const deadline = new Promise<void>((resolve) =>
+        controller.signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      try {
+        await Promise.race([
+          registerPrivateAndroidPush(environmentId, { action: "disable" }, controller.signal),
+          deadline,
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    return removeEnvironmentMutation(environmentId);
+  };
   const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     setEnvironmentEnabledMutation({ environmentId, enabled });
   const setEnvironmentPinned = (environmentId: EnvironmentId, pinned: boolean) =>

@@ -1,8 +1,4 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-
-import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
-import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
@@ -20,26 +16,31 @@ async function loadConfig(variant: string | undefined) {
 }
 
 it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
-  await expect(loadConfig(value)).rejects.toThrow(
-    "APP_VARIANT must be development, preview, or production.",
-  );
+  await expect(loadConfig(value)).rejects.toThrow("Invalid APP_VARIANT");
 });
 
 it.each([
   [undefined, "dev.quotient.app"],
   ["production", "dev.quotient.app"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
+  ["development", "dev.quotient.app.development"],
+  ["preview", "dev.quotient.app.preview"],
+])("builds a direct-connect Android app for APP_VARIANT=%j", async (value, identifier) => {
   const config = await loadConfig(value);
-  expect(config.ios?.bundleIdentifier).toBe(identifier);
+  expect(config.platforms).toEqual(["android"]);
+  expect(config.ios).toBeUndefined();
   expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it.
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
-  );
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
-  ]);
-  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+  expect(config.android?.intentFilters).toBeUndefined();
+  expect(config.extra?.relay).toEqual({ url: null });
+  expect(config.extra?.clerk).toEqual({ publishableKey: null, jwtTemplate: null });
+});
+
+it("enables direct Android push only for a Firebase-configured build", async () => {
+  vi.stubEnv("QUOTIENT_ANDROID_GOOGLE_SERVICES_FILE", " ");
+  const plain = await loadConfig("production");
+  expect(plain.android?.googleServicesFile).toBeUndefined();
+  expect(plain.extra?.privateAndroidPush).toBe(false);
+  vi.stubEnv("QUOTIENT_ANDROID_GOOGLE_SERVICES_FILE", "/build/quotient-google-services.json");
+  const configured = await loadConfig("production");
+  expect(configured.android?.googleServicesFile).toBe("/build/quotient-google-services.json");
+  expect(configured.extra?.privateAndroidPush).toBe(true);
 });

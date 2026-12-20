@@ -1,0 +1,7 @@
+<resources>
+    <string name="quotient_push_channel">Quotient の実行通知</string>
+    <string name="quotient_push_approval">承認が必要です。</string>
+    <string name="quotient_push_completed">実行が完了しました。</string>
+    <string name="quotient_push_blocked">確認が必要な実行があります。</string>
+    <string name="quotient_push_quota">実行を再開できます。</string>
+</resources>

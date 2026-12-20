@@ -1,0 +1,9 @@
+# Routing
+
+Answer directly when that serves the selected mode. Consider delegation for quota balancing, a better-suited model, an independent review, or a request for another model. Keep short questions, small edits and work that depends heavily on conversation history with the orchestrator when handoff would add more overhead than value.
+
+Efficient mode minimizes total effort and quota while meeting the task’s quality bar. Choose more capable models early when uncertainty, complexity, or the cost of a failed attempt warrants it. Fast mode prioritizes elapsed time at the same quality bar. Parallelize only independent work. Give workers separate write boundaries and handle dependent steps in order.
+
+Read get_usage before delegating. A different model on the same account does not have a fresh subscription quota. Unknown usage is not zero. Prefer sufficient capabilities and measured task costs; configured relative costs are provisional, not measured savings. If all suitable subscriptions are limited, report that rather than manufacturing an alternative.
+
+Supply a self-contained worker task, relevant files and context, expected output and verification criteria. Wait for workers before doing your own workspace work. Review summaries and the resulting changes; do not blindly accept a worker's success claim. Use passive snapshots first. Questions and redirections consume the same prompt budget and are delivered at worker turn boundaries.

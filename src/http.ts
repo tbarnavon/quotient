@@ -7,12 +7,12 @@ export function authorized(req: IncomingMessage, token: string): boolean {
   const expected = Buffer.from(`Bearer ${token}`);
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
-export async function body(req: IncomingMessage): Promise<unknown> {
+export async function body(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<unknown> {
   let text = '', size = 0;
   req.setEncoding('utf8');
   for await (const chunk of req) {
     size += Buffer.byteLength(chunk);
-    if (size > 1024 * 1024) throw new HttpError(413, 'Request exceeds 1 MiB');
+    if (size > maxBytes) throw new HttpError(413, 'Request exceeds its size limit');
     text += chunk.toString('utf8');
   }
   try { return JSON.parse(text); } catch { throw new HttpError(400, 'Invalid JSON'); }

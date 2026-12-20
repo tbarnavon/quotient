@@ -1,0 +1,7 @@
+<resources>
+    <string name="quotient_push_channel">Quotient-Laufmeldungen</string>
+    <string name="quotient_push_approval">Eine Freigabe wartet auf dich.</string>
+    <string name="quotient_push_completed">Ein Lauf ist abgeschlossen.</string>
+    <string name="quotient_push_blocked">Ein Lauf benötigt deine Aufmerksamkeit.</string>
+    <string name="quotient_push_quota">Ein Lauf kann jetzt fortgesetzt werden.</string>
+</resources>

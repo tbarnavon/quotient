@@ -242,6 +242,20 @@
   ],
   "packageOverrides": [
     {
+      "name": "effect-acp",
+      "license": "MIT AND Apache-2.0",
+      "sourceUrl": "https://github.com/agentclientprotocol/agent-client-protocol",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 T3 Tools Inc."]
+        },
+        {
+          "licenseId": "Apache-2.0"
+        }
+      ]
+    },
+    {
       "name": "entities",
       "version": "8.1.0",
       "license": "BSD-2-Clause",

@@ -1844,6 +1844,19 @@ export function createServerEnvironmentAtoms<R, E>(
     welcome,
     updateOutcome,
     legacyThreadMigration,
+    setOrchestratorModel: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-orchestrator-model",
+      tag: WS_METHODS.serverSetOrchestratorModel,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+    }),
+    quotientUsageDashboard: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:quotient-usage-dashboard",
+      tag: WS_METHODS.serverGetQuotientUsageDashboard,
+      staleTimeMs: 30_000,
+    }),
     consumeResetCredit: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:consume-reset-credit",
       tag: WS_METHODS.providerConsumeResetCredit,
@@ -2230,10 +2243,6 @@ export function createServerEnvironmentAtoms<R, E>(
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",
       tag: WS_METHODS.serverCheckSecretSource,
-    }),
-    listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:list-text-generator-models",
-      tag: WS_METHODS.serverListTextGeneratorModels,
     }),
     retryResourceTelemetry: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:retry-resource-telemetry",

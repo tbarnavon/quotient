@@ -235,6 +235,7 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
   readonly draft?: NewTaskDraftRouteParams;
   readonly inspector?: ThreadInspectorTarget;
   readonly prompt?: string | string[];
+  readonly approvalId?: string;
 }>;
 
 interface ThreadRouteScreenProps extends ThreadRouteScreenRouteProps {
@@ -759,7 +760,12 @@ function ThreadRouteContent(
   });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
-  const requests = useSelectedThreadRequests();
+  const approvalId =
+    selectedThread?.id === firstRouteParam(props.route.params?.threadId) &&
+    selectedThread?.environmentId === firstRouteParam(props.route.params?.environmentId)
+      ? firstRouteParam(props.route.params?.approvalId)
+      : null;
+  const requests = useSelectedThreadRequests(approvalId);
   useThreadStatusAnnouncements({
     threadKey:
       selectedThread === null || isProviderNativeSubagentThread(selectedThread.source)

@@ -90,6 +90,7 @@ import {
   providerAuthLabel,
 } from "./providerStatus";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { OrchestratorModelSetting } from "./OrchestratorModelSetting";
 
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -1439,6 +1440,13 @@ export function ProviderInstanceCard({
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
         <SettingsRow title={gt`Status`} status={statusContent} />
+        {environmentId && liveProvider?.orchestratorModel ? (
+          <OrchestratorModelSetting
+            environmentId={environmentId}
+            provider={liveProvider}
+            readOnly={readOnly || !canWriteSettings}
+          />
+        ) : null}
         <SettingsRow
           title={gt`Display name`}
           control={

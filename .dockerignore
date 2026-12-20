@@ -2,6 +2,16 @@
 node_modules
 dist
 .quotient
+.quotient-scratch
 .env
 quotient.yaml
 *.db*
+t3/**/node_modules
+t3/**/dist
+t3/**/dist-electron
+t3/**/.vite-plus
+t3/**/.env
+t3/**/.env.*
+t3/apps/mobile/android
+t3/apps/mobile/ios
+t3/release

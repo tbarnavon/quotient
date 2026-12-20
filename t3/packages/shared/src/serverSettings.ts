@@ -10,8 +10,6 @@ import {
   isProviderAvailable,
   isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
-  resolveTextGenerationSelectionEnabled,
-  textGeneratorForSelection,
   isProviderTextGenerationCapable,
   type McpServerName,
   type McpServerProjectOverride,
@@ -51,7 +49,7 @@ export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
-  return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
+  return resolveProjectProviderInstanceEnabled(settings, null, selection.instanceId);
 }
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [
@@ -110,15 +108,11 @@ function defaultTextGenerationModel(driver: ProviderDriverKind): string {
   );
 }
 
-/** A text generator, or a provider whose snapshot can generate text; no snapshots trusts settings. */
 function isTextGenerationTargetUsable(
-  settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
   instanceId: ProviderInstanceId,
 ): boolean {
-  if (providers === undefined || textGeneratorForSelection(settings, instanceId) !== undefined) {
-    return true;
-  }
+  if (providers === undefined) return true;
   const provider = providers.find((candidate) => candidate.instanceId === instanceId);
   return (
     provider?.enabled === true &&
@@ -134,20 +128,19 @@ export function resolveSourceControlWriterModelSelection(
 ): ModelSelection {
   const selection = settings.sourceControlWriterModelSelection;
   return selection &&
-    resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
+    isTextGenerationTargetUsable(providers, selection.instanceId)
     ? selection
     : settings.textGenerationModelSelection;
 }
 
 function isReviewGuideTargetUsable(
-  settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
   instanceId: ProviderInstanceId,
 ): boolean {
   const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
   return (
-    isTextGenerationTargetUsable(settings, providers, instanceId) &&
+    isTextGenerationTargetUsable(providers, instanceId) &&
     (provider === undefined || isProviderCheckoutInvestigationCapable(provider))
   );
 }
@@ -158,11 +151,9 @@ export function resolveReviewGuideModelSelection(
   projectId: ProjectId | null,
 ): ModelSelection {
   const selection = settings.reviewGuideModelSelection;
-  // Text generators and non-investigating agents cannot investigate a checkout read-only.
   return selection &&
-    textGeneratorForSelection(settings, selection.instanceId) === undefined &&
     resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isReviewGuideTargetUsable(settings, providers, selection.instanceId)
+    isReviewGuideTargetUsable(providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
@@ -175,7 +166,7 @@ export function resolveSpeechPostProcessingModelSelection(
   const selection = settings.speechPostProcessingModelSelection;
   return selection &&
     isModelSelectionProviderEnabled(settings, selection) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    isTextGenerationTargetUsable(providers, selection.instanceId)
     ? selection
     : settings.textGenerationModelSelection;
 }
@@ -430,7 +421,6 @@ export function applyServerSettingsPatch(
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
-    textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
@@ -675,22 +665,6 @@ export function applyServerSettingsPatch(
           usageLimitSources: mergeSettingsEntries(
             current.usageLimitSources,
             usageLimitSourcesPatch,
-          ),
-        }
-      : {}),
-    ...(textGeneratorsPatch !== undefined
-      ? {
-          textGenerators: mergeSettingsEntries(
-            current.textGenerators,
-            Object.fromEntries(
-              Object.entries(textGeneratorsPatch).flatMap(([id, entry]) =>
-                entry === null || !("update" in entry)
-                  ? [[id, entry]]
-                  : Object.hasOwn(current.textGenerators, id)
-                    ? [[id, entry.update]]
-                    : [],
-              ),
-            ),
           ),
         }
       : {}),

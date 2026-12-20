@@ -1,19 +1,17 @@
-import { access, chmod, chown, copyFile, lstat, mkdir, realpath, readFile, writeFile } from 'node:fs/promises';
+import { access, chmod, chown, copyFile, lstat, mkdir, open, realpath, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Config } from './config.js';
 import { capture } from './process.js';
-import { workspace } from './spawner.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { workspace, protectWorkspace } from './spawner.js';
 import type { Store } from './store.js';
 import type { RunRequest } from './types.js';
+import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
 
-export type SessionLaunch = { command: string; args: string[]; env: NodeJS.ProcessEnv; home: string };
+export type SessionLaunch = { command: string; args: string[]; env: NodeJS.ProcessEnv; home: string; cwd?: string; model?: string };
 export interface SessionRuntime { prepare(request: RunRequest, command: string, args: (request: RunRequest) => string[]): Promise<SessionLaunch> }
 
-function within(base: string, path: string): boolean {
-  const rel = relative(base, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
 export function sessionEnv(home: string): NodeJS.ProcessEnv {
   return {
     PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'),
@@ -21,6 +19,67 @@ export function sessionEnv(home: string): NodeJS.ProcessEnv {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_CLAUDEAI_MCP_SERVERS: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', DISABLE_AUTOUPDATER: '1',
   };
+}
+
+export function sessionIdentity(identity: string, provider: string, account?: string): string {
+  if (provider === 'claude' && !account) return identity;
+  const hex = createHash('sha256').update(JSON.stringify([identity, provider, account ?? 'default'])).digest('hex').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+async function trustedExecutable(command: string): Promise<string> {
+  const path = await realpath(command);
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    const magic = Buffer.alloc(4);
+    await file.read(magic, 0, magic.length, 0);
+    if (!stat.isFile() || stat.uid !== 0 || (stat.mode & 0o6022) || !(stat.mode & 0o001) || magic.toString('hex') !== '7f454c46') {
+      throw new Error('The session executable must be a root-owned native Linux binary');
+    }
+    return path;
+  } finally { await file.close(); }
+}
+
+async function writeSessionFile(path: string, value: string, uid: number): Promise<void> {
+  const temp = join(dirname(path), `.quotient-${randomUUID()}`);
+  try {
+    await writeFile(temp, value, { flag: 'wx', mode: 0o600 });
+    await chown(temp, uid, uid);
+    await rename(temp, path);
+  } finally { await unlink(temp).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
+}
+
+async function copyLoginFile(home: string, credentialHome: string, name: string, uid: number, claude: boolean): Promise<void> {
+  const target = join(home, name);
+  try {
+    const stat = await lstat(target);
+    if (!stat.isFile() || stat.uid !== uid || (!claude && (stat.mode & 0o077))) throw new Error('Unsafe native CLI state');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const source = join(credentialHome, name);
+    const stat = await lstat(source);
+    if (!stat.isFile() || stat.size > 1024 * 1024 || (stat.mode & (claude ? 0o007 : 0o077)) || (!claude && await realpath(source) !== source)) {
+      throw new Error('Unsafe native CLI login state');
+    }
+    await copyFile(source, target, constants.COPYFILE_EXCL);
+    await chown(target, uid, uid); await chmod(target, claude ? 0o640 : 0o600);
+  }
+}
+
+async function checkCodexLogin(path: string, uid: number): Promise<void> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.uid !== uid || (stat.mode & 0o077) || stat.size > 1024 * 1024) throw new Error('Unsafe Codex login file');
+    const buffer = Buffer.alloc(stat.size + 1);
+    const { bytesRead } = await file.read(buffer);
+    if (bytesRead !== stat.size) throw new Error('Codex login file changed during startup');
+    let mode: unknown;
+    try { mode = JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'))?.auth_mode; }
+    catch { throw new Error('Invalid Codex login file'); }
+    if (mode !== 'chatgpt') throw new Error('Codex requires a ChatGPT subscription login saved by the official CLI');
+  } finally { await file.close(); }
 }
 
 export class LinuxSessions implements SessionRuntime {
@@ -35,11 +94,18 @@ export class LinuxSessions implements SessionRuntime {
   async prepare(r: RunRequest, command: string, args: (request: RunRequest) => string[]): Promise<SessionLaunch> {
     await this.check();
     if (!r.identity || !/^[a-f0-9-]{36}$/.test(r.identity)) throw new Error('Missing stable CLI session identity');
-    const path = await workspace(r.cwd, this.config.workspace_roots);
-    for (const protectedPath of [this.config.data_dir, this.config.sessions.home_root, this.config.sessions.credential_home]) {
-      if (within(path, protectedPath) || within(protectedPath, path)) throw new Error('Workspace overlaps protected session or credential storage');
-    }
-    const uid = this.store.sessionIdentity(r.identity, path);
+    const provider = r.provider ?? 'claude';
+    if (provider !== 'claude' && provider !== 'codex' && provider !== 'qoder' && provider !== 'kimi') throw new Error('No isolated session policy for this provider');
+    const claude = provider === 'claude';
+    const codex = provider === 'codex';
+    const nodeCli = provider === 'kimi' || provider === 'qoder' ? await nodeProviderEntry(provider, command) : undefined;
+    const executable = codex ? await trustedExecutable(command) : nodeCli ? await trustedExecutable(process.execPath) : command;
+    const account = r.account ? this.config.accounts.find(a => a.id === r.account && a.provider === provider) : undefined;
+    if (r.account && !account) throw new Error('Unknown provider account');
+    const credentialHome = account?.credential_home ?? this.config.sessions.credential_home;
+    const path = await workspace(r.cwd, [...this.config.workspace_roots, this.config.scratch_root]);
+    await protectWorkspace(path, this.config, dirname(this.store.path));
+    const uid = this.store.sessionIdentity(r.identity, path, provider, r.account);
     const root = this.config.sessions.home_root;
     await mkdir(root, { recursive: true, mode: 0o711 });
     const rootStat = await lstat(root);
@@ -54,26 +120,45 @@ export class LinuxSessions implements SessionRuntime {
     await mkdir(home, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
     const homeStat = await lstat(home);
     if (!homeStat.isDirectory() || (homeStat.uid !== 0 && homeStat.uid !== uid) || (homeStat.mode & 0o077)) throw new Error('Unsafe session home');
-    for (const dir of [home, join(home, '.claude'), join(home, 'tmp'), join(home, '.cache')]) {
+    const vendorDirs = claude ? ['.claude'] : codex ? ['.codex'] : provider === 'qoder'
+      ? ['.qoder', '.qoder/.auth'] : ['.kimi-code', '.kimi-code/credentials'];
+    for (const dir of [home, ...vendorDirs.map(name => join(home, name)), join(home, 'tmp'), join(home, '.cache')]) {
       await mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
       const s = await lstat(dir);
       if (!s.isDirectory() || (s.uid !== 0 && s.uid !== uid)) throw new Error('Unsafe session directory');
       await chown(dir, uid, uid); await chmod(dir, 0o700);
     }
-    for (const name of ['.claude/.credentials.json', '.claude.json']) {
-      const target = join(home, name);
-      try {
-        const s = await lstat(target);
-        if (!s.isFile() || s.uid !== uid) throw new Error('Unsafe native CLI state');
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        const source = join(this.config.sessions.credential_home, name);
-        const s = await lstat(source);
-        if (!s.isFile() || s.size > 1024 * 1024 || (s.mode & 0o007)) throw new Error('Unsafe native CLI login state');
-        await copyFile(source, target, constants.COPYFILE_EXCL);
-        await chown(target, uid, uid); await chmod(target, 0o640);
-      }
+    const kimi = provider === 'kimi' ? await kimiSessionConfig(credentialHome, r.model) : undefined;
+    const loginFiles = kimi ? [kimi.credential, '.kimi-code/device_id'] : provider === 'qoder'
+      ? ['.qoder/.auth/user', '.qoder/.auth/machine_id'] : codex ? ['.codex/auth.json'] : ['.claude/.credentials.json', '.claude.json'];
+    for (const name of loginFiles) await copyLoginFile(home, credentialHome, name, uid, claude);
+    const env = sessionEnv(home);
+    let cwd = path;
+    if (!claude) {
+      cwd = join(root, `${uid}.cwd`);
+      await mkdir(cwd, { mode: 0o555 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
+      const directory = await lstat(cwd);
+      if (!directory.isDirectory() || directory.uid !== 0 || (directory.mode & 0o222)) throw new Error('Unsafe provider working directory');
     }
-    return { command: this.config.sessions.launcher, args: [String(uid), String(this.config.spawner.gid), path, home, '--', command, ...args({ ...r, cwd: path, isolatedHome: home })], env: sessionEnv(home), home };
+    if (codex) {
+      await checkCodexLogin(join(home, '.codex/auth.json'), uid);
+      env.CODEX_HOME = join(home, '.codex');
+      env.QUOTIENT_MCP_TOKEN = r.mcpToken;
+    }
+    if (kimi) {
+      env.KIMI_CODE_HOME = join(home, '.kimi-code');
+      env.DO_NOT_TRACK = '1';
+      await writeSessionFile(join(env.KIMI_CODE_HOME, 'config.toml'), kimi.contents, uid);
+    }
+    if (provider === 'qoder') {
+      const mcp = { mcpServers: { quotient: { type: 'http', url: new URL('/qoder-tools', r.mcpUrl).href,
+        headers: { Authorization: `Bearer ${r.mcpToken}` }, trust: true, timeout: 650000 } } };
+      await writeSessionFile(join(home, 'quotient-mcp.json'), JSON.stringify(mcp), uid);
+    }
+    const launcherArgs = [String(uid), String(this.config.spawner.gid), cwd, home];
+    const providerArgs = args({ ...r, cwd, isolatedHome: home });
+    return { command: this.config.sessions.launcher, args: [...launcherArgs, ...(nodeCli
+      ? ['--node-cli', executable, nodeCli.root, '--permission', '--allow-fs-read=*', `--allow-fs-write=${home}`, nodeCli.entry]
+      : [codex ? '--single-executable' : '--', executable]), ...providerArgs], env, home, cwd, model: kimi?.model };
   }
 }

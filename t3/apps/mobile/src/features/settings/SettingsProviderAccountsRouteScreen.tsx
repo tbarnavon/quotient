@@ -60,25 +60,34 @@ export function SettingsProviderAccountsRouteScreen() {
             <T>Select a connected environment.</T>
           </Text>
         ) : (
-          selectedTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
-              {!permittedEnvironments.has(environment.environmentId) ? (
-                <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">
-                    <T>Limited permissions</T>
-                  </Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
-                  </Text>
-                </View>
-              ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                />
-              )}
-            </SettingsSection>
-          ))
+          selectedTargets.map((environment) => {
+            const providers = managedProviders(environment, providersByEnvironment);
+            return (
+              <SettingsSection key={environment.environmentId} title={environment.label}>
+                {providers
+                  .filter((provider) => provider.orchestratorModel !== undefined)
+                  .map((provider) => (
+                    <OrchestratorModelSetting
+                      key={provider.instanceId}
+                      environment={environment}
+                      provider={provider}
+                    />
+                  ))}
+                {!permittedEnvironments.has(environment.environmentId) ? (
+                  <View className="gap-1 p-4">
+                    <Text className="text-base text-foreground">
+                      <T>Limited permissions</T>
+                    </Text>
+                    <Text className="text-sm text-foreground-muted">
+                      {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
+                    </Text>
+                  </View>
+                ) : (
+                  <EnvironmentProviders environment={environment} providers={providers} />
+                )}
+              </SettingsSection>
+            );
+          })
         )}
       </ScreenScrollView>
     </SettingsScreen>
@@ -111,7 +120,9 @@ function EnvironmentProviders({
           divider={index > 0}
         />
       ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
+      {accounts.length === 0 &&
+      claudeAccounts.length === 0 &&
+      !providers.some((provider) => provider.orchestratorModel !== undefined) ? (
         <Text className="p-4 text-foreground-muted">
           <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
         </Text>
@@ -126,6 +137,66 @@ function EnvironmentProviders({
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
+  );
+}
+
+function OrchestratorModelSetting({
+  environment,
+  provider,
+}: {
+  readonly environment: SettingsTarget;
+  readonly provider: ServerProvider;
+}) {
+  const gt = useGT();
+  const label = gt`Orchestrator model`;
+  const command = serverEnvironment.setOrchestratorModel;
+  const canWrite = useAtomValue(command.permissionAtom(environment.environmentId));
+  const save = useAtomCommand(command);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const models = provider.models.filter((model) => model.supportsTextGeneration === true);
+  const active = models.find((model) => model.slug === provider.orchestratorModel);
+  async function select(model: string) {
+    if (!canWrite || pending || model === provider.orchestratorModel) return;
+    setPending(true);
+    setFailed(false);
+    try {
+      const result = await save({
+        environmentId: environment.environmentId,
+        input: { instanceId: provider.instanceId, model },
+      });
+      setFailed(result._tag === "Failure" && !isAtomCommandInterrupted(result));
+    } finally {
+      setPending(false);
+    }
+  }
+  const value = active?.name ?? provider.orchestratorModel ?? label;
+  return (
+    <View className="gap-2 p-4">
+      <Text className="text-base text-foreground">{label}</Text>
+      <Text className="text-sm text-foreground-muted">{gt`Coordinates Efficient and Fast from the next Orchestrator turn.`}</Text>
+      {canWrite && !pending && models.length > 0 ? (
+        <Menu
+          title={label}
+          actions={models.map((model) => ({
+            id: model.slug,
+            title: model.name,
+            state: model.slug === provider.orchestratorModel ? "on" : "off",
+          }))}
+          onPressAction={({ nativeEvent }) => void select(nativeEvent.event)}
+        >
+          <ControlPill variant="pill" label={value} accessibilityLabel={label} />
+        </Menu>
+      ) : (
+        <Text className="text-sm text-foreground">{value}</Text>
+      )}
+      {failed ? (
+        <Text
+          accessibilityRole="alert"
+          className="text-sm text-foreground"
+        >{gt`Could not save the Orchestrator model.`}</Text>
+      ) : null}
+    </View>
   );
 }
 

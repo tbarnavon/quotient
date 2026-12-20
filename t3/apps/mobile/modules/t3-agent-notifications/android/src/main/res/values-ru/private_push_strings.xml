@@ -1,0 +1,7 @@
+<resources>
+    <string name="quotient_push_channel">Уведомления о задачах Quotient</string>
+    <string name="quotient_push_approval">Требуется ваше одобрение.</string>
+    <string name="quotient_push_completed">Задача завершена.</string>
+    <string name="quotient_push_blocked">Задача требует внимания.</string>
+    <string name="quotient_push_quota">Задачу можно возобновить.</string>
+</resources>

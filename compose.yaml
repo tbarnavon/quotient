@@ -12,10 +12,36 @@ services:
     volumes:
       - ./quotient.yaml:/app/quotient.yaml:ro
       - /projects:/projects
+      - /scratch:/scratch
       - data:/data
+      - knowledge:/app/knowledge
       - claude-home:/home/node
       - sessions:/sessions
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health',{headers:{authorization:'Bearer '+process.env.QUOTIENT_TOKEN},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     depends_on: [spawner]
+    networks: [default, client]
+  client:
+    build:
+      context: .
+      target: client
+    init: true
+    restart: unless-stopped
+    ports: ["127.0.0.1:4319:4319"]
+    environment:
+      QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
+    volumes:
+      - ./quotient.yaml:/app/quotient.yaml:ro
+      - /projects:/projects
+      - /scratch:/scratch
+      - fork-state:/fork-state
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    networks: [client]
   spawner:
     build:
       context: .
@@ -24,12 +50,18 @@ services:
     restart: unless-stopped
     environment:
       QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set QUOTIENT_SPAWNER_TOKEN}
+      QUOTIENT_INSTALLATION: ${COMPOSE_PROJECT_NAME}
     volumes:
       - ./quotient.yaml:/app/quotient.yaml:ro
       - /projects:/projects
+      - /scratch:/scratch
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [default]
 volumes:
   data:
+  knowledge:
   claude-home:
   sessions:
+  fork-state:
+networks:
+  client:

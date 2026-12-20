@@ -1,35 +1,75 @@
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { Config } from './config.js';
+import { orchestratorSelection } from './types.js';
 
 export const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-export const bridgeConnectionSchema = z.object({ url: z.url(), token: z.string().min(32), configPath: z.string() }).strict();
+export const bridgeConnectionSchema = z.object({ url: z.url().refine(value => { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash; }), token: z.string().min(32), configPath: z.string().refine(isAbsolute) }).strict();
+function privateDirectory(path: string): void {
+  let parent = path;
+  for (;;) {
+    try { if (realpathSync(parent) !== parent) throw new Error('Fork state must not contain symlinks'); break; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; parent = dirname(parent); }
+  }
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(path);
+  if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) throw new Error('Fork state must be an owned directory');
+  chmodSync(path, 0o700);
+}
+function readJson(path: string, privateFile: boolean): unknown {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd), max = privateFile ? 65536 : 2 * 1024 * 1024;
+    if (!stat.isFile() || stat.size > max || (process.getuid && stat.uid !== process.getuid()) || (privateFile && (stat.mode & 0o077))) throw new Error('Unsafe fork configuration file');
+    const bytes = Buffer.alloc(stat.size + 1); let offset = 0;
+    while (offset < bytes.length) { const count = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!count) break; offset += count; }
+    if (offset !== stat.size) throw new Error('Fork configuration changed while reading');
+    return JSON.parse(bytes.subarray(0, offset).toString('utf8'));
+  } finally { closeSync(fd); }
+}
+function writeJson(path: string, value: unknown): void {
+  try { const stat = lstatSync(path); if (!stat.isFile() || (process.getuid && stat.uid !== process.getuid())) throw new Error('Unsafe fork configuration file'); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  const temporary = join(dirname(path), `.${basename(path)}-${randomUUID()}`);
+  try { writeFileSync(temporary, JSON.stringify(value, null, 2), { flag: 'wx', mode: 0o600 }); renameSync(temporary, path); }
+  finally { try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } }
+}
 export function configureFork(config: Config, configPath: string, url: string, token: string, home = join(projectRoot, '.quotient/t3')): string {
-  const state = join(home, 'userdata'); mkdirSync(state, { recursive: true, mode: 0o700 }); chmodSync(home, 0o700); chmodSync(state, 0o700);
+  home = resolve(home);
+  const live = join(homedir(), '.t3'), inside = (a: string, b: string) => { const path = relative(a, b); return path === '' || (!path.startsWith('..') && !isAbsolute(path)); };
+  if (inside(live, home) || inside(home, live)) throw new Error('The live T3 installation cannot be used as fork state');
+  privateDirectory(home);
+  const state = join(home, 'userdata'); privateDirectory(state);
   const connection = join(home, 'bridge.json');
-  writeFileSync(connection, JSON.stringify(bridgeConnectionSchema.parse({ url, token, configPath: resolve(configPath) })), { mode: 0o600 }); chmodSync(connection, 0o600);
   const settingsPath = join(state, 'settings.json');
-  if (!existsSync(settingsPath)) {
-    writeFileSync(settingsPath, JSON.stringify({
+  let previous: Record<string, unknown>;
+  try { previous = z.record(z.string(), z.unknown()).parse(readJson(settingsPath, false)); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; previous = {}; }
+  const instances = z.record(z.string(), z.unknown()).parse(previous.providerInstances ?? {});
+  const quotient = z.object({ driver: z.string() }).passthrough().safeParse(instances.quotient);
+  if (instances.quotient !== undefined && !quotient.success) throw new Error('Malformed Quotient instance; refusing to replace its settings');
+  if (quotient.success && !['acpRegistry', 'quotient'].includes(quotient.data.driver)) throw new Error('Unknown Quotient instance driver; refusing to replace its settings');
+  delete previous.textGenerators;
+  writeJson(connection, bridgeConnectionSchema.parse({ url, token, configPath: resolve(configPath) }));
+  writeJson(settingsPath, {
+      ...previous,
       providerInstances: {
-        codex: { driver: 'codex', enabled: false }, claudeAgent: { driver: 'claudeAgent', enabled: false },
-        quotient: { driver: 'acpRegistry', displayName: 'Quotient', enabled: true, usageAccess: 'denied', config: {
-          source: 'local', enabled: true, commandPath: process.execPath,
-          commandArgs: [join(projectRoot, 'dist/src/cli.js'), 'acp', '--connection', connection],
-          customModels: config.models.filter(m => m.provider === 'claude').map(m => m.id) },
+        quotient: { driver: 'quotient', displayName: 'Quotient', enabled: true, usageAccess: quotient.success && quotient.data.usageAccess === 'denied' ? 'denied' : 'allowed', config: {
+          connectionFile: connection, nodePath: process.execPath, cliPath: join(projectRoot, 'dist/src/cli.js') },
         },
       },
-      defaultModelSelection: { instanceId: 'quotient', model: config.orchestrator.model },
-      textGenerationModelSelection: { instanceId: 'codex', model: 'default' },
-      textGenerators: {}, mcpGatewayEnabled: false,
-    }, null, 2), { flag: 'wx', mode: 0o600 });
-  }
+      defaultModelSelection: { instanceId: 'quotient', model: orchestratorSelection },
+      textGenerationModelSelection: { instanceId: 'quotient', model: config.orchestrator.model },
+      mcpGatewayEnabled: false,
+  });
   return home;
 }
-export function readBridgeConnection(path: string): z.infer<typeof bridgeConnectionSchema> { return bridgeConnectionSchema.parse(JSON.parse(readFileSync(path, 'utf8'))); }
+export function readBridgeConnection(path: string): z.infer<typeof bridgeConnectionSchema> { return bridgeConnectionSchema.parse(readJson(path, true)); }
 export function forkEnvironment(home: string): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (/^(QUOTIENT_TOKEN|QUOTIENT_SPAWNER_TOKEN|T3CODE_|VITE_|EXPO_PUBLIC_|OTEL_)/.test(key)) delete env[key];

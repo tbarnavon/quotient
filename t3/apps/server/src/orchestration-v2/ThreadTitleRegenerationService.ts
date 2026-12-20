@@ -1,9 +1,6 @@
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
-  type ChatAttachment,
-  type MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type RunId,
@@ -18,7 +15,6 @@ import type * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -37,9 +33,7 @@ export class ThreadTitleRegenerationService extends Context.Service<
     readonly execute: (input: {
       readonly threadId: ThreadId;
       readonly requestId: CommandId;
-      readonly kind:
-        | { readonly type: "initial"; readonly messageId: MessageId }
-        | { readonly type: "regenerate" };
+      readonly kind: { readonly type: "regenerate" };
     }) => Effect.Effect<
       void,
       | OrchestratorV2Error
@@ -56,16 +50,8 @@ type Outcome =
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
-// Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
-const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
-// An auth, permission or quota refusal fails the same way on every attempt.
-const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
-
-const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
-
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   const lines = isTextGenerationError(error)
@@ -93,7 +79,7 @@ const make = Effect.gen(function* () {
   const complete = (input: {
     readonly threadId: ThreadId;
     readonly requestId: CommandId;
-    readonly kind: { readonly type: "initial" | "regenerate" };
+    readonly kind: { readonly type: "regenerate" };
     readonly outcome: Outcome;
   }) =>
     threads
@@ -103,14 +89,10 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
-        ...(input.kind.type === "regenerate"
-          ? {
-              outcome: {
-                status: input.outcome.status,
-                ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
-              },
-            }
-          : {}),
+        outcome: {
+          status: input.outcome.status,
+          ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
+        },
       })
       .pipe(Effect.asVoid);
 
@@ -162,13 +144,9 @@ const make = Effect.gen(function* () {
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
-      const projection = yield* threads.getThreadRecords(
-        input.threadId,
-        ["messages"],
-        input.kind.type === "initial"
-          ? { messageIds: [input.kind.messageId] }
-          : { messageRoles: ["user", "assistant"] },
-      );
+      const projection = yield* threads.getThreadRecords(input.threadId, ["messages"], {
+        messageRoles: ["user", "assistant"],
+      });
       if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
         return { status: "stale" as const };
       }
@@ -178,27 +156,9 @@ const make = Effect.gen(function* () {
         return { status: "failed" as const, message: "This thread's project no longer exists." };
       }
 
-      let context: {
-        readonly message: string;
-        readonly attachments: ReadonlyArray<ChatAttachment>;
-      };
-      if (input.kind.type === "initial") {
-        const messageId = input.kind.messageId;
-        const message = projection.messages.find(
-          (candidate) => candidate.id === messageId && !candidate.streaming,
-        );
-        context =
-          message === undefined
-            ? { message: "", attachments: [] }
-            : {
-                message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
-                attachments: message.attachments,
-              };
-      } else {
-        context = formatThreadTitleContext(
-          projection.messages.filter((message) => !message.streaming),
-        );
-      }
+      const context = formatThreadTitleContext(
+        projection.messages.filter((message) => !message.streaming),
+      );
       // A deleted source should not cost the fork its title.
       const inherited = yield* forkSource(projection.thread).pipe(
         Effect.catchTags({
@@ -232,27 +192,18 @@ const make = Effect.gen(function* () {
         message: context.message,
         projectTitle: project.value.title,
         attachments: context.attachments,
-        ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
+        previousTitle: projection.thread.title,
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();
-      return generatedTitle === "New thread" ||
-        (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
+      return generatedTitle === "New thread" || generatedTitle === projection.thread.title.trim()
         ? { status: "unchanged" as const }
         : { status: "renamed" as const, title: result.title };
     }).pipe(
-      Effect.retry({
-        times: input.kind.type === "initial" ? 2 : 0,
-        schedule: Schedule.exponential("2 seconds"),
-        while: isRetryableFailure,
-      }),
-      timeoutResponse({
-        operation: "generateThreadTitle",
-        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
-      }),
+      timeoutResponse({ operation: "generateThreadTitle", responseTimeout: "120 seconds" }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt

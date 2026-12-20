@@ -53,11 +53,17 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { refreshQuotientUsage } from "@t3tools/client-runtime/state/usage";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
+import { QuotientUsagePanel } from "./QuotientUsagePanel";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
@@ -168,6 +174,26 @@ function UsageScreen(props: {
     hiddenProviders,
     !headerOnly,
   );
+  const providersByEnvironment = useAtomValueWhileVisible(
+    environmentPresentations.providersByEnvironmentAtom,
+    !headerOnly,
+  );
+  const quotientSources = selectedEnvironments.flatMap((environment) =>
+    environment.canReadDiagnostics
+      ? (providersByEnvironment.get(environment.environmentId) ?? [])
+          .filter((provider) => provider.enabled && provider.driver === "quotient")
+          .map((provider) => ({ environment, provider }))
+      : [],
+  );
+  const quotientOnly =
+    quotientSources.length > 0 &&
+    selectedEnvironments.every((environment) => {
+      const providers = providersByEnvironment.get(environment.environmentId) ?? [];
+      return (
+        providers.some((provider) => provider.enabled && provider.driver === "quotient") &&
+        providers.every((provider) => !provider.enabled || provider.driver === "quotient")
+      );
+    });
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
@@ -233,7 +259,18 @@ function UsageScreen(props: {
     }
     refreshingRef.current = true;
     setRefreshingUsage(true);
-    void refresh(nextWindow).finally(() => {
+    void Promise.all([
+      ...(quotientOnly && merged.providers.length === 0 ? [] : [refresh(nextWindow)]),
+      refreshQuotientUsage(
+        appAtomRegistry,
+        serverEnvironment,
+        quotientSources.map(({ environment, provider }) => ({
+          environmentId: environment.environmentId,
+          instanceId: provider.instanceId,
+        })),
+        nextWindow,
+      ),
+    ]).finally(() => {
       refreshingRef.current = false;
       setRefreshingUsage(false);
     });
@@ -368,6 +405,15 @@ function UsageScreen(props: {
                       size="compact"
                     />
                   )}
+                  {quotientSources.map(({ environment, provider }) => (
+                    <QuotientUsagePanel
+                      key={JSON.stringify([environment.environmentId, provider.instanceId])}
+                      environmentId={environment.environmentId}
+                      environmentLabel={environment.label}
+                      instanceId={provider.instanceId}
+                      window={window}
+                    />
+                  ))}
                   {hiddenProviders.has("codex") ? null : (
                     <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
                   )}
@@ -379,7 +425,7 @@ function UsageScreen(props: {
                       </T>
                     </Text>
                   ) : null}
-                  {isPending ? (
+                  {quotientOnly && merged.providers.length === 0 ? null : isPending ? (
                     <Text className="py-16 text-center text-base text-foreground-muted">
                       <T>Scanning provider transcripts…</T>
                     </Text>

@@ -118,11 +118,6 @@ import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
-import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   derivePendingBackgroundWork,
@@ -861,9 +856,7 @@ const decodeUserInputAnswers = Schema.decodeUnknownEffect(
 function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
   threadId: ThreadId,
-  kind:
-    | { readonly type: "initial"; readonly messageId: MessageId }
-    | { readonly type: "regenerate" },
+  kind: { readonly type: "regenerate" },
 ): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${commandId}:thread-title.generate`,
@@ -3959,64 +3952,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...run, queueHeld: false },
       })),
-    );
-  });
-
-  // The title model cannot hear a voice message, so a thread opened by one is named from metadata
-  // alone. Once the first reply shows what was asked, title the thread again from the conversation.
-  const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
-    threadId: ThreadId,
-    run: OrchestrationV2Run,
-  ) {
-    if (run.status !== "completed" || run.ordinal !== 1) return;
-    const commandId = CommandId.make(`command:voice-thread-title:${run.id}`);
-    const effect = pendingThreadTitleGenerationEffect(commandId, threadId, { type: "regenerate" });
-    if (Option.isSome(yield* effectOutbox.get(effect.id))) return;
-    const { thread, messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
-      messageIds: [run.userMessageId],
-    });
-    const message = messages[0];
-    if (
-      message === undefined ||
-      message.attachments.length === 0 ||
-      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
-    )
-      return;
-    // The composer puts an inline chip for each recording in the text; only those count as empty.
-    const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
-    const voiceChips = new Set(
-      (message.context?.records ?? []).flatMap((record) =>
-        record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
-          ? [record.contextId]
-          : [],
-      ),
-    );
-    const prose = replaceComposerContextReferences(message.text, (reference) =>
-      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
-    ).trim();
-    if (
-      (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
-      // false: title generation settled the seed; a pending request: one is on its way.
-      // Anything else was chosen by the user or a launch and stays.
-      !(thread.titleRenamed === false || thread.titleRegeneration != null)
-    )
-      return;
-    const now = yield* DateTime.now;
-    yield* writeSystemEvents(
-      [
-        {
-          type: "thread.metadata-updated",
-          threadId,
-          providerInstanceId: thread.providerInstanceId,
-          occurredAt: now,
-          payload: {
-            ...thread,
-            titleRegeneration: { requestId: commandId, startedAt: now },
-            updatedAt: now,
-          },
-        },
-      ],
-      [effect],
     );
   });
 
@@ -8600,45 +8535,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    const userMessages = projection.messages.filter((message) => message.role === "user");
-    // The recent runs can hold only a `/compact` while an older prompt
-    // exists, so when every loaded prompt is one, every user message is checked.
-    const onlyMaintenanceHistory = [
-      ...userMessages,
-      ...projection.turnItems.flatMap((item) => (item.type === "user_message" ? [item] : [])),
-    ].every(isNativeMaintenanceCommand)
-      ? projectionStore
-          .getThreadRecords(command.threadId, ["messages"], { messageRoles: ["user"] })
-          .pipe(
-            // A thread this command creates has no stored messages yet.
-            Effect.catchTags({
-              ProjectionStoreThreadNotFoundError: () => Effect.succeed({ messages: [] }),
-            }),
-            Effect.map(({ messages }) => [...messages, ...userMessages]),
-            Effect.map((all) => all.length > 0 && all.every(isNativeMaintenanceCommand)),
-            mapDispatchError(command),
-          )
-      : Effect.succeed(false);
-    // A thread named before its first message (for example by an MCP launch that tracks an issue)
-    // keeps that name instead of a title generated from a terse prompt such as "work on this".
     const seedsUntitledThread =
       command.titleSeed !== undefined &&
       (yield* projectionStore.getMessageCount(command.threadId).pipe(mapDispatchError(command))) ===
         0 &&
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
-    if (
-      !isNativeMaintenanceCommand(command) &&
-      (seedsUntitledThread ||
-        (command.createdBy === "user" &&
-          // A draft opened by `/compact` is titled after it, so only a chosen title stays here.
-          projection.thread.titleRenamed !== true &&
-          (yield* onlyMaintenanceHistory)))
-    ) {
+    if (!isNativeMaintenanceCommand(command) && seedsUntitledThread) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
         title: command.titleSeed ?? projection.thread.title,
-        titleRegeneration: { requestId: command.commandId, startedAt: now },
         updatedAt: now,
       };
       const event = yield* emit(
@@ -8651,13 +8557,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: thread,
       });
-      yield* Ref.update(effects, (existing) => [
-        ...existing,
-        pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
-          type: "initial",
-          messageId: command.messageId,
-        }),
-      ]);
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
@@ -19583,15 +19482,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }),
             ),
           );
-        yield* threadDispatch.withLock(threadId, retitleVoiceThread(threadId, run)).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to retitle a voice thread", {
-              threadId,
-              runId: run.id,
-              cause,
-            }),
-          ),
-        );
         yield* threadDispatch
           .withLock(
             threadId,

@@ -158,6 +158,55 @@ export const UsageSummaryInput = Schema.Struct({
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
+export const QuotientUsageWindow = Schema.Struct({
+  sinceDay: UsageSummaryInput.fields.sinceDay,
+  untilDay: UsageSummaryInput.fields.untilDay,
+  timeZone: UsageSummaryInput.fields.timeZone,
+  resolution: UsageSummaryInput.fields.resolution,
+  sinceTime: UsageSummaryInput.fields.sinceTime,
+  untilTime: UsageSummaryInput.fields.untilTime,
+});
+export type QuotientUsageWindow = typeof QuotientUsageWindow.Type;
+
+const QuotientTokenTotals = {
+  measuredTokens: NonNegativeInt,
+  estimatedTokens: NonNegativeInt,
+};
+export const QuotientUsageDashboard = Schema.Struct({
+  period: Schema.Struct({ from: NonNegativeInt, to: NonNegativeInt }),
+  modes: Schema.Array(
+    Schema.Struct({
+      ...QuotientTokenTotals,
+      mode: Schema.Literals(["efficient", "fast"]),
+      runs: NonNegativeInt,
+      completed: NonNegativeInt,
+      failed: NonNegativeInt,
+      cancelled: NonNegativeInt,
+      elapsedSamples: NonNegativeInt,
+      averageElapsedMs: Schema.NullOr(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+    }),
+  ),
+  subscriptions: Schema.Array(
+    Schema.Struct({
+      ...QuotientTokenTotals,
+      provider: Schema.String,
+      account: Schema.String,
+      windows: Schema.Array(
+        Schema.Struct({
+          window: Schema.String,
+          percent: Schema.NullOr(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+          resetsAt: Schema.NullOr(
+            Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 8640000000000000 })),
+          ),
+          limited: Schema.Boolean,
+          source: Schema.String,
+        }),
+      ),
+    }),
+  ),
+});
+export type QuotientUsageDashboard = typeof QuotientUsageDashboard.Type;
+
 /** An enabled provider whose usage files T3 has not been allowed to read yet. Nothing was read. */
 export const UsageAccessRequest = Schema.Struct({
   instanceId: ProviderInstanceId,

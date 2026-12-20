@@ -1,0 +1,7 @@
+<resources>
+    <string name="quotient_push_channel">Powiadomienia o zadaniach Quotient</string>
+    <string name="quotient_push_approval">Oczekuje prośba o zatwierdzenie.</string>
+    <string name="quotient_push_completed">Zadanie zostało zakończone.</string>
+    <string name="quotient_push_blocked">Zadanie wymaga twojej uwagi.</string>
+    <string name="quotient_push_quota">Można wznowić zadanie.</string>
+</resources>

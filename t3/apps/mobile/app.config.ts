@@ -8,6 +8,7 @@ const variant = repoEnv.APP_VARIANT ?? "production";
 if (!["development", "preview", "production"].includes(variant))
   throw new Error("Invalid APP_VARIANT");
 const suffix = variant === "production" ? "" : `.${variant}`;
+const googleServicesFile = process.env.QUOTIENT_ANDROID_GOOGLE_SERVICES_FILE?.trim();
 const microphonePermission = "Allow Quotient to use your microphone for voice input.";
 const config: ExpoConfig = {
   name: variant === "production" ? "Quotient" : `Quotient ${variant}`,
@@ -22,6 +23,7 @@ const config: ExpoConfig = {
   updates: { enabled: false },
   android: {
     package: `dev.quotient.app${suffix}`,
+    ...(googleServicesFile ? { googleServicesFile } : {}),
     icon: "../../assets/quotient.png",
     adaptiveIcon: { foregroundImage: "../../assets/quotient.png", backgroundColor: "#171b24" },
     predictiveBackGestureEnabled: true,
@@ -135,6 +137,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: variant,
+    privateAndroidPush: Boolean(googleServicesFile),
     relay: { url: null },
     clerk: { publishableKey: null, jwtTemplate: null },
     observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },

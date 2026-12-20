@@ -444,7 +444,14 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
-import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import {
+  QuotientUsageDashboard,
+  QuotientUsageWindow,
+  UsagePricing,
+  UsageReadError,
+  UsageSummary,
+  UsageSummaryInput,
+} from "./usage.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -453,9 +460,6 @@ import {
   ServerSettingsError,
   ServerSettingsUpdateResult,
   ClientServerSettingsPatch,
-  ListTextGeneratorModelsInput,
-  ListTextGeneratorModelsResult,
-  TextGeneratorError,
 } from "./settings.ts";
 import {
   WorkflowAnswerInput,
@@ -647,6 +651,7 @@ export const WS_METHODS = {
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
+  serverSetOrchestratorModel: "server.setOrchestratorModel",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
@@ -696,11 +701,12 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
-  serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverPrivateAndroidPush: "server.privateAndroidPush",
   serverGetUsageSummary: "server.getUsageSummary",
+  serverGetQuotientUsageDashboard: "server.getQuotientUsageDashboard",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -842,6 +848,12 @@ const WsServerGetConfigRpc = Rpc.make(WS_METHODS.serverGetConfig, {
   payload: Schema.Struct({}),
   success: ServerConfig,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerSetOrchestratorModelRpc = Rpc.make(WS_METHODS.serverSetOrchestratorModel, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, model: TrimmedNonEmptyString }),
+  success: Schema.Void,
+  error: Schema.Union([EnvironmentAuthorizationError, ProviderSetupError]),
 });
 
 export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProviders, {
@@ -1328,12 +1340,6 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
   error: EnvironmentAuthorizationError,
 });
 
-const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
-  payload: ListTextGeneratorModelsInput,
-  success: ListTextGeneratorModelsResult,
-  error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
-});
-
 const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
   payload: ServerPrepareTriageInput,
   success: ServerPrepareTriageResult,
@@ -1343,6 +1349,12 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
   payload: UsageSummaryInput,
   success: UsageSummary,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetQuotientUsageDashboardRpc = Rpc.make(WS_METHODS.serverGetQuotientUsageDashboard, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, window: QuotientUsageWindow }),
+  success: QuotientUsageDashboard,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -1374,6 +1386,26 @@ const WsCloudInstallRelayClientRpc = Rpc.make(WS_METHODS.cloudInstallRelayClient
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
   payload: ClientActivityReportInput,
   error: EnvironmentAuthorizationError,
+});
+
+export const PrivateAndroidPushInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literals(["status", "disable"]) }),
+  Schema.Struct({
+    action: Schema.Literals(["enable", "refresh"]),
+    token: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  }),
+]);
+export type PrivateAndroidPushInput = typeof PrivateAndroidPushInput.Type;
+
+export class PrivateAndroidPushError extends Schema.TaggedError<PrivateAndroidPushError>()(
+  "PrivateAndroidPushError",
+  { message: Schema.String },
+) {}
+
+const WsServerPrivateAndroidPushRpc = Rpc.make(WS_METHODS.serverPrivateAndroidPush, {
+  payload: PrivateAndroidPushInput,
+  success: Schema.Struct({ available: Schema.Boolean, enabled: Schema.Boolean }),
+  error: Schema.Union([PrivateAndroidPushError, EnvironmentAuthorizationError]),
 });
 
 const PullRequestRpcError = Schema.Union([
@@ -2787,6 +2819,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
+  WsServerSetOrchestratorModelRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
@@ -2852,9 +2885,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
-  WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
+  WsServerGetQuotientUsageDashboardRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
@@ -2882,6 +2915,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsServerReportClientActivityRpc,
+  WsServerPrivateAndroidPushRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
   WsPullRequestsListRpc,

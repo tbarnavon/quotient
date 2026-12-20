@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { configSchema } from '../src/config.js';
-import { containerArgs, DockerSpawner, workspace, type CommandResult } from '../src/spawner.js';
+import { containerArgs, DockerSpawner, installationId, workspace, protectWorkspace, type CommandResult } from '../src/spawner.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LinuxSessions, sessionEnv } from '../src/sessions.js';
@@ -23,14 +23,17 @@ test('workspace rejects sibling prefixes, symlink escapes, root and mount metach
   await assert.rejects(workspace(join(project, 'escape'), [project]), /outside/);
   await assert.rejects(workspace('/', ['/']), /Unsafe/);
   const comma = join(project, 'bad,name'); await mkdir(comma); await assert.rejects(workspace(comma, [project]), /Unsafe/);
+  const alias = join(dir, 'alias'); await symlink(project, alias);
+  await assert.rejects(protectWorkspace(project, configSchema.parse({ workspace_roots: [project], data_dir: join(alias, 'future-state') })), /protected/);
+  assert.equal(await workspace(project, [join(dir, 'missing'), project]), project);
 });
 
 test('container policy is unprivileged, networkless, bounded and credential-free', () => {
   const config = configSchema.parse({ workspace_roots: ['/projects'] });
-  const args = containerArgs(config, randomUUID(), '/projects/foo');
+  const args = containerArgs(config, randomUUID(), '/projects/foo', 200001);
   assert.ok(args.includes('--read-only')); assert.ok(args.includes('ALL')); assert.ok(args.includes('no-new-privileges'));
   assert.equal(args[args.indexOf('--network') + 1], 'none');
-  assert.equal(args[args.indexOf('--user') + 1], '1000:1000');
+  assert.equal(args[args.indexOf('--user') + 1], '200001:1000');
   assert.ok(!args.includes('--privileged'));
   assert.doesNotMatch(args.join(' '), /docker.sock|\.claude|ANTHROPIC|QUOTIENT_TOKEN/);
 });
@@ -44,9 +47,9 @@ test('spawner accepts only whitelisted operations and rejects concurrent exec', 
     return ok;
   });
   const id = randomUUID();
-  await assert.rejects(spawner.action({ action: 'create', id: '../oops', workspace: dir }));
-  await assert.rejects(spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: dir, image: 'evil' }));
-  await spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: dir });
+  await assert.rejects(spawner.action({ action: 'create', uid: 200001, id: '../oops', workspace: dir }));
+  await assert.rejects(spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir, image: 'evil' }));
+  await spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir });
   const running = spawner.action({ action: 'exec', id, command: 'echo hi' });
   await assert.rejects(spawner.action({ action: 'exec', id, command: 'pwd' }), /already running/);
   release!(); await running;
@@ -60,27 +63,62 @@ test('spawner reserves per-chat worker slots during creation and keeps other cha
   let unblock!: () => void; const gate = new Promise<void>(resolve => { unblock = resolve; });
   let started!: () => void; const ready = new Promise<void>(resolve => { started = resolve; });
   const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir], orchestrator: { parallelism: { enabled: true, max_workers: 2, native_subagents: false } } }), async args => {
-    if (args[0] === 'run' && args.includes(`quotient-${ids[0]}`)) { started(); await gate; }
+    if (args[0] === 'run' && args.some(arg => arg.startsWith(`quotient-${ids[0]}-`))) { started(); await gate; }
     return ok;
   });
-  const first = spawner.action({ action: 'create', id: ids[0], chat_id: chat, role: 'worker', workspace: dir });
+  const first = spawner.action({ action: 'create', uid: 200001, id: ids[0], chat_id: chat, role: 'worker', workspace: dir });
   await ready;
-  await spawner.action({ action: 'create', id: ids[1], chat_id: chat, role: 'worker', workspace: dir });
-  await assert.rejects(spawner.action({ action: 'create', id: ids[2], chat_id: chat, role: 'worker', workspace: dir }), /sandbox limit/);
-  await spawner.action({ action: 'create', id: randomUUID(), chat_id: randomUUID(), role: 'worker', workspace: dir });
+  await spawner.action({ action: 'create', uid: 200002, id: ids[1], chat_id: chat, role: 'worker', workspace: dir });
+  await assert.rejects(spawner.action({ action: 'create', uid: 200003, id: ids[2], chat_id: chat, role: 'worker', workspace: dir }), /sandbox limit/);
+  const otherChat = { action: 'create', uid: 200001, id: randomUUID(), chat_id: randomUUID(), role: 'worker', workspace: dir };
+  await assert.rejects(spawner.action(otherChat), /UID belongs to another conversation/);
+  await spawner.action({ ...otherChat, uid: 200004 });
   unblock(); await first;
   await spawner.action({ action: 'stop', id: ids[0] });
-  await spawner.action({ action: 'create', id: ids[2], chat_id: chat, role: 'worker', workspace: dir });
+  await spawner.action({ action: 'create', uid: 200003, id: ids[2], chat_id: chat, role: 'worker', workspace: dir });
   await spawner.close();
 });
 
 test('Docker timeout removes the container rather than leaving background execution', async t => {
   const dir = await root(t); const calls: string[][] = [];
   const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => { calls.push(args); return args[0] === 'exec' ? { ...ok, timedOut: true, exitCode: null } : ok; });
-  const id = randomUUID(); await spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: dir });
+  const id = randomUUID(); await spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir });
   await spawner.action({ action: 'exec', id, command: 'sleep 100', timeout_ms: 100 });
-  assert.deepEqual(calls.at(-1), ['rm', '-f', `quotient-${id}`]);
+  const create = calls.find(args => args[0] === 'run')!;
+  const command = calls.find(args => args[0] === 'exec')!;
+  assert.equal(command[command.indexOf('--signal=KILL') + 1], '0.1s');
+  assert.equal(command.at(-1), 'sleep 100');
+  assert.deepEqual(calls.at(-1), ['rm', '-f', create[create.indexOf('--name') + 1]]);
   await assert.rejects(spawner.action({ action: 'stop', id }), /Unknown sandbox/);
+});
+
+test('Docker recovery and container names are scoped to one installation', async t => {
+  const dir = await root(t), calls: string[][] = [];
+  const config = configSchema.parse({ workspace_roots: [dir] });
+  const first = installationId(config, 'quotient-first'), second = installationId(config, 'quotient-second');
+  const id = randomUUID(), args = containerArgs(config, id, dir, 200001, first), other = containerArgs(config, id, dir, 200001, second);
+  assert.notEqual(args[args.indexOf('--name') + 1], other[other.indexOf('--name') + 1]);
+  const label = args.find(arg => arg.startsWith('quotient.installation='))!;
+  await new DockerSpawner(config, async request => { calls.push(request); return { ...ok, stdout: request[0] === 'ps' ? 'abcdef123456\n' : '' }; }, first).recover();
+  assert.deepEqual(calls, [['ps', '-aq', '--filter', 'label=quotient.managed=true', '--filter', `label=${label}`], ['rm', '-f', 'abcdef123456']]);
+  await assert.rejects(new DockerSpawner(config, async request => ({ ...ok, stdout: request[0] === 'ps' ? 'invalid-container' : '' }), second).recover(), /Invalid Docker container/);
+});
+
+test('a failed container cleanup cannot turn a failed create into a successful retry', async t => {
+  const dir = await root(t), id = randomUUID();
+  let attempts = 0;
+  const calls: string[] = [];
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async ([command]) => {
+    calls.push(command);
+    if (command === 'run' && ++attempts === 1) return { ...ok, exitCode: 125 };
+    if (command === 'rm' && calls.length === 2) return { ...ok, exitCode: 1, stderr: 'daemon unavailable' };
+    return ok;
+  });
+  const request = { action: 'create', id, chat_id: id, role: 'orchestrator', workspace: dir, uid: 200001 };
+  await assert.rejects(spawner.action(request), /cleanup failed/);
+  await assert.rejects(spawner.action({ action: 'exec', id, command: 'pwd' }), /requires cleanup/);
+  await spawner.action(request);
+  assert.deepEqual(calls, ['run', 'rm', 'rm', 'run']);
 });
 
 test('native Linux boundary permits workspace files and rejects outside paths, symlinks, truncation and rename', async t => {
@@ -95,6 +133,27 @@ test('native Linux boundary permits workspace files and rejects outside paths, s
   await mkdir(join(dir, 'home-other')); await writeFile(join(dir, 'home-other/state'), 'another-session');
   const result = spawnSync(launcher, [String(process.getuid!()), String(process.getgid!()), project, home, '--', '/usr/bin/python3', '-I', '-c', code, dir], { encoding: 'utf8', env: sessionEnv(home) });
   assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /boundary-ok/);
+  const source = join(dir, 'single.c'), executable = join(dir, 'single');
+  const neutral = join(dir, 'neutral'); await mkdir(neutral);
+  await writeFile(source, `#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  char cwd[512];
+  if (argc != 4 || !getcwd(cwd, sizeof(cwd)) || strcmp(cwd, argv[3])) return 1;
+  FILE *state = fopen(argv[1], "w");
+  if (!state || fputs("session state", state) < 0 || fclose(state)) return 2;
+  if (fopen(argv[2], "r") || errno != EACCES) return 3;
+  execl("/usr/bin/true", "true", (char *)0);
+  if (errno != EACCES) return 4;
+  puts("single-executable-ok");
+  return 0;
+}
+`);
+  execFileSync('cc', ['-static', '-Wall', '-Wextra', '-Werror', source, '-o', executable]);
+  const isolated = spawnSync(launcher, [String(process.getuid!()), String(process.getgid!()), neutral, home, '--single-executable', executable, join(home, 'state'), join(project, 'native.txt'), neutral], { encoding: 'utf8', env: sessionEnv(home) });
+  assert.equal(isolated.status, 0, isolated.stderr); assert.match(isolated.stdout, /single-executable-ok/);
   const forbidden = spawnSync(launcher, ['0', '0', project, home, '--', '/usr/bin/true'], { encoding: 'utf8' });
   assert.equal(forbidden.status, 125);
 });

@@ -889,25 +889,14 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   );
 });
 
-/**
- * Workflows behind the Labs switch. While off, `runtime` is not run: no definition file loads and
- * no engine runs, and every request is refused. Turning on runs it in a scope of its own, which
- * turning off closes; runs stay stored and go on once it is on again. `where` is as for `make`.
- */
-export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
-  runtime: Effect.Effect<
-    Context.Context<Workflows.Workflows | WorkflowDefinitions>,
-    E,
-    R | Scope.Scope
-  >,
+const makeOffContext = Effect.fn("WorkflowRuntime.makeOffContext")(function* (
   where: string,
+  message: string,
 ) {
   const path = yield* Path.Path;
-  const outer = yield* Scope.Scope;
-  const services = yield* Effect.context<R>();
   const target = path.resolve(where);
   const single = DEFINITION_FILE.test(path.basename(target));
-  const off = { message: Workflows.OFF };
+  const off = { message };
   const offDefinitions = WorkflowDefinitions.of({
     read: Effect.succeed({
       directory: single ? path.dirname(target) : target,
@@ -924,9 +913,34 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
       return yield* Effect.succeed({ changed: false, problems: [off] });
     }),
   });
-  const offContext = Context.make(Workflows.Workflows, Workflows.off).pipe(
+  return Context.make(Workflows.Workflows, Workflows.off).pipe(
     Context.add(WorkflowDefinitions, offDefinitions),
   );
+});
+
+export const layerDisabled = Layer.effectContext(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    return yield* makeOffContext(config.workflowsDir, "Workflows are unavailable in Quotient.");
+  }),
+);
+
+/**
+ * Workflows behind the Labs switch. While off, `runtime` is not run: no definition file loads and
+ * no engine runs, and every request is refused. Turning on runs it in a scope of its own, which
+ * turning off closes; runs stay stored and go on once it is on again. `where` is as for `make`.
+ */
+export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
+  runtime: Effect.Effect<
+    Context.Context<Workflows.Workflows | WorkflowDefinitions>,
+    E,
+    R | Scope.Scope
+  >,
+  where: string,
+) {
+  const outer = yield* Scope.Scope;
+  const services = yield* Effect.context<R>();
+  const offContext = yield* makeOffContext(where, Workflows.OFF);
 
   const lock = yield* Semaphore.make(1);
   let ready = Deferred.makeUnsafe<Context.Context<Workflows.Workflows | WorkflowDefinitions>>();

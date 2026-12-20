@@ -290,45 +290,6 @@ describe("serverSettings helpers", () => {
     expect(settings.sourceControlWriterModelSelection).toBe(sourceControlWriterModelSelection);
   });
 
-  it("routes every text task but review guides to a text generator, until it is turned off", () => {
-    const generatorId = ProviderInstanceId.make("openrouter");
-    const selection = createModelSelection(generatorId, "openai/gpt-5-mini");
-    const settings = (enabled: boolean) => ({
-      ...DEFAULT_SERVER_SETTINGS,
-      textGenerators: {
-        [generatorId]: {
-          kind: "openaiCompatible" as const,
-          baseUrl: "https://openrouter.ai/api/v1",
-          apiKey: "",
-          enabled,
-        },
-      },
-      sourceControlWriterModelSelection: selection,
-      reviewGuideModelSelection: selection,
-      speechPostProcessingModelSelection: selection,
-    });
-    // A text generator has no provider snapshot; an empty list must not read as unusable.
-    const on = settings(true);
-    expect(resolveSourceControlWriterModelSelection(on, [], null)).toBe(selection);
-    expect(resolveSpeechPostProcessingModelSelection(on, [])).toBe(selection);
-    expect(resolveReviewGuideModelSelection(on, [], null)).toBe(selection);
-    expect(
-      resolveReviewGuideModelSelection(
-        { ...on, sourceControlWriterModelSelection: null },
-        [],
-        null,
-      ),
-    ).toBe(on.textGenerationModelSelection);
-
-    const off = settings(false);
-    expect(resolveSourceControlWriterModelSelection(off, [], null)).toBe(
-      off.textGenerationModelSelection,
-    );
-    expect(resolveSpeechPostProcessingModelSelection(off, [])).toBe(
-      off.textGenerationModelSelection,
-    );
-  });
-
   it("falls back from a writer provider a project turned off, keeping it for other projects", () => {
     const instanceId = ProviderInstanceId.make("codex_writer");
     const projectId = ProjectId.make("project-a");
@@ -476,30 +437,6 @@ describe("serverSettings helpers", () => {
 
     const removed = applyServerSettingsPatch(added, { secretProviders: { [personal]: null } });
     expect(Object.keys(removed.secretProviders)).toEqual([work]);
-  });
-
-  it("applies a text generator update only while the generator exists", () => {
-    const id = ProviderInstanceId.make("openrouter");
-    const generator = {
-      kind: "openaiCompatible" as const,
-      baseUrl: "https://openrouter.ai/api/v1",
-      apiKey: "",
-      enabled: true,
-    };
-    const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      textGenerators: { [id]: generator },
-    });
-    const edited = applyServerSettingsPatch(saved, {
-      textGenerators: { [id]: { update: { ...generator, enabled: false } } },
-    });
-    expect(edited.textGenerators[id]?.enabled).toBe(false);
-
-    // Removed elsewhere while an editor was open: its save must not bring it back.
-    const removed = applyServerSettingsPatch(edited, { textGenerators: { [id]: null } });
-    const lateEdit = applyServerSettingsPatch(removed, {
-      textGenerators: { [id]: { update: generator } },
-    });
-    expect(lateEdit.textGenerators).toEqual({});
   });
 
   it("stores background activity profiles as a versioned object and syncs legacy aliases", () => {

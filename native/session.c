@@ -50,7 +50,11 @@ int main(int argc, char **argv) {
     printf("Landlock ABI %d\n", abi);
     return 0;
   }
-  if (argc < 7 || strcmp(argv[5], "--")) fail("invalid invocation");
+  if (argc < 7) fail("invalid invocation");
+  int node_cli = !strcmp(argv[5], "--node-cli");
+  int single_executable = node_cli || !strcmp(argv[5], "--single-executable");
+  if ((!single_executable && strcmp(argv[5], "--")) || (node_cli && (argc < 9 || argv[7][0] != '/'))) fail("invalid invocation");
+  if (single_executable && argv[6][0] != '/') fail("absolute native executable required");
   unsigned uid = identity(argv[1]), gid = identity(argv[2]);
   if (geteuid() == 0) {
     if (uid < 200000) fail("identity outside reserved session range");
@@ -62,12 +66,31 @@ int main(int argc, char **argv) {
   struct landlock_ruleset_attr attr = { .handled_access_fs = (1ULL << 15) - 1 };
   int rules = syscall(SYS_landlock_create_ruleset, &attr, sizeof(attr), 0);
   if (rules < 0) fail("cannot create filesystem ruleset");
-  allow(rules, argv[3], read | write, 0);
+  allow(rules, argv[3], read | (single_executable ? 0 : write), 0);
   allow(rules, argv[4], read | write, 0);
-  const char *system_dirs[] = { "/usr", "/bin", "/lib", "/lib64", "/app/dist", "/app/node_modules", "/etc/ssl", NULL };
-  for (int i = 0; system_dirs[i]; i++) allow(rules, system_dirs[i], read | LANDLOCK_ACCESS_FS_EXECUTE, 1);
-  const char *system_files[] = { "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group", "/etc/localtime", "/dev/urandom", "/dev/random", NULL };
+  if (single_executable) {
+    allow(rules, argv[6], read | LANDLOCK_ACCESS_FS_EXECUTE, 0);
+    allow(rules, "/usr/share/zoneinfo", read, 1);
+    allow(rules, "/usr/share/ca-certificates", read, 1);
+    if (node_cli) {
+      allow(rules, argv[7], read, 0);
+      allow(rules, "/usr/lib", read, 0);
+      allow(rules, "/etc/ld.so.cache", LANDLOCK_ACCESS_FS_READ_FILE, 1);
+      allow(rules, "/lib64/ld-linux-x86-64.so.2", read | LANDLOCK_ACCESS_FS_EXECUTE, 1);
+      allow(rules, "/lib/ld-linux-aarch64.so.1", read | LANDLOCK_ACCESS_FS_EXECUTE, 1);
+    }
+  } else {
+    const char *system_dirs[] = { "/usr", "/bin", "/lib", "/lib64", "/app/dist", "/app/node_modules", NULL };
+    for (int i = 0; system_dirs[i]; i++) allow(rules, system_dirs[i], read | LANDLOCK_ACCESS_FS_EXECUTE, 1);
+  }
+  allow(rules, "/etc/ssl", read | (single_executable ? 0 : LANDLOCK_ACCESS_FS_EXECUTE), 1);
+  const char *system_files[] = { "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/localtime", "/dev/urandom", "/dev/random", NULL };
   for (int i = 0; system_files[i]; i++) allow(rules, system_files[i], LANDLOCK_ACCESS_FS_READ_FILE, 1);
+  // Node CLI sessions use synthetic identities without an OS login shell.
+  if (!node_cli) {
+    allow(rules, "/etc/passwd", LANDLOCK_ACCESS_FS_READ_FILE, 1);
+    allow(rules, "/etc/group", LANDLOCK_ACCESS_FS_READ_FILE, 1);
+  }
   allow(rules, "/dev/null", LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE, 0);
 
   if (geteuid() == 0) {
@@ -78,9 +101,14 @@ int main(int argc, char **argv) {
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)) fail("cannot restrict privileges");
   if (syscall(SYS_landlock_restrict_self, rules, 0)) fail("cannot enter filesystem boundary");
   close(rules);
-  if (chdir(argv[3])) fail("cannot enter workspace");
+  if (chdir(argv[3])) fail("cannot enter session directory");
   if (syscall(SYS_close_range, 3U, ~0U, 0)) fail("cannot close inherited descriptors");
   umask(0002);
+  if (node_cli) {
+    argv[7] = argv[6];
+    execv(argv[6], &argv[7]);
+    fail("cannot launch isolated Node CLI");
+  }
   execvp(argv[6], &argv[6]);
   fail("cannot launch official CLI");
 }

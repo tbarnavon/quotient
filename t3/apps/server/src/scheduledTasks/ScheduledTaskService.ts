@@ -542,6 +542,11 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
   return tasks;
 });
 
+class ScheduledTaskDispatch extends Context.Reference<boolean>(
+  "quotient-t3/scheduledTasks/Dispatch",
+  { defaultValue: () => true },
+) {}
+
 export const layer = Layer.effect(
   ScheduledTaskService,
   Effect.gen(function* () {
@@ -558,6 +563,7 @@ export const layer = Layer.effect(
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
+    const enableDispatch = yield* ScheduledTaskDispatch;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
@@ -1985,7 +1991,7 @@ export const layer = Layer.effect(
       ),
     );
 
-    yield* scheduler.register("scheduled-tasks", runDueTasks());
+    if (enableDispatch) yield* scheduler.register("scheduled-tasks", runDueTasks());
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -3264,23 +3270,26 @@ export const layer = Layer.effect(
         { discard: true },
       );
     });
-    yield* scheduler.register("webhook-coalescing", dispatchPending());
+    if (enableDispatch) yield* scheduler.register("webhook-coalescing", dispatchPending());
 
+    const retired = Effect.fail(taskError("Scheduled tasks are unavailable in Quotient."));
     return ScheduledTaskService.of({
       list,
       find: findTask,
       findSettled,
       subscribeList,
-      upsert,
-      setEnabled,
+      upsert: enableDispatch ? upsert : () => retired,
+      setEnabled: enableDispatch ? setEnabled : () => retired,
       delete: deleteTask,
       deleteForThread,
       moveThreadTasks,
-      runNow,
-      rotateWebhookToken,
+      runNow: enableDispatch ? runNow : () => retired,
+      rotateWebhookToken: enableDispatch ? rotateWebhookToken : () => retired,
       listWebhookDeliveries,
       getWebhookDelivery,
-      triggerWebhook,
+      triggerWebhook: enableDispatch ? triggerWebhook : () => retired,
     });
   }),
 );
+
+export const layerArchive = layer.pipe(Layer.provide(Layer.succeed(ScheduledTaskDispatch, false)));

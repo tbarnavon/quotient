@@ -59,11 +59,8 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
-import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
@@ -304,17 +301,6 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
 const layerThreadImportProvided = ThreadImportService.layer.pipe(
   Layer.provide(Layer.merge(layerEventSink, layerThreadManagementProvided)),
 );
-const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerThreadLaunchProvided,
-      layerThreadManagementProvided,
-      ThreadIssueService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
-    ).pipe(Layer.provideMerge(layerProjectService)),
-  ),
-  // Layers memoize by reference, so these are the links Settings and agents use.
-  Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
-);
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
@@ -322,23 +308,22 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
-const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerThreadLaunchProvided,
-      layerThreadManagementProvided,
-      layerManagedProjectFoldersProvided,
-      layerSecretRequestsProvided,
-      ProcessRunner.layer,
-    ),
-  ),
+const layerScheduledTaskDependencies = Layer.mergeAll(
+  layerThreadLaunchProvided,
+  layerThreadManagementProvided,
+  layerManagedProjectFoldersProvided,
+  layerSecretRequestsProvided,
+  ProcessRunner.layer,
+);
+const layerScheduledTaskArchive = ScheduledTaskService.layerArchive.pipe(
+  Layer.provide(layerScheduledTaskDependencies),
 );
 const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerManagedProjectFoldersProvided,
       layerThreadManagementProvided,
-      layerScheduledTaskProvided,
+      layerScheduledTaskArchive,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
@@ -436,7 +421,10 @@ const layerLeaves = Layer.mergeAll(
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 
-export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
+export const layerScheduledTask = ScheduledTaskService.layer.pipe(
+  Layer.provide(layerScheduledTaskDependencies),
+  Layer.provide(layerLeaves),
+);
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
@@ -444,8 +432,8 @@ export const layerProduction = Layer.mergeAll(
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,
-  layerScheduledTaskProvided,
-  layerWorkflowsProvided,
+  layerScheduledTaskArchive,
+  WorkflowRuntime.layerDisabled,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
@@ -457,7 +445,7 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
-  Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskArchive))),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),

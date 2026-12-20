@@ -1,0 +1,7 @@
+<resources>
+    <string name="quotient_push_channel">Quotient-aviseringar om körningar</string>
+    <string name="quotient_push_approval">Ett godkännande väntar.</string>
+    <string name="quotient_push_completed">En körning har slutförts.</string>
+    <string name="quotient_push_blocked">En körning behöver din uppmärksamhet.</string>
+    <string name="quotient_push_quota">En körning kan nu återupptas.</string>
+</resources>

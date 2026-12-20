@@ -2,17 +2,23 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { Quota, Usage } from './types.js';
+import type { OrchestratorMode, Quota, Usage } from './types.js';
 import { totalUsage } from './types.js';
-import type { SubscriptionUsage } from './usage-lookup.js';
+import { interruptedRun, type OrchestratorRun } from './orchestrator-run.js';
+import { qoderQuotaMaxAgeMs, type SubscriptionUsage } from './usage-lookup.js';
 
-export type Chat = { id: string; workspace: string; model: string; session_id: string | null; created_at: number };
+export type RuntimeMode = 'supervised' | 'auto-edits' | 'full-access';
+export type Chat = { id: string; workspace: string; model: string; session_id: string | null; created_at: number; runtime_mode: RuntimeMode | null; workspace_kind: 'project' | 'scratch'; session_key: string | null; orchestrator_mode: OrchestratorMode };
+export type Approval = { id: string; chat_id: string; prompt_id: string; kind: 'tool' | 'budget'; detail: string; status: string; created_at: number; resolved_at: number | null };
+export type Artifact = { id: string; chat_id: string; filename: string; mime: string; size: number; sha256: string; created_at: number; kind: 'artifact' | 'attachment' };
 export class Store {
   readonly db: DatabaseSync;
+  readonly path: string;
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
-    this.db = new DatabaseSync(join(dir, 'usage.db'));
+    this.path = join(dir, 'usage.db');
+    this.db = new DatabaseSync(this.path);
     chmodSync(join(dir, 'usage.db'), 0o600);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, model TEXT NOT NULL, session_id TEXT, created_at INTEGER NOT NULL);
@@ -22,28 +28,102 @@ export class Store {
       CREATE TABLE IF NOT EXISTS quota_snapshots(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, subscription TEXT NOT NULL, window TEXT NOT NULL, percent_used REAL, resets_at INTEGER, limited INTEGER NOT NULL, source TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS subscription_usage(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, observed_at INTEGER NOT NULL, payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS session_identities(id INTEGER PRIMARY KEY, identity TEXT NOT NULL UNIQUE, workspace TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, prompt_id TEXT NOT NULL REFERENCES prompts(id), ts INTEGER NOT NULL, payload TEXT NOT NULL);
-      UPDATE conversations SET status='interrupted', closed_at=unixepoch()*1000 WHERE status='running';
-      UPDATE prompts SET status='interrupted' WHERE status='running';`);
+      CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, prompt_id TEXT NOT NULL REFERENCES prompts(id), ts INTEGER NOT NULL, payload TEXT NOT NULL);`);
+    const version = Number(this.db.prepare('PRAGMA user_version').get()!.user_version);
+    if (version < 1) {
+      this.db.exec(`BEGIN;
+        ALTER TABLE chats ADD COLUMN runtime_mode TEXT;
+        CREATE TABLE approvals(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id),prompt_id TEXT NOT NULL REFERENCES prompts(id),kind TEXT NOT NULL,detail TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER NOT NULL,resolved_at INTEGER);
+        PRAGMA user_version=1;
+        COMMIT;`);
+    }
+    if (version < 2) {
+      this.db.exec(`BEGIN;
+        ALTER TABLE conversations ADD COLUMN account TEXT NOT NULL DEFAULT 'default';
+        ALTER TABLE session_identities ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude';
+        ALTER TABLE session_identities ADD COLUMN account TEXT NOT NULL DEFAULT 'default';
+        PRAGMA user_version=2;
+        COMMIT;`);
+    }
+    if (version < 3) {
+      this.db.exec(`BEGIN;
+        ALTER TABLE prompts ADD COLUMN task_type TEXT NOT NULL DEFAULT 'general';
+        ALTER TABLE prompts ADD COLUMN rewritten_summary TEXT;
+        ALTER TABLE conversations ADD COLUMN task_type TEXT NOT NULL DEFAULT 'general';
+        ALTER TABLE conversations ADD COLUMN model_id TEXT;
+        PRAGMA user_version=3;
+        COMMIT;`);
+    }
+    if (version < 4) this.db.exec("BEGIN; ALTER TABLE chats ADD COLUMN workspace_kind TEXT NOT NULL DEFAULT 'project'; PRAGMA user_version=4; COMMIT;");
+    if (version < 5) this.db.exec(`BEGIN; CREATE TABLE artifacts(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id),filename TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,sha256 TEXT NOT NULL,created_at INTEGER NOT NULL,kind TEXT NOT NULL); PRAGMA user_version=5; COMMIT;`);
+    if (version < 6) this.db.exec("BEGIN; ALTER TABLE chats ADD COLUMN session_key TEXT DEFAULT 'claude/default'; PRAGMA user_version=6; COMMIT;");
+    if (version < 7) this.db.exec(`BEGIN;
+      CREATE TABLE knowledge_proposals(id TEXT PRIMARY KEY,file TEXT NOT NULL,url TEXT NOT NULL,before_sha256 TEXT NOT NULL,sha256 TEXT NOT NULL,content TEXT NOT NULL,diff TEXT NOT NULL,created_at INTEGER NOT NULL,status TEXT NOT NULL);
+      CREATE TABLE knowledge_updates(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
+      PRAGMA user_version=7; COMMIT;`);
+    if (version < 8) this.db.exec("BEGIN; ALTER TABLE chats ADD COLUMN orchestrator_mode TEXT NOT NULL DEFAULT 'efficient' CHECK(orchestrator_mode IN ('efficient','fast')); PRAGMA user_version=8; COMMIT;");
+    if (version < 9) this.db.exec("BEGIN; CREATE TABLE server_preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL); PRAGMA user_version=9; COMMIT;");
+    if (version < 10) this.db.exec(`BEGIN;
+      CREATE TABLE orchestrator_runs(prompt_id TEXT PRIMARY KEY REFERENCES prompts(id),root_id TEXT NOT NULL REFERENCES prompts(id),payload TEXT NOT NULL);
+      CREATE INDEX orchestrator_runs_root ON orchestrator_runs(root_id);
+      PRAGMA user_version=10; COMMIT;`);
+    if (version < 11) this.db.exec(`BEGIN;
+      ALTER TABLE orchestrator_runs ADD COLUMN finished_at INTEGER;
+      CREATE INDEX IF NOT EXISTS prompts_usage_time ON prompts(ts);
+      CREATE INDEX IF NOT EXISTS conversations_usage_prompt ON conversations(prompt_id);
+      CREATE INDEX IF NOT EXISTS calls_usage_conversation ON calls(conversation_id);
+      CREATE INDEX IF NOT EXISTS calls_usage_time ON calls(ts);
+      CREATE INDEX IF NOT EXISTS events_orchestrator_summary ON events(prompt_id)
+        WHERE json_extract(payload,'$.type') = 'orchestrator_summary';
+      PRAGMA user_version=11; COMMIT;`);
+    this.db.exec('BEGIN');
+    try {
+      for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {
+        this.saveOrchestratorRun(interruptedRun(JSON.parse(String(row.payload))));
+      }
+      this.db.exec(`UPDATE conversations SET status='interrupted', closed_at=unixepoch()*1000 WHERE status='running';
+        UPDATE prompts SET status='interrupted' WHERE status='running';
+        UPDATE approvals SET status='interrupted',resolved_at=unixepoch()*1000 WHERE status='pending';
+        COMMIT;`);
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
-  createChat(workspace: string, model: string): Chat {
-    const chat: Chat = { id: randomUUID(), workspace, model, session_id: null, created_at: Date.now() };
-    this.db.prepare('INSERT INTO chats VALUES(?,?,?,?,?)').run(chat.id, workspace, model, null, chat.created_at);
+  createChat(workspace: string, model: string, workspaceKind: Chat['workspace_kind'] = 'project', mode: OrchestratorMode = 'efficient'): Chat {
+    const chat: Chat = { id: randomUUID(), workspace, model, session_id: null, created_at: Date.now(), runtime_mode: null, workspace_kind: workspaceKind, session_key: null, orchestrator_mode: mode };
+    this.db.prepare('INSERT INTO chats(id,workspace,model,session_id,created_at,workspace_kind,session_key,orchestrator_mode) VALUES(?,?,?,?,?,?,?,?)').run(chat.id, workspace, model, null, chat.created_at, workspaceKind, null, mode);
     return chat;
   }
+  setMode(chat: string, mode: RuntimeMode): void { this.db.prepare('UPDATE chats SET runtime_mode=? WHERE id=?').run(mode, chat); }
+  createApproval(chat: string, prompt: string, kind: Approval['kind'], detail: unknown): Approval {
+    const approval: Approval = { id: randomUUID(), chat_id: chat, prompt_id: prompt, kind, detail: JSON.stringify(detail), status: 'pending', created_at: Date.now(), resolved_at: null };
+    this.db.prepare('INSERT INTO approvals VALUES(?,?,?,?,?,?,?,?)').run(approval.id, chat, prompt, kind, approval.detail, approval.status, approval.created_at, null);
+    return approval;
+  }
+  approval(id: string): Approval | undefined { return this.db.prepare('SELECT * FROM approvals WHERE id=?').get(id) as Approval | undefined; }
+  approvals(chat: string): Approval[] { return this.db.prepare("SELECT * FROM approvals WHERE chat_id=? AND status='pending' ORDER BY created_at,rowid").all(chat) as Approval[]; }
+  resolveApproval(id: string, status: string): void { this.db.prepare("UPDATE approvals SET status=?,resolved_at=? WHERE id=? AND status='pending'").run(status, Date.now(), id); }
   chat(id: string): Chat | undefined { return this.db.prepare('SELECT * FROM chats WHERE id=?').get(id) as Chat | undefined; }
-  setModel(chat: string, model: string): void { this.db.prepare('UPDATE chats SET model=? WHERE id=?').run(model, chat); }
+  setModel(chat: string, model: string, clearSession = false): void { this.db.prepare('UPDATE chats SET model=?,session_id=CASE WHEN ? THEN NULL ELSE session_id END,session_key=CASE WHEN ? THEN NULL ELSE session_key END WHERE id=?').run(model, Number(clearSession), Number(clearSession), chat); }
+  setOrchestratorMode(chat: string, mode: OrchestratorMode): void { this.db.prepare('UPDATE chats SET orchestrator_mode=? WHERE id=?').run(mode, chat); }
+  orchestratorModel(): string | undefined { return this.db.prepare("SELECT value FROM server_preferences WHERE key='orchestrator_model'").get()?.value as string | undefined; }
+  setOrchestratorModel(model: string): void { this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('orchestrator_model',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(model); }
   transcript(chat: string): { id: string; original_text: string }[] { return this.db.prepare('SELECT id,original_text FROM prompts WHERE chat_id=? ORDER BY ts,rowid').all(chat) as { id: string; original_text: string }[]; }
   chats(): Chat[] { return this.db.prepare('SELECT * FROM chats ORDER BY created_at DESC').all() as Chat[]; }
-  session(chat: string, session: string): void { this.db.prepare('UPDATE chats SET session_id=? WHERE id=?').run(session, chat); }
-  prompt(chat: string, text: string): string {
+  session(chat: string, session: string, key = 'claude/default'): void { this.db.prepare('UPDATE chats SET session_id=?,session_key=? WHERE id=?').run(session, key, chat); }
+  prompt(chat: string, text: string, taskType = 'general'): string {
     const id = randomUUID();
-    this.db.prepare('INSERT INTO prompts(id,chat_id,ts,original_text,status) VALUES(?,?,?,?,?)').run(id, chat, Date.now(), text, 'running');
+    this.db.prepare('INSERT INTO prompts(id,chat_id,ts,original_text,status,task_type) VALUES(?,?,?,?,?,?)').run(id, chat, Date.now(), text, 'running', taskType);
     return id;
   }
-  conversation(prompt: string, cli: string, model: string, role: string): string {
+  recordTask(prompt: string, taskType: string, summary: string): void {
+    this.db.prepare('UPDATE prompts SET task_type=?,rewritten_summary=? WHERE id=?').run(taskType, summary, prompt);
+    this.db.prepare("UPDATE conversations SET task_type=? WHERE prompt_id=? AND role='orchestrator'").run(taskType, prompt);
+  }
+  conversation(prompt: string, cli: string, model: string, role: string, account = 'default', taskType = 'general', modelId?: string): string {
     const id = randomUUID();
-    this.db.prepare('INSERT INTO conversations(id,prompt_id,cli,model,role,created_at,status) VALUES(?,?,?,?,?,?,?)').run(id, prompt, cli, model, role, Date.now(), 'running');
+    this.db.prepare('INSERT INTO conversations(id,prompt_id,cli,model,role,created_at,status,account,task_type,model_id) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, prompt, cli, model, role, Date.now(), 'running', account, taskType, modelId ?? null);
     return id;
   }
   finishConversation(id: string, status: string, session: string | undefined, usage: Usage, duration: number, hasUsage: boolean): void {
@@ -55,18 +135,70 @@ export class Store {
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
   }
-  sessionIdentity(identity: string, workspace: string): number {
-    this.db.prepare('INSERT INTO session_identities(identity,workspace) VALUES(?,?) ON CONFLICT(identity) DO NOTHING').run(identity, workspace);
-    const row = this.db.prepare('SELECT id,workspace FROM session_identities WHERE identity=?').get(identity)!;
-    if (row.workspace !== workspace) throw new Error('Session identity belongs to another workspace');
+  sessionIdentity(identity: string, workspace: string, provider = 'claude', account = 'default'): number {
+    this.db.prepare('INSERT INTO session_identities(identity,workspace,provider,account) VALUES(?,?,?,?) ON CONFLICT(identity) DO NOTHING').run(identity, workspace, provider, account);
+    const row = this.db.prepare('SELECT id,workspace,provider,account FROM session_identities WHERE identity=?').get(identity)!;
+    if (row.workspace !== workspace || row.provider !== provider || row.account !== account) throw new Error('Session identity belongs to another workspace or provider account');
     const uid = 200000 + Number(row.id);
     if (uid > 265535) throw new Error('Session identity range exhausted');
     return uid;
   }
   finishPrompt(id: string, status: string): void { this.db.prepare('UPDATE prompts SET status=? WHERE id=?').run(status, id); }
+  saveOrchestratorRun(run: OrchestratorRun): void {
+    this.db.prepare(`INSERT INTO orchestrator_runs(prompt_id,root_id,payload) VALUES(?,?,?)
+      ON CONFLICT(prompt_id) DO UPDATE SET payload=excluded.payload`).run(run.id, run.rootId, JSON.stringify(run));
+  }
+  startOrchestratorRun(chat: string, text: string, taskType: string, makeRun: (id: string) => OrchestratorRun): OrchestratorRun {
+    this.db.exec('BEGIN');
+    try {
+      const run = makeRun(this.prompt(chat, text, taskType));
+      this.saveOrchestratorRun(run);
+      this.db.exec('COMMIT');
+      return run;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  finishOrchestratorRun(run: OrchestratorRun): void {
+    this.db.exec('BEGIN');
+    try {
+      this.saveOrchestratorRun(run);
+      this.db.prepare('UPDATE orchestrator_runs SET finished_at=? WHERE prompt_id=?').run(Date.now(), run.id);
+      this.finishPrompt(run.id, run.status);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  orchestratorRuns(chat: string): OrchestratorRun[] {
+    return this.db.prepare(`SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id
+      WHERE p.chat_id=? ORDER BY p.rowid`).all(chat).map(row => JSON.parse(String(row.payload)));
+  }
+  orchestratorCheckpoint(chat: string) {
+    const row = this.db.prepare(`SELECT r.root_id,p.status FROM prompts p LEFT JOIN orchestrator_runs r ON r.prompt_id=p.id
+      WHERE p.chat_id=? ORDER BY p.rowid DESC LIMIT 1`).get(chat);
+    if (!row?.root_id || !['quota_hit', 'interrupted'].includes(String(row.status))) return undefined;
+    const root = this.db.prepare('SELECT original_text,task_type FROM prompts WHERE id=?').get(row.root_id);
+    const attempts: OrchestratorRun[] = this.db.prepare(`SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id
+      WHERE r.root_id=? ORDER BY p.rowid DESC`).all(row.root_id).map(result => JSON.parse(String(result.payload)));
+    if (!root || !attempts.length) return undefined;
+    return { original: String(root.original_text), taskType: String(root.task_type), attempts };
+  }
   event(id: string, event: unknown): void { this.db.prepare('INSERT INTO events(prompt_id,ts,payload) VALUES(?,?,?)').run(id, Date.now(), JSON.stringify(event)); }
   history(chat: string): unknown[] {
     return this.db.prepare('SELECT e.id,e.ts,e.payload FROM events e JOIN prompts p ON p.id=e.prompt_id WHERE p.chat_id=? ORDER BY e.id').all(chat).map(row => ({ id: row.id, ts: row.ts, event: JSON.parse(row.payload as string) }));
+  }
+  recentConversation(chat: string): { user: string; assistant: string }[] {
+    const prompts = this.db.prepare("SELECT id, substr(original_text, 1, 2000) AS user FROM prompts WHERE chat_id=? AND status <> 'running' ORDER BY ts DESC,rowid DESC LIMIT 4").all(chat);
+    const response = this.db.prepare(`SELECT substr(json_extract(payload,'$.text'), -1000) AS text FROM events
+      WHERE prompt_id=? AND json_extract(payload,'$.type')='text' AND json_extract(payload,'$.role')='orchestrator'
+      ORDER BY id DESC LIMIT 8`);
+    return prompts.reverse().map(prompt => ({
+      user: String(prompt.user),
+      assistant: response.all(prompt.id).reverse().map(row => row.text).join('').slice(-2000),
+    }));
   }
   quota(q: Quota): void {
     this.db.prepare('INSERT INTO quota_snapshots(ts,subscription,window,percent_used,resets_at,limited,source) VALUES(?,?,?,?,?,?,?)').run(Date.now(), q.subscription, q.window, q.percent, q.resetsAt, Number(q.limited), q.source);
@@ -75,47 +207,95 @@ export class Store {
     }
   }
   quotas(now = Date.now()): Quota[] {
-    const rows = this.db.prepare(`SELECT * FROM quota_snapshots WHERE id IN (SELECT MAX(id) FROM quota_snapshots GROUP BY subscription,window)`).all();
+    const rows = this.db.prepare(`SELECT * FROM quota_snapshots WHERE id IN (SELECT MAX(id) FROM quota_snapshots GROUP BY subscription,window) AND source != 'replaced'`).all();
     return rows.map(r => {
-      const expired = r.resets_at !== null && Number(r.resets_at) <= now;
-      return { subscription: String(r.subscription), window: String(r.window), percent: expired ? null : r.percent_used as number | null, resetsAt: r.resets_at as number | null, limited: !expired && Boolean(r.limited), source: expired ? 'expired' : String(r.source) };
+      const subscription = String(r.subscription);
+      const qoderNative = r.source === 'native_usage' && (subscription === 'qoder' || subscription.startsWith('qoder/'));
+      const resetsAt = qoderNative ? null : r.resets_at as number | null;
+      const expired = resetsAt !== null && resetsAt <= now;
+      const stale = qoderNative && now - Number(r.ts) >= qoderQuotaMaxAgeMs;
+      return { subscription, window: String(r.window), percent: expired || stale ? null : r.percent_used as number | null, resetsAt, limited: !expired && !stale && Boolean(r.limited), source: expired ? 'expired' : stale ? 'stale' : String(r.source) };
     });
   }
   subscriptionUsage(result: SubscriptionUsage): void {
     this.db.exec('BEGIN');
     try {
+      if (result.provider === 'qoder') {
+        const subscription = result.account ? `qoder/${result.account}` : 'qoder';
+        const windows = new Set(result.windows.map(q => q.window));
+        const previous = this.db.prepare(`SELECT window,source FROM quota_snapshots WHERE subscription=?
+          AND id IN (SELECT MAX(id) FROM quota_snapshots WHERE subscription=? GROUP BY window)`).all(subscription, subscription);
+        for (const q of previous) {
+          if (q.source === 'native_usage' && !windows.has(String(q.window))) {
+            this.quota({ subscription, window: String(q.window), percent: null, resetsAt: null, limited: false, source: 'replaced' });
+          }
+        }
+      }
       for (const q of result.windows) this.quota(q);
       this.db.prepare('INSERT INTO subscription_usage(provider,observed_at,payload) VALUES(?,?,?)').run(result.provider, result.observedAt, JSON.stringify(result));
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
   subscriptionUsages(now = Date.now()): SubscriptionUsage[] {
-    return this.db.prepare('SELECT payload FROM subscription_usage WHERE id IN (SELECT MAX(id) FROM subscription_usage GROUP BY provider)').all().map(row => {
+    return this.db.prepare(`SELECT payload FROM subscription_usage WHERE id IN (
+      SELECT MAX(id) FROM subscription_usage GROUP BY provider,json_extract(payload,'$.account'))`).all().map(row => {
       const snapshot = JSON.parse(row.payload as string) as SubscriptionUsage;
+      if (snapshot.provider === 'qoder') {
+        snapshot.planExpiresAt ??= snapshot.windows.find(q => q.window === 'plan')?.resetsAt ?? undefined;
+        const stale = now - snapshot.observedAt >= qoderQuotaMaxAgeMs;
+        snapshot.windows = snapshot.windows.map(q => ({ ...q, resetsAt: null,
+          ...(stale ? { percent: null, limited: false, source: 'stale' } : {}) }));
+        return snapshot;
+      }
       snapshot.windows = snapshot.windows.map(q => q.resetsAt !== null && q.resetsAt <= now ? { ...q, percent: null, limited: false, source: 'expired' } : q);
       return snapshot;
     });
   }
-  usage(): unknown {
-    return { subscriptions: this.subscriptionUsages(), byModel: this.db.prepare(`SELECT v.cli,v.model,v.role,COUNT(*) calls,SUM(c.input_tokens) input_tokens,SUM(c.output_tokens) output_tokens,SUM(c.cache_read_tokens) cache_read_tokens,SUM(c.cache_write_tokens) cache_write_tokens,SUM(c.estimated) estimated_calls FROM calls c JOIN conversations v ON v.id=c.conversation_id GROUP BY v.cli,v.model,v.role`).all(), quotas: this.quotas() };
+  usage(from = 0, to = Date.now()): unknown {
+    const totals = `COUNT(*) calls,SUM(c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens) tokens,SUM(c.estimated) estimated_calls,SUM(c.duration_ms) duration_ms`;
+    const calls = 'FROM calls c JOIN conversations v ON v.id=c.conversation_id WHERE c.ts BETWEEN ? AND ?';
+    return {
+      period: { from, to }, subscriptions: this.subscriptionUsages(), quotas: this.quotas(),
+      byModel: this.db.prepare(`SELECT v.cli,v.account,v.model,v.model_id,v.role,COUNT(*) calls,SUM(c.input_tokens) input_tokens,SUM(c.output_tokens) output_tokens,SUM(c.cache_read_tokens) cache_read_tokens,SUM(c.cache_write_tokens) cache_write_tokens,SUM(c.estimated) estimated_calls ${calls} GROUP BY v.cli,v.account,v.model,v.model_id,v.role LIMIT 1000`).all(from, to),
+      byAccount: this.db.prepare(`SELECT v.cli,v.account,${totals} ${calls} GROUP BY v.cli,v.account LIMIT 1000`).all(from, to),
+      byTask: this.db.prepare(`SELECT v.cli,v.account,v.model,v.role,v.task_type,${totals} ${calls} GROUP BY v.cli,v.account,v.model,v.role,v.task_type LIMIT 1000`).all(from, to),
+      byPrompt: this.db.prepare(`SELECT v.prompt_id,${totals} ${calls} GROUP BY v.prompt_id ORDER BY MAX(c.ts) DESC LIMIT 200`).all(from, to),
+      daily: this.db.prepare(`SELECT strftime('%Y-%m-%d',c.ts/1000,'unixepoch') day,${totals} ${calls} GROUP BY day ORDER BY day LIMIT 1000`).all(from, to),
+      measuredTaskCosts: this.db.prepare(`SELECT v.cli,v.account,v.model,v.task_type,COUNT(*) observations,AVG(c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens) mean_tokens,AVG(c.duration_ms) mean_duration_ms ${calls} AND c.estimated=0 AND c.outcome='ok' GROUP BY v.cli,v.account,v.model,v.task_type HAVING COUNT(*)>=3 LIMIT 1000`).all(from, to),
+      rateLimitHistory: this.db.prepare('SELECT ts,subscription,window,percent_used,resets_at,limited,source FROM quota_snapshots WHERE ts BETWEEN ? AND ? ORDER BY id DESC LIMIT 200').all(from, to),
+    };
   }
+  addArtifact(artifact: Artifact): void { this.db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?,?,?,?)').run(artifact.id, artifact.chat_id, artifact.filename, artifact.mime, artifact.size, artifact.sha256, artifact.created_at, artifact.kind); }
+  artifact(id: string): Artifact | undefined { return this.db.prepare('SELECT * FROM artifacts WHERE id=?').get(id) as Artifact | undefined; }
+  artifacts(chat: string): Artifact[] { return this.db.prepare('SELECT * FROM artifacts WHERE chat_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200').all(chat) as Artifact[]; }
   close(): void { this.db.close(); }
 }
 
 export class QuotaNotes {
   private seen = new Map<string, { bucket: number | null; resetsAt: number | null; limited: boolean }>();
   private pending = new Map<string, Quota>();
+  private budgetSeen?: { prompt: string; threshold: number };
+  private budgetPending = '';
   constructor(private step: number) {}
   update(q: Quota): void {
     const key = `${q.subscription}:${q.window}`;
     const previous = this.seen.get(key);
     const bucket = q.percent === null ? null : Math.floor(q.percent / this.step);
-    if (previous?.bucket !== bucket || previous?.limited !== q.limited || previous?.resetsAt !== q.resetsAt) this.pending.set(key, q);
+    const crossed = bucket !== null && previous?.bucket !== bucket && (previous !== undefined || bucket > 0);
+    if (crossed || (previous?.limited ?? false) !== q.limited || this.pending.has(key)) this.pending.set(key, q);
     this.seen.set(key, { bucket, resetsAt: q.resetsAt, limited: q.limited });
+  }
+  budget(prompt: string, tokens: number, delegations: number, limit: number, thresholds: number[]): void {
+    const percent = tokens / limit * 100;
+    const threshold = Math.max(0, ...thresholds.filter(value => percent >= value));
+    const previous = this.budgetSeen?.prompt === prompt ? this.budgetSeen.threshold : 0;
+    if (threshold > previous || (this.budgetPending && this.budgetSeen?.prompt === prompt)) this.budgetPending = `Prompt ${prompt}: ${tokens} tokens · ${delegations} delegations · ${percent.toFixed(0)}% of budget`;
+    this.budgetSeen = { prompt, threshold: Math.max(previous, threshold) };
   }
   take(): string {
     const notes = [...this.pending.values()].map(q => `${q.subscription} ${q.window}: ${q.percent === null ? 'unknown' : `${q.percent.toFixed(1)}%`} (${q.limited ? 'limited' : 'available'}; reset ${q.resetsAt ? new Date(q.resetsAt).toISOString() : 'unknown'})`);
-    this.pending.clear();
+    if (this.budgetPending) notes.push(this.budgetPending);
+    this.pending.clear(); this.budgetPending = '';
     return notes.length ? `[usage] ${notes.join(' · ')}` : '';
   }
 }

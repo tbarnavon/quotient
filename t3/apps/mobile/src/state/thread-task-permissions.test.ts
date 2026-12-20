@@ -307,6 +307,16 @@ beforeEach(() => {
 });
 
 describe("mobile task permissions", () => {
+  it("selects the approval named by a notification while it is still pending", () => {
+    const first = state.pendingRequests.approvals[0]!;
+    const requested = { ...first, requestId: RuntimeRequestId.make("notification-request") };
+    state.pendingRequests = { ...state.pendingRequests, approvals: [first, requested] };
+    expect(useSelectedThreadRequests(requested.requestId).activePendingApproval).toEqual(requested);
+    state.pendingRequests = { ...state.pendingRequests, approvals: [first] };
+    expect(useSelectedThreadRequests(requested.requestId).activePendingApproval).toEqual(first);
+    expect(state.approve).not.toHaveBeenCalled();
+  });
+
   it("consumes an approval reply without queueing a parent message", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);

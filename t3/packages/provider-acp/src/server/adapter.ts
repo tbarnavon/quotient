@@ -79,6 +79,7 @@ import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
+import { acpPromptFailure } from "./promptFailure.ts";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
@@ -477,6 +478,7 @@ export interface AcpApprovalPresentation {
 }
 
 export interface AcpAdapterFlavor {
+  readonly supportsMcpTools?: boolean;
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -505,6 +507,9 @@ export interface AcpAdapterFlavor {
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
+  readonly promptMeta?: (
+    turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+  ) => EffectAcpSchema.PromptRequest["_meta"];
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
@@ -1152,6 +1157,7 @@ function negotiatedCapabilities(
   modelOptionArrivesLate: boolean,
   forksFromTurn: boolean,
   steersWithPrompt: boolean,
+  supportsMcpTools: boolean,
 ): OrchestrationV2ProviderCapabilities {
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
@@ -1178,7 +1184,7 @@ function negotiatedCapabilities(
     },
     tools: {
       ...base.tools,
-      supportsMcpTools: true,
+      supportsMcpTools,
     },
     checkpointing: {
       ...base.checkpointing,
@@ -8073,19 +8079,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return true;
         });
 
+        const promptFailure = (cause: unknown) => {
+          const shared = acpPromptFailure(cause);
+          const specific = flavor.promptFailure?.(cause);
+          if (!specific) return shared;
+          if (shared.class === "usage_limit") {
+            if (specific.class === "provider_error" || specific.class === "unknown") return shared;
+            if (specific.class === "usage_limit" && specific.resetAt == null && shared.resetAt) {
+              return { ...specific, resetAt: shared.resetAt };
+            }
+          }
+          return specific;
+        };
         const idleErrorFailure = (error: EffectAcpSchema.PromptResponse["error"]) =>
-          flavor.promptFailure?.(
+          promptFailure(
             new EffectAcpErrors.AcpRequestError({
               code: error?.code ?? -32603,
               errorMessage: error?.message ?? "Provider turn failed.",
               ...(error?.data === undefined ? {} : { data: error.data }),
             }),
-          ) ??
-          makeProviderFailure({
-            message: error?.message,
-            code: error == null ? null : String(error.code),
-            class: "provider_error",
-          });
+          );
 
         const stopReasonFailure = (
           stopReason: EffectAcpSchema.StopReason | null | undefined,
@@ -10703,6 +10716,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.modelOptionArrivesLate === true,
           flavor.forkFromTurn?.supported(started.initializeResult) === true,
           steersWithPrompt,
+          flavor.supportsMcpTools ?? true,
         );
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
@@ -12652,11 +12666,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   yield* finalizeTurn(
                     context,
                     interrupted ? "interrupted" : "failed",
-                    flavor.promptFailure?.(failure) ??
-                      makeProviderFailure({
-                        cause: failure,
-                        class: "provider_error",
-                      }),
+                    promptFailure(failure),
                   ).pipe(
                     Effect.andThen(
                       Effect.logWarning("orchestration-v2.acp-prompt-failed", {
@@ -13155,7 +13165,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
-                      () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      () => {
+                        const meta = flavor.promptMeta?.(turnInput);
+                        return runtime.prompt(
+                          {
+                            prompt: promptParts!.prompt,
+                            ...(meta === undefined ? {} : { _meta: meta }),
+                          },
+                          promptOptions,
+                        );
+                      },
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
@@ -14444,6 +14463,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             runtimeTransitionPermit
               .withPermit(
                 Effect.gen(function* () {
+                  if (!(yield* readCapabilities).threads.canRollbackThread)
+                    return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "This provider cannot roll back its conversation",
+                    });
                   const currentTurn = yield* Ref.get(activeTurn);
                   if (currentTurn !== null) {
                     return yield* new ProviderAdapter.ProviderAdapterProtocolError({

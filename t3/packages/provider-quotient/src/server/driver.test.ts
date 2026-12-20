@@ -1,0 +1,559 @@
+// oxlint-disable effecttsgo/node-builtin-import -- exercises real file permissions, symlink refusal and an authenticated Node HTTP boundary
+import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { expect, it } from "@effect/vitest";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  TextGenerationError,
+  UsageDay,
+} from "@t3tools/contracts";
+import { makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
+import { makeAcpContractDriver } from "@t3tools/provider-acp/testing";
+import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
+import { QuotientSettings } from "../settings.ts";
+import { makeQuotientFlavor, QuotientDriver, quotientUsageLimits } from "./driver.ts";
+
+const model = {
+  id: "fixture-model",
+  provider: "fixture",
+  account: "primary",
+  can_orchestrate: true,
+};
+const quota = {
+  subscription: "fixture/primary",
+  window: "weekly",
+  percent: 42,
+  resetsAt: null,
+  limited: false,
+  source: "cli",
+};
+const token = "fixture-connection-token-not-a-real-secret";
+const decodeSettings = Schema.decodeSync(QuotientSettings);
+const encodeFailure = Schema.encodeSync(Schema.toCodecJson(TextGenerationError));
+
+const core = Effect.fn("QuotientTest.core")(function* () {
+  const directory = yield* Effect.acquireRelease(
+    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "quotient-driver-"))),
+    (path) => Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true })),
+  );
+  const state = {
+    fail: false,
+    requests: 0,
+    generationStatus: "ok",
+    generationText: '{"title":"Fixture title"}',
+    generationBody: undefined as unknown,
+    orchestratorModes: undefined as readonly ("efficient" | "fast")[] | undefined,
+    orchestratorModel: undefined as string | undefined,
+    usageWindow: undefined as { from: number; to: number } | undefined,
+  };
+  const server = NodeHttp.createServer((request, response) => {
+    state.requests++;
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (
+      request.headers.authorization !== `Bearer ${token}` ||
+      !["/models", "/generate", "/settings/orchestrator", "/usage/dashboard"].includes(url.pathname)
+    ) {
+      response.writeHead(401);
+      response.end();
+      return;
+    }
+    if (state.fail) {
+      response.writeHead(503);
+      response.end();
+      return;
+    }
+    response.setHeader("Content-Type", "application/json");
+    if (url.pathname === "/usage/dashboard") {
+      state.usageWindow = {
+        from: Number(url.searchParams.get("from")),
+        to: Number(url.searchParams.get("to")),
+      };
+      response.end(JSON.stringify({ period: state.usageWindow, modes: [], subscriptions: [] }));
+      return;
+    }
+    if (request.url === "/generate" || request.url === "/settings/orchestrator") {
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        if (request.url === "/settings/orchestrator") {
+          expect(request.method).toBe("PATCH");
+          state.orchestratorModel = JSON.parse(body).model;
+          response.end(JSON.stringify({ model: state.orchestratorModel }));
+          return;
+        }
+        state.generationBody = JSON.parse(body);
+        response.end(
+          JSON.stringify({ status: state.generationStatus, text: state.generationText }),
+        );
+      });
+      return;
+    }
+    response.end(
+      JSON.stringify({
+        defaultModel: state.orchestratorModes ? "quotient-orchestrator" : model.id,
+        orchestratorModel: state.orchestratorModel,
+        models: [
+          ...(state.orchestratorModes
+            ? [
+                {
+                  id: "quotient-orchestrator",
+                  name: "Orchestrator",
+                  provider: "quotient",
+                  can_orchestrate: true,
+                  orchestrator_modes: state.orchestratorModes,
+                },
+              ]
+            : []),
+          model,
+          ...(state.orchestratorModel
+            ? [{ ...model, id: "another-model", account: "secondary" }]
+            : []),
+          { ...model, id: "worker-only", can_orchestrate: false },
+        ],
+        quotas: [quota],
+      }),
+    );
+  });
+  yield* Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", resolve);
+        }),
+    ),
+    () =>
+      Effect.promise(() => {
+        server.closeAllConnections();
+        return new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }),
+  );
+  const connectionFile = NodePath.join(directory, "bridge.json");
+  yield* Effect.promise(() =>
+    NodeFSP.writeFile(
+      connectionFile,
+      JSON.stringify({
+        url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+        token,
+        configPath: NodePath.join(directory, "config.yaml"),
+      }),
+      { mode: 0o600 },
+    ),
+  );
+  return {
+    state,
+    config: decodeSettings({
+      connectionFile,
+      cliPath: NodePath.join(directory, "never-launch-cli.js"),
+      nodePath: process.execPath,
+    }),
+  };
+});
+
+it.effect(
+  "reads only the authenticated core catalog, filters unavailable models and keeps instances independent",
+  () =>
+    Effect.gen(function* () {
+      const { config, state } = yield* core();
+      const first = yield* QuotientDriver.create({
+        instanceId: ProviderInstanceId.make("quotient-first"),
+        displayName: undefined,
+        enabled: true,
+        environment: [],
+        usageAccess: Effect.succeed(true),
+        config,
+      });
+      const second = yield* QuotientDriver.create({
+        instanceId: ProviderInstanceId.make("quotient-second"),
+        displayName: undefined,
+        enabled: true,
+        environment: [],
+        usageAccess: Effect.succeed(true),
+        config,
+      });
+      expect(state.requests).toBe(2);
+      expect(yield* first.snapshot.getSnapshot).toMatchObject({
+        driver: "quotient",
+        status: "ready",
+        auth: { status: "unknown" },
+        models: [{ slug: "fixture-model" }],
+      });
+      expect((yield* first.snapshot.getSnapshot).models).toHaveLength(1);
+      yield* first.snapshot.applyUsageLimits({
+        complete: true,
+        checkedAt: "2099-01-01T00:00:00.000Z",
+        windows: [
+          {
+            id: "fixture/primary/weekly",
+            label: "Primary weekly",
+            kind: "weekly",
+            usedPercent: 80,
+          },
+        ],
+      });
+      expect((yield* first.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(80);
+      expect((yield* second.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(42);
+      state.fail = true;
+      expect((yield* first.snapshot.refresh).status).toBe("error");
+      expect((yield* second.snapshot.getSnapshot).status).toBe("ready");
+    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("refuses unsafe connection files before sending credentials", () =>
+  Effect.gen(function* () {
+    const { config, state } = yield* core();
+    const alias = `${config.connectionFile}.symlink`;
+    yield* Effect.promise(() => NodeFSP.symlink(config.connectionFile, alias));
+    const instance = yield* QuotientDriver.create({
+      instanceId: ProviderInstanceId.make("quotient-unsafe"),
+      displayName: undefined,
+      enabled: true,
+      environment: [],
+      config: { ...config, connectionFile: alias },
+    });
+    expect((yield* instance.snapshot.getSnapshot).status).toBe("error");
+    expect(state.requests).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("honors changing usage access without hiding the model catalog", () =>
+  Effect.gen(function* () {
+    const { config } = yield* core();
+    let allowed = false;
+    const instance = yield* QuotientDriver.create({
+      instanceId: ProviderInstanceId.make("quotient-access"),
+      displayName: undefined,
+      enabled: true,
+      environment: [],
+      usageAccess: Effect.sync(() => allowed),
+      config,
+    });
+    expect((yield* instance.snapshot.getSnapshot).models).toHaveLength(1);
+    expect((yield* instance.snapshot.getSnapshot).usageLimits).toMatchObject({
+      windows: [],
+      needsUsageAccess: true,
+    });
+    allowed = true;
+    expect((yield* instance.snapshot.refresh).usageLimits?.windows[0]?.usedPercent).toBe(42);
+    yield* instance.snapshot.applyUsageLimits({
+      complete: true,
+      checkedAt: "2099-01-01T00:00:00.000Z",
+      windows: [],
+      authLabel: "Private account label",
+    });
+    expect((yield* instance.snapshot.getSnapshot).auth.label).toBe("Private account label");
+    yield* instance.snapshot.applyUsageLimits({
+      complete: true,
+      checkedAt: "2030-01-02T00:00:00.000Z",
+      windows: [],
+    });
+    expect((yield* instance.snapshot.getSnapshot).auth.label).toBe("Private account label");
+    allowed = false;
+    yield* instance.snapshot.applyUsageLimits({
+      complete: true,
+      checkedAt: "2000-01-01T00:00:00.000Z",
+      windows: [{ id: "private", label: "Private weekly", kind: "weekly", usedPercent: 42 }],
+      authLabel: "Private account label",
+    });
+    expect((yield* instance.snapshot.getSnapshot).auth.label).toBeUndefined();
+    expect((yield* instance.snapshot.getSnapshot).usageLimits).toMatchObject({
+      windows: [],
+      needsUsageAccess: true,
+    });
+    expect((yield* instance.snapshot.refresh).usageLimits).toMatchObject({
+      windows: [],
+      needsUsageAccess: true,
+    });
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("offers orchestration settings only on the Orchestrator picker entry", () =>
+  Effect.gen(function* () {
+    const { config, state } = yield* core();
+    state.orchestratorModes = ["efficient", "fast"];
+    state.orchestratorModel = model.id;
+    const instance = yield* QuotientDriver.create({
+      instanceId: ProviderInstanceId.make("quotient-orchestration"),
+      displayName: undefined,
+      enabled: true,
+      environment: [],
+      config,
+    });
+    const { models } = yield* instance.snapshot.getSnapshot;
+    expect(models[0]).toMatchObject({
+      name: "Orchestrator",
+      isDefault: true,
+      supportsTextGeneration: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "orchestrator-mode",
+            currentValue: "efficient",
+            options: [{ id: "efficient", isDefault: true }, { id: "fast" }],
+          },
+        ],
+      },
+    });
+    expect(models[1]).toMatchObject({ slug: model.id, capabilities: null });
+    expect(yield* instance.snapshot.getSnapshot).toMatchObject({ orchestratorModel: model.id });
+    expect(
+      Exit.isFailure(yield* Effect.exit(instance.setOrchestratorModel!("quotient-orchestrator"))),
+    ).toBe(true);
+    yield* instance.setOrchestratorModel!("another-model");
+    expect(state.orchestratorModel).toBe("another-model");
+    expect(yield* instance.snapshot.getSnapshot).toMatchObject({
+      orchestratorModel: "another-model",
+    });
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("reads the dashboard in the selected time zone and honors revoked usage access", () =>
+  Effect.gen(function* () {
+    const { config, state } = yield* core();
+    let allowed = true;
+    const instance = yield* QuotientDriver.create({
+      instanceId: ProviderInstanceId.make("quotient-usage-dashboard"),
+      displayName: undefined,
+      enabled: true,
+      environment: [],
+      config,
+      usageAccess: Effect.sync(() => allowed),
+    });
+    const window = {
+      sinceDay: UsageDay.make("2026-03-08"),
+      untilDay: UsageDay.make("2026-03-08"),
+      timeZone: "America/Los_Angeles",
+    };
+    const report = yield* instance.readQuotientUsageDashboard!(window);
+    expect(report.period).toEqual({
+      from: Date.parse("2026-03-08T08:00:00Z"),
+      to: Date.parse("2026-03-09T07:00:00Z"),
+    });
+    allowed = false;
+    const before = state.requests;
+    expect(Exit.isFailure(yield* Effect.exit(instance.readQuotientUsageDashboard!(window)))).toBe(
+      true,
+    );
+    expect(state.requests).toBe(before);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect(
+  "routes auxiliary writing through the core and rejects failed turns and malformed output",
+  () =>
+    Effect.gen(function* () {
+      const { config, state } = yield* core();
+      const instanceId = ProviderInstanceId.make("quotient-writing");
+      const instance = yield* QuotientDriver.create({
+        instanceId,
+        displayName: undefined,
+        enabled: true,
+        environment: [],
+        config,
+      });
+      const input = {
+        cwd: NodePath.dirname(config.connectionFile),
+        message: "User-requested title",
+        modelSelection: { instanceId, model: model.id },
+      };
+      expect(state.requests).toBe(1);
+      expect(yield* instance.textGeneration.generateThreadTitle(input)).toEqual({
+        title: "Fixture title",
+      });
+      expect(state.requests).toBe(2);
+      expect(state.generationBody).toMatchObject({
+        workspace: input.cwd,
+        model: model.id,
+        operation: "title",
+      });
+      state.generationStatus = "budget_exhausted";
+      expect(
+        Exit.isFailure(yield* Effect.exit(instance.textGeneration.generateThreadTitle(input))),
+      ).toBe(true);
+      state.generationStatus = "ok";
+      state.generationText = "malformed output";
+      expect(
+        Exit.isFailure(yield* Effect.exit(instance.textGeneration.generateThreadTitle(input))),
+      ).toBe(true);
+      const requests = state.requests;
+      expect(
+        Exit.isFailure(
+          yield* Effect.exit(
+            instance.textGeneration.generateThreadTitle({
+              ...input,
+              attachments: [
+                {
+                  type: "image",
+                  id: "fixture",
+                  name: "image",
+                  mimeType: "image/png",
+                  sizeBytes: 1,
+                },
+              ],
+            }),
+          ),
+        ),
+      ).toBe(true);
+      expect(state.requests).toBe(requests);
+      expect(
+        Exit.isFailure(
+          yield* Effect.exit(
+            instance.textGeneration.generateThreadTitle({
+              ...input,
+              modelSelection: {
+                ...input.modelSelection,
+                options: [{ id: "unsupported", value: true }],
+              },
+            }),
+          ),
+        ),
+      ).toBe(true);
+      expect(state.requests).toBe(requests);
+      state.generationText = '{"title":"title"}';
+      expect(
+        Exit.isFailure(yield* Effect.exit(instance.textGeneration.generateThreadTitle(input))),
+      ).toBe(true);
+      state.fail = true;
+      const failure = yield* Effect.flip(instance.textGeneration.generateThreadTitle(input));
+      const encoded = JSON.stringify(encodeFailure(failure));
+      expect(encoded).toContain("503");
+      expect(encoded).not.toContain(token);
+      expect(encoded).not.toContain("Authorization");
+      state.fail = false;
+      state.generationText = '{"transcription":"Clean text"}';
+      expect(
+        yield* instance.textGeneration.generateTranscriptionPostProcessing({
+          cwd: "/outside-any-configured-workspace",
+          prompt: "Clean this transcript",
+          modelSelection: input.modelSelection,
+        }),
+      ).toEqual({ transcription: "Clean text" });
+      expect(state.generationBody).toMatchObject({ operation: "transcription" });
+      expect(state.generationBody).not.toHaveProperty("workspace");
+    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("normalizes writing output through retained git and title conventions", () =>
+  Effect.gen(function* () {
+    const { config, state } = yield* core();
+    const instanceId = ProviderInstanceId.make("quotient-writing-conventions");
+    const instance = yield* QuotientDriver.create({
+      instanceId,
+      displayName: undefined,
+      enabled: true,
+      environment: [],
+      config,
+    });
+    const selection = {
+      cwd: NodePath.dirname(config.connectionFile),
+      modelSelection: { instanceId, model: model.id },
+    };
+    state.generationText =
+      '{"subject":"  Fix retry.\\nExtra line","body":"  Details  ","branch":"  Retry Login!  "}';
+    expect(
+      yield* instance.textGeneration.generateCommitMessage({
+        ...selection,
+        branch: null,
+        stagedSummary: "One change",
+        stagedPatch: "Fixture patch",
+        includeBranch: true,
+      }),
+    ).toEqual({ subject: "Fix retry", body: "Details", branch: "feature/retry-login" });
+    expect(state.generationBody).toMatchObject({ operation: "commit", model: model.id });
+    state.generationText = '{"title":"  Improve login\\nExtra line","body":"  PR details  "}';
+    expect(
+      yield* instance.textGeneration.generatePrContent({
+        ...selection,
+        baseBranch: "main",
+        headBranch: "feature/retry-login",
+        commitSummary: "One commit",
+        diffSummary: "One change",
+        diffPatch: "Fixture patch",
+      }),
+    ).toEqual({ title: "Improve login", body: "PR details" });
+    expect(state.generationBody).toMatchObject({ operation: "pr", model: model.id });
+    state.generationText = '{"branch":"  Retry Login!  "}';
+    expect(
+      yield* instance.textGeneration.generateBranchName({
+        ...selection,
+        message: "Retry login",
+        naming: { mode: "static", prefix: "fix", instructions: "" },
+      }),
+    ).toEqual({ branch: "fix/retry-login" });
+    expect(state.generationBody).toMatchObject({ operation: "branch", model: model.id });
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it("attributes observed quota windows to configured account models without inventing unknown percentages", () => {
+  const limits = quotientUsageLimits(
+    {
+      defaultModel: model.id,
+      models: [model, { ...model, id: "other-account", account: "other" }],
+      quotas: [quota, { ...quota, window: "unknown", percent: null, limited: true }],
+    },
+    "2026-01-01T00:00:00.000Z",
+  );
+  expect(limits?.windows).toEqual([
+    {
+      id: "fixture/primary/weekly",
+      kind: "weekly",
+      label: "fixture/primary: weekly",
+      usedPercent: 42,
+      modelIds: ["fixture-model"],
+    },
+  ]);
+});
+
+AdapterContract.suite(
+  "QuotientAdapter",
+  makeAcpContractDriver({
+    driver: ProviderDriverKind.make("quotient"),
+    defaultModel: "fixture-model",
+    runtimeDefaults: {
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: "fixture-model",
+          options: [{ value: "fixture-model", name: "Fixture" }],
+        },
+        {
+          id: "runtime-mode",
+          name: "Permissions",
+          category: "mode",
+          type: "select",
+          currentValue: "supervised",
+          options: [
+            { value: "supervised", name: "Supervised" },
+            { value: "auto-edits", name: "Auto-edits" },
+            { value: "full-access", name: "Full access" },
+          ],
+        },
+      ],
+    },
+    makeAdapter: Effect.fn("QuotientTest.makeAdapter")(function* ({ attach }) {
+      const selfInvocation = yield* resolveSelfInvocation();
+      return yield* makeAcpAdapter({
+        instanceId: ProviderInstanceId.make("quotient-contract"),
+        selfInvocation,
+        clientTerminals: { shellCommands: false },
+        flavor: { ...makeQuotientFlavor(), makeRuntime: (input) => Effect.succeed(attach(input)) },
+      });
+    }),
+  }),
+);

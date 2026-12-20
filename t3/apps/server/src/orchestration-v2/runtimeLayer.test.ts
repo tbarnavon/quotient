@@ -3824,7 +3824,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
   ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
+    "does not schedule a title-model call after a voice-only turn ($name)",
     ({ name, text, settled }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3900,24 +3900,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             requestId: CommandId.make(`runtime-layer-voice-title-${name}-message`),
           });
           const projection = yield* orchestrator.getThreadProjection(threadId);
-          assert.isNull(projection.thread.titleRegeneration);
+          assert.isUndefined(projection.thread.titleRegeneration);
         }
 
-        const retitled = yield* orchestrator
-          .streamStoredEventsFrom({
-            threadId,
-            afterSequence: 0,
-            eventType: "thread.metadata-updated",
-          })
-          .pipe(
-            Stream.filter(
-              (stored) =>
-                stored.event.type === "thread.metadata-updated" &&
-                stored.event.payload.titleRegeneration?.requestId === requestId,
-            ),
-            Stream.runHead,
-            Effect.forkChild,
-          );
         const now = yield* DateTime.now;
         yield* eventSink.write({
           commandId: CommandId.make(`runtime-layer-voice-title-${name}-completed`),
@@ -3932,13 +3917,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
           ],
         });
-        yield* Fiber.join(retitled);
-
         const effect = yield* effectOutbox.get(`effect:${requestId}:thread-title.generate`);
-        assert.deepEqual(Option.getOrUndefined(effect)?.request, {
-          type: "thread-title.generate",
-          kind: { type: "regenerate" },
-        });
+        assert.isTrue(Option.isNone(effect));
+        assert.isUndefined(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.titleRegeneration,
+        );
       }),
   );
 

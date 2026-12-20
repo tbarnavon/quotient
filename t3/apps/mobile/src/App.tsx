@@ -41,6 +41,7 @@ import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
 } from "./features/agent-awareness/notificationNavigation";
+import { installPrivateAndroidPush } from "./features/agent-awareness/privateAndroidPush";
 import {
   installAppShortcuts,
   republishAppShortcuts,
@@ -253,6 +254,7 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
+  installPrivateAndroidPush(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),

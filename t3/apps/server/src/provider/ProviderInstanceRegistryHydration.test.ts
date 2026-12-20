@@ -28,6 +28,14 @@ function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
 }
 
 describe("deriveProviderInstanceConfigMap", () => {
+  it("does not inject unconfigured providers and keeps the configured Quotient connection", () => {
+    expect(deriveProviderInstanceConfigMap(settingsWith({ providerInstances: {} }))).toEqual({});
+    const configured = { quotient: { driver: ProviderDriverKind.make("quotient") } };
+    expect(
+      deriveProviderInstanceConfigMap(settingsWith({ providerInstances: configured })),
+    ).toEqual(configured);
+  });
+
   it("turns a machine-disabled instance on when a project enables it", () => {
     const settings = settingsWith({
       providerInstances: {

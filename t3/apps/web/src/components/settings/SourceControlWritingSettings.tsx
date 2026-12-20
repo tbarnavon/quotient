@@ -22,7 +22,6 @@ import {
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { useTextGenerationTargets } from "../../textGenerators";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -125,21 +124,17 @@ export function SourceControlWritingSettingsSection() {
     settings,
     target?.projectId ?? null,
   );
-  // Text generators may write source control text, but never review guides.
-  const writerTargets = useTextGenerationTargets({
-    environmentId,
+  const writerEntries = providerInstanceEntriesFor(
+    textGenerationProviders,
     settings,
-    providers: textGenerationProviders,
-    projectId: target?.projectId ?? null,
-    selections: [settings.sourceControlWriterModelSelection, settings.textGenerationModelSelection],
-  });
-  const writerEntries = writerTargets.entries;
+    target?.projectId ?? null,
+  );
   const projectEnabledInstanceIds = new Set(
     writerEntries
       .filter((entry) => entry.enabled && entry.isAvailable)
       .map((entry) => entry.instanceId),
   );
-  const projectEffectiveTextGenerationProviders = writerTargets.providers.filter((provider) =>
+  const projectEffectiveTextGenerationProviders = textGenerationProviders.filter((provider) =>
     projectEnabledInstanceIds.has(provider.instanceId),
   );
   const defaultModelSelection = resolveAppModelSelectionState(
@@ -354,7 +349,7 @@ export function SourceControlWritingSettingsSection() {
             serverScoped
             settingKeys={["reviewGuideModelSelection"]}
             {...setting("review-guide-model")}
-            description={gt`Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex or Claude if that model is a text generator.`}
+            description={gt`Reads the pull request over many steps. Off uses the writer model.`}
             control={
               !hasServerTargets ? (
                 <span className="text-sm text-muted-foreground">

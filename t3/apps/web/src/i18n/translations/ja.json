@@ -23,11 +23,10 @@
   "ece7c59acc26a52f": "差分を解決しています",
   "72ff7998c0bc5796": "ファイルをチェックアウトしています",
   "f999afca00c8768e": "停滞中",
-  "1c0b60942485e277": ["Quotient の更新は ", ["organization"], " が管理しています。"],
-  "3790963245580be2": [
-    "Quotient の更新は ",
+  "0ab15e5c6e719595": [["organization"], " manages Quotient updates."],
+  "385c74598c34ccf2": [
     ["organization"],
-    " が管理しています。インストールできるのは安定版のみです。"
+    " manages Quotient updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " により、スレッドは「要承認」に制限されています。"],
   "3d01047596ba4f86": [
@@ -58,12 +57,12 @@
     ["organization"],
     " のポリシーでは、プロジェクトのワークツリーレイアウトコマンドは許可されていません。"
   ],
-  "b13dfb8a465528df": [
-    "エージェントが ",
+  "7af3f224584fd5f6": [
+    "Prepare context while the agent works with ",
     ["providers"],
-    " で作業中にコンテキストを準備します。",
+    ". For ",
     ["openCode"],
-    " では、次に Quotient がサーバーを起動したときに変更が反映されます。Codex のテストでは待ち時間が 7～8 秒から 約 20 ミリ秒に短縮されました。Codex にはリモート圧縮 v2 が必要で、変更は次のターンで反映されます。"
+    ", changes apply the next time Quotient starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
   "5d32a2f2dc3fa825": "デフォルトを使用",
   "9166fb07e13f1ba7": "戻ってきたとき",
@@ -72,7 +71,7 @@
   "173fdc5b4643db9d": "このマシンにはインストールされていません。",
   "844111bf06abda7b": "Cookie を読み取るにはキーチェーンへのアクセスが必要です。",
   "5200d1e06ba2b6af": "キーチェーンに暗号化キーがありません。そのブラウザーに一度サインインしてから、再試行してください。",
-  "5ca851d41763ed6e": "システム設定 → プライバシーとセキュリティで Quotient にフルディスクアクセスを許可してから、再試行してください。",
+  "7ead5d3edd290d06": "Give Quotient Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Cookie データベースを読み取れるように、先にブラウザーを終了してください。",
   "a9c9b92f663fa340": "このプラットフォームでは、このブラウザーからインポートできません。",
   "d8429a8868b599d8": "システムのキーリングにアクセスできませんでした。デスクトップのキーリングが実行中でロック解除されていることを確認してから、再試行してください。",
@@ -222,12 +221,6 @@
   "883d489d2c10e9c0": [["machine"], " への移動を承認"],
   "9438f05ee269d191": "拒否しました",
   "d507ee6caf81d7fd": "終了",
-  "127f416f5b8ac336": "macOS では、ローカルエージェントとそのツールのメモリ使用量が Quotient の合計に含まれることがあります。",
-  "0720c6a62e83b5b4": [
-    "ローカルエージェントとそのツールは約 ",
-    ["usage"],
-    " を使用しています。macOS では、この使用量が Quotient の合計に含まれることがあります。"
-  ],
   "cd1f04ec5213bc69": [["reason"], " としてクローズしました"],
   "37e7b53aa3d58048": "クローズしました",
   "1dde5015333c008e": "再オープンしました",
@@ -2457,27 +2450,23 @@
     ["host"],
     " に接続するには、アプリを更新するか、互換性のあるリリースを使用してください。"
   ],
-  "c74f5d4944999841": [
-    "このクライアントには新しいサーバーが必要です。接続するには ",
+  "5d70951c139b886d": [
+    "This client requires a newer server. Update Quotient on ",
     ["host"],
-    " の Quotient を更新してください。"
+    " to connect."
   ],
   "061db4286660c980": "このデバイスはオフラインです",
   "7ada273df5553bca": "このデバイスは T3 Connect のサインイン情報を読み込み中です",
   "bc1e9f13486ec3a5": [["host"], " はこのデバイスの承認を待っています"],
-  "48914c27b7c236c1": [["host"], " の Quotient は古いバージョンです"],
+  "837933a154544e05": [["host"], " runs an older Quotient"],
   "1264a8595d7f54c0": "このデバイスの時計がずれています",
   "7f1fbbeca06af652": [["host"], " はあなたの T3 Connect アカウントにリンクされていません"],
   "a74cb03733de05dd": "T3 Connect がエラーを返しました",
   "9cb566bb725d2984": [["host"], " のトンネルはまだ設定中です"],
   "57dea97fc7fb406f": [["host"], " で T3 Connect が有効になっていません"],
   "ec84381209552a7a": [["host"], " のトンネルはオフラインです"],
-  "ff7dd3aab2eb7853": [
-    "トンネルは動作していますが、",
-    ["host"],
-    " の Quotient が応答しませんでした"
-  ],
-  "d5e292bd317ce0f5": [["host"], " の Quotient から予期しない応答がありました"],
+  "d7d4dc88c2caa4b0": ["Tunnel works, but Quotient on ", ["host"], " did not answer"],
+  "dd06ddf9da8d1d97": ["Quotient on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], " のトンネルアドレスを解決できませんでした"],
   "e10f24b8aaffb6cc": [["host"], " のトンネルへの安全な接続に失敗しました"],
   "89afd6fd3f7e1da0": [["host"], " のトンネルが接続を拒否しました"],
@@ -2487,15 +2476,13 @@
   "c987a6d0235cc6c4": "このデバイスから T3 Connect に接続できません",
   "8f820ec6dbabefd2": ["このデバイスから ", ["host"], " のトンネルに接続できません"],
   "5ec39810fe974f5c": ["T3 Connect が ", ["host"], " のトンネルに接続できませんでした"],
-  "51ae508ed80acee6": [["host"], " の Quotient がこのデバイスを受け付けませんでした"],
-  "0bdc021cb93821d7": [["host"], " の Quotient が応答しませんでした"],
   "bb54c41bcdcd711b": [
     ["host"],
     " で [設定] > [共有とアクセス] を確認するか、`t3 connect status` を実行してください。"
   ],
-  "b3fb340aca1c3cf1": "このデバイスをインターネットに接続してください。Quotient は自動的に再接続します。",
-  "6c121f1343c70355": "しばらくお待ちください。Quotient は自動的に再試行します。",
-  "50aa3d832d08ed63": "待機が続く場合は、このデバイスで Quotient を再読み込みまたは再起動してください。",
+  "1b2d11876d06d18b": "Connect this device to the internet. Quotient reconnects on its own.",
+  "89f730b3c0d7fa33": "Wait a moment. Quotient retries on its own.",
+  "1f1883b32b092b9f": "If it keeps waiting, reload or restart Quotient on this device.",
   "d8acbd125d2486c5": [
     ["host"],
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、",
@@ -2513,7 +2500,7 @@
     ["code"],
     "` を実行してください。"
   ],
-  "2cdb53a074eaf3e2": [["host"], " の Quotient を更新してください。"],
+  "a43a3162b1bc623d": ["Update Quotient on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "このデバイスと ",
     ["host"],
@@ -2524,20 +2511,17 @@
     ["host"],
     " で [設定] > [共有とアクセス] を開き、T3 Connect をオンにしてください。"
   ],
-  "5aa542d96a0586e4": "1 分ほどお待ちください。Quotient は自動的に再試行します。",
-  "da20a85d67fc4a71": "数分お待ちください。Quotient は自動的に再試行します。",
+  "ceb42140a73e49e5": "Wait a minute. Quotient retries on its own.",
+  "8e02ece8d3e0d04e": "Wait a few minutes. Quotient retries on its own.",
   "e3f82d69d5f4af68": "失敗が続く場合は、診断情報をコピーして報告してください。",
-  "22c061bbf746d551": [
-    ["host"],
-    " がスリープしておらず、Quotient が実行中であることを確認してください。"
-  ],
+  "85bc5918f37fb7bf": ["Make sure ", ["host"], " is awake and Quotient is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     " の VPN や Tailscale の出口ノードがトンネル (ポート 7844) をブロックしている可能性があります。オフにするか、トンネルを許可してください。"
   ],
-  "3819e28f9f4791d8": [["host"], " で Quotient を開くか再起動してください。"],
+  "37c3827c49942f57": ["Open or restart Quotient on ", ["host"], "."],
   "9bf7e48e6694d2cf": [["host"], " がスリープしておらず、オンラインであることを確認してください。"],
-  "66be29976146fa46": "このデバイスで Quotient を再起動してください。",
+  "f62d39a2a78b3055": "Restart Quotient on this device.",
   "a06bdd94d9a766d7": [
     "失敗が続く場合は、このデバイスから ",
     ["host"],
@@ -2555,11 +2539,11 @@
     ["host"],
     " の新しいペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "af6e26f55b8534f4": [["host"], " で Quotient が実行中であることを確認してください。"],
+  "a8835972cedd6868": ["Make sure Quotient is running on ", ["host"], "."],
   "908211dc25baaa25": "再試行してください。失敗が続く場合は、診断情報をコピーしてください。",
   "d794ec1b0592d85a": "このデバイス",
   "febd60fc49e52e52": [["host"], " のトンネル"],
-  "77cf0dd437e97fc8": [["host"], " の Quotient"],
+  "321f075d0a3d7912": ["Quotient on ", ["host"]],
   "19525502f7f9d83d": "原因",
   "142615b813f083e3": "HTTP ステータス",
   "5097e97ca9105f0b": "試行回数",
@@ -2573,12 +2557,12 @@
   "1a0b465bc6ae14a6": [["host"], " は保存されたどのルートでも応答しませんでした。"],
   "f5ab5f07f6647836": ["接続プロファイル ", ["connectionId"], " は利用できません。"],
   "1b71a62f4551088c": ["接続の資格情報 ", ["connectionId"], " は利用できません。"],
-  "14c3786a3f156c23": [
-    "このアドレスでは別の Quotient が動作しています（",
-    ["expected"],
-    " ではなく ",
+  "24f04a418b890764": [
+    "This address now runs a different Quotient install (",
     ["actual"],
-    "）。この接続を削除して、もう一度追加してください。"
+    ", not ",
+    ["expected"],
+    "). Remove this connection and add it again."
   ],
   "6a7eefcdebd51956": "環境の資格情報が無効です。",
   "0a923bdf389555ac": "環境の資格情報に必要なアクセス権がありません。",
@@ -2588,7 +2572,7 @@
   "c168c9fffdde7ad8": "環境が接続を認可できませんでした。",
   "306dc7a7b3d1ea18": [["host"], " が ", ["seconds"], " 秒間フリーズしました"],
   "3fefb8cc98706b0e": ["CPU が過負荷です (", ["cpuCount"], " コアで負荷 ", ["load"], ")。"],
-  "c8b5aa11f271a13f": [["host"], " の Quotient はビジー状態で応答できませんでした。"],
+  "faa9bcd28a4a3320": ["Quotient on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "ペアリングの詳細が無効です。",
   "f0d1a3ad1f6a872f": [
     "そのアドレスは別のマシンである ",
@@ -2598,8 +2582,8 @@
   "9e0bfb0117e752dd": "環境の URL が無効です。",
   "78b74c9039fcde9a": "編集できるのは保存済みのベアラー環境のみです。",
   "3aebd53b885b54da": "保存済みのベアラー資格情報は利用できません。",
-  "b621c5f18bf15dbe": [["host"], " の Quotient は自動で更新できないため、手動で更新してください。"],
-  "eb5348123c451d7e": [["host"], " は互換性のある Quotient のバージョンで復帰しませんでした。"],
+  "29b2b170ca95f155": ["Update Quotient on ", ["host"], " manually; it cannot update itself."],
+  "a6ef3bb3a0ac53a5": [["host"], " did not come back on a compatible Quotient version."],
   "967e098b5f1cd486": "利用可能",
   "7ca97056e5a14fad": "オフライン",
   "e5178e2feb17b236": "接続しています...",
@@ -2749,7 +2733,7 @@
   "95690dfe04bff138": ["リレーで内部エラーが発生しました (", ["reason"], ")。"],
   "451052f59781a678": "リレーがリクエストを完了する前にタイムアウトしました (HTTP 504)。数分後にもう一度お試しください。失敗が続く場合は、報告時にトレース ID をコピーしてください。",
   "cd1b7f7fe4209f60": ["リレーが予期しない HTTP ", ["status"], " を返しました。"],
-  "9aaa21da01497d8d": "しばらくオフラインだったため、T3 Connect トンネルが削除されました。再接続するには、そのコンピューターで Quotient を起動し、最新バージョンに更新してください。",
+  "5e403069db563aed": "Offline for a while, so its T3 Connect tunnel was removed. Start Quotient on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "リレーの DPoP 証明キーを読み込めませんでした。",
   "9516251633488486": "リレーの DPoP アクセストークンの交換がタイムアウトしました。",
   "1860144bdea16f13": "リレーの環境一覧の取得がタイムアウトしました。",
@@ -3150,12 +3134,11 @@
   "94e485621988ab44": ["パス: ", ["path"]],
   "ff56417bdb195448": ["環境: ", ["environment"]],
   "d4c2ae84e841347e": ["グループ化された ", ["count"], " 件のプロジェクトエントリを削除します。"],
-  "883dcb0264d65bf1": "それらのスレッドとアーカイブ済みのスレッドは Quotient から削除されます。プロバイダーのセッションは保持されます。",
-  "f8991a490732b907": "アーカイブ済みのスレッドは Quotient から削除されます。プロバイダーのセッションは保持されます。",
+  "13e7d870eab6622a": "Those threads and any archived threads are deleted from Quotient. Provider sessions are kept.",
+  "2ef68bcd793ee7b4": "Any archived threads are deleted from Quotient. Provider sessions are kept.",
   "bebcd316dae945d9": "削除されるのはプロジェクトのエントリだけで、ディスク上のファイルは削除されません。",
   "35dbd4fa0d95b57e": "このグループ化されたプロジェクト内の他のエントリには影響しません。",
   "0e54bead1984a4c7": "この操作は元に戻せません。",
-  "fc2ffe5f298d89fa": "この環境のセッションは無効になりました (invalid_credential)。ページを再読み込みするか、Quotient を終了して開き直してください。",
   "f35ed412353e4761": "環境が PR のリクエストに応答しませんでした。",
   "fbd8f6c6e68baa18": "環境が削除されました。",
   "d08ccb18ce9f350f": "環境の HTTP 接続の準備ができていません。",
@@ -3217,7 +3200,7 @@
     " への切り替えを再試行してください。"
   ],
   "bea831d808c58a30": "サーバーの更新に失敗しました：",
-  "806f44c2bf6a1aa6": "Quotient ツール",
+  "f650e69bb554e658": "Quotient tools",
   "4794fd5ae2302a97": ["常に許可：", ["count"], " 件"],
   "7d58eea9b7b3617b": "環境のデータを同期できませんでした。",
   "1f18ce565b54190e": [
@@ -3408,7 +3391,7 @@
   "86fd5e56fce46f08": "設定されたフック",
   "983f531acc51c3c2": "なぜこれを尋ねられているのですか？",
   "2f74dfe54d8347e3": "フルアクセスでは承認がスキップされますが、エージェント自身の設定にある確認ルールがこの操作に一致するため、確認が求められます。このプロンプトを止めるには、そのルールを削除するか対象を絞ってください。",
-  "ec72bcb7a2beb08b": "フルアクセスでは承認がスキップされますが、エージェントには設定でスキップできない独自の安全確認がいくつかあります (パスを検証できない削除など)。Quotient ではオフにできないため、リクエスト内容を確認し、想定どおりであれば承認してください。",
+  "78ed0ae9475ab8a4": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Quotient can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -5446,15 +5429,15 @@
   "b6696b946a92478c": [["name"], " (セットアップ、対応済み時)"],
   "28876a1af0f91aaf": [["name"], " (セットアップ)"],
   "88cabe9d3d76aa3c": [["name"], " (対応済み時)"],
-  "1d532ae8b2574e59": [
-    "このプロンプトは ",
+  "aec136df8dc40c54": [
+    "This prompt is longer than ",
     ["maxLength"],
-    " 文字を超えているため、Quotient は開きませんでした。"
+    " characters, so Quotient did not open it."
   ],
-  "6c259b0d84925fb1": "このプロンプトには非表示の文字しか含まれていないため、悪意のあるものである可能性があります。Quotient は開きませんでした。",
-  "5ce2e1997e265e92": "このリンクは Quotient が読み取れないプルリクエストを指しています。",
+  "00dbb01e7c1cb64f": "This prompt had only hidden characters, so it may be malicious. Quotient did not open it.",
+  "8a87ff5069a2e9dc": "This link names a pull request Quotient cannot read.",
   "7e2a2a42f64ae9aa": "このリンクにはプロンプトがありません。",
-  "a1c2c8fb58478ef7": "このリンクは Quotient が読み取れないリポジトリを指しています。",
+  "669c9b79ad599fa3": "This link names a repository Quotient cannot read.",
   "f6dd82054d2c8b75": [
     "停止すると、",
     ["environment"],
@@ -5852,7 +5835,6 @@
   "e3da1d6d6694b748": "リポジトリでグループ化",
   "36831bc0db6942ef": "リポジトリのパスでグループ化",
   "8d8e2265dc1a2795": "別々に表示",
-  "9540ac14fc2ed0ee": "カスタム (OpenAI 互換)",
   "ad2f325760285323": [
     "\"",
     ["role"],
@@ -5917,7 +5899,7 @@
   "6d29eb163aa86dc7": [["duration"], " 後に期限切れ"],
   "33097b99f6ffff3b": "このファイルはこのコンピューターでは利用できません。",
   "5e082ee6394012c0": "ファイルをドラッグできません",
-  "e053282fe38fdc95": "バージョンが一致しません。クライアントとサーバーを同じ Quotient バージョンに揃えてください。",
+  "891f2b29ed76229c": "Version mismatch. Try syncing the client and server to the same Quotient version.",
   "5a9071da109c45cb": "そのテーマファイルは有効な JSON ではありません。",
   "891e0ec4c7b45484": "VS Code テーマ",
   "a7bcc4ed3e4e3383": "その VS Code テーマには \"editor.background\" の色がないため、パレットを作成できません。",
@@ -5992,12 +5974,12 @@
   "71ef516a6e88d519": "DPoP 証明キーを読み込めませんでした。",
   "3f9563182b529c14": "DPoP 証明に署名できませんでした。",
   "ff1dd4ea3170126c": "リレークライアントが利用可能か確認できませんでした。",
-  "a70625f38285bc8f": [
-    "Quotient は ",
+  "377cf1723a8f7bb0": [
+    "Quotient cannot install the relay client automatically on ",
     ["platform"],
     "-",
     ["arch"],
-    " にリレークライアントを自動インストールできません。"
+    "."
   ],
   "d65253205c9f4a93": "リレークライアントのインストールを確認できませんでした。",
   "4a5bb477d80642f2": "リレークライアントのインストールがキャンセルされました。",
@@ -6289,7 +6271,7 @@
   "a3bf0c85c10be78d": "サイドチャットからサイドチャットは開始できません。",
   "809d0e3585ae77f9": "サブエージェントのスレッドではサイドチャットを開始できません。",
   "2bf8fbd744403f7e": "サイドチャットの準備がまだできていません。しばらくしてからもう一度お試しください。",
-  "d8eefaa63f4e7c6d": "サイドチャットを使うには、この環境の Quotient サーバーを更新してください。",
+  "58f37f119196cef2": "Update this environment's Quotient server to use side chats.",
   "7ce4baaec52762dd": "サイドチャットを開始するには、メインウィンドウに戻ってください。",
   "04c97ae61f290b83": "サイドチャットは最初のメッセージの後に開始できます。",
   "48b6684ebd5e0190": "スレッドのワークツリーの準備ができると利用できます。",
@@ -6355,7 +6337,7 @@
   "7ad1ff3a368cfe88": "新しいスレッドの作成先...",
   "571ffaa4bc0b1432": "プロジェクトなしで新しいスレッド",
   "9a9813c9ac981d18": "問題をトリアージ",
-  "e11e974339bb75ad": "エージェントが Quotient の問題を調査し、Issue の作成を手伝います",
+  "8e6a48a82934aaca": "An agent investigates a Quotient problem and helps file an issue",
   "f6386ab1adfc0f0a": "現在のスレッド内を検索",
   "0a11016604287688": "ブラウザーでページ内を検索",
   "1e4799a24780496c": "プロンプトのリンクをコピー",
@@ -6372,7 +6354,7 @@
   "5e80a98bcdfca4b7": "WSL のフォルダーを開く",
   "62b66356b58cb841": "プルリクエストを開く",
   "6e63446be265174c": "Issue を開く",
-  "c239ef746faef305": "他のアプリで Quotient を使用 (MCP)",
+  "2ddd015e989ee945": "Use Quotient in another app (MCP)",
   "c4a57796810f295b": "ワークフローを開く",
   "cb786d50180baabf": "使用量を開く",
   "43bf8f748f083289": "次のワークスペース領域にフォーカス",
@@ -6685,7 +6667,7 @@
   "2c7dd1701c1e4878": "プロバイダーは差分なしでファイルの内容を記録しました。",
   "7af7238975f15a8f": "コードを読み込んでいます...",
   "0b9f7b7a24d4faf3": ["マシン、", ["label"]],
-  "6d1ddb14a32cd331": "Quotient 環境",
+  "b7129d8c4254f141": "Quotient environment",
   "6f06b922ea9c03e7": "このアプリにないマシン",
   "ad68fc61081a248e": "クラウド VM",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7012,9 +6994,9 @@
   "809d74fd98dd8b0f": "機能ブランチをチェックアウトして続行",
   "cfb1a85746fe42a4": "スターを付けています…",
   "567b7f461cf778d0": "スターをありがとうございます!",
-  "db949852ac5b4c41": "Quotient の成長の大きな助けになります。",
+  "1721dbbae6dac2f3": "It really helps Quotient grow.",
   "3c5be802ccc64b05": "GitHub を開く",
-  "dd3a8796f47ecdb8": "Quotient を気に入っていただけましたか？",
+  "4ad7f196246c08e5": "Enjoying Quotient?",
   "99020a2649fd8ba8": "GitHub でスターを付けてお知らせください!",
   "0bd1b8f50cb4b363": "GitHub でスターを付ける",
   "a9c009ddc444e832": "閉じる",
@@ -7022,7 +7004,7 @@
   "ae659281075cedc6": "コンピューターが接続されていません",
   "3ad17519c118edf8": "電源を入れ直すか、別のコンピューターを接続してください。",
   "1fa714c0c7855545": "エージェントはあなたのコンピューターで実行されます。",
-  "5ba39b13f1bfe4f5": "エージェントはあなたのコンピューターで実行されます。まずそのコンピューターで Quotient を起動してください。",
+  "630319df622d54c3": "Your agents run on your computer. Start Quotient there first.",
   "0e2f68b7c6915c72": "環境を開く",
   "6b4bbecf3df324fa": "サインインを再試行",
   "83be7aade7ff6360": "サインイン済み",
@@ -7352,7 +7334,7 @@
   "d71dae2d1974f886": ["終了するにはもう一度 ", ["shortcut"], " を押します"],
   "95edd468c7119d8f": "ビューを再度開けませんでした",
   "158a785cabe10dda": "ワークスペースパネル",
-  "bd64f274f3a7c225": "ブラウザーのプレビューは Quotient デスクトップアプリでのみ利用できます。",
+  "2c8c16389689ce8e": "Browser previews are only available in the Quotient desktop app.",
   "0391227db64b87f9": "ターミナルはプロジェクトのスレッドからのみ利用できます。",
   "102c7f0fb471514a": "ファイルはプロジェクトが開いているときのみ利用できます。",
   "f50dec606ae09c8d": "差分は Git リポジトリ内のサーバースレッドでのみ利用できます。",
@@ -7469,9 +7451,10 @@
   "a44c52a5872e5f6a": "更新コマンドをクリップボードにコピーできませんでした。",
   "d301890d58e8e79d": "再起動コマンドをコピーする際にクリップボード API を利用できませんでした。",
   "2bf4d5fc40e2f0fa": "再起動コマンドをクリップボードにコピーできませんでした。",
-  "5212684812814585": [
+  "d3c113d328243624": [
+    "Update the Quotient desktop apps on ",
     ["servers"],
-    " の Quotient デスクトップアプリを更新しますか？それらのマシンでアプリが終了し、再起動します。"
+    "? They will close and relaunch on those machines."
   ],
   "4b615738deb70c94": "すべて更新",
   "fcd997c4fbc229c5": "更新コマンドをコピーしました",
@@ -7489,9 +7472,10 @@
     "` を使って再起動してください。インストール済みの t3 コマンドは更新されません。"
   ],
   "bb3c0629dd10fa7b": "更新コマンドをコピーできませんでした",
-  "1b9a7ec8537ef018": [
+  "e050aaec28b9f744": [
+    "Update the Quotient desktop app that runs the ",
     ["serverLabel"],
-    " を実行している Quotient デスクトップアプリを更新しますか？そのマシンでアプリが終了し、再起動します。"
+    "? It will close and relaunch on that machine."
   ],
   "791034d8f578b489": "更新コマンドをコピー",
   "e57d9acafee56822": "再起動コマンドをコピー",
@@ -8064,9 +8048,9 @@
   "d8b012879dd4aea8": ["画像の添付ファイル、", ["name"], "、", ["size"]],
   "c8cd74c7315ff2e9": ["利用できないコンテキスト、", ["label"]],
   "37f1cbba3275d771": "このインストールは正しいアーキテクチャを使用しています。",
-  "0a9ab095e055f9f1": "この Mac は Apple Silicon ですが、Quotient はまだ Rosetta で Intel ビルドを実行しています。ネイティブの Apple Silicon ビルドに切り替えるには、利用可能な更新をダウンロードしてください。",
-  "f7fa423b8e364a86": "この Mac は Apple Silicon ですが、Quotient はまだ Rosetta で Intel ビルドを実行しています。ダウンロードした Apple Silicon ビルドをインストールするには再起動してください。",
-  "8f474b265b1c1c18": "この Mac は Apple Silicon ですが、Quotient はまだ Rosetta で Intel ビルドを実行しています。次回のアプリ更新でネイティブの Apple Silicon ビルドに置き換えられます。",
+  "d8f682e36ddda80e": "This Mac has Apple Silicon, but Quotient is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+  "643959258298f45e": "This Mac has Apple Silicon, but Quotient is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+  "fb204e66c4c888a9": "This Mac has Apple Silicon, but Quotient is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
   "58403ab5a809153d": [
     "更新 ",
     ["version"],
@@ -8101,12 +8085,12 @@
   "da7dbb06eb0521bc": "最新の状態です",
   "1d45e88138b4a837": "更新をダウンロードできます",
   "f44a122983fb1952": "更新をインストールできます",
-  "3ac5c5f3a546423a": [
-    "更新 ",
+  "66b1d71693505804": [
+    "Install update ",
     ["version"],
-    " をインストールして Quotient を再起動しますか？\n\n実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。"
+    " and restart Quotient?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
-  "3675d866837f3ca0": "更新をインストールして Quotient を再起動しますか？\n\n実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。",
+  "8af0c312b9bd307e": "Install update and restart Quotient?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
   "592fa6b64e637926": "このビルドでは自動更新を利用できません。",
   "21f3082feec7a4a3": "更新を利用できません",
   "785d723afe13e35d": "更新を確認",
@@ -8231,17 +8215,17 @@
     ["label"],
     " に接続されます。代わりに独立した環境として追加してください。"
   ],
-  "5931f5f876e1383d": [
+  "f751d434b15c81c6": [
     ["label"],
-    " では Quotient ",
+    " runs Quotient ",
     ["serverVersion"],
-    " が実行されていますが、このデスクトップは ",
+    ", but this desktop is ",
     ["appVersion"],
-    " のため、サーバーがペアリングを受け付けられませんでした。",
+    ", and that server could not accept its pairing. Restart the T3 server on ",
     ["label"],
-    " の T3 サーバーを再起動して ",
+    " so it runs ",
     ["appVersion"],
-    " を実行してから、再試行してください。"
+    ", then retry."
   ],
   "c491de1edb2de01a": "この環境を接続するには T3 Connect にサインインしてください。",
   "1ffd2114f5398807": "T3 Connect のセッションを利用できません。",
@@ -8407,7 +8391,7 @@
   "d13cfe60eca8e859": ["最初のコミットなしで ", ["name"], " を作成しました"],
   "9415847bb6dca558": [["error"], " プロジェクトは ", ["path"], " にあります。"],
   "6d9a543832f6486a": [["error"], " このクライアントが同期されると、サイドバーに表示されます。"],
-  "d2c9a067a5175e4c": "Quotient はプロジェクトを追加できませんでした。",
+  "d45b3e281b0eb452": "Quotient could not add the project.",
   "fb68ae7ea4686b5e": "選択した環境に接続して、もう一度お試しください。",
   "12c17fc60b42a941": [["environment"], " を接続して、もう一度お試しください。"],
   "03a98c96b3759e56": ["現在の環境の ", ["title"]],
@@ -8441,7 +8425,7 @@
     ["command"],
     " を実行してください。"
   ],
-  "540d71acaee1e158": "Quotient は新しいスレッドを開けませんでした。",
+  "704d226a423199af": "Quotient could not open a new thread.",
   "6e01e12de3f3f856": "このマシンはプロジェクトなしでスレッドを開始できません。",
   "2154e532c4f5d9e7": "トリアージを開始しています…",
   "73a5d7d37a9886ae": "スレッドの操作を利用できません",
@@ -8666,7 +8650,7 @@
     " に再接続してください。"
   ],
   "886648d451e3a22e": "プレビューはデスクトップ専用です",
-  "5941315e5a7107f4": "アプリ内プレビューを使うには、デスクトップアプリで Quotient を開いてください。",
+  "8d731e54bc296147": "Open Quotient in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -8836,15 +8820,15 @@
   ],
   "c54cc9c75db9dc58": "自分で開始したばかりのサインインだけを承認してください。",
   "e9f4b93c4ec30453": "サインインコード",
-  "33194f3e1b80f838": [
-    "[他のアプリで Quotient を使用 (MCP)]、[設定] → [共有とアクセス]、またはこのマシンで",
+  "8098d7ec86b277bb": [
+    "Get one from Use Quotient in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 auth pairing create"
     },
-    " を実行して取得します。"
+    " on this machine."
   ],
   "49e3cf16b3ac3e5f": "アクセス",
   "9699d255b374e215": "許可する操作",
@@ -9585,16 +9569,16 @@
     },
     " アプリを読み込めません"
   ],
+  "12407e47c9826003": ["Turn off ", ["server"], " for agents in Quotient"],
   "247271111f0b1553": [["server"], " にサインイン"],
   "44217ed844aab32e": [["server"], " へのサインインを今後求めない"],
   "7833bb766b06f6d4": "今後表示しない",
-  "6a8ce5846e51d3bd": ["Quotient のエージェントで ", ["server"], " をオフにする"],
   "34866ffe6c166212": "オフにする",
   "f43fa890850a3e27": "オフ",
-  "2354a8fa6832f30f": ["Quotient のエージェントで ", ["server"], " を再びオンにする"],
   "6e033e6754f40bdd": "オンにする",
+  "67f5d2e03a8e51ad": "Servers from your agents' own configs. Adding one copies it to Quotient without changing their files.",
   "03266c0790a8be16": [["server"], " にサインインしました"],
-  "f52e87345a345e4a": [["server"], " は Quotient でのサインインが必要です"],
+  "5dcf933437c3e9c1": [["server"], " needs a sign-in in Quotient"],
   "40444c5493b45927": "エージェントがこのサーバーを使うにはサインインが必要です。ブラウザでサインインを完了してください。",
   "8aecbd38f1facf71": "ブラウザーでアクセスを許可してください。その後、読み込まれない場合があるページが開きます。そのページのアドレスをコピーして、ここに貼り付けてください。",
   "2281dc87b05d4a4c": "サインインを開始しています…",
@@ -9886,13 +9870,13 @@
   "0a390286be34ef82": "保存中",
   "aa48b4d278b7fae5": "入力欄で編集中",
   "49414ffb9aed57ab": "キューから削除",
-  "de5c52c3f47ff209": "Quotient から送信",
+  "f6a66c7ccc26cab7": "Sent by Quotient",
   "ded43a280aed9f20": "スレッドを開く",
   "7635dd64bbbe10ec": "自動化を開く",
   "6f0e108a57a89d78": "プルリクエストを利用できません",
-  "41a63028636d3638": "プルリクエストを参照するには、この環境の Quotient サーバーを更新してください。",
+  "4ecc034a678f2d59": "Update this environment's Quotient server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issue を利用できません",
-  "c9036646186708d6": "Issue を参照するには、この環境の Quotient サーバーを更新してください。",
+  "966a44b8f795a429": "Update this environment's Quotient server to browse issues.",
   "d11234c744676a1e": [["label"], "を表示"],
   "fe7cbb7c366db384": "キーの全文が下書きに表示され、送信するとチャット履歴にも残ります。",
   "993dcd04611f9571": "安全に保存",
@@ -10636,7 +10620,7 @@
   "75cdbffdefbbae3a": "超高速モード オン",
   "79c3a186139f8c86": "高速モード オン",
   "a772b49a38a3db40": "何が問題でしたか？",
-  "0cb5a221e9e13a4e": "エージェントはここで Quotient のログとソースを読み取り、修正の適用や投稿の前に確認します。",
+  "c46b61e41b498f5f": "The agent reads Quotient's logs and source here, and asks before it applies a fix or posts anything.",
   "b29e1856c4aab31f": "このマシン",
   "275a97b4af3c6482": "ターミナル用のコマンドをコピー",
   "e7588632064e0364": "コピーしました",
@@ -11168,7 +11152,7 @@
   "491887c4084c9d9a": "サーバーを切断できませんでした",
   "edf6969e56e3b571": "切断に失敗しました。",
   "bc57fdef2cf44507": [["environment"], " サーバー"],
-  "b83f5703f97a76a1": "サーバー",
+  "f468578778970def": "server",
   "d64269d2c1506700": "このサーバーのスレッドを非表示にします。[環境] で再びオンにできます。",
   "b06850d51cab5711": [["environment"], " はこのデバイスの承認を待っています"],
   "a6528cf818473317": [["environment"], " に再接続しています"],
@@ -11221,7 +11205,7 @@
   "5f22769ea6e0ca23": "モバイルクライアント",
   "e3fdf96d0915cc82": "環境から通知を受け取るモバイルデバイスです。",
   "fe4e834cd36123fe": "モバイルクライアントはありません",
-  "3260726e13a6882b": "プッシュ通知とライブアクティビティを受け取るには、スマートフォンに Quotient をインストールして T3 Connect にサインインしてください。",
+  "166a83e4d5e16355": "Install Quotient on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "モバイルクライアントを読み込めませんでした",
   "789f6d23627d33da": "T3 Connect の設定",
   "095fd3460c161958": "T3 Connect アカウントにはもう登録されていません。",
@@ -11401,20 +11385,20 @@
   "cc1b93a186ef9ecd": "実行ファイルを検証しています",
   "3d8d39f959fa89d0": "インストールを有効化しています",
   "3b60fb128c3c1e17": "リレークライアントをインストールしますか？",
-  "cf6558acffa20924": "Quotient は、T3 Connect 経由で安全にアクセスできるよう、この環境を準備しています。",
-  "c9916e8ceda11dc2": "この環境を T3 Connect 経由で利用できるようにするには、リレークライアントが必要です。",
+  "869180499e64a1d2": "Quotient is preparing this environment for secure access through T3 Connect.",
+  "ce32b17472498811": "Quotient needs the relay client to make this environment available through T3 Connect.",
   "6ea64dac7a097177": [["step"], " / ", ["total"]],
   "8ad71d41ce8a808e": "リレークライアントのインストールの進行状況",
-  "2eadb8e0944eeee6": "リレークライアントのインストール中は Quotient を開いたままにしてください。",
+  "404856dcb9e701d0": "Keep Quotient open while the relay client is installed.",
   "0932e0330e2f409d": "マネージドリレークライアント",
-  "09e245b0d699fee4": [
-    "Quotient はバージョン",
+  "1396bd9c7191b10a": [
+    "Quotient will download and install version",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    " をローカルにダウンロードしてインストールします。"
+    " locally."
   ],
   "f042fc0f38af7e57": "ダウンロードしてインストール",
   "07aba5247a9f1d38": [
@@ -11464,7 +11448,9 @@
   "be40f211fbbc30c2": "SSH の確認プロンプトが失敗しました。",
   "525b4957642458df": "この SSH の確認プロンプトは期限切れです。もう一度接続してください。",
   "f76ea65218a25f9f": "SSH の確認が必要です",
-  "cfbb06329c48922a": [
+  "7a602ce495c9806e": [
+    "Enter the password or verification code required by",
+    " ",
     {
       "t": "code",
       "i": 1,
@@ -11473,7 +11459,7 @@
         "v": "v"
       }
     },
-    " が要求するパスワードまたは確認コードを入力してください。Quotient は応答をローカルの SSH プロセスに渡し、このホストで再利用するためにメモリに保持します。ディスクには書き込みません。"
+    ". Quotient passes your response to the local SSH process and keeps it in memory to reuse for this host. Quotient does not write it to disk."
   ],
   "1c26f62937f27d39": "SSH キーでパスワードを代用できる場合もありますが、サーバーによっては確認コードが必要です。",
   "542ef10ed251b050": "折りたたみコマンドがタイムアウトしました。",
@@ -12392,7 +12378,7 @@
     " にそのアドレスを提供します。各アプリには引き続きあなたの承認が必要です。"
   ],
   "0433d09e488ada99": ["まず ", ["environment"], " に接続してください。"],
-  "dfeb121b3d5b58c6": [["environment"], " の Quotient を更新"],
+  "72c46764bce53f94": ["Update Quotient on ", ["environment"]],
   "77270e69fabec88c": ["このデバイスには ", ["environment"], " のリレー表示の権限が必要です。"],
   "a9698336bd4db2c3": ["対処法: ", ["fix"]],
   "36416b5a3acb3ea3": [["environment"], " で T3 Connect をオンにする"],
@@ -12429,12 +12415,13 @@
   "9ec433045537acfc": "再確認",
   "88f60e3d23ebcdd8": "T3 Connect を確認しています…",
   "5492129175e04f8d": "T3 Connect アカウントのトンネルを使い切りました。",
-  "303d2bfe3f92dfd1": [
+  "3763e8728e9dd966": [
+    "Restart Quotient on ",
     {
       "i": 1,
       "v": "v"
     },
-    " で Quotient を再起動してください。"
+    "."
   ],
   "82b53d699f86a160": "どのアプリですか？",
   "9df5ffc1581d2291": "その他…",
@@ -12523,7 +12510,7 @@
   "4c55f95d7bf70897": "設定を読み取れませんでした",
   "a88b5d1676f9a308": "接続中です",
   "a57764994115b134": "保存された設定を読み込めませんでした。",
-  "ea18b97c64846a15": "Quotient はこのワークスペースを確認できませんでした。",
+  "0c93d7f21c7e219b": "Quotient could not confirm this workspace.",
   "cc423ba542c74378": "再読み込み",
   "148cf2b3cf1dc68a": "サインインコードのコピー中にクリップボード API を利用できません。",
   "462408c0af7ee994": "サインインコードをクリップボードにコピーできませんでした。",
@@ -12678,7 +12665,7 @@
   ],
   "7f07dbeb56cf7789": ["プロジェクトを再確認できませんでした。", ["error"]],
   "37594e7aadec2c39": "スマートフォン",
-  "a561dea696a57dbd": "iPhone と Android 向けの Quotient アプリ",
+  "dee602609061cf10": "Quotient app for iPhone and Android",
   "d555ef79e7e50037": "T3 Connect を確認",
   "13cf23e550bff7c3": "T3 Connect はオンですが、アプリからこのコンピューターに接続できません。",
   "2a87380f9cfca8b4": "サインインしました。アプリから接続できるよう、このコンピューターを共有してください。",
@@ -12727,17 +12714,17 @@
   ],
   "e91952ce5869d80c": "たった今",
   "216ab7514aea1d61": "エージェントなしで開始",
-  "3ea437f214bc0c1d": "戻る",
-  "b089e0792d542bed": [
-    "Quotient はアプリの改善のために仮名化された製品の使用状況データを収集します。オプトアウトの方法は",
+  "a9d08caab72a6a96": [
+    "Quotient collects pseudonymous product usage data to improve the app. To opt out, see the",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "プライバシーポリシー"
+      "c": "privacy policy"
     },
-    " をご覧ください。"
+    "."
   ],
+  "3ea437f214bc0c1d": "戻る",
   "b33f35083757b42c": [
     {
       "t": "a",
@@ -12758,13 +12745,13 @@
   "41c978af6006ea19": "ACP Registry のその他のエージェント",
   "2e2db5059c528f47": "参照",
   "53d6f3510e1d2505": "プロジェクトを取り込む",
-  "01c6bbc1f4d6794d": [
-    "Quotient は、",
+  "af59390c9c3602b2": [
+    "Quotient can read your ",
     {
       "i": 1,
       "v": "v"
     },
-    " のセッション履歴を読み取り、作業したフォルダとその git リモートを見つけることができます。"
+    " session history to find the folders you worked in, and their git remotes."
   ],
   "f38cfff76578bff1": "プロジェクトを探す",
   "1c90379ba4454864": "これらのエージェントの使用状況も表示する（上限の確認のためにサインイン情報を読み取る場合があります）",
@@ -12782,7 +12769,7 @@
     },
     " の履歴から"
   ],
-  "0070a15f6b693068": "スマートフォンで Quotient を使う",
+  "3efd3f746207ac32": "Use Quotient on your phone",
   "37c66042ce1906da": "スマートフォンでスキャンしてアプリを入手してください。",
   "1b4364ef89b07f35": "T3 Connect を確認できませんでした。",
   "7b10d40dd15938e5": "スマートフォンからこのコンピューターに接続できます。同じアカウントでアプリにサインインしてください。",
@@ -12884,7 +12871,7 @@
   ],
   "ea8745cfdf25286d": "Cookie を消去",
   "2f7b5572591cd41e": "キャッシュを消去",
-  "08f60905277199d4": "プレビューは Quotient デスクトップアプリでのみ利用できます。",
+  "f63e0cde7cca9856": "Preview is only available in the Quotient desktop app.",
   "4c3c081c81a78125": "ブラウザーのプレビューを操作するには、プレビューへのアクセス権を付けてこのクライアントをもう一度ペアリングしてください。",
   "62b5ae473fdf126c": [["url"], " を履歴から削除"],
   "88520f583bd9918c": "詳細を非表示",
@@ -12952,7 +12939,7 @@
   "b0a1af4e89b4e8f3": "選択した要素をキャプチャできませんでした",
   "41ac21fdaa637d6d": "注釈はスクリーンショットなしで保持されました。",
   "9549a160004549ab": "ページが読み込まれませんでした。ページが表示されるまで要素の選択は利用できません",
-  "770d6036de8dbcb7": "このタブは Quotient デスクトップアプリで開いています。",
+  "520b2e9d594c93e8": "This tab is open in the Quotient desktop app.",
   "f106196e1bc1a00a": "プレビューをポップアウトできません",
   "0e3e43dd1a4b9723": "フローティングのブラウザープレビュー",
   "8e68e7854bab1b9f": "ポップアウトしたプレビューを閉じる",
@@ -12983,20 +12970,25 @@
   "38227f5b6b4c543f": "このプロンプトを開く",
   "167cf684e9d85641": "下書きとして開きます。[送信] を押すまで何も実行されません。",
   "7c0f0bd5e505a698": "このスレッドを開く",
-  "f66c1ed8d17e4dd5": "実行中のマシンに接続していれば、Quotient で開きます。",
+  "cd48bf4e557bf1aa": "It opens in Quotient if you're connected to the machine it runs on.",
   "cbc73ea0c2e9b6cb": "あなたのスレッドの 1 つを開きます。",
   "368639f5fb5b6e49": ["プルリクエスト ", ["pullRequest"]],
   "b70691c3397cbb6f": ["リポジトリ ", ["repository"]],
   "cd186c9e57ca07aa": ["モデル ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "a7ff83076958a467": [
     [
       "count",
       "plural",
       {
-        "other": [
-          "Quotient は ",
+        "one": [
+          "Quotient removed ",
           ["count"],
-          " 個の隠し文字を削除しました。送信する前にプロンプトを読んでください。"
+          " hidden character. Read the prompt before you send it."
+        ],
+        "other": [
+          "Quotient removed ",
+          ["count"],
+          " hidden characters. Read the prompt before you send it."
         ]
       }
     ]
@@ -13005,7 +12997,7 @@
   "60abb7032bfcfda5": "デスクトップアプリで開く",
   "74da45ffb53c3ab1": "このプロンプトには隠し文字が含まれていました。悪意がある可能性があります",
   "2053d7c11214c657": "ここで続行",
-  "5765f408ae142259": "Quotient を入手",
+  "16efe91a5b1f06b8": "Get Quotient",
   "d2e48075c05360e5": "選択を記憶する",
   "f3498c9e655a4498": [
     "リンクで指定された ",
@@ -13020,7 +13012,7 @@
     " で提供されていないため、そのプロバイダーのデフォルトのモデルを使用します。"
   ],
   "4b20f4873b1cf837": "現在、プロジェクトなしでスレッドを開始できるマシンがありません。",
-  "fb8af8e37b486a3b": "このマシンはリンクからクローンできません。Quotient を更新するか、コマンドパレットからリポジトリをクローンしてください。",
+  "b5e1f88390c15aee": "This machine cannot clone from a link. Update Quotient on it, or clone the repository from the command palette.",
   "d15324f768b3e25e": "クローンは開始されましたが、プロジェクトが表示されませんでした。",
   "59be9c259fa76f57": [["repository"], " をクローンしています"],
   "1fe57bd1a1dcff23": "クローンが完了したら、もう一度このリンクを開いてください。",
@@ -13057,9 +13049,15 @@
   "3e42814d5a07cf27": "リンク",
   "2fa87a620c5db1e0": "プルリクエストをリンク",
   "d623762e04508b76": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " が ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     " へのマージを希望しています"
   ],
   "0c29d9cc83d6b7a4": "メンテナーのアクセス設定を保存できませんでした",
@@ -14505,7 +14503,7 @@
   "a29603c0eaad2794": "プルリクエストを検索、または label:bug",
   "15ee8bc75c1646fe": "先にプルリクエストを選択してください",
   "73b5306b70c02abc": "プルリクエストを読み込んでいます…",
-  "7b70b87449bbc2ac": "プルリクエストを参照するには Quotient サーバーを更新してください。",
+  "1135baa61c58b3da": "Update your Quotient servers to browse pull requests.",
   "afacf4f25b6a2a2a": [["error"], " 最後に読み込んだプルリクエストを表示しています。"],
   "0dbb6316a2cd3f42": "プルリクエストを更新しています",
   "46980a32845968e2": "さらに読み込んでいます",
@@ -14520,7 +14518,14 @@
   "90084d8fffa782d8": "あなたがリンク",
   "d7ed527e069220cf": "このスレッドから作成",
   "8f6d43742110dd63": "エージェントがリンク",
-  "a3d03da7c8b9912e": [{ "i": 1, "v": "v" }, " ", "にリンク"],
+  "a3d03da7c8b9912e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "にリンク"
+  ],
   "3b86a20ad2f01d95": "スタックで検出",
   "edd5611a96a67013": "除外済み",
   "3d6039f3e56f6448": "ホストの状態を待っています",
@@ -14552,8 +14557,24 @@
   "4b45e056cfaefaf6": "スレッドから除外",
   "5f029a6440de2840": "リンクされた項目を利用できません",
   "f4c3f09d10b451b3": "スレッドの環境を利用できません。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": [["count"], " 件リンク済み"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 件オープン"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件リンク済み"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件オープン"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "監視中: チェックの完了、コメントの追加、ブランチの競合が発生するとエージェントが起動します",
   "15a560968264b0ed": "開く",
   "a4e0e1e0bad3dcd8": "リンクされたプルリクエストはありません",
@@ -15204,7 +15225,15 @@
   "e05df18a60c4310e": "共有ポリシー",
   "1a242d5421628927": "購読した間隔が経過した後に、バックグラウンド作業を実行してよいかを制御します。",
   "77fdf9a4e5c0285d": "リモートブランチの状態をバックグラウンドで更新します。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "プロバイダーの状態確認の間隔",
   "bae66b38e31db722": "プロバイダーの利用可否、バージョン、認証状態を更新します。モデルカタログの更新はプロバイダーの更新確認に従います。",
   "4105164e21ea3baf": "ホストの電源モニター",
@@ -15243,8 +15272,8 @@
   "cd5e05a529847cb4": "システム設定を開けませんでした。もう一度 [許可] を試してください。",
   "47fc369e9a4a7dd4": "フルディスクアクセス",
   "a7d90441942c4c42": ["このインポートのために ", ["browser"], " の Cookie を読み取ります。"],
-  "77251d338cdf52b3": "まだアクセス権が必要です。許可したばかりの場合は、Quotient を終了して開き直してから、インポートを再試行してください。",
-  "21e392c4f60f319d": "許可した後もアクセスが反映されない場合は、Quotient を終了して開き直してから、インポートを再試行してください。",
+  "311135f08b594c01": "Access is still required. Quit and reopen Quotient if you just allowed it, then retry the import.",
+  "1183c4d350214b12": "If access doesn't update after you allow it, quit and reopen Quotient, then retry the import.",
   "e4955b221bd7c8ed": "プロファイルの上限に達しました。インポート先の既存のプロファイルを選択してください。",
   "85ad4f28189b521f": "インポート元",
   "d61bde17529b8cf1": "インポート先",
@@ -15309,20 +15338,21 @@
     " が開いているため、まだ Cookie を読み取れません。終了してから続行してください。"
   ],
   "33e46d95a6e43975": "終了しました",
-  "9623c035979e93f8": [
-    "Quotient に ",
+  "7db8fca854312c0b": [
+    "Let Quotient read ",
     {
       "i": 1,
       "v": "v"
     },
-    " の Cookie の読み取りを許可"
+    "’s cookies"
   ],
-  "a3129436abe86cbd": [
+  "5f77c77554a40c7b": [
+    "To import cookies from ",
     {
       "i": 1,
       "v": "v"
     },
-    " から Cookie をインポートするには、Quotient にフルディスクアクセスが必要です。システム設定でオンにしてから戻り、インポートを完了してください。インポートが終わったら再び取り消せます。"
+    ", Quotient needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
   ],
   "defcbc970d66a405": [
     {
@@ -15376,7 +15406,7 @@
   "23c1cb8450787fa4": "変更を準備しています…",
   "e5303c69b96c06dc": "変更を確認",
   "c2ab637b0bf64772": "デスクトップに接続しています…",
-  "a0b6b4d806b5ec1a": "ショートカットの接続を完了するには Quotient を再起動してください。",
+  "112761917a248872": "Restart Quotient to finish connecting your shortcut.",
   "85474a0da7454f91": "デスクトップのショートカット設定ファイルを使用します。カスタムの --config や NIRI_CONFIG で場所が変わる場合があります。",
   "b62fb1454a000d47": "デスクトップのショートカット設定ファイルを使用します。Omarchy では、デフォルトのファイルではなく独自のバインディングファイルを使用してください。",
   "1fea9b88e86bfcea": ["バックアップ: ", ["path"]],
@@ -15390,10 +15420,10 @@
   "256a718904049152": "ショートカット",
   "8e69f303e7e62311": "ショートカットを押してください。Esc でキャンセルします。",
   "8ab8ef3dc5c9ccbe": "保存されるのはこれらの変更だけです。バックアップを残します。",
-  "95e47bf4ef6fd9ca": "Quotient にデスクトップの設定の読み取りを許可してください。変更は保存前にここで確認できます。",
+  "433c1d8c50001234": "Allow Quotient to read your desktop settings. You'll review any changes here before saving.",
   "0f3ce8b38a3b806f": "トラブルシューティング",
   "b472a7b2482b54bf": "設定ファイル",
-  "09015c1f17899798": "Quotient は、このファイルがインクルードしているファイルも読み取ります。",
+  "aab795c12289c7b5": "Quotient also reads any files included by this file.",
   "527020f2ae8b43af": [
     {
       "i": 1,
@@ -15405,14 +15435,14 @@
   "e1fcc4b74faaae02": "ショートカットを削除…",
   "efa55bbb1d3aa45e": "変更を確認",
   "3e02b74615e20d82": "手動セットアップ",
-  "5d5c589966c37d41": [
-    "停止するには Quotient でキャプチャをオフにしてください。キーを解放するには ",
+  "386df265d104171f": [
+    "Turn capture off in Quotient to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
     " ",
-    "からショートカットを削除してください。"
+    "to free up the keys."
   ],
   "4bf700ad94c0c486": "ショートカットを追加しました",
   "cfbbe439fd61d6dd": "接続する ChatGPT アカウント",
@@ -15422,7 +15452,7 @@
   "647aa17e2ff223b1": "接続を削除",
   "182883a609f139c2": "ChatGPT で続行",
   "6b9b6ebc5d641bc1": "ChatGPT プランが接続されています",
-  "8eadb8b01f860f30": "Quotient での対象となる使用には ChatGPT プランが使われます。共有の使用量とクレジットの設定は ChatGPT で管理してください。",
+  "7b86ff83714ac296": "Eligible usage in Quotient uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -15438,12 +15468,12 @@
   "e2965944edd98775": "t3 をインストールできませんでした",
   "53d25c6a8148e181": "t3 を削除できませんでした",
   "c5e4d388ae5d901d": "t3 を PATH に追加できませんでした",
-  "c194e14b8355cfd1": [
-    "新しいターミナルでは ",
+  "c9e522b0ec3d28e1": [
+    "Another t3 at ",
     ["path"],
-    " にある別の t3 が先に実行されます。Quotient の t3 を使うには、それを削除してください。"
+    " runs first in a new terminal. Remove it to use Quotient's."
   ],
-  "003d296d65c98d09": "Quotient の CLI を、どのターミナルからでも `t3` として実行できるようにします。",
+  "9937890111000a19": "Run Quotient's CLI as `t3` from any terminal.",
   "497204e7b2dfae2d": [
     ["path"],
     " にインストールしました。使うには新しいターミナルを開いてください。"
@@ -15549,10 +15579,10 @@
   "73e395d4cb08ad28": "Codex をインストールしています。",
   "2d911c334e9f2a0d": "Codex を確認しています。",
   "cbbe7293960a5d6f": ["インストール済みの Codex を使用中 · v", ["version"], "。"],
-  "8ab39dcbb580141d": ["Quotient が管理 · v", ["version"], "。"],
+  "074350eff98f8400": ["Managed by Quotient · v", ["version"], "."],
   "ce84e0c74d921247": "インストール済みの Codex を使用中。",
-  "971ac9e4c3a1fbad": "Quotient が管理しています。",
-  "76b43259ce12e1d7": "Quotient が Codex をダウンロードして管理します。",
+  "a009137b138317aa": "Managed by Quotient.",
+  "92a24c6d0e7ca722": "Quotient downloads and manages Codex for you.",
   "66f98835467ce801": "サインインを完了しています...",
   "222f13f4adfb81ed": ["OpenAI で ", ["email"], " として続行してください。"],
   "ba40572040ee5f0f": "ブラウザーでサインインを完了してください。",
@@ -15573,7 +15603,7 @@
   "06356117a40f80ea": "アカウントを再接続",
   "564d9e9e3de4ea8d": "Codex のセットアップの状態を読み取れませんでした。再接続して、もう一度お試しください。",
   "9a12ec418f919ea5": "バイナリのパス",
-  "1e1898a41b16669f": "Quotient が選択しました。",
+  "840ee39c5d01fe8f": "Selected by Quotient.",
   "5154ad8f04662671": "Codex のバイナリのパス",
   "3dade534f028d632": "ランタイムのパスを読み取れませんでした",
   "9fe8ab688d5a67b8": "CODEX_HOME のパス",
@@ -15593,7 +15623,7 @@
     },
     " としてサインインしています。"
   ],
-  "631ca7968ee42f73": "サインイン後に Quotient に戻らない場合は、最後の localhost ページの URL を貼り付けてください。",
+  "3d8bb9259fabbf28": "If sign-in doesn't return to Quotient, paste the URL from the final localhost page.",
   "90f46dbf8782cfde": "接続",
   "2c2103f711ffceb5": "ブラウザーでサインインを試す",
   "f2400365e53495c3": "その他の接続方法",
@@ -15734,7 +15764,7 @@
   "4b3ae2362abf9fda": "WSL バックエンド",
   "40054beb65cb31c5": "(デフォルト)",
   "d239ed7c6e542da6": "WSL のみ",
-  "b9afdfa7a2a0bdc8": "WSL バックエンドのみを実行します。変更すると Quotient が再起動します。",
+  "e083e68917c3dceb": "Run only the WSL backend. Quotient restarts when this changes.",
   "ba3bf51fa2a6ae22": "WSL のみを実行",
   "6a8d63ab52d247dd": "Tailscale Serve を使用して、このバックエンドを MagicDNS の HTTPS URL で公開します。",
   "98d6a6eacdf5ff2b": "Tailscale HTTPS を有効にする",
@@ -15761,8 +15791,8 @@
   "a353886ba6693ab7": "承認済みクライアント",
   "320abbac2c297ca3": "ネットワークアクセスを有効にしますか？",
   "e3f8e8aa11137a18": "ネットワークアクセスを無効にしますか？",
-  "3b8f7de77090e308": "他のデバイスからネットワーク経由で Quotient に接続できるようにします。アクセスを許可するにはデバイスをペアリングしてください。Quotient が再起動します。",
-  "c54e82dfb776c756": "ローカルネットワーク経由で接続しているデバイスは切断されます。T3 Connect や Tailscale HTTPS などの既存のトンネルは引き続き動作します。Quotient が再起動します。",
+  "44126cedf99464a7": "Let your other devices connect to Quotient over the network. Pair devices to give them access. Quotient will restart.",
+  "436b8b4756f03fda": "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. Quotient will restart.",
   "cbe80eca0e698d0a": "再起動して有効にする",
   "2628614d596fcd69": "再起動して無効にする",
   "a2d5eb6f5a1d67ea": "WSL をオフにして Windows に戻しますか？",
@@ -15771,12 +15801,12 @@
   "25514bc3306419ab": "WSL バックエンドを起動",
   "05274816cd0b8669": "WSL バックエンドのみを実行しますか？",
   "c3e67c8230a47a12": "Windows バックエンドを再度有効にしますか？",
-  "3cc29418bc44d000": "Quotient は Windows バックエンドで再起動します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残り、WSL を再度有効にすると再び利用できるようになります。",
-  "fe18ba9e7509e759": "WSL バックエンドが停止します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残りますが、WSL を再度有効にするまで Quotient では利用できません。",
-  "fbf7274fe7a1fbfe": "Quotient は新しいディストリビューションで WSL バックエンドを再起動します。現在のディストリビューションで実行中のセッションは中断されます。",
+  "ccaeeb04ce6c671c": "Quotient will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
+  "9e09cf24588c4f4e": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in Quotient until you re-enable WSL.",
+  "1ad49cf7c483b06f": "Quotient will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
   "bf5ef5a44a36a059": "WSL バックエンドを Windows バックエンドと並行して実行しますか？それとも Windows バックエンドを停止して WSL のみを使用しますか？後で設定から変更できます。",
-  "0255a98cce960cf6": "Quotient が再起動し、WSL バックエンドのみを起動します。この設定をオフに戻すまで、Windows 側のプロジェクトにはアクセスできません。",
-  "1014abcc6eb046f1": "Quotient が再起動し、WSL と並行して Windows バックエンドを再び起動します。",
+  "281f9149744d56ae": "Quotient will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
+  "d8d11a9352cb9f36": "Quotient will restart and bring the Windows backend back up alongside WSL.",
   "033c5775e5fb5b00": "WSL のみを使用",
   "c920939b5c6dd8af": "両方のバックエンドを実行",
   "81c78109f4ae0e38": "Windows に切り替え",
@@ -15806,10 +15836,10 @@
   "5efa21c55ba2ac54": "この接続ではアクセスリンクを作成できますが、承認済みクライアントは表示できません。",
   "40335d08877bc746": "適用しています…",
   "84fc63fcbcce915e": "Tailscale HTTPS を無効にしますか？",
-  "ffc4349140138783": "Quotient は Tailscale Serve なしでローカルバックエンドを再起動します。",
+  "6d23c9b54214fe30": "Quotient will restart the local backend without Tailscale Serve.",
   "336b538d6e55ed78": "再起動しています…",
   "cd7ad8d91a063d09": "Tailscale HTTPS をセットアップしますか？",
-  "fba4061567111460": "Quotient は Tailscale Serve を有効にしてローカルバックエンドを再起動し、HTTPS トラフィックをこのバックエンドにプロキシするよう Tailscale に依頼します。",
+  "0b3861330a297f86": "Quotient will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
   "2a0148ea9068a814": "HTTPS ポート",
   "7f4f2ba57d3d1c76": "1〜65535 のポートを入力してください。",
   "82af9c66caf2f40c": "HTTPS エンドポイント",
@@ -15841,12 +15871,12 @@
   "60edca873aeab5aa": "これらのデータベースには、履歴のクリーンアップで解放された領域がまだ残っています。各マシンでコマンドを実行して回収してください。バックグラウンドサービスが再起動します。デスクトップアプリが環境をホストしている場合は、先にアプリを終了してください。",
   "63e94f9165c2d8be": [["environment"], " の ", ["amount"]],
   "5e566004b35a229c": [["environment"], " の ", ["amount"], " を回収中"],
-  "b1212aaa86cd9e37": ["そちらの Quotient は再起動し、約 ", ["minutes"], " 分で復帰します。"],
+  "64b1d745bf4127fc": ["Quotient there restarts and is back in about ", ["minutes"], " min."],
   "891e6a0042a5823d": [["environment"], " の領域を回収できませんでした"],
-  "ef19ce3a31623053": [
-    "そちらの Quotient を再起動します。約 ",
+  "947a0a4d12f53315": [
+    "Restarts Quotient there. It will be offline for about ",
     ["minutes"],
-    " 分間オフラインになります。"
+    " min."
   ],
   "127d03b4d22e1c7e": ["前回の試行は失敗しました: ", ["reason"]],
   "2b083cdcf213ce2f": "回収",
@@ -15863,17 +15893,18 @@
     },
     " を回収しますか？"
   ],
-  "40864ced7f2450e1": [
+  "412e773afc2765d5": [
+    "Quotient on ",
     {
       "i": 1,
       "v": "v"
     },
-    " の Quotient は停止してデータベースを再構築し、再び起動します。約 ",
+    " stops, rebuilds its database, and starts again. It will be offline for about ",
     {
       "i": 2,
       "v": "v"
     },
-    " 分間オフラインになります。再起動すると実行中のエージェントは停止します。"
+    " min. Running agents stop when it restarts."
   ],
   "c56b618d212bf018": "再起動して回収",
   "2f712bd044f73b7d": "環境を確認しています…",
@@ -16451,9 +16482,9 @@
   "82af8a0e0d14fc69": "カスタム検索 URL",
   "31d7676b713825e4": "検索語句が入る位置に %s を使用します。",
   "a34a786b38317a5a": "%s を含む http または https の URL を入力してください。それまでは DuckDuckGo で検索します。",
-  "990d57f287b68a18": "プルリクエストのリンクをクリックすると Quotient で開きます。オフにすると、他のリンクと同様に Git ホストで開きます。",
-  "7db68e9926f245ec": "「プルリクエストを Quotient で開く」をデフォルトにリセット",
-  "90aa1603550454ad": "プルリクエストを Quotient で開く",
+  "547566e9473b286e": "Clicking a pull request link opens it in Quotient. Turn off to open pull request links like any other link, on your git host.",
+  "9b63a4830a5d88c7": "Reset open pull requests in Quotient to default",
+  "e4aa5803af3e5005": "Open pull requests in Quotient",
   "62017ef7b25bf4cd": "一部の環境でデバイス設定を保存できませんでした",
   "1fa14cc049b3d8bc": [["environments"], " を更新できませんでした。"],
   "b54d5742ca89d371": "更新",
@@ -16684,7 +16715,7 @@
   "0d1271defa812dae": "keybindings.json を開く",
   "ba861fd9cbf4595e": "キーボードショートカットを変更するには環境に接続してください。",
   "d2579ef5c9a5da83": "この接続ではキーボードショートカットを表示できますが、変更はできません。",
-  "64b7e0256ef5677d": "Quotient はこの条件をまだ認識していません。保存はできますが、ランタイムが提供しない限り一致しない可能性があります。",
+  "b5c8e38a62d617b8": "Quotient does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
   "be1f3ea0fa490562": "両方の条件が当てはまる場合は、最後に一致した割り当てが優先されます。",
   "bc73d7a0c9ccc021": "ビジュアル編集を続けるには、上の式を修正してください。",
   "7189314b73d9fe61": "未割り当て",
@@ -16696,8 +16727,8 @@
   "67b629d0f2dcabdb": "依頼したとき",
   "7649181bd2173f19": "自動",
   "a0027242afc82925": "エージェントは T3 チームにフィードバックを送信しません。",
-  "a5660eb857f3a3e2": "依頼すると、エージェントが Quotient についての短いレポートを表示し、承認した場合に T3 チームへ送信します。",
-  "f3bab99c3035d8e4": "エージェントが自ら遭遇した Quotient の問題も報告します。たとえば、T3 ツールの失敗などです。",
+  "abddc23d7361a4fa": "When you ask, agents show you a short report about Quotient and send it to the T3 team if you approve.",
+  "b1b9ed9aa5ac4ec2": "Agents also report Quotient problems they hit on their own, such as a T3 tool that failed.",
   "9d32746c0e493ffb": "ベータ",
   "305873990baf4738": "サイドバーのスレッドをプロジェクトフォルダーにまとめます。ピン留めしたスレッドは上部に残り、スヌーズ中と対応済みはフォルダーの下に表示されます。",
   "36cb362e5532a52c": "シンプルなサイドバーをオフにする",
@@ -16723,7 +16754,7 @@
   "8c876bf61f962449": "対応しているプロバイダーでは、ターンの後、空の入力欄に次のメッセージの予測を表示します。Web とデスクトップでは Tab、モバイルではスペースで使用します。毎回、プランでキャッシュされたリクエストが 1 つ追加されます。開いているスレッドに変更を反映するには再起動が必要な場合があります。",
   "ab8c13ed56c1c28b": "次のプロンプトを提案",
   "bfe8496c33b2169d": "バックグラウンド圧縮",
-  "4674823505f89562": "エージェントは Quotient を経由して HTTP MCP サーバーに接続します。Quotient がサインインを行い、その情報をエージェントの設定に含めません。他の場所でサインインしたサーバーは、ここで改めてサインインします。開いているスレッドは、エージェントの再起動時に切り替わります。",
+  "74aecf50ac64186f": "Agents reach HTTP MCP servers through Quotient, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "889c35cc22f62748": "MCP ゲートウェイ",
   "a9a30551ce8c448f": "Simlock デバイスホスト",
   "852caba091be79ab": "Mac では、すべてのファイルを書き込む代わりに、T3 ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
@@ -16740,15 +16771,8 @@
     },
     " でこのマシンをリンクしてください。オフにするとすべてのゲストリンクが停止します。"
   ],
-  "ce6a3933a976ac7e": [
-    "デバイスパネルが、",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "デバイス"
-    },
-    " で追加した自分の",
+  "dd16bb44b903b0fc": [
+    "Let the Device panel lease simulators and emulators from your own",
     " ",
     {
       "t": "a",
@@ -16756,7 +16780,14 @@
       "c": "Simlock"
     },
     " ",
-    "プールからシミュレーターとエミュレーターを借りられるようにします。アルファ版のため、変更されたり動作しなくなったりする可能性があります。Quotient が Simlock をインストールすることはありません。"
+    "pool, added in",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Devices"
+    },
+    ". An alpha that may change or break. Quotient never installs Simlock."
   ],
   "3836976622328d61": "ここのエージェントがリンク先でできること",
   "b20c269e7ad96f42": "エージェントがリンク先で得られるアクセス権は、ここでのモードを超えることはありません。フルアクセス未満の場合、このリンクが開始したスレッドだけを変更でき、そのマシン自体のスレッド、プロジェクト、設定は変更できません。",
@@ -16838,7 +16869,7 @@
   "03860d65c4052ab5": "リンク済みのマシンを確認しています…",
   "6ae265d3fb660da8": "リンクされた環境を読み込めませんでした",
   "0b6c86f601844b68": "リンクされた環境はありません",
-  "d50466100b38d76a": "VPS など Quotient を実行している別のマシンをリンクすると、ここのエージェントがそこでスレッドを起動して操作できます。",
+  "ad1d7607d0036d60": "Link another machine running Quotient, such as a VPS, so agents here can launch and drive threads there.",
   "193ef0f7d070bed2": [["via"], " は ", ["target"], " からペアリングコードを取得できませんでした"],
   "bd3cdefd7c725f7f": "代わりに、そのアドレスとそこで発行したペアリングコードを入力してください。",
   "0e731b3862330fb5": "環境をリンクできませんでした",
@@ -16867,10 +16898,10 @@
     " が応答すればそこでのセッションも終了します。"
   ],
   "0c2beb684fd0c722": [["label"], " が応答しませんでした"],
-  "17acf807aa38a29a": [
-    "そこでのセッションも終了するには、",
+  "26e3ffc86aa351bb": [
+    "Revoke \"Quotient · …\" in ",
     ["label"],
-    " の「共有とアクセス」で \"Quotient · …\" を取り消してください。"
+    "'s Sharing & access to end the session there too."
   ],
   "135dc50eb50cd920": "リンクを削除できませんでした",
   "130e51beb6cf5aad": "環境をリンク",
@@ -16888,25 +16919,25 @@
   "0437f14dc850d81d": [["environment"], " の負荷の優先度"],
   "a49a651079f9664d": "共有プロジェクトの新しいスレッドは、各マシンの優先度で重み付けしたうえで、CPU とメモリの空きが最も多いマシンで開始されます。",
   "eee9cceb562f819c": "この設定を変更できませんでした。",
-  "d05c902c7595fac6": "このコンピューターでエージェントを実行します。オフにすると、Quotient はリモート環境でのみ使用します。",
+  "1e5416dd6622f602": "Run agents on this computer. Turn off to use Quotient only with remote environments.",
   "6dae9abc78e31699": "オフになっています。エージェントはリモート環境でのみ実行されます。",
   "c876a52d35e9bda6": "ローカル環境",
   "98f22d2462790e6b": "ローカル環境をオフにしますか？",
   "b0923967c1b81c03": "ローカル環境をオンにしますか？",
-  "7df5338e0ff40aa1": "Quotient はこのコンピューターでサーバーを実行せずに再起動します。ここで実行中のエージェントとターミナルは停止し、他のデバイスはこのコンピューターに接続できなくなります。プロジェクト、履歴、リモート環境には影響しません。",
-  "e23483a27292247a": "Quotient が再起動し、このコンピューターで再びサーバーを実行します。",
+  "9392f503ad2d139b": "Quotient will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+  "70e8b42e6990b907": "Quotient will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "再起動してオフにする",
   "6cf55bab5d92fa90": "再起動してオンにする",
   "46d479d1b152442f": [["server"], " を保存しました"],
   "d4a54e392cc7b9aa": [["server"], " を追加しました"],
   "f59c4eab59b5c8dd": "MCP サーバーを追加",
   "d3262164682ff1f5": [["server"], " を編集"],
-  "66436082d2f0231b": [["server"], " を Quotient に追加"],
-  "8c7e8e15a62e2dea": "Quotient の接続方法",
+  "4cd431298e120ba5": ["Add ", ["server"], " to Quotient"],
+  "d83abaf698726cf3": "How Quotient reaches it",
   "b9c4c7d3dfe7987e": "クライアント登録",
   "e97d4e7821636f8b": "保存済み。入力すると置き換わります。",
   "29dd981bf838aad1": "クライアントにある場合のみ",
-  "a09e9567c6f08d66": ["Quotient はこれらの設定を引き継ぎません: ", ["settings"], "。"],
+  "06c74a338548b3a2": ["Quotient doesn't keep these settings: ", ["settings"], "."],
   "be21b2f58d2e4c60": "ヘッダー名",
   "1894118c5ac15892": "変数名",
   "3bcdb4aa83c99ebf": "値",
@@ -16914,7 +16945,7 @@
   "9d81377ebcc1ad8c": [["name"], " の値"],
   "305dbd9eab931373": "ヘッダーを削除",
   "a8f1086a51ee475d": "変数を削除",
-  "6c0859dc1af3b156": "すべてのエージェントが Quotient から利用します。エージェント自身の設定は変わりません。",
+  "cd9bf353faa9ac72": "Every agent gets it from Quotient. The agent's own config stays as it is.",
   "c6441dec648218e1": "この環境のすべてのエージェントが利用します。",
   "dc634d8a4725cea7": "URL",
   "4b38d6d240fa28ea": "引数（1 行に 1 つ）",
@@ -16933,15 +16964,15 @@
   "8bc4b2121710b2ea": "クライアント登録",
   "5f35cdb6701a255d": "自動",
   "503855211a14e0ae": "手動",
-  "f119b08bc6441449": "Google など、Quotient によるクライアント登録を許可しないサーバー向けに、サーバーで登録したクライアントを使います。",
-  "86e96d05466345ab": "サーバーが OAuth でサインインし、許可している場合、Quotient が自動でクライアントを登録します。",
+  "269822099ffa4c8b": "Use a client you registered with the server, for servers such as Google's that don't let Quotient register one.",
+  "a649f45ab212e592": "Quotient registers a client itself when the server signs in with OAuth and allows it.",
   "43c1f0f9ff920a00": "クライアント ID",
   "c684ff9c409fc8c0": "クライアントシークレット",
   "2645be659a9140fb": "発行者（サーバー自身と異なる場合）",
   "7cdd2d273988c65d": "トークンエンドポイント（発行者のアドレスと異なる場合）",
   "ef9d2fa913e924e7": "この MCP サーバーは存在しません。",
   "27b44316eab62b46": "サーバーを追加",
-  "47ad995f980033f7": "Quotient にはこの名前のサーバーがすでにあります。",
+  "aa977ae39356879d": "Quotient already has a server with this name.",
   "d5ae1220fef464ca": "小文字、数字、- と _ を使い、先頭は文字にしてください。",
   "b8f689eb90bde889": "サーバーを起動するコマンドを入力してください。",
   "5997d8db800cf069": "サーバーの URL を入力してください。",
@@ -16978,21 +17009,6 @@
   "9c44d877725e13a7": "スマートフォンやタブレットからサーバーに接続します。",
   "a70037f5ab490816": [["store"], " のリンク"],
   "cdcdc54a444a3636": "スマートフォンのカメラでスキャンしてください。",
-  "3f2d35c74165d3fb": [
-    "Quotient で複数の ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " アカウントを管理することはお勧めしません。",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "詳細"
-    }
-  ],
-  "b98758fde5f1896b": "スレッドが完了、失敗したとき、または入力や承認が必要なときにシステム通知を表示します。Quotient を開いている間、このデバイスに適用されます。",
   "8f3543ce0f2efc8f": "通知には、HTTPS で接続した対応ブラウザーかデスクトップアプリが必要です。「サウンドのみ」は引き続き使用できます。",
   "ef17f1556922239b": "このブラウザーでは通知を利用できません。「サウンドのみ」は引き続き使用できます。",
   "9ee6f063bf6f5ed6": "ブラウザーまたはシステムの設定で通知を許可してから、このオプションをもう一度選択してください。「サウンドのみ」は引き続き使用できます。",
@@ -17446,7 +17462,7 @@
   "49c842ce00271970": "Kiro CLI バイナリのパスです。",
   "8c50f508a32ef536": "この環境上の Muse Code バイナリのパスです。そのホストで muse login を実行してサインインしてください。",
   "55c5e772a15a272b": "OpenCode バイナリのパスです。",
-  "a52641d13d0ce376": "空欄にすると、必要に応じて Quotient がサーバーを起動します。",
+  "692f5cef3a1d5903": "Leave blank to let Quotient spawn the server when needed.",
   "85ed7d87f9d82e97": "ホストに別途保存されます。",
   "05100e67460b0231": "Pi コーディングエージェントのバイナリのパスです。",
   "0cd1d572e8d4d0de": "セッション開始時に pi --mode rpc に渡す追加の CLI 引数です。",
@@ -17495,8 +17511,7 @@
   "e466d65f3252de93": [["provider"], " を更新できませんでした"],
   "f3d22b20bb1626fd": "プロバイダーの更新コマンドを開始できませんでした。",
   "bf8dc75bfb03ff52": "プロバイダーのインスタンスを更新できませんでした",
-  "16cd2351d95d9dbc": "この設定は、この環境で動作している Quotient のバージョンには存在しません。",
-  "1e152e52e1854268": "この環境はこの設定に対応していません。環境の Quotient を更新してください。",
+  "803f681ec3838645": "This environment does not support this setting. Update Quotient on it.",
   "169deb753849aaea": [["provider"], " プロバイダーのインスタンスを削除しますか？"],
   "c7cbf68c5346e288": "プロバイダーのインスタンスを削除できませんでした",
   "e2b388715f77b641": "プロバイダーは削除されましたが、管理対象のファイルが残っています",
@@ -17564,6 +17579,7 @@
   "5970e844f127f37f": "ダウンロードしたランタイムを削除",
   "b539d9ac22f1d10e": "セットアップのステータスを再試行",
   "47707c446d5d4f6b": "今はスキップ",
+  "9c73b3bc431db4f0": "Welcome to Quotient",
   "b745d481a18e6108": "オフ",
   "66767f7dc1521327": "PR の読み取り",
   "37db37a785bc7fb1": "読み取りと操作",
@@ -17573,7 +17589,7 @@
   "e91d7f236678f00d": [["environment"], " のプルリクエストのルーティング"],
   "ae4761ddc038b102": "ここで信頼したマシン同士は、互いのソース管理のアクセス権を通じて PR のデータを読み取れます。両方のマシンで有効にしてください。「読み取りと操作」では、所有するマシンより広い権限が使われる場合があります。この設定はこのデバイスにのみ適用されます。",
   "add9fe899cdbb545": "名前を変更するには、この環境に接続してください。",
-  "b628f596e7e9e45d": "名前を変更するには、この環境の Quotient を更新してください。",
+  "8b7e08af5f10b050": "Update Quotient on this environment to rename it.",
   "d9b307729a2ddeaf": "マシン名",
   "7a5b4572ef7aeae7": "環境の名前を変更",
   "5316e9d9a5da0eb9": [["value"], "秒"],
@@ -17803,7 +17819,7 @@
   "62af7bbbac72b205": "T3 Connect はオンです。到達可能性はまだ確認されていません。",
   "fecead165d17a845": "T3 Connect が同期していません。この環境はエージェントのアクティビティを公開するためだけにリンクされているため、他のデバイスは接続できません。修復するには T3 Connect をオンにしてください。",
   "96c9afd98d0a44c0": "この環境は T3 Connect から削除されました。再度リンクするには、ホストで `t3 connect link` を実行してください。",
-  "a34cfac991ecd766": "ホストで `t3 connect link` を実行してから、そこで Quotient を再起動してください。",
+  "17bad0b2744603db": "Run `t3 connect link` on the host, then restart Quotient there.",
   "6e2e0ba1e1976ebf": "モバイルの通知とライブアクティビティにアクティビティを送信するには、サインインしてください。",
   "ca17332d83eb1bd3": "T3 Connect を使わずに、モバイルの通知とライブアクティビティにアクティビティを送信します。",
   "d7034d415686736e": "エージェントのアクティビティをモバイルクライアントに公開",
@@ -17930,7 +17946,7 @@
   "4f24fa4f183c947d": "無効な間隔",
   "20ff7cde5d7004c3": "1 分以上の間隔を入力してください。",
   "5e234c337a1af33b": "ここでは「1 回」を利用できません",
-  "5c0fceefa6b12b2c": "この環境では古い Quotient が動作しています。1 回限りのタスクをスケジュールするには更新するか、別のスケジュールを選んでください。",
+  "5ceea4b4dfe27025": "This environment runs an older Quotient. Update it to schedule a one-time task, or pick another schedule.",
   "99799e968e7056d2": "チェックアウトのパスが必要です",
   "cab08d42617e77cc": "実行するチェックアウトのパスを入力してください。",
   "e9cb2528597b7ea5": "スケジュールタスクを保存できませんでした",
@@ -18073,13 +18089,13 @@
   "64f4418aeb64d5dc": "1Password アカウントを追加してから、プロバイダー変数のソースとして選択してください。",
   "89f807b5e63060fe": "アカウントの表示を切り替え",
   "c65abbd37077ac5b": ["未対応のプロバイダー (", ["kind"], ")"],
-  "4894cdf29cd39a41": [
-    "シークレットプロバイダーを管理するには、",
+  "8ac17fb9a067f014": [
+    "Update Quotient on ",
     {
       "i": 1,
       "v": "v"
     },
-    " の Quotient を更新してください。"
+    " to manage its secret providers."
   ],
   "13d4f258e93f1dc1": "プロバイダー変数の読み取り元となるシークレットプロバイダーを管理するには、環境に接続してください。",
   "88466f5a03be2419": "環境全体の設定です。変更するには環境を選択してください。",
@@ -18377,7 +18393,7 @@
   "35529621835469c0": "新しいアクティビティがあると、スレッドの対応済みは自動的に解除されます。",
   "a615ef88ebb1a9d0": "プルリクエストのあるスレッドは、非アクティブでも対応済みになりません。マージやクローズでは引き続き対応済みになります。",
   "2817cd8f9d90912d": "テキスト生成",
-  "2853fd05d87932f7": "スレッドのタイトルなどの生成テキストに使用します。ソース管理には専用の設定があります。プロバイダーのテキスト生成もここに表示されます。",
+  "aee6158204a6a5fd": "For thread titles and other generated text. Source control has its own setting.",
   "539e8eba01e1978b": "テキスト生成モデルをデフォルトにリセット",
   "05747a6c1e5a21d8": "テキスト生成モデルを保存できませんでした",
   "cd3bbca43f9ed096": "選択した対象ではストリーミングモードが異なります。",
@@ -18402,9 +18418,9 @@
   ],
   "f21837892a7c1322": "エージェントの確認、プロジェクトのインポート、スマートフォンのセットアップができます。",
   "4caaafb5bd6e5556": "法的情報",
-  "3f03f3e80b3c8c28": "Quotient が収集する仮名化された製品の使用状況データを含め、データの取り扱いについて。",
+  "707674f0410f8071": "How we handle your data, including the pseudonymous product usage data Quotient collects.",
   "839480a750be0623": ["データの取り扱いについて。", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Quotient が使用する依存関係、アセット、オプションのツールに関する通知。",
+  "66a2b8179cc04970": "Notices for dependencies, assets, and optional tools used by Quotient.",
   "e39a57514be028e9": "レビュー",
   "7c0512387c3a42ea": "安定版",
   "3476687eaa175b32": "Nightly",
@@ -18771,7 +18787,7 @@
   "7c4ba57761477cff": "アプリのテキストのキャプチャを許可できませんでした",
   "f39eb68f8fe1edc6": "このショートカットを確認できませんでした。",
   "33de3826e1268c6a": "ショートカットを押してください。Esc でキャンセルします。",
-  "fe5dae7423558ddf": ["Quotient はすでにこれを「", ["command"], "」に使用しています。"],
+  "6b7f67b50a48a574": ["Quotient already uses this for \"", ["command"], "\"."],
   "eb34ce091b425e55": "ショートカットを確認しています…",
   "8babdbdd84de9c84": "保存できます。",
   "3f6cbae9912730a2": "Ctrl+Shift+2 などのショートカットを試してください。",
@@ -18810,7 +18826,7 @@
   "2d192f49e02b8859": "アクセス",
   "17c269657b2c23a1": "ショートカット",
   "1815b62081d354ef": "拡張機能をインストール",
-  "61012ca3fada17ac": "Quotient の GNOME 拡張機能を使うと、他のウィンドウをキャプチャして下書きに取り込めます。インストール後に一度サインアウトしてください。",
+  "ba61acdd4f0b089e": "The Quotient GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
   "08a52827eb121ee5": "拡張機能をインストールしました",
   "82803d4b15897dd5": "作業内容を保存してから、サインアウトしてもう一度サインインしてください。セットアップはこの画面から続けられます。",
   "7fa9827113b721e0": "拡張機能を更新",
@@ -18818,13 +18834,13 @@
   "c0b46f14d6e28750": "GNOME 拡張機能を許可",
   "18d968335ebca0e2": "GNOME 拡張機能を開いて拡張機能をオンにしてから、もう一度確認してください。",
   "9f3f07294dea7d56": "拡張機能を有効にする",
-  "d68983a388835743": "ウィンドウのキャプチャを開始するには、Quotient SnapShots を有効にしてください。",
+  "cd985217260895cf": "Enable Quotient SnapShots to start capturing windows.",
   "a89203266254bb69": "キャプチャの準備ができました",
   "f9e09253d998c3a3": "次に、ショートカットを選択してください。",
   "76a265aaea458a65": "自動キャプチャは利用できません",
   "a34017c7bb90d72b": "コマンドパレットの「スナップショットを撮る」でウィンドウを選択してください。",
   "9368ba432b822921": "拡張機能をセットアップできませんでした",
-  "b699ae86604091ff": "GNOME 拡張機能で Quotient SnapShots を確認してから、もう一度お試しください。",
+  "769810915c2057c2": "Check Quotient SnapShots in GNOME Extensions, then try again.",
   "b330a212b79494e3": "もう一度試しましょう",
   "b2ade4e31e35e148": "スナップショットを確認できませんでした。続行するにはもう一度お試しください。",
   "40ad1b4baf743921": "キャプチャのアクセス権を確認",
@@ -18833,7 +18849,7 @@
   "0cc7fef8947a1735": "キャプチャヘルパーを再インストールしてから、もう一度確認してください。",
   "09b4a36d585552d2": "キャプチャヘルパーを更新",
   "b360e6afc4560223": "スナップショットを許可",
-  "be40edef8eae1849": "Quotient のキャプチャヘルパーを使うと、他のアプリをキャプチャして下書きに戻れます。Quotient に含まれています。",
+  "30c716f4ecf361f9": "Quotient's capture helper lets you capture other apps and return to your draft. It's included with Quotient.",
   "1c17416799e52ded": "毎回ウィンドウを選択",
   "83c414f0c86928ae": "お使いのデスクトップは自動キャプチャに対応していません。代わりにキャプチャするウィンドウを選択します。",
   "f23678ed61f02362": "初めてキャプチャするときに、デスクトップから権限を求められる場合があります。",
@@ -18864,7 +18880,7 @@
   "065d4e8c98bf7fd1": "ヘルパーを再インストール",
   "96f626130ea0ccc5": "キャプチャに対応が必要です。戻ってアクセス権を確認してください。",
   "435b1ca4e061c17d": "このステップを完了できませんでした。もう一度試すか、「詳細」でヘルプを確認してください。",
-  "cb2d986e3d65b30a": "Quotient に含まれています。ダウンロードは不要です。",
+  "39d000a5abe303d4": "Included with Quotient. No download needed.",
   "e67452f247cc5272": "拡張機能を無効にする",
   "199401965e68b97b": "キャプチャヘルパーを削除",
   "1da20f6040c60f86": [
@@ -19048,7 +19064,6 @@
   "2cc1ee6977e4b43a": "サインインを完了するには、GitHub でアプリを承認してください。",
   "7979a498bb621ce5": "個人用トークンや gh login よりもはるかに高い GitHub API のレート制限。",
   "f3884f4e29e50718": "GitHub でサインイン",
-  "edf393ff951b533a": "Quotient へようこそ",
   "f932a5c20cca3fa7": "最適な体験のために、以下からサインインしてください",
   "4ce0ed431793c08c": "Google でサインイン",
   "ac1c9d60f51adb0b": "メールでサインイン",
@@ -19215,7 +19230,7 @@
   "d368f8bcfca38fdd": "コミットとプルリクエストのカスタム指示",
   "dbfe853f1c951250": "プルリクエストに「ガイド」タブを追加します。エージェントが変更内容を説明し、レビューが必要な判断を指摘します。",
   "1376d0133ea47960": "レビューガイド",
-  "d5369c73812d6bce": "コーディングエージェントである必要があります。多くのステップでプルリクエストを読み込むためです。オフの場合は文章作成モデルを使用し、そのモデルがテキスト生成専用の場合は Codex または Claude を使用します。",
+  "554473ba3fdb4984": "Reads the pull request over many steps. Off uses the writer model.",
   "dec43e2a35a7a286": "レビューガイドのモデル",
   "6250776b73dd2d26": "レビューガイドのモデルを保存できませんでした",
   "74892f6cb1b355a4": "レビューガイドに別のモデルを使用",
@@ -19434,81 +19449,7 @@
     ")"
   ],
   "97585565390197f6": "破棄",
-  "9d751177d2dfe094": "接続",
-  "1be0173cb31a7f78": "使用",
-  "55691ca2a2110600": "スレッドのタイトルとその他の生成テキスト",
-  "2445d23d94ec5409": "コミットメッセージ、プルリクエスト、ブランチ名",
-  "59380ed34b3c571f": "音声文字起こしの整形",
-  "6cb5f2443c1202cc": "テキスト生成はまだありません",
-  "797a847b60405422": "モデル API を追加すると、コーディングエージェントを起動せずにスレッドのタイトル、コミットメッセージ、その他の短いテキストを作成できます。",
-  "6cd8b646b9e46f4f": "オフ · ",
-  "9f06f839d33cb550": [["name"], " のその他の操作"],
-  "0faf99576edf98ea": "テキスト生成を追加",
-  "cb48e98d00817f82": "コーディングエージェントを起動せずに、スレッドのタイトル、コミットメッセージ、その他の短いテキストを作成します。API キーはこの環境に保存されます。",
-  "cb36fd455e309749": "サービス",
-  "88f5cba93a760f4f": "API キー (省略可能)",
-  "ffbf921b3789f430": "例: ローカルモデル",
-  "bae6d4da2ef6cb25": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [
-          ["name"],
-          " に接続し、",
-          ["count"],
-          " 個のモデルが見つかりました。以下のいずれかをこれに切り替えるか、現在の設定のままにしてください。"
-        ]
-      }
-    ]
-  ],
-  "62ed9af1f3e53073": "保存して続行",
   "a08041ce01ad26cd": "モデルを検索",
-  "9ad488fdfbc6d6b0": [["name"], " のモデルを読み込めませんでした"],
-  "58515932773d9d0e": [["name"], " のモデル"],
-  "b396d0685d40620a": "モデル一覧を読み込めませんでした。",
-  "760ab7c557e51486": "モデル一覧を読み込んでいます。",
-  "a7b6785a711810c2": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [
-          ["count"],
-          " 個のモデルを利用できます。テキスト生成モデルの選択メニューで選んでください。"
-        ]
-      }
-    ]
-  ],
-  "6ea933f0a2f54eea": "テキスト生成を追加",
-  "c38a2b82dbc18e94": "モデルを表示",
-  "c9ce3a4f828ff265": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "を削除しますか？"
-  ],
-  "8848060105e09176": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " に保存されている API キーを削除します。このテキスト生成を使うよう設定されているものは、テキスト生成モデルにフォールバックします。"
-  ],
-  "2e487089c231536b": "サービス",
-  "c732b08a5fa8c3d7": "ベース URL",
-  "3953d1cccd71ab7e": "名前 (省略可能)",
-  "ab87d14b862648c5": "このテキスト生成はもう存在しません。",
-  "9d9bb2b3999c408b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " が応答しました。正常に動作しています。"
-  ],
-  "74718b8533319acb": "テキスト生成モデルに従う",
   "b2ae5ae37b088f1b": "一致するモデルはありません。",
   "726e44c1a56e4a44": "背景",
   "89d6e86f80c8fc6b": "ツールバーの背景",
@@ -19664,7 +19605,7 @@
   "2d5c2ae988aab0e2": "そのテーマファイルは無効です。",
   "e0dba26c06830eb7": "ファイルを選択",
   "7a0519cb192a9918": "読み込んでいます…",
-  "d9faaa2e9a656592": "Quotient または VS Code の .json ファイルをドロップ",
+  "99cfe39979d00fe1": "Drop Quotient or VS Code .json files",
   "d9b33fc9ec6e71e5": "テーマを追加",
   "bd980445dcea2bc1": "またはファイルをインポート",
   "00980f2deaad3a4c": "テーマの JSON",
@@ -19814,8 +19755,10 @@
   "7f29049c25857579": ["サインアウトしました: ", ["server"]],
   "50c4ca8304c74866": [["server"], " を削除できませんでした"],
   "e63d54d19bfab6c5": [["server"], " を削除しました"],
+  "b3139b4b81648938": ["Remove ", ["server"], " from Quotient"],
   "3945df5ce3096fc9": ["サインアウト: ", ["server"]],
   "ca1bdac0c5379462": [["server"], " を再確認"],
+  "ecc757193a8f680e": ["Turn ", ["server"], " back on for agents in Quotient"],
   "68175de4e6df4d1d": [["server"], " を削除しますか？"],
   "88159ef0732ea254": [
     [
@@ -19829,18 +19772,16 @@
   ],
   "7acaee18e3a7470e": [["provider"], " でサインインが必要です"],
   "30a9a76e5bc07697": [["provider"], " で起動できませんでした"],
-  "961326a902d7b9df": ["Quotient から ", ["server"], " を削除"],
-  "84f36e855a325b37": "Quotient のエージェントはこのサーバーを読み込まなくなります。元の設定は残ります。「エージェントで見つかったサーバー」で再度有効にできます。",
   "ed16b7112186fcee": "エージェントで見つかったサーバー",
   "ac0e43322ffe0fa7": "表示するサーバーの取得元",
-  "79a8700babd53540": "Quotient に追加済みです。",
-  "4d1ac47e59ac5c68": "Quotient で非対応の SSE を使っています。",
+  "292f4a9e4ae309e8": "Already in Quotient.",
+  "62f26dca45d60228": "Uses SSE, which Quotient doesn't support.",
   "62f675cebd956a18": "オフ",
-  "e2ee6e4a9f2bcaaa": "設定でオフになっています。Quotient はサインインを保持しています。",
+  "62e83f7d2db89dee": "Turned off in settings. Quotient still holds its sign-in.",
   "0462bb0803bc46c8": "ローカル",
-  "cc1a9b02fe13c9a9": "このマシンで動作します。Quotient はサインインを保持しています。",
+  "6b5b6a52f0ffecb5": "Runs on this machine. Quotient still holds its sign-in.",
   "4fb23f60717d69d3": "暗号化なし HTTP",
-  "507dc2d8e54de112": "別のマシンへの暗号化されていない HTTP のため、Quotient はサインイン情報を送りません。Quotient はサインインを保持しています。",
+  "3eda2864d9e0c759": "Plain HTTP to another machine; Quotient won't send it a sign-in. Quotient still holds its sign-in.",
   "eb18941d08cbd941": "接続不可",
   "56f2dbd498ad43c7": "サインインの有無を確認するために接続できませんでした。",
   "6e26e63dc5feafca": "ヘッダー使用",
@@ -19850,7 +19791,7 @@
   "9eac33b5dfe37339": "サインインは不要です。すべてのエージェントが利用できます。",
   "c81395b5770debd2": "サインインは不要です。このプロジェクトのすべてのエージェントが利用できます。",
   "df44fd2648fe2216": "このマシンで動作し、エージェントが自分で起動します。",
-  "9707bea3eb79cb1a": "別のマシンへの暗号化されていない HTTP のため、Quotient はサインイン情報を送りません。",
+  "955ccdd2b2248e53": "Plain HTTP to another machine; Quotient won't send it a sign-in.",
   "87f474254f5564fe": "設定でオフになっています。",
   "d7bf7c4fdd617190": "MCP サーバーを確認しています…",
   "0b5843cf39b250c2": "MCP サーバーを確認できませんでした",
@@ -19866,10 +19807,10 @@
   "1513719fec2eab1c": "サインイン済み",
   "09699211838572a5": "サインインが必要",
   "4cfc9c05b5b568d7": "その他のサーバー",
+  "cb0eb644c7b6e73f": "Agents in Quotient will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+  "8809677b46147cbb": "Quotient signs out unless another configuration uses this sign-in.",
+  "f4ee5e314aa2bfad": "Agents stop getting it from Quotient.",
   "ce3e67b64d87bb9c": "サインアウトしています…",
-  "1982fcdabf3508e7": "他の設定でこのサインインを使用していない場合、Quotient はサインアウトします。",
-  "e1c877654d08f0ac": "エージェントは Quotient から利用できなくなります。",
-  "871c4d2ef9412bb1": "各エージェントの設定ファイルにあるサーバーです。追加すると元のファイルを変えずに Quotient へコピーします。",
   "7d15dc75ec276b91": "エージェントの設定を読み込んでいます…",
   "14f96c8b70800339": "エージェントの設定を読み込めませんでした",
   "afa0931235ed3081": "MCP サーバーが見つかりません",
@@ -19877,9 +19818,9 @@
   "3a47c1420ef44a91": "すべてのエージェント",
   "e9f4c03a60bb16e0": "取得元",
   "1c5d25b5c3efcf91": "SSE トランスポート",
-  "21e94917129d1ec8": "追加済み",
+  "a7a8cc82e7928d41": "Added",
   "3b7f35692d960ae2": "非対応",
-  "954a6cf2ca4a8afd": "追加",
+  "45a0204486d20fe5": "Add",
   "885c3f0f158e54e3": "システムの等幅フォント",
   "fcb3d30a4941a9ff": "インターフェイスのフォントをデフォルトにリセット",
   "cd06083d34011f56": "コードブロックとターミナル以外のすべて。",
@@ -19926,7 +19867,7 @@
   ],
   "203b0c7de6b8a59b": [["label"], " に切り替えますか？"],
   "b12bea69716ccd10": "ここではこのアプリの更新がオフになっているため、切り替えるには自分で再インストールしてください。",
-  "b5e89aa812a44aa8": "再起動後に Quotient が再び開かない場合は、もう一度開いてください。",
+  "974a96e0bbc54397": "If Quotient does not reopen after it restarts, open it again.",
   "af1ffbe630449b72": [["label"], " に切り替え"],
   "3f2a49a89d19f97d": [
     {
@@ -20110,6 +20051,21 @@
   "111dbc8f88feacff": "一致する言語はありません。",
   "003aa9115365f752": "並べ替え",
   "736406a96ddadcd8": "ダウンロード済みのみ",
+  "5a6ac6ddc7206969": [
+    "We do not recommend managing multiple ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " accounts in Quotient.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "More info"
+    }
+  ],
+  "7e1bc2706edf51b3": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Quotient is open.",
   "0b5ab0399461fdbd": "既存のものを使用",
   "790951b4fc82052f": "モデルをテスト",
   "a3eda37e8d337ebb": "文を 1 つ話してください。整形はスキップされるため、モデルが聞き取った内容がそのまま表示されます。",
@@ -20192,7 +20148,7 @@
   "d0e96f3fe761fab8": "カスタム API エンドポイント",
   "8666717172688da8": "プロバイダーのステータスを確認しています",
   "e855a298a345f695": "サーバーからインストールと認証の詳細が報告されるのを待っています。",
-  "c0e943a50a58a9bf": "このプロバイダーはインストールされていますが、Quotient の新しいセッションでは無効になっています。",
+  "8ca430e69935cb8c": "This provider is installed but disabled for new sessions in Quotient.",
   "0e32cc7d63961210": "見つかりません",
   "f07b905ec4f8c3cb": "PATH に CLI が見つかりません。",
   "08edaeb8f59af541": ["未認証 · ", ["method"]],
@@ -20245,6 +20201,7 @@
   "12036a935185b94f": "この設定を保存するには環境に接続してください。",
   "a13bf104e9658b64": "この上書きをリセットするには、選択したチェックアウトに接続するか、その環境を更新してください。",
   "ccbf9b85953438d9": "これらの上書きをリセットするには環境に接続してください。",
+  "291bbcaa28a3f99b": "This setting no longer exists in the Quotient version this environment runs.",
   "bb07d11abf370eed": "バックグラウンドポリシーの詳細",
   "0a8e9faa011e7f80": [["title"], " をデフォルトにリセット"],
   "c0b6755ebd063022": "上書きをデフォルトにリセット",
@@ -20421,8 +20378,6 @@
   "7d8c4fc69eb08bd8": "エージェント CLI Codex Claude Cursor Grok fx Kiro OpenCode Antigravity Google サインイン サインアウト インストール サブスクリプション インスタンス 認証 API キー モデル 構成 バイナリ パス 構成ディレクトリ CODEX_HOME シャドウホーム エンドポイント 引数 環境変数 表示名 アクセントカラー カスタム お気に入り 非表示 自動圧縮 ネイティブセッション インポート 再開 agents",
   "c7d523a8080278d1": "使用量のプロバイダー",
   "5adabd515ad931c3": "使用量 ソース CLIProxyAPI CLI プロキシ ハブ クォータ サブスクリプション 上限 管理キー 追加 削除 usage sources",
-  "9064800223f7e641": "テキスト生成",
-  "4789486105d5b4aa": "モデル API APIキー OpenAI OpenRouter Anthropic Ollama LM Studio カスタム エンドポイント ベース URL スレッドタイトル コミットメッセージ model api",
   "ba742ef27be1950e": "ヘルスチェックの間隔",
   "17705d2a5c2f4986": "更新 可用性 バージョン 認証状態 モデル バックグラウンド プローブ 秒 オフ refresh",
   "d0a704131bf21945": "ツール tools mcp サーバー 追加 編集 削除 サインイン サインアウト oauth ゲートウェイ コネクタ トークン 取り消し",
@@ -20554,7 +20509,7 @@
   "5d79960ab601b701": "ショートカットを選択",
   "2fbd421139ce3c29": "戻る",
   "c4828c33d09ed09c": "進む",
-  "18600b36873c0a35": "Quotient ホーム",
+  "203dd1f18f5c9c37": "Quotient home",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -20571,7 +20526,7 @@
   "559c03ba240f117f": "このコンピューターのサーバーはまだ接続されていません",
   "4f9941ad8ed5c541": "接続されたらもう一度お試しください。",
   "9a31dcf7a4717ebd": ["「", ["name"], "」を追加できませんでした"],
-  "b77bc7ec08065beb": "Quotient はフォルダーのパスを読み取れませんでした。",
+  "f27dd7f2d7f57521": "Quotient could not read the folder's path.",
   "975137f883225ea8": "プロジェクトとして追加できるのはフォルダーのみです",
   "b1334089f58d4000": "スレッドにファイルをドロップすると添付できます。",
   "ba96aa0a018ba351": "フォルダーをドロップしてプロジェクトを追加",
@@ -20591,13 +20546,18 @@
   "20de429f218cecde": [["name"], " が過負荷です"],
   "cc68f10e6c5a1150": "システムがメモリを解放する間、エージェントが待たされ続けるため、応答しなくなる可能性があります。最も大きいエージェントを停止すると、他のエージェントが楽になります。",
   "86bfd4007360f1b2": "ディスクがいっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。",
-  "54088d2b7b56b87b": [
-    "Quotient がデータとワークツリーを保存している場所の残りは ",
+  "fb9a6ffc5b990323": [
     ["free"],
-    " です。いっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。"
+    " left where Quotient keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "a2ef71d438eccb33": "一部のタスクが CPU の空きを待っています。",
   "17fa2f20e4ca5c3f": "一部のタスクがディスクの読み書きの完了を待っています。",
+  "b71cc3bf5596ad7e": "macOS can include local agents and their tools in Quotient’s memory total.",
+  "ead1e13e378ee934": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Quotient’s memory total."
+  ],
   "3bcac46e6636e88c": [["count"], " コア"],
   "c49a17fe2c9e1346": "通知を閉じる",
   "4845d80ee1fe19a3": "解消するまで",
@@ -20763,6 +20723,7 @@
   "f2b9f0ec0a0cdd88": "更新のダウンロードを開始できませんでした",
   "090e7070ddac5217": "更新を確認しています…",
   "8c7ca771b5379228": "一部を更新できませんでした",
+  "bc50f16daef142d6": ["Update Quotient to ", ["version"], " manually on this machine."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "更新のリリースノート",
   "9dd53d8800e2c835": "Apple Silicon 上の Intel ビルド",
@@ -20870,7 +20831,7 @@
   "3d9a2f6b9c114039": "プロバイダー",
   "f4baf8deafbb227d": "スキップ",
   "f938bb483eb3d189": "最後に再起動",
-  "c7a96a282279387e": "そのマシンで Quotient を更新してください",
+  "1dd2c308ed50988d": "update Quotient on that machine",
   "4a537961b4c9ed6d": "未接続",
   "b65827a0bb2842d9": "手動での更新が必要",
   "034c3b83bc55849a": [["channel"], " チャネル"],
@@ -21128,12 +21089,12 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": [["minutes"], " 分経っても復帰しません"],
   "2d7f09fb99b5c4a9": "更新は適用されませんでした",
-  "03deefc7f37055c1": [
-    "Quotient はまだ ",
+  "6fc7791a5942d94c": [
+    "Quotient is still on ",
     ["current"],
-    " です。更新ボタンからもう一度 ",
+    ". Install ",
     ["version"],
-    " をインストールしてください。"
+    " again from the update button."
   ],
   "9e415f0ae5ad30e1": "プロバイダーの更新が中断されました",
   "aed147971ae54e39": "コピーできませんでした",
@@ -21161,13 +21122,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], "、ステップ ", ["number"], "、", ["summary"]],
   "714f828e9d55616b": [["step"], "、ステップ ", ["number"]],
   "8d802467f2a7f93b": "エージェントの使用状況を表示しますか？",
-  "7722abfa18e471c0": "Quotient はシステム全体から各エージェントのこれらの情報を読み取ります。許可するエージェントを選んでください。",
+  "49c31501ce3a30cf": "Quotient reads these from each agent, system-wide. Pick which agents to allow.",
   "d0eb90f0a42166b7": "許可しない",
   "c23c1f8ee3808edb": "許可",
   "bdce0ad68690fdc1": "セッション履歴と、上限をアカウントに紐づけて Anthropic にリセットクレジットを問い合わせるためのサインイン情報を読み取ります。",
   "693a46777fff9c2c": "使用状況データベースと、OpenCode に Go の上限を問い合わせるための Go キーを読み取ります。",
   "642b2fc0473884a4": "会話履歴と、Google に上限を問い合わせるためのサインイン情報を読み取ります。",
-  "c28218a21b0c1bc4": "Quotient に設定した API キーを使って、Grok Build にアカウントの使用状況を問い合わせます。",
+  "343ad563e2fcf330": "Asks Grok Build for your account's usage, using the API key you gave Quotient.",
   "dd05e52097323d6a": "セッション履歴を読み取ります。",
   "7c9ec5cf59c9dbda": "ペース超過: 期間の経過より速く消費しています",
   "5c8b7faca2aff2b3": "期間に対して適正なペース",
@@ -21231,8 +21192,8 @@
     },
     "後"
   ],
+  "5faec9e7d8d014c1": "Quotient cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
   "8bd6f07136317c8f": "選択した環境には、サブスクリプションの上限を報告するプロバイダーがありません。",
-  "2bebb2c9c65ced7b": "Quotient では ChatGPT 接続の上限を表示できません。使用量は ChatGPT で確認するか、Codex CLI のサブスクリプションログインを使用するとここに上限が表示されます。",
   "d57eef71f53204b9": "コスト",
   "794c799ae95f95cd": "価格不明",
   "f22f04439026c7a9": "トークン",
@@ -21832,7 +21793,7 @@
   "16f1a3f1b6ae2035": "このスレッドはもう存在しません。",
   "4963c6955bddfb92": "スレッドを読み込んでいます…",
   "11dd359b78813cb2": "ワークフローのパンくずリスト",
-  "6dee991a67aeabcf": "環境",
+  "366249d0baa3269f": "Environment",
   "1cc2901cea59419c": "ワークフローの表示方法",
   "5a91caa9e89d9378": "定義",
   "97c2f81dfd3f97c7": "ワークフローはオフです",
@@ -22031,8 +21992,8 @@
   "8b883c038d6b98a6": "マシンを拒否できませんでした",
   "d87189f4efe88d9a": "しばらくしてからもう一度お試しください。",
   "cd54512f1e4f9f95": "参加を待っているマシン",
-  "d0f0ffdbc8828415": [
-    "申告: ",
+  "a3f7c316e6a7e8bf": [
+    "Reported: ",
     {
       "i": 1,
       "v": "v"
@@ -22042,7 +22003,8 @@
       "i": 2,
       "v": "v"
     },
-    "、Quotient ",
+    ", Quotient",
+    " ",
     {
       "i": 3,
       "v": "v"
@@ -22081,10 +22043,12 @@
   "b71568956ab7ff02": [["label"], " をピン留め"],
   "4b3c32488aeb6888": ["このデバイスの ", ["host"], " でのセッションが期限切れになりました"],
   "4f999b756625e3c9": ["このデバイスの ", ["host"], " へのアクセスが取り消されました"],
-  "2c0262f6931c8c4d": [["host"], " の Quotient がこのデバイスのサインインを受け取れませんでした"],
+  "ed5757199fc78856": ["Quotient on ", ["host"], " did not receive this device's sign-in"],
   "96b19540d3b0d48b": "T3 Connect がこのデバイスのサインイン証明を拒否しました",
-  "133b5b6c6db541b9": [["host"], " の Quotient がこのデバイスのサインイン証明を拒否しました"],
+  "903553097f050d7b": ["Quotient on ", ["host"], " rejected this device's sign-in proof"],
   "99764ff16fb386f2": ["このデバイスには ", ["host"], " にアクセスする権限がありません"],
+  "4e7cb9c25cbe6981": ["Quotient on ", ["host"], " did not accept this device"],
+  "12204cd2b368348b": ["Quotient on ", ["host"], " did not answer"],
   "f121312ffb55e385": [
     "このデバイスの ",
     ["host"],
@@ -22135,15 +22099,17 @@
     ["host"],
     " のペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "a424fe10a4cfed9d": [
+  "c1a0080352d5749a": [
+    "Quotient on ",
     ["host"],
-    " の Quotient がこのデバイスのサインインを受け付けませんでした。再試行するか、T3 Connect からサインアウトして再度サインインしてください。"
+    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
   ],
   "57b997ea239b01eb": "環境はこのリクエストの資格情報を受け取りませんでした。",
   "4e35f20768655e8d": "環境のセッションが期限切れになりました。",
   "3db2fe8775c0c11c": "環境のセッションが取り消されました。",
   "dfed99393c514126": "この環境のセッションは期限切れになりました。ページを再読み込みするか、このデバイスをもう一度ペアリングしてください。",
   "e86e515f1ecc08b7": "この環境のセッションは取り消されました。アクセスを復元するには、このデバイスをもう一度ペアリングしてください。",
+  "d53cb947184502ef": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Quotient.",
   "34bb5bc6948a02bf": [
     [
       "term",
@@ -22281,7 +22247,7 @@
   "a7ed9f047a895afc": "読み上げ時にコードブロックをスキップ",
   "c4bc14284dfb850e": "プレビュー",
   "327315889483ee44": "選択した音声プロバイダーで短いサンプルを再生します。",
-  "184c28e16922152d": "Quotient です。エージェントの応答を読み上げる準備ができました。",
+  "95ae3d7e2c28b6b2": "This is Quotient. Your agent’s response is ready to read aloud.",
   "95be9183d2878d55": "プレビューを停止",
   "92d17671e6a4dff8": "プレビューを再生",
   "3b7e02db063aee0c": [
@@ -22314,13 +22280,13 @@
   "8aa9ad39cfb09049": "リレーがこの環境からのエージェントアクティビティの更新を制限しています。",
   "a00650204a67f954": "直接ペアリングできるのは T3 Connect が見つけたアドレスだけです。",
   "3706b4712aa54731": "直接ペアリングする前に、この環境に接続してください。",
-  "19ec7f443ee94399": "直接ペアリングするには、この環境の Quotient を更新してください。",
   "2f27f3ecb9bf8c15": ["環境がペアリングコードを発行できませんでした: ", ["cause"]],
   "fdf05ae83a79abfe": "この環境はもう保存されていません。",
   "515cd49a93147b17": "このデバイスはペアリング要求に署名できませんでした。",
   "1ed563e1ec14a8ef": "このアドレスをペアリングすると、T3 Connect がなくても使い続けられます。ホストでは「共有とアクセス」にこのデバイスが表示されます。",
   "621b9cb6cfa5b290": "直接ペアリング",
   "4d46008614db6682": "直接ペアリングする前に、T3 Connect 経由でこの環境に接続してください。",
+  "caca7271c6a2b0ca": "Update Quotient on this environment to pair directly.",
   "392aee0f679754d8": "ペアリング中に T3 Connect からサインアウトしました。",
   "7277ba8fdbec9bf4": "直接ペアリング済み",
   "cae9a2562d292fb2": "T3 Connect からサインアウトするか、アカウントを切り替えると削除されます。",
@@ -22440,8 +22406,8 @@
   "36f90da0385c22bf": [["target"], " に接続中…"],
   "a225a064cdcfc41a": [["target"], " はまだこのデバイスを承認していません。"],
   "9a0dec0467a9d35e": [["target"], " に接続できませんでした。"],
-  "308d0f4d21435be5": [["target"], " は Quotient でオンラインではありません。"],
-  "8b02d3cdb4d6ac64": "そちらで Quotient を起動して再接続すると、ペアリングコードなしでリンクできます。",
+  "20c5acaff240dcfb": [["target"], " is not online in Quotient."],
+  "22c1a412c9f422d0": "Start Quotient there, then reconnect to link without a pairing code.",
   "fa895ba7c209a3e5": [
     {
       "i": 1,
@@ -22504,7 +22470,6 @@
   "50423d47fe8e463f": "このコピーでは更新をインストールできません。AppImage を直接実行するか、Ubuntu または Debian で .deb パッケージをインストールしてください。",
   "c38ec1ad5100c82e": "手動更新が必要です",
   "bfd4ecb7c3b3287e": "ダウンロードページを開く",
-  "f463760dbdf1e4fa": ["このマシンで Quotient を手動で ", ["version"], " に更新してください。"],
   "280f5129804c69ed": [["label"], "（任意）"],
   "025dcc42eb22e58a": "スレッドを最後のメッセージから開く",
   "3b2d9ef9d4799c03": "スレッドを開くとき",
@@ -22529,10 +22494,22 @@
   "99787fcc8906b220": "絵文字",
   "9f218771174cc38d": "モノグラム",
   "d181b3bad4079daa": [
-    ["count", "plural", { "other": [["count"], " 件の T3 フィードバックを作成しました"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件の T3 フィードバックを作成しました"]
+      }
+    ]
   ],
   "e7c9da1231bedb7a": [
-    ["count", "plural", { "other": [["count"], " 件の T3 フィードバックの作成を試みました"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件の T3 フィードバックの作成を試みました"]
+      }
+    ]
   ],
   "99d5c1ebf7b55fa5": [
     [
@@ -22549,10 +22526,22 @@
     ]
   ],
   "7691b8f075264bbf": [
-    ["count", "plural", { "other": ["T3 ツールを ", ["count"], " 回検索しました"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 ツールを ", ["count"], " 回検索しました"]
+      }
+    ]
   ],
   "8da6d26f2524bdc3": [
-    ["count", "plural", { "other": ["T3 ツールの検索を ", ["count"], " 回試みました"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 ツールの検索を ", ["count"], " 回試みました"]
+      }
+    ]
   ],
   "0bbbf11cb77ddc50": [
     [
@@ -22623,15 +22612,48 @@
     ]
   ],
   "c9dfe145a351c5d0": "ホーム画面ウィジェット",
-  "f50e3d0a2b067ba7": "このプラットフォームではホーム画面ウィジェットに対応していません。Quotient スマートフォンアプリの次のバージョンでこのウィジェットを追加できます。",
+  "04f885956ad737d4": "Home Screen widgets aren't supported on this platform. The next version of the Quotient phone app can add this widget.",
   "a0a40e4f3b7652dd": [["label"], "の項目"],
   "6bfbb7478e35f0f6": "辞書",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" (", { "i": 3, "v": "v" }, " 経由)"] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " (",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        " 経由)"
+      ]
+    }
   ],
   "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
   "c626556267b04869": "音声入力は送信されませんでした。元の下書きのキーを安全に保存するか削除してから、もう一度送信してください。",
   "215ec8bfe5df602c": "スキルの指示をまだこのメッセージに挿入しています。",
-  "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。"
+  "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。",
+  "97fd1f99cf4ffe2f": "オーケストレーターのモデル",
+  "9a61b019aae02c5b": "次のオーケストレーターのターンから、効率モードと高速モードを調整します。",
+  "f3c50d3a0df4fb43": "オーケストレーターのモデルを保存できませんでした。",
+  "293c839b3b01357a": "Quotient の使用状況",
+  "ee01a488c3181a26": "使用状況を読み込み中…",
+  "c9f4c6cc0d3ba72f": "オーケストレーターのモード",
+  "90081500093da198": "効率重視",
+  "ccfb94f4acbc998d": "この期間に終了した実行はありません。",
+  "4834027be36e78e1": "平均経過時間",
+  "bfa5e18cb84f3558": "時間の記録なし",
+  "4b74650aa0a240aa": ["全 ", ["total"], " 件のうち ", ["count"], " 件で所要時間を記録しました。"],
+  "390913beeba4cfeb": "実測トークン数",
+  "ad7c6548c1489541": "推定トークン数",
+  "7b09352f3267f212": "サブスクリプション",
+  "3b5317146e63e24a": "クォータ",
+  "bd285e910d8d3f7c": "制限中",
+  "59c9f68eb5bf5b18": "使用状況は不明",
+  "19664df1b3a6ccd9": ["有効期限は ", ["time"]],
+  "19d7750745081b4f": "クォータの測定値はまだありません。"
 }

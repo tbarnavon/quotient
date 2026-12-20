@@ -145,6 +145,13 @@ describe("pushing a pull request", () => {
 });
 
 describe("workspaceDetailLinkAction", () => {
+  it("keeps the notification's approval ID when selecting the current thread", () => {
+    const notification = { ...threadA, params: { ...threadA.params, approvalId: "request-id" } };
+    const action = workspaceDetailLinkAction({ routes: [{ name: "Home" }, notification] });
+    const selected = apply(select(home(), threadA), action as unknown as RouterAction);
+    expect(selected.routes[1]?.params).toEqual(notification.params);
+  });
+
   it("selects a linked thread or pull request, and leaves other links alone", () => {
     expect(workspaceDetailLinkAction({ routes: [{ name: "Home" }, threadA] })).toEqual(
       selectWorkspaceDetail(threadA),

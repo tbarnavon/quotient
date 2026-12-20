@@ -18,6 +18,7 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import retireAutomaticTitleJobs from "./Migrations/162_RetireAutomaticTitleJobs.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -39,6 +40,43 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("retires automatic title jobs while preserving manual jobs and thread content", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_effect_outbox (effect_id TEXT, command_id TEXT, thread_id TEXT, effect_type TEXT, payload_json TEXT, status TEXT)`;
+      for (const [id, command, kind, status] of [
+        ["initial", "command:initial", "initial", "pending"],
+        ["voice", "command:voice-thread-title:run", "regenerate", "running"],
+        ["manual", "command:manual", "regenerate", "pending"],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES (${id}, ${JSON.stringify({ title: "Keep title", prompt: "Keep content", titleRegeneration: { requestId: command } })})`;
+        yield* sql`INSERT INTO orchestration_v2_effect_outbox VALUES (${id}, ${command}, ${id}, 'thread-title.generate', ${JSON.stringify({ type: "thread-title.generate", kind: { type: kind } })}, ${status})`;
+      }
+      yield* sql`INSERT INTO orchestration_v2_effect_outbox VALUES ('checkpoint', 'command:initial', 'initial', 'checkpoint.capture', '{}', 'pending')`;
+      yield* retireAutomaticTitleJobs;
+      assert.deepStrictEqual(
+        yield* sql`SELECT effect_id, status FROM orchestration_v2_effect_outbox ORDER BY effect_id`,
+        [
+          { effect_id: "checkpoint", status: "pending" },
+          { effect_id: "manual", status: "pending" },
+        ],
+      );
+      assert.deepStrictEqual(
+        yield* sql`SELECT thread_id, json_extract(payload_json, '$.title') AS title, json_extract(payload_json, '$.prompt') AS prompt, json_extract(payload_json, '$.titleRegeneration.requestId') AS request FROM orchestration_v2_projection_threads ORDER BY thread_id`,
+        [
+          { thread_id: "initial", title: "Keep title", prompt: "Keep content", request: null },
+          {
+            thread_id: "manual",
+            title: "Keep title",
+            prompt: "Keep content",
+            request: "command:manual",
+          },
+          { thread_id: "voice", title: "Keep title", prompt: "Keep content", request: null },
+        ],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

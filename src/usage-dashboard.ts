@@ -1,0 +1,83 @@
+import type { Model } from './config.js';
+import type { Store } from './store.js';
+import { orchestratorModes, type OrchestratorMode, type Quota } from './types.js';
+
+type TokenTotals = { measuredTokens: number; estimatedTokens: number };
+type ModeTotals = TokenTotals & {
+  mode: OrchestratorMode; runs: number; completed: number; failed: number;
+  cancelled: number; elapsedSamples: number; averageElapsedMs: number | null;
+};
+type Subscription = TokenTotals & {
+  provider: string; account: string; windows: Omit<Quota, 'subscription'>[];
+};
+export const usageDayMs = 86_400_000;
+
+export function usageDashboard(store: Store, models: readonly Model[], from: number, to: number, now = Date.now()) {
+  const rows = store.db.prepare(`
+    WITH attempts AS MATERIALIZED (
+      SELECT p.id, p.status,
+        COALESCE(json_extract(r.payload,'$.mode'), json_extract(e.payload,'$.summary.mode')) AS mode,
+        COALESCE(json_extract(e.payload,'$.summary.elapsedMs'), r.finished_at - p.ts) AS elapsed
+      FROM prompts p
+      LEFT JOIN orchestrator_runs r ON r.prompt_id = p.id
+      LEFT JOIN events e ON e.id = (
+        SELECT id FROM events
+        WHERE prompt_id = p.id AND json_extract(payload,'$.type') = 'orchestrator_summary'
+        ORDER BY id DESC LIMIT 1
+      )
+      WHERE p.ts >= ? AND p.ts < ? AND p.status != 'running'
+    ), calls_per_attempt AS (
+      SELECT a.id, SUM(CASE WHEN c.estimated=0 THEN c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens ELSE 0 END) AS measured,
+        SUM(CASE WHEN c.estimated=1 THEN c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens ELSE 0 END) AS estimated
+      FROM attempts a JOIN conversations v ON v.prompt_id = a.id JOIN calls c ON c.conversation_id = v.id
+      WHERE a.mode IN ('efficient', 'fast')
+      GROUP BY a.id
+    )
+    SELECT a.mode, COUNT(*) AS runs, SUM(a.status='ok') AS completed,
+      SUM(a.status NOT IN ('ok','cancelled')) AS failed, SUM(a.status='cancelled') AS cancelled,
+      COUNT(CASE WHEN a.elapsed >= 0 THEN 1 END) AS elapsedSamples,
+      AVG(CASE WHEN a.elapsed >= 0 THEN a.elapsed END) AS averageElapsedMs,
+      COALESCE(SUM(c.measured), 0) AS measuredTokens, COALESCE(SUM(c.estimated), 0) AS estimatedTokens
+    FROM attempts a LEFT JOIN calls_per_attempt c ON c.id = a.id
+    WHERE a.mode IN ('efficient', 'fast')
+    GROUP BY a.mode
+  `).all(from, to) as ModeTotals[];
+  const modes = orchestratorModes.map(mode => ({
+    mode, runs: 0, completed: 0, failed: 0, cancelled: 0, elapsedSamples: 0, averageElapsedMs: null,
+    measuredTokens: 0, estimatedTokens: 0,
+    ...rows.find(row => row.mode === mode),
+  }));
+
+  const subscriptions = new Map<string, Subscription>();
+  const accountFor = (provider: string, account: string) => {
+    const key = JSON.stringify([provider, account]);
+    let subscription = subscriptions.get(key);
+    if (!subscription) {
+      subscription = { provider, account, windows: [], measuredTokens: 0, estimatedTokens: 0 };
+      subscriptions.set(key, subscription);
+    }
+    return subscription;
+  };
+  for (const model of models) accountFor(model.provider, model.account ?? 'default');
+  for (const { subscription, ...window } of store.quotas(now)) {
+    const slash = subscription.indexOf('/');
+    const provider = slash < 0 ? subscription : subscription.slice(0, slash);
+    const account = slash < 0 ? 'default' : subscription.slice(slash + 1);
+    if (window.window === 'unknown' && window.source === 'recovered') continue;
+    accountFor(provider, account).windows.push(window);
+  }
+  const totals = store.db.prepare(`
+    SELECT v.cli AS provider, v.account,
+      SUM(CASE WHEN c.estimated=0 THEN c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens ELSE 0 END) AS measuredTokens,
+      SUM(CASE WHEN c.estimated=1 THEN c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens ELSE 0 END) AS estimatedTokens
+    FROM calls c JOIN conversations v ON v.id = c.conversation_id
+    WHERE c.ts >= ? AND c.ts < ? GROUP BY v.cli, v.account
+  `).all(from, to) as (TokenTotals & { provider: string; account: string })[];
+  for (const { provider, account, measuredTokens, estimatedTokens } of totals) {
+    Object.assign(accountFor(provider, account), { measuredTokens, estimatedTokens });
+  }
+  return {
+    period: { from, to }, modes,
+    subscriptions: [...subscriptions.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.account.localeCompare(b.account)),
+  };
+}

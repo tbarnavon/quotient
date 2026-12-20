@@ -98,6 +98,16 @@ export function formatCount(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), false).format(Math.round(value));
 }
 
+export function formatUsageElapsed(milliseconds: number, locale?: string): string {
+  const minutes = milliseconds >= 60_000;
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: minutes ? "minute" : "second",
+    unitDisplay: "short",
+    maximumFractionDigits: 1,
+  }).format(milliseconds / (minutes ? 60_000 : 1000));
+}
+
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
 
 export function formatTokens(value: number, locale?: string): string {

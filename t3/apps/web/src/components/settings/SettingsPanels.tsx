@@ -83,7 +83,7 @@ import {
   resolveAppModelSelectionState,
   selectsPlanAgent,
 } from "../../modelSelection";
-import { useTextGenerationTargets } from "../../textGenerators";
+import { providerInstanceEntriesFor } from "../../providerInstances";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
 import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import {
@@ -2052,23 +2052,22 @@ export function ThreadsSettingsPanel() {
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
 
-  const textGenerationTargets = useTextGenerationTargets({
-    environmentId,
+  const textGenerationProviders = serverProviders.filter(
+    (provider) => provider.supportsTextGeneration !== false,
+  );
+  const textGenerationModelInstanceEntries = providerInstanceEntriesFor(
+    textGenerationProviders,
     settings,
-    providers: serverProviders.filter((provider) => provider.supportsTextGeneration !== false),
-    projectId: target?.projectId ?? null,
-    selections: [settings.textGenerationModelSelection],
-  });
-  const textGenerationProviders = textGenerationTargets.providers;
+    target?.projectId ?? null,
+  );
   const textGenerationModelSelection = resolveAppModelSelectionState(
     settings,
     textGenerationProviders,
-    textGenerationTargets.entries,
+    textGenerationModelInstanceEntries,
   );
   const textGenInstanceId = textGenerationModelSelection.instanceId;
   const textGenModel = textGenerationModelSelection.model;
   const textGenModelOptions = textGenerationModelSelection.options;
-  const textGenerationModelInstanceEntries = textGenerationTargets.entries;
   const hasTextGenerationProvider = textGenerationModelInstanceEntries.some(
     (entry) => entry.enabled && entry.isAvailable,
   );
@@ -2304,7 +2303,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["textGenerationModelSelection"]}
           {...setting("text-generation-model")}
-          description={gt`For thread titles and other generated text. Source control has its own setting. Text generators from Providers also appear here.`}
+          description={gt`For thread titles and other generated text. Source control has its own setting.`}
           resetAction={
             hasServerTargets && isTextGenerationModelDirty ? (
               <SettingResetButton
@@ -2370,7 +2369,7 @@ export function ThreadsSettingsPanel() {
                           ),
                         },
                         textGenerationProviders,
-                        textGenerationTargets.entries,
+                        textGenerationModelInstanceEntries,
                       ),
                     });
                   }}
@@ -2396,7 +2395,7 @@ export function ThreadsSettingsPanel() {
                             ),
                           },
                           textGenerationProviders,
-                          textGenerationTargets.entries,
+                          textGenerationModelInstanceEntries,
                         ),
                       });
                     }}

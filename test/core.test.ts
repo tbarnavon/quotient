@@ -6,20 +6,90 @@ import { join } from 'node:path';
 import { configSchema } from '../src/config.js';
 import { Store, QuotaNotes } from '../src/store.js';
 import { emptyUsage } from '../src/types.js';
+import { sessionIdentity } from '../src/sessions.js';
+import { readUsageSql } from '../src/analytics-query.js';
+import { usageDashboard } from '../src/usage-dashboard.js';
 import { qoderUsage, kimiUsage, kimiReady } from '../src/usage-lookup.js';
 import { claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv } from '../src/providers.js';
 
 function temp(t: any): string { const dir = mkdtempSync(join(tmpdir(), 'quotient-test-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
+
+test('usage dashboard preserves recorded modes and counts failed, cancelled and legacy attempts once', t => {
+  const store = new Store(temp(t));
+  t.after(() => store.close());
+  const chat = store.createChat('/workspace', 'quotient-orchestrator', 'project', 'fast');
+  const create = (mode: 'efficient' | 'fast', resumedFrom?: string) => store.startOrchestratorRun(chat.id, 'request', 'general', id => ({
+    id, rootId: resumedFrom ?? id, resumedFrom, mode, coordinator: 'claude-opus', status: 'running', workers: [], approvals: [],
+  }));
+  const addCall = (id: string, tokens: number, estimated: boolean, account = 'default') => {
+    const conversation = store.conversation(id, 'claude', 'opus', estimated ? 'worker' : 'orchestrator', account);
+    store.finishConversation(conversation, 'ok', undefined, { ...emptyUsage(), input: tokens, estimated }, 5000, !estimated);
+  };
+  const start = Date.now();
+  const efficient = create('efficient');
+  addCall(efficient.id, 100, false);
+  addCall(efficient.id, 70, true, 'backup');
+  store.finishOrchestratorRun({ ...efficient, status: 'error' });
+  store.event(efficient.id, { type: 'orchestrator_summary', summary: { mode: 'efficient', elapsedMs: 2000 } });
+  const fast = create('fast', efficient.id);
+  addCall(fast.id, 200, false);
+  store.finishOrchestratorRun({ ...fast, status: 'ok' });
+  store.event(fast.id, { type: 'orchestrator_summary', summary: { mode: 'fast', elapsedMs: 1000 } });
+  const legacy = store.prompt(chat.id, 'legacy');
+  addCall(legacy, 40, true);
+  store.finishPrompt(legacy, 'ok');
+  store.event(legacy, { type: 'orchestrator_summary', summary: { mode: 'efficient', elapsedMs: 4000 } });
+  const interrupted = create('fast');
+  store.saveOrchestratorRun({ ...interrupted, status: 'interrupted' });
+  store.finishPrompt(interrupted.id, 'interrupted');
+  const cancelled = create('efficient');
+  store.finishOrchestratorRun({ ...cancelled, status: 'cancelled' });
+  store.event(cancelled.id, { type: 'orchestrator_summary', summary: { elapsedMs: 3000 } });
+  create('fast');
+  const direct = store.prompt(chat.id, 'direct');
+  addCall(direct, 400, false);
+  store.finishPrompt(direct, 'ok');
+  store.setOrchestratorMode(chat.id, 'efficient');
+  store.quota({ subscription: 'claude/backup', window: 'seven_day', percent: 97, resetsAt: start + 60_000, limited: true, source: 'cli' });
+  store.quota({ subscription: 'claude', window: 'five_hour', percent: 65, resetsAt: start - 1, limited: false, source: 'cli' });
+  const report = usageDashboard(store, configSchema.parse({ workspace_roots: ['/workspace'] }).models, start, Date.now() + 1);
+  assert.deepEqual(report.modes, [
+    { mode: 'efficient', runs: 3, completed: 1, failed: 1, cancelled: 1, elapsedSamples: 3, averageElapsedMs: 3000, measuredTokens: 100, estimatedTokens: 110 },
+    { mode: 'fast', runs: 2, completed: 1, failed: 1, cancelled: 0, elapsedSamples: 1, averageElapsedMs: 1000, measuredTokens: 200, estimatedTokens: 0 },
+  ]);
+  const backup = report.subscriptions.find(s => s.provider === 'claude' && s.account === 'backup');
+  assert.equal(backup?.estimatedTokens, 70);
+  assert.equal(backup?.windows[0].limited, true);
+  const primary = report.subscriptions.find(s => s.provider === 'claude' && s.account === 'default');
+  assert.equal(primary?.measuredTokens, 700);
+  assert.equal(primary?.windows[0].percent, null);
+});
 
 test('configuration enforces serial, known models, strict keys and workspace roots', () => {
   const base = { workspace_roots: ['/projects'] };
   assert.equal(configSchema.parse(base).orchestrator.parallelism.max_workers, 1);
   assert.equal(configSchema.parse({ ...base, orchestrator: { parallelism: { enabled: true, max_workers: 2, native_subagents: false } } }).orchestrator.parallelism.max_workers, 2);
   assert.throws(() => configSchema.parse({ ...base, orchestrator: { parallelism: { enabled: true, max_workers: 11, native_subagents: false } } }));
-  assert.throws(() => configSchema.parse({ ...base, orchestrator: { parallelism: { enabled: true, max_workers: 2, native_subagents: true } } }));
+  assert.equal(configSchema.parse({ ...base, orchestrator: { provider: 'claude', model: 'opus', parallelism: { enabled: true, max_workers: 2, native_subagents: true } } }).orchestrator.model, 'claude-opus');
+  assert.throws(() => configSchema.parse({ ...base, orchestrator: { provider: 'codex' } }), /provider must match/);
+  assert.throws(() => configSchema.parse({ ...base, models: [{ id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 1, account: 'missing' }] }), /reference an account/);
+  for (const provider of ['gemini', 'qoder', 'kimi', 'acpRegistry']) {
+    assert.throws(() => configSchema.parse({ ...base, models: [{ id: 'claude-opus', provider, model: 'fixture', relative_cost: 1 }] }));
+  }
+  const codexOnly = { ...base, models: [{ id: 'codex-main', provider: 'codex', model: 'fixture', relative_cost: 1 }], orchestrator: { provider: 'codex', model: 'codex-main' } };
+  assert.throws(() => configSchema.parse(codexOnly), /explicitly configured native executable/);
+  assert.equal(configSchema.parse({ ...codexOnly, sessions: { codex_binary: '/usr/local/bin/quotient-codex' } }).orchestrator.provider, 'codex');
+  for (const provider of ['qoder', 'kimi']) {
+    const models = [{ id: 'explicit', provider, model: 'fixture', relative_cost: 1 }];
+    const orchestrator = { provider, model: 'explicit' };
+    assert.equal(configSchema.parse({ ...base, models, orchestrator, sessions: { [`${provider}_entry`]: '/opt/cli/entry.js' } }).orchestrator.provider, provider);
+  }
   assert.throws(() => configSchema.parse({ ...base, orchestrator: { model: 'missing' } }));
   assert.throws(() => configSchema.parse({ workspace_roots: ['relative'] }));
   assert.throws(() => configSchema.parse({ ...base, arbitrary: true }));
+  const first = configSchema.parse(base), second = configSchema.parse(base);
+  first.models[0].account = 'other'; first.orchestrator.parallelism.enabled = true; first.quota.budget_thresholds.push(90);
+  assert.equal(second.models[0].account, undefined); assert.equal(second.orchestrator.parallelism.enabled, false); assert.deepEqual(second.quota.budget_thresholds, [50, 80]);
 });
 
 test('SQLite logs each role, resumes sessions and recovers interrupted prompts', t => {
@@ -40,6 +110,49 @@ test('SQLite logs each role, resumes sessions and recovers interrupted prompts',
   store.close();
 });
 
+test('usage SQL is isolated, read-only, content-restricted and bounded', async t => {
+  const store = new Store(temp(t)); t.after(() => store.close());
+  const chat = store.createChat('/workspace', 'claude-opus');
+  const prompt = store.prompt(chat.id, 'private prompt'); const conversation = store.conversation(prompt, 'claude', 'opus', 'orchestrator');
+  store.finishConversation(conversation, 'ok', undefined, { ...emptyUsage(), input: 10 }, 1, true);
+  assert.deepEqual((await readUsageSql(store.path, 'SELECT SUM(input_tokens) AS tokens FROM calls')).rows, [{ tokens: 10 }]);
+  for (const sql of ['DELETE FROM calls RETURNING *', 'SELECT original_text FROM prompts', 'SELECT detail FROM approvals', 'SELECT payload FROM events', 'SELECT * FROM sqlite_master', "SELECT load_extension('/tmp/extension')", 'SELECT randomblob(100000000)', "ATTACH DATABASE '/tmp/other.db' AS other", 'PRAGMA writable_schema=ON', 'WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM r) SELECT * FROM r']) await assert.rejects(readUsageSql(store.path, sql), /Query rejected/);
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM calls').get()!.n, 1);
+  const many = await readUsageSql(store.path, Array.from({ length: 210 }, (_, i) => `SELECT ${i} AS n`).join(' UNION ALL '));
+  assert.equal(many.rows.length, 200); assert.equal(many.truncated, true);
+  const controller = new AbortController(); const query = readUsageSql(store.path, 'SELECT * FROM calls', controller.signal); controller.abort(); await assert.rejects(query, /cancelled/);
+  for (let i = 0; i < 100; i++) {
+    const call = store.conversation(prompt, 'claude', 'opus', 'orchestrator');
+    store.finishConversation(call, 'ok', undefined, emptyUsage(), 1, true);
+  }
+  await assert.rejects(readUsageSql(store.path, 'SELECT COUNT(*) AS n FROM calls a CROSS JOIN calls b CROSS JOIN calls c CROSS JOIN calls d CROSS JOIN calls e CROSS JOIN calls f'), /exceeded 2 seconds/);
+  assert.deepEqual((await readUsageSql(store.path, 'SELECT COUNT(*) AS n FROM calls')).rows, [{ n: 101 }]);
+});
+
+test('usage reports group accounts, roles, task types and time without inventing costs', t => {
+  const store = new Store(temp(t)); t.after(() => store.close()); const chat = store.createChat('/workspace', 'claude-opus');
+  const prompt = store.prompt(chat.id, 'original', 'code'); store.recordTask(prompt, 'review', 'Review only');
+  for (let i = 0; i < 3; i++) { const id = store.conversation(prompt, 'claude', 'opus', 'orchestrator', 'work', 'review', 'claude-opus'); store.finishConversation(id, 'ok', undefined, { ...emptyUsage(), input: 10 }, 10, true); }
+  const estimated = store.conversation(prompt, 'claude', 'haiku', 'worker', 'other', 'code'); store.finishConversation(estimated, 'ok', undefined, { ...emptyUsage(), input: 100, estimated: true }, 1, false);
+  const report = store.usage() as { byAccount: { account: string; tokens: number }[]; measuredTaskCosts: { mean_tokens: number; observations: number }[]; byTask: unknown[]; daily: unknown[] };
+  assert.equal(report.byAccount.find(v => v.account === 'work')!.tokens, 30); assert.equal(report.byTask.length, 2); assert.equal(report.daily.length, 1);
+  assert.deepEqual(report.measuredTaskCosts.map(v => [v.mean_tokens, v.observations]), [[10, 3]]);
+  assert.equal(store.db.prepare('SELECT original_text,rewritten_summary,task_type FROM prompts').get()!.original_text, 'original');
+  assert.equal((store.usage(0, 1) as { byAccount: unknown[] }).byAccount.length, 0);
+});
+
+test('native session identities bind the workspace and provider account', t => {
+  const store = new Store(temp(t)); t.after(() => store.close());
+  const id = '11111111-1111-1111-1111-111111111111';
+  assert.equal(sessionIdentity(id, 'claude'), id);
+  const first = sessionIdentity(id, 'claude', 'first'), second = sessionIdentity(id, 'claude', 'second');
+  assert.notEqual(first, second); assert.notEqual(first, sessionIdentity(id, 'codex', 'first'));
+  const uid = store.sessionIdentity(first, '/workspace', 'claude', 'first');
+  assert.equal(store.sessionIdentity(first, '/workspace', 'claude', 'first'), uid);
+  assert.throws(() => store.sessionIdentity(first, '/workspace', 'claude', 'second'), /another workspace or provider account/);
+  assert.throws(() => store.sessionIdentity(first, '/other', 'claude', 'first'), /another workspace or provider account/);
+});
+
 test('expired quota becomes unknown; thresholds are merged and reset-aware', t => {
   const store = new Store(temp(t)); t.after(() => store.close());
   const q = { subscription: 'claude', window: 'five_hour', percent: 52, resetsAt: Date.now() + 100000, limited: false, source: 'cli' };
@@ -47,6 +160,7 @@ test('expired quota becomes unknown; thresholds are merged and reset-aware', t =
   assert.equal(store.quotas(Date.now() + 200000)[0].percent, null);
   const notes = new QuotaNotes(5);
   notes.update(q); assert.match(notes.take(), /52.0%/);
+  notes.update({ ...q, percent: 52, resetsAt: q.resetsAt + 1000 }); assert.equal(notes.take(), '');
   notes.update({ ...q, percent: 54 }); assert.equal(notes.take(), '');
   notes.update({ ...q, percent: 56 }); notes.update({ ...q, percent: 76 });
   const note = notes.take(); assert.match(note, /76.0%/); assert.doesNotMatch(note, /56.0%/);
@@ -56,6 +170,10 @@ test('expired quota becomes unknown; thresholds are merged and reset-aware', t =
   assert.ok(store.quotas().some(q => q.window === 'unknown' && q.limited));
   store.quota({ ...q, percent: 10 });
   assert.ok(store.quotas().some(q => q.window === 'unknown' && !q.limited));
+  notes.budget('prompt', 49, 0, 100, [50, 80]); assert.equal(notes.take(), '');
+  notes.budget('prompt', 50, 1, 100, [50, 80]); notes.budget('prompt', 85, 2, 100, [50, 80]);
+  assert.match(notes.take(), /85 tokens · 2 delegations · 85%/);
+  notes.budget('prompt', 86, 2, 100, [50, 80]); assert.equal(notes.take(), '');
 });
 
 test('Claude events normalize tools, cached tokens and is_error despite success subtype', () => {
@@ -73,6 +191,7 @@ test('Claude events normalize tools, cached tokens and is_error despite success 
 test('Codex cached input is not double counted and failure is terminal', () => {
   const events = codexEvents({ type: 'turn.completed', usage: { input_tokens: 100, cached_input_tokens: 70, output_tokens: 10 } });
   assert.deepEqual(events[0], { type: 'usage', usage: { input: 30, output: 10, cacheRead: 70, cacheWrite: 0, estimated: false } });
+  assert.deepEqual(codexEvents({ type: 'turn.completed' }), [{ type: 'done' }]);
   assert.equal(codexEvents({ type: 'turn.failed', error: { message: 'quota exceeded' } })[0].type, 'error');
 });
 
@@ -85,13 +204,20 @@ test('provider flags disable native shell, subagents, ambient settings and API k
   assert.doesNotMatch(args[args.indexOf('--disallowedTools') + 1], /Read|Write|Edit/);
   assert.ok(args.includes('--strict-mcp-config')); assert.ok(args.includes('--resume'));
   assert.match(args[args.indexOf('--disallowedTools') + 1], /Agent/);
-  assert.match(codexArgs(request).join(' '), /features.shell_tool=false/);
+  const sessionId = 'c1102cda-408a-45ba-a980-dfed165c6c05';
+  const codex = codexArgs({ ...request, sessionId });
+  assert.deepEqual(codex.slice(0, 2), ['exec', 'resume']);
+  assert.deepEqual(codex.slice(-2), [sessionId, '-']);
+  assert.ok(codex.includes('features.shell_tool=false'));
+  assert.ok(codex.includes('mcp_servers.quotient.url="http://localhost/codex-tools"'));
+  assert.ok(!codex.includes(request.mcpToken));
+  assert.throws(() => codexArgs(request), /Invalid Codex session ID/);
   process.env.QUOTIENT_TOKEN = 'secret'; process.env.ANTHROPIC_API_KEY = 'secret';
   assert.equal(providerEnv().QUOTIENT_TOKEN, undefined); assert.equal(providerEnv().ANTHROPIC_API_KEY, undefined);
   delete process.env.QUOTIENT_TOKEN; delete process.env.ANTHROPIC_API_KEY;
 });
 
-test('Qoder native usage view preserves real pools, unknowns and expired resets', () => {
+test('Qoder native usage view preserves real pools and keeps plan expiration separate from resets', () => {
   const now = Date.parse('2026-12-18T00:00:00Z');
   const text = '\x1b[2KQoder CLI · Usage\r\nPlan Expires At: Jan 6, 2027, 16:00:00 GMT+0\r\nPlan Credits Used: 2,000/2,000\r\nAdd-on Credits Used: 0/1,800\r\nOrg Resource Package: N/A\r\n';
   const result = qoderUsage(text, now);
@@ -101,8 +227,8 @@ test('Qoder native usage view preserves real pools, unknowns and expired resets'
   assert.equal(result.credits.organization, undefined);
   assert.equal(result.windows[0].percent, 100);
   assert.equal(result.windows[1].percent, 0);
-  assert.equal(result.windows[0].resetsAt, Date.parse('2027-01-06T16:00:00Z'));
-  assert.equal(qoderUsage(text, Date.parse('2027-01-07T00:00:00Z')).windows[0].percent, null);
+  assert.equal(result.planExpiresAt, Date.parse('2027-01-06T16:00:00Z'));
+  assert.ok(result.windows.every(q => q.resetsAt === null));
   assert.equal(qoderUsage('Plan Credits Used: N/A').status, 'unavailable');
   assert.equal(qoderUsage('Plan Credits Used: 0/0').windows[0].percent, null);
 });

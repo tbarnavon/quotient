@@ -459,6 +459,9 @@ export function makeStubLaunchResult(
   return { threadId, projection, resumed };
 }
 
-export function makeScheduledTaskServiceLayer(options: ScheduledTaskDepsOptions = {}) {
-  return ScheduledTaskService.layer.pipe(Layer.provideMerge(makeScheduledTaskDepsLayer(options)));
+export function makeScheduledTaskServiceLayer(
+  options: ScheduledTaskDepsOptions = {},
+  service = ScheduledTaskService.layer,
+) {
+  return service.pipe(Layer.provideMerge(makeScheduledTaskDepsLayer(options)));
 }

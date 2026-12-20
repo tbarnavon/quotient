@@ -311,20 +311,19 @@ describe("ThreadTitleRegenerationService", () => {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         // An MCP launch names the thread, or leaves a placeholder, and sends no message.
-        for (const [key, title, titleRenamed, compactFirst, expectedTitle, generates] of [
+        for (const [key, title, titleRenamed, compactFirst, expectedTitle] of [
           [
             "preset",
             "[API] #4821 - retry webhook deliveries after a timeout",
             false,
             false,
             undefined,
-            false,
           ],
-          ["placeholder", placeholderThreadTitle("Parent", 0), false, false, seed, true],
-          ["named like a placeholder", "Release thread 2", true, false, undefined, false],
-          ["named, then compacted", "Release notes", true, true, undefined, false],
-          ["draft titled by its /compact", "/compact", false, true, seed, true],
-          ["launch named /compact", "/compact", true, true, undefined, false],
+          ["placeholder", placeholderThreadTitle("Parent", 0), false, false, seed],
+          ["named like a placeholder", "Release thread 2", true, false, undefined],
+          ["named, then compacted", "Release notes", true, true, undefined],
+          ["draft titled by its /compact", "/compact", false, true, undefined],
+          ["launch named /compact", "/compact", true, true, undefined],
         ] as const) {
           const threadId = ThreadId.make(`thread:title:${key}`);
           yield* threads.dispatch({
@@ -378,7 +377,7 @@ describe("ThreadTitleRegenerationService", () => {
             (yield* outbox.listByCommandId(requestId)).some(
               (effect) => effect.request.type === "thread-title.generate",
             ),
-            generates,
+            false,
             key,
           );
         }
@@ -476,52 +475,56 @@ describe("ThreadTitleRegenerationService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each([{ name: "its first message", followUp: true }])(
-    "titles a fork with $name from the source history up to the fork point",
-    ({ followUp }) =>
-      Effect.gen(function* () {
-        const harness = makeHarness();
-        yield* Effect.gen(function* () {
-          const threads = yield* ThreadManagement.ThreadManagementService;
-          const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-          const { forkThreadId } = yield* forkSeededSource("thread:title:fork");
-          const requestId = CommandId.make("command:title:fork:request");
-          const messageId = MessageId.make("command:title:fork:request:message");
-          if (followUp) {
-            yield* threads.dispatch({
-              type: "message.dispatch",
-              commandId: requestId,
-              threadId: forkThreadId,
-              messageId,
-              text: "Try SQLite instead",
-              titleSeed: "Try SQLite instead",
-              attachments: [],
-              modelSelection,
-              dispatchMode: { type: "defer_start" },
-              createdBy: "user",
-              creationSource: "web",
-            });
-          } else {
-            yield* armRegeneration({ command: requestId, threadId: forkThreadId });
-          }
-
-          yield* titleRegeneration.execute({
+  it.effect.each([
+    { name: "an explicit request", followUp: false },
+    { name: "its first message and an explicit request", followUp: true },
+  ])("titles a fork with $name from the source history up to the fork point", ({ followUp }) =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const { forkThreadId } = yield* forkSeededSource("thread:title:fork");
+        const requestId = CommandId.make("command:title:fork:request");
+        const messageId = MessageId.make("command:title:fork:request:message");
+        if (followUp) {
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: requestId,
             threadId: forkThreadId,
-            requestId,
-            kind: followUp ? { type: "initial", messageId } : { type: "regenerate" },
+            messageId,
+            text: "Try SQLite instead",
+            titleSeed: "Try SQLite instead",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
           });
+        }
+        const titleRequestId = yield* armRegeneration({
+          command: `${requestId}:regenerate`,
+          threadId: forkThreadId,
+        });
 
-          const call = harness.generateThreadTitle.mock.calls[0]?.[0];
-          assert.equal(call?.message, followUp ? "Try SQLite instead" : "");
-          assert.equal(call?.forkSource?.title, "Seed title");
-          assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
-          assert.include(call?.forkSource?.history, "Sessions now persist in the Postgres");
-          assert.notInclude(call?.forkSource?.history, "Later work the fork never saw");
-          assert.notInclude(call?.forkSource?.history, "Rolled back attempt");
-          const fork = yield* threads.getThreadRecords(forkThreadId, []);
-          assert.equal(fork.thread.title, "Generated title");
-        }).pipe(Effect.provide(harness.layer));
-      }),
+        yield* titleRegeneration.execute({
+          threadId: forkThreadId,
+          requestId: titleRequestId,
+          kind: { type: "regenerate" },
+        });
+
+        const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+        if (followUp) assert.include(call?.message, "Try SQLite instead");
+        else assert.equal(call?.message, "");
+        assert.equal(call?.forkSource?.title, "Seed title");
+        assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
+        assert.include(call?.forkSource?.history, "Sessions now persist in the Postgres");
+        assert.notInclude(call?.forkSource?.history, "Later work the fork never saw");
+        assert.notInclude(call?.forkSource?.history, "Rolled back attempt");
+        const fork = yield* threads.getThreadRecords(forkThreadId, []);
+        assert.equal(fork.thread.title, "Generated title");
+      }).pipe(Effect.provide(harness.layer));
+    }),
   );
 
   it.effect("clears the marker and keeps the title when generation fails", () =>
@@ -565,7 +568,7 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("retries an initial title after a transient failure", () =>
+  it.effect("never silently retries a user-requested title after a failure", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: () =>
@@ -588,20 +591,19 @@ describe("ThreadTitleRegenerationService", () => {
           text: "Fix the flaky login test",
         });
         const requestId = yield* armRegeneration({ command: "command:title:timeout", threadId });
-        const messageId = MessageId.make("command:title:timeout:message:message");
 
         const fiber = yield* Effect.forkChild(
-          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+          service.execute({ threadId, requestId, kind: { type: "regenerate" } }),
         );
         yield* TestClock.adjust("1 minute");
         yield* Fiber.join(fiber);
 
-        assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
 
-  it.effect("clears the initial title marker within a minute when the provider hangs", () =>
+  it.effect("clears a user-requested title marker when its bounded generation times out", () =>
     Effect.gen(function* () {
       // Text generation runners give up on their own only after 180 seconds.
       const harness = makeHarness({
@@ -630,12 +632,11 @@ describe("ThreadTitleRegenerationService", () => {
           text: "Fix the flaky login test",
         });
         const requestId = yield* armRegeneration({ command: "command:title:hang", threadId });
-        const messageId = MessageId.make("command:title:hang:message:message");
 
         const fiber = yield* Effect.forkChild(
-          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+          service.execute({ threadId, requestId, kind: { type: "regenerate" } }),
         );
-        yield* TestClock.adjust("1 minute");
+        yield* TestClock.adjust("3 minutes");
         const projection = yield* threads.getThreadProjection(threadId);
         yield* Fiber.interrupt(fiber);
 

@@ -18,9 +18,13 @@ knowledge/
     └── delegate.md      brief template + escalation block
 ```
 
-- **`models.md` is built from real CLI tests**, not marketing pages — CLIs expose less than the web apps (image gen, deep research, etc. may be missing).
-- Cost weights are **updated from `usage.db`**.
-- **Weekly updater** re-reads official prompting docs and **proposes a diff; I approve** before it applies.
+- **`models.md` must reflect real CLI tests**, not marketing pages. Its current capability and cost guidance is provisional; no live model tests have been run. CLIs may expose less than web apps.
+- Cost calibration from **`usage.db`** remains required; current relative weights are configured estimates, not measured savings.
+- The **weekly non-model updater** fetches only configured official HTTPS sources and stores bounded source excerpts as reviewable diffs. It never runs a model or applies a proposal automatically.
+
+Configure `knowledge_sources` with unique guide `file` targets and official documentation `url` values. The default empty list makes no network requests. Redirects and non-approved origins are rejected. The server checks the persisted weekly deadline on startup; `knowledge refresh` requests an immediate update.
+
+Use `knowledge list` and `knowledge show --proposal UUID` to inspect proposals. Source excerpts are untrusted material, not curated advice: review the entire diff before `knowledge apply --proposal UUID --sha256 HASH`. Application requires the human API credential, the exact reviewed hash, an unchanged target, and a still-approved source. The Compose knowledge volume preserves applied guidance across restarts.
 
 ---
 

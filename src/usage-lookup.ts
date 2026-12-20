@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killGroup } from './process.js';
+import type { Config } from './config.js';
+import type { SessionLaunch } from './sessions.js';
 import type { Store } from './store.js';
 import type { Quota } from './types.js';
 
@@ -10,12 +12,16 @@ export type UsageProvider = 'qoder' | 'kimi';
 export type CreditPool = { total: number | null; used: number | null; remaining: number | null };
 export type SubscriptionUsage = {
   provider: UsageProvider;
+  account?: string;
+  planExpiresAt?: number;
   observedAt: number;
   status: 'ok' | 'login_required' | 'unavailable';
   detail?: string;
   windows: Quota[];
   credits: Record<string, CreditPool>;
 };
+export const qoderAccountWindow = 'account_credits';
+export const qoderQuotaMaxAgeMs = 180_000;
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -44,16 +50,47 @@ export function qoderUsage(text: string, now = Date.now()): SubscriptionUsage {
   const plain = terminalText(text);
   const credits: SubscriptionUsage['credits'] = {};
   const windows: Quota[] = [];
-  const expiresAt = reset(/Plan Expires At:\s*([^\n]+)/.exec(plain)?.[1]?.trim());
+  const expiresAt = reset(/Plan (?:Expires At|Expiration Date):\s*([^\n]+)/.exec(plain)?.[1]?.trim());
   for (const [label, name] of [['Plan Credits Used', 'plan'], ['Add-on Credits Used', 'add_on'], ['Org Resource Package', 'organization']] as const) {
     const match = new RegExp(`${label}:\\s*([\\d,]+(?:\\.\\d+)?)\\s*/\\s*([\\d,]+(?:\\.\\d+)?)`).exec(plain);
     if (!match) continue;
     const used = number(match[1].replaceAll(',', '')), total = number(match[2].replaceAll(',', ''));
     if (used === null || total === null) continue;
     credits[name] = { used, total, remaining: Math.max(0, total - used) };
-    windows.push(window('qoder', name, total > 0 ? used / total * 100 : null, name === 'plan' ? expiresAt : null, now));
+    windows.push(window('qoder', name, total > 0 ? Math.min(100, used / total * 100) : null, null, now));
   }
-  return { provider: 'qoder', observedAt: now, status: windows.length ? 'ok' : 'unavailable', ...(!windows.length ? { detail: 'Native usage view did not report credit pools' } : {}), windows, credits };
+  return { provider: 'qoder', observedAt: now, status: windows.length ? 'ok' : 'unavailable', ...(!windows.length ? { detail: 'Native usage view did not report credit pools' } : {}), ...(expiresAt !== null ? { planExpiresAt: expiresAt } : {}), windows, credits };
+}
+
+export function qoderAccountUsage(value: unknown, now = Date.now()): SubscriptionUsage {
+  const data = record(value);
+  const credits: SubscriptionUsage['credits'] = {};
+  const windows: Quota[] = [];
+  const dedicated = Array.isArray(data.dedicatedResourcePackages) ? data.dedicatedResourcePackages : [];
+  const pools: [string, unknown, string][] = [
+    ['plan', data.userQuota, 'total'],
+    ['add_on', data.addOnQuota, 'total'],
+    ['organization', data.orgResourcePackage, 'cap'],
+    ...dedicated.map((pool, index): [string, unknown, string] => [`dedicated_${index + 1}`, pool, 'total']),
+  ];
+  for (const [name, value, totalField] of pools) {
+    const pool = record(value);
+    if (pool.available === false) continue;
+    const total = number(pool[totalField]), used = number(pool.used), remaining = number(pool.remaining);
+    const percent = total === 0 ? null : number(pool.percentage) ?? (total && used !== null ? used / total * 100 : null);
+    if (total === null && used === null && remaining === null && percent === null) continue;
+    credits[name] = { total, used, remaining };
+    windows.push(window('qoder', name, percent === null ? null : Math.min(100, percent), null, now));
+  }
+  const percent = number(data.totalUsagePercentage);
+  if (percent !== null || typeof data.isQuotaExceeded === 'boolean') {
+    const overall = window('qoder', qoderAccountWindow, percent === null ? null : Math.min(100, percent), null, now);
+    if (typeof data.isQuotaExceeded === 'boolean') overall.limited = data.isQuotaExceeded;
+    windows.unshift(overall);
+  }
+  const expiresAt = number(data.expiresAt);
+  return { provider: 'qoder', observedAt: now, status: windows.length ? 'ok' : 'unavailable',
+    ...(expiresAt && expiresAt <= 8.64e15 ? { planExpiresAt: expiresAt } : {}), windows, credits };
 }
 export function kimiUsage(value: unknown, now = Date.now()): SubscriptionUsage {
   const envelope = record(value), data = record(envelope.data);
@@ -86,8 +123,9 @@ function nativeEnv(qoder: boolean): NodeJS.ProcessEnv {
   if (qoder && process.env.QODER_PERSONAL_ACCESS_TOKEN) env.QODER_PERSONAL_ACCESS_TOKEN = process.env.QODER_PERSONAL_ACCESS_TOKEN;
   return env;
 }
-async function session<T>(command: string, args: string[], cwd: string, signal: AbortSignal, read: (text: string, send: (input: string) => void) => Promise<T | undefined>, qoder = false): Promise<T> {
-  const child = spawn(command, args, { cwd, env: nativeEnv(qoder), detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+async function session<T>(command: string, args: string[], cwd: string, signal: AbortSignal, read: (text: string, send: (input: string) => void) => Promise<T | undefined>, env = nativeEnv(false), initialInput?: string): Promise<T> {
+  signal.throwIfAborted();
+  const child = spawn(command, args, { cwd, env, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
   const exit = new Promise<void>(resolve => { child.once('close', () => resolve()); });
   let bytes = 0, text = '', busy = false, ptyPid: number | undefined;
   try {
@@ -128,6 +166,7 @@ async function session<T>(command: string, args: string[], cwd: string, signal: 
         }
         void inspect();
       });
+      if (initialInput !== undefined && !settled) child.stdin.write(initialInput);
     });
   } finally {
     child.stdin.destroy();
@@ -141,35 +180,63 @@ async function session<T>(command: string, args: string[], cwd: string, signal: 
 }
 
 export class UsageLookup {
-  private cache = new Map<UsageProvider, SubscriptionUsage>();
-  private active = new Map<UsageProvider, Promise<SubscriptionUsage>>();
+  private cache = new Map<string, SubscriptionUsage>();
+  private active = new Map<string, Promise<SubscriptionUsage>>();
   private controller = new AbortController();
-  constructor(private store: Store, private commands = { qoder: 'qodercli', kimi: 'kimi' }, private timeoutMs = 45000, private cacheMs = 30000) {}
-  lookup(provider: UsageProvider): Promise<SubscriptionUsage> {
+  private refresh?: NodeJS.Timeout;
+  constructor(private store: Store, private commands = { qoder: 'qodercli', kimi: 'kimi' }, private timeoutMs = 45000, private cacheMs = 30000,
+    private config?: Pick<Config, 'accounts' | 'sessions' | 'models'>) {}
+  lookup(provider: UsageProvider, account?: string): Promise<SubscriptionUsage> {
     if (provider !== 'qoder' && provider !== 'kimi') return Promise.reject(new Error('Unsupported usage provider'));
+    const named = account && provider === 'qoder' ? this.config?.accounts.find(entry => entry.provider === provider && entry.id === account) : undefined;
+    if (account && !named) return Promise.resolve(unavailable(provider, 'Unknown usage account'));
+    const home = provider === 'qoder' ? named?.credential_home ?? (this.config?.sessions.qoder_entry ? this.config.sessions.credential_home : undefined) : undefined;
+    const subscription = account ? `${provider}/${account}` : provider;
     if (this.controller.signal.aborted) return Promise.resolve(unavailable(provider, 'Usage lookup stopped'));
-    const cached = this.cache.get(provider);
+    const cached = this.cache.get(subscription);
     const now = Date.now();
     if (cached && now - cached.observedAt < this.cacheMs) return Promise.resolve({ ...cached, windows: cached.windows.map(q => q.resetsAt !== null && q.resetsAt <= now ? { ...q, percent: null, limited: false, source: 'expired' } : q) });
-    const pending = this.active.get(provider);
+    const pending = this.active.get(subscription);
     if (pending) return pending;
-    const task = this.run(provider).then(result => {
+    const task = this.run(provider, undefined, home).then(result => {
+      if (account) {
+        result.account = account;
+        result.windows = result.windows.map(q => ({ ...q, subscription }));
+      }
       if (!this.controller.signal.aborted) {
-        this.cache.set(provider, result);
         if (result.status === 'ok') this.store.subscriptionUsage(result);
+        this.cache.set(subscription, result);
       }
       return result;
-    }).finally(() => this.active.delete(provider));
-    this.active.set(provider, task);
+    }).finally(() => this.active.delete(subscription));
+    this.active.set(subscription, task);
     return task;
   }
-  private async run(provider: UsageProvider): Promise<SubscriptionUsage> {
-    const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(this.timeoutMs)]);
+  startQoderRefresh(): void {
+    if (this.refresh || this.controller.signal.aborted || !this.config) return;
+    const accounts = new Set(this.config.models.filter(model => model.provider === 'qoder').map(model => model.account));
+    for (const entry of this.config.accounts) if (entry.provider === 'qoder') accounts.add(entry.id);
+    if (!accounts.size) return;
+    const refresh = () => { void Promise.allSettled([...accounts].map(account => this.lookup('qoder', account))); };
+    refresh();
+    this.refresh = setInterval(refresh, 60_000).unref();
+  }
+  async kimiReset(launch: SessionLaunch, signal: AbortSignal): Promise<number | undefined> {
+    const result = await this.run('kimi', { launch, signal });
+    const limited = result.windows.filter(window => window.limited);
+    if (!limited.length || limited.some(window => window.resetsAt === null)) return undefined;
+    return Math.max(...limited.map(window => window.resetsAt!));
+  }
+  private async run(provider: UsageProvider, recovery?: { launch: SessionLaunch; signal: AbortSignal }, qoderHome?: string): Promise<SubscriptionUsage> {
+    const timeout = AbortSignal.timeout(recovery ? Math.min(this.timeoutMs, 8000) : this.timeoutMs);
+    const signal = AbortSignal.any([this.controller.signal, timeout, ...(recovery ? [recovery.signal] : [])]);
     const cwd = await mkdtemp(join(tmpdir(), 'quotient-usage-'));
     try {
       if (provider === 'kimi') {
         let requested = false;
-        return await session(this.commands.kimi, ['web', '--json', '--host', '127.0.0.1', '--port', '0'], cwd, signal, async text => {
+        const launch = recovery?.launch;
+        const args = [...(launch?.args ?? []), 'web', '--json', '--host', '127.0.0.1', '--port', '0'];
+        return await session(launch?.command ?? this.commands.kimi, args, launch?.cwd ?? cwd, signal, async text => {
           if (requested) return;
           const line = text.split('\n').find(line => line.startsWith('{') && line.endsWith('}'));
           if (!line) return;
@@ -181,25 +248,64 @@ export class UsageLookup {
           let data = '', bytes = 0;
           for await (const chunk of response.body) { bytes += chunk.length; if (bytes > 65536) throw new Error('Response limit'); data += Buffer.from(chunk).toString(); }
           return kimiUsage(JSON.parse(data));
-        });
+        }, launch?.env);
+      }
+      const env = nativeEnv(!qoderHome);
+      if (qoderHome) {
+        for (const key of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME']) delete env[key];
+        env.HOME = qoderHome;
+        env.QODER_CONFIG_DIR = join(qoderHome, '.qoder');
       }
       const status = await session(this.commands.qoder, ['status', '-o', 'json'], cwd, signal, async text => {
         try { const data = record(JSON.parse(text)); return typeof data.logged_in === 'boolean' ? data.logged_in : undefined; } catch { return; }
-      }, true);
+      }, env);
       if (!status) return unavailable(provider, 'Sign in using qodercli login', 'login_required');
+      const args = ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--settings', JSON.stringify({ disableAllHooks: true, general: { enableAutoUpdate: false }, security: { folderTrust: { enabled: false } } })];
+      const control = await this.qoderControlUsage(args, cwd, signal, env).catch(() => undefined);
+      if (control?.status === 'ok') return control;
       if (process.platform === 'win32') return unavailable(provider, 'Qoder usage lookup requires the Linux script PTY utility');
       const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-      const args = ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--settings', JSON.stringify({ disableAllHooks: true, general: { enableAutoUpdate: false }, security: { folderTrust: { enabled: false } } })];
       let sent = false;
       return await session('script', ['-q', '-e', '-c', `printf 'QUOTIENT_PTY_PID=%s\\n' "$$"; exec ${[this.commands.qoder, ...args].map(quote).join(' ')}`, '/dev/null'], cwd, signal, async (text, send) => {
         const plain = terminalText(text);
         if (!sent && plain.includes('Type your message')) { sent = true; send('/usage\r'); }
-        if (!sent || !plain.includes('Plan Credits Used:') || !/Tab\/.*Esc back/.test(plain)) return;
+        if (!sent || !/Tab\/.*Esc back/.test(plain)) return;
         return qoderUsage(text);
-      }, true);
+      }, env);
     } catch {
       return unavailable(provider, signal.aborted ? 'Native usage lookup timed out or stopped' : 'Native CLI usage lookup failed; check installation and login');
     } finally { await rm(cwd, { recursive: true, force: true }); }
   }
-  async close(): Promise<void> { this.controller.abort(); await Promise.allSettled(this.active.values()); }
+  private qoderControlUsage(args: string[], cwd: string, signal: AbortSignal, env: NodeJS.ProcessEnv): Promise<SubscriptionUsage> {
+    const frame = (type: string, fields = {}) => JSON.stringify({
+      type: 'control_request', request_id: type, request: { type: `daemon.${type}`, ...fields },
+    }) + '\n';
+    const auth = env.QODER_PERSONAL_ACCESS_TOKEN
+      ? { type: 'accessToken', accessToken: env.QODER_PERSONAL_ACCESS_TOKEN }
+      : { type: 'qodercli' };
+    const initialize = frame('initialize', { daemon_protocol_version: 2, sdk_version: '1.0.63', capabilities: ['multi_session_v2'], auth });
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(Math.min(this.timeoutMs, 20_000))]);
+    let offset = 0;
+    let requested = false;
+    return session(this.commands.qoder, [...args, '--sdk'], cwd, bounded, async (text, send) => {
+      for (let end = text.indexOf('\n', offset); end !== -1; end = text.indexOf('\n', offset)) {
+        const line = text.slice(offset, end);
+        offset = end + 1;
+        if (!line.startsWith('{')) continue;
+        const envelope = record(JSON.parse(line));
+        if (envelope.type !== 'control_response') continue;
+        const response = record(envelope.response);
+        if (response.request_id === 'initialize' && !requested) {
+          if (response.subtype !== 'success') throw new Error('Qoder control initialization failed');
+          requested = true;
+          send(frame('get_usage_info'));
+        }
+        if (requested && response.request_id === 'get_usage_info') {
+          if (response.subtype !== 'success') throw new Error('Qoder control usage request failed');
+          return qoderAccountUsage(record(response.response).usage);
+        }
+      }
+    }, env, initialize);
+  }
+  async close(): Promise<void> { clearInterval(this.refresh); this.controller.abort(); await Promise.allSettled(this.active.values()); }
 }

@@ -2,32 +2,49 @@ import { readFileSync } from 'node:fs';
 import { resolve, isAbsolute } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
+import { knowledgeSourceSchema } from './knowledge.js';
+import { orchestratorSelection } from './types.js';
 
 const absolutePath = z.string().refine(isAbsolute, 'must be an absolute path');
+const executionProvider = z.enum(['claude', 'codex', 'qoder', 'kimi']);
 const model = z.object({
   id: z.string().regex(/^[a-zA-Z0-9._-]+$/),
-  provider: z.enum(['claude', 'codex']),
+  provider: executionProvider,
+  account: z.string().regex(/^[a-zA-Z0-9._-]+$/).optional(),
+  context_tokens: z.number().int().positive().optional(),
+  strengths: z.array(z.string().min(1).max(200)).default([]),
   model: z.string().min(1).max(100),
   relative_cost: z.number().positive(),
   capabilities: z.array(z.enum(['text', 'code', 'vision'])).default(['text', 'code']),
 }).strict();
 export const configSchema = z.object({
   data_dir: absolutePath.default(resolve('.quotient')),
+  knowledge_dir: absolutePath.default(resolve('knowledge')),
+  knowledge_sources: z.array(knowledgeSourceSchema).max(5).refine(sources => new Set(sources.map(source => source.file)).size === sources.length, 'Knowledge targets must be unique').default([]),
+  scratch_root: absolutePath.default(resolve('.quotient-scratch')),
+  runtime: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(300000) }).strict().default({ idle_timeout_ms: 300000 }),
   workspace_roots: z.array(absolutePath).min(1),
   server: z.object({
     host: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
     port: z.number().int().min(1).max(65535).default(4317),
   }).strict().default({ host: '127.0.0.1', port: 4317 }),
   orchestrator: z.object({
+    provider: executionProvider.optional(),
     model: z.string().default('claude-opus'),
-    parallelism: z.object({ enabled: z.boolean(), max_workers: z.number().int().min(1).max(10), native_subagents: z.literal(false) }).strict()
+    parallelism: z.object({ enabled: z.boolean(), max_workers: z.number().int().min(1).max(10), native_subagents: z.boolean() }).strict()
       .default({ enabled: false, max_workers: 1, native_subagents: false }),
-  }).strict().default({ model: 'claude-opus', parallelism: { enabled: false, max_workers: 1, native_subagents: false } }),
-  models: z.array(model).min(1).default([
-    { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 3, capabilities: ['text', 'code'] },
-    { id: 'claude-sonnet', provider: 'claude', model: 'sonnet', relative_cost: 1, capabilities: ['text', 'code'] },
-    { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.3, capabilities: ['text', 'code'] },
-  ]),
+  }).strict().default(() => ({ model: 'claude-opus', parallelism: { enabled: false, max_workers: 1, native_subagents: false } })),
+  models: z.array(model).min(1).default((): z.infer<typeof model>[] => ([
+    { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 3, capabilities: ['text', 'code'], strengths: [] },
+    { id: 'claude-sonnet', provider: 'claude', model: 'sonnet', relative_cost: 1, capabilities: ['text', 'code'], strengths: [] },
+    { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.3, capabilities: ['text', 'code'], strengths: [] },
+  ])),
+  accounts: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9._-]+$/), provider: executionProvider, credential_home: absolutePath }).strict()).default([]),
+  workers: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(60000), max_messages: z.number().int().min(1).max(100).default(10) }).strict().default({ idle_timeout_ms: 60000, max_messages: 10 }),
+  permissions: z.object({
+    default_mode: z.enum(['supervised', 'auto-edits', 'full-access']).default('supervised'),
+    approval_timeout_ms: z.number().int().min(1000).max(600000).default(60000),
+  }).strict().default({ default_mode: 'supervised', approval_timeout_ms: 60000 }),
   budget: z.object({
     max_tokens: z.number().int().min(100).default(100000),
     max_delegations: z.number().int().min(0).max(10).default(3),
@@ -36,6 +53,9 @@ export const configSchema = z.object({
   }).strict().default({ max_tokens: 100000, max_delegations: 3, timeout_ms: 600000, max_tool_calls: 100 }),
   sessions: z.object({
     launcher: absolutePath.default('/usr/local/bin/quotient-session'),
+    codex_binary: absolutePath.optional(),
+    qoder_entry: absolutePath.optional(),
+    kimi_entry: absolutePath.optional(),
     home_root: absolutePath.default('/sessions'),
     credential_home: absolutePath.default('/home/node'),
   }).strict().default({ launcher: '/usr/local/bin/quotient-session', home_root: '/sessions', credential_home: '/home/node' }),
@@ -46,19 +66,36 @@ export const configSchema = z.object({
   quota: z.object({
     step_percent: z.number().int().min(1).max(100).default(5),
     switch_percent: z.number().min(1).max(100).default(90),
-  }).strict().default({ step_percent: 5, switch_percent: 90 }),
+    budget_thresholds: z.array(z.number().int().min(1).max(99)).default([50, 80]),
+  }).strict().default(() => ({ step_percent: 5, switch_percent: 90, budget_thresholds: [50, 80] })),
   spawner: z.object({
     url: z.url().refine(v => ['http:', 'https:'].includes(new URL(v).protocol)),
     host: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
     port: z.number().int().min(1).max(65535).default(4318),
     image: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9/_.:@-]*$/).default('quotient-sandbox:0.0.1'),
     network: z.literal('none').default('none'),
-    uid: z.number().int().min(1).default(1000),
     gid: z.number().int().min(1).default(1000),
-  }).strict().default({ url: 'http://127.0.0.1:4318', host: '127.0.0.1', port: 4318, image: 'quotient-sandbox:0.0.1', network: 'none', uid: 1000, gid: 1000 }),
+  }).strict().default({ url: 'http://127.0.0.1:4318', host: '127.0.0.1', port: 4318, image: 'quotient-sandbox:0.0.1', network: 'none', gid: 1000 }),
 }).strict().superRefine((c, ctx) => {
   if (new Set(c.models.map(m => m.id)).size !== c.models.length) ctx.addIssue({ code: 'custom', message: 'model ids must be unique' });
-  if (!c.models.some(m => m.id === c.orchestrator.model)) ctx.addIssue({ code: 'custom', message: 'orchestrator model must exist' });
+  if (c.models.some(m => m.id === orchestratorSelection)) ctx.addIssue({ code: 'custom', path: ['models'], message: 'The Orchestrator selection ID is reserved' });
+  const selected = c.models.find(m => m.id === c.orchestrator.model || (c.orchestrator.provider === m.provider && m.model === c.orchestrator.model));
+  if (!selected) ctx.addIssue({ code: 'custom', message: 'orchestrator model must exist' });
+  if (selected && c.orchestrator.provider && selected.provider !== c.orchestrator.provider) ctx.addIssue({ code: 'custom', message: 'orchestrator provider must match its model' });
+  if (new Set(c.accounts.map(a => a.id)).size !== c.accounts.length) ctx.addIssue({ code: 'custom', message: 'account ids must be unique' });
+  if (!c.sessions.codex_binary && [...c.models, ...c.accounts].some(entry => entry.provider === 'codex')) {
+    ctx.addIssue({ code: 'custom', path: ['sessions', 'codex_binary'], message: 'Codex requires an explicitly configured native executable' });
+  }
+  for (const provider of ['qoder', 'kimi'] as const) {
+    const entry = `${provider}_entry` as const;
+    if (!c.sessions[entry] && [...c.models, ...c.accounts].some(model => model.provider === provider)) {
+      ctx.addIssue({ code: 'custom', path: ['sessions', entry], message: `${provider} requires its explicitly configured official CLI entry` });
+    }
+  }
+  for (const m of c.models) if (m.account && !c.accounts.some(a => a.id === m.account && a.provider === m.provider)) ctx.addIssue({ code: 'custom', message: `model ${m.id} must reference an account for ${m.provider}` });
+}).transform(c => {
+  const selected = c.models.find(m => m.id === c.orchestrator.model || (c.orchestrator.provider === m.provider && m.model === c.orchestrator.model))!;
+  return { ...c, orchestrator: { ...c.orchestrator, provider: selected.provider, model: selected.id } };
 });
 export type Config = z.infer<typeof configSchema>;
 export type Model = Config['models'][number];

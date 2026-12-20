@@ -4,7 +4,7 @@ export function killGroup(pid: number | undefined, signal: NodeJS.Signals): void
   if (!pid) return;
   try { process.kill(process.platform === 'win32' ? pid : -pid, signal); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e; }
 }
-export async function* lines(command: string, args: string[], options: SpawnOptions & { signal: AbortSignal }, input?: string): AsyncGenerator<string> {
+export async function* lines(command: string, args: string[], options: SpawnOptions & { signal: AbortSignal }, input?: string | ((send: (line: string) => void) => void)): AsyncGenerator<string> {
   options.signal.throwIfAborted();
   const { signal, ...spawnOptions } = options;
   const child = spawn(command, args, { ...spawnOptions, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
@@ -18,7 +18,6 @@ export async function* lines(command: string, args: string[], options: SpawnOpti
   signal.addEventListener('abort', stop, { once: true });
   child.stderr!.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-8192); });
   child.stdin!.on('error', () => {});
-  child.stdin!.end(input);
   const exit = new Promise<{ code: number | null; error?: Error }>(resolve => {
     child.on('error', error => resolve({ code: null, error }));
     child.on('close', code => { ended = true; resolve({ code }); });
@@ -26,6 +25,8 @@ export async function* lines(command: string, args: string[], options: SpawnOpti
   let buffer = '', bytes = 0;
   child.stdout!.setEncoding('utf8');
   try {
+    if (typeof input === 'function') input(line => { child.stdin!.write(`${line}\n`); });
+    else child.stdin!.end(input);
     for await (const chunk of child.stdout!) {
       bytes += Buffer.byteLength(chunk);
       if (bytes > 16 * 1024 * 1024) throw new Error('Provider output exceeded 16 MiB');
@@ -50,9 +51,9 @@ export async function* lines(command: string, args: string[], options: SpawnOpti
     killGroup(child.pid, 'SIGKILL');
   }
 }
-export async function capture(command: string, args: string[], timeout = 10000): Promise<string> {
+export async function capture(command: string, args: string[], timeout = 10000, env?: NodeJS.ProcessEnv): Promise<string> {
   return new Promise<string>((resolve, reject) => {
-    execFile(command, args, { timeout, maxBuffer: 65536 }, (error, stdout, stderr) => {
+    execFile(command, args, { timeout, maxBuffer: 65536, ...(env ? { env } : {}) }, (error, stdout, stderr) => {
       if (error) reject(error); else resolve(`${stdout}${stderr}`.trim());
     });
   });

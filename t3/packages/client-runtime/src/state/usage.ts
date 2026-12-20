@@ -1,6 +1,8 @@
 import {
   UsageProviderKind,
   type EnvironmentId,
+  type ProviderInstanceId,
+  type QuotientUsageWindow,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
@@ -18,6 +20,21 @@ import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./ru
 import type { createServerEnvironmentAtoms } from "./server.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+
+export async function refreshQuotientUsage(
+  registry: AtomRegistry.AtomRegistry,
+  server: Pick<ReturnType<typeof createServerEnvironmentAtoms>, "quotientUsageDashboard">,
+  targets: ReadonlyArray<{ environmentId: EnvironmentId; instanceId: ProviderInstanceId }>,
+  window: QuotientUsageWindow,
+): Promise<void> {
+  await Promise.all(
+    targets.map(({ environmentId, instanceId }) => {
+      const query = server.quotientUsageDashboard({ environmentId, input: { instanceId, window } });
+      registry.refresh(query);
+      return executeAtomQuery(registry, query, { reportFailure: false });
+    }),
+  );
+}
 
 /** The Usage tab asks each environment with that environment's configured model filter. */
 export function usageSummaryInput(

@@ -121,6 +121,35 @@ const insertRow = (
     run_count: 0,
   })}`;
 
+it.effect("reads saved tasks in Quotient without registering or allowing dispatch", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    const id = ScheduledTaskId.make("archived-task");
+    yield* insertRow(sql, { id, next: now, enabled: 1, status: "never" }, now);
+    const registrations = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.gen(function* () {
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      assert.equal((yield* tasks.find(id))?.id, id);
+      const failure = yield* tasks.runNow({ id }).pipe(Effect.flip);
+      assert.match(failure.message, /unavailable in Quotient/);
+      assert.deepEqual(yield* Ref.get(registrations), []);
+    }).pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer(
+          {
+            sql,
+            scheduler: {
+              register: (name) => Ref.update(registrations, (names) => [...names, name]),
+            },
+          },
+          ScheduledTaskService.layerArchive,
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("loads only due tasks and skips corrupt due rows without decoding settled tasks", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

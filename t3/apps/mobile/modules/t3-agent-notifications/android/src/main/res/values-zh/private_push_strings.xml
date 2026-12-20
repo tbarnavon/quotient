@@ -1,0 +1,7 @@
+<resources>
+    <string name="quotient_push_channel">Quotient 运行提醒</string>
+    <string name="quotient_push_approval">有一项审批等待处理。</string>
+    <string name="quotient_push_completed">一项运行已完成。</string>
+    <string name="quotient_push_blocked">有一项运行需要处理。</string>
+    <string name="quotient_push_quota">现在可以恢复一项运行。</string>
+</resources>

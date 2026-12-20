@@ -2,65 +2,178 @@ import { createServer, type Server } from 'node:http';
 import { z } from 'zod';
 import type { Orchestrator } from './orchestrator.js';
 import { authorized, body, failure, HttpError, json } from './http.js';
-import { workspace } from './spawner.js';
 import type { UsageLookup } from './usage-lookup.js';
+import { readUsageSql } from './analytics-query.js';
+import { taskTypes, generationOperations, orchestratorModes } from './types.js';
+import { Artifacts, maxArtifactBytes } from './artifacts.js';
+import { evaluate } from './evaluation.js';
+import type { KnowledgeUpdates } from './knowledge.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { makeToolServer } from './mcp-tools.js';
+import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestrator-run.js';
+import { usageDashboard, usageDayMs } from './usage-dashboard.js';
 
-export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup): Server {
+export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, knowledge?: KnowledgeUpdates): Server {
   const server = createServer(async (req, res) => {
     try {
+      const providerTools = /^\/(codex|qoder|kimi)-tools$/.exec(req.url ?? '');
+      if (providerTools) {
+        const cap = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+        const names = engine.providerToolNames(cap, providerTools[1]);
+        if (req.method !== 'POST') {
+          res.setHeader('Allow', 'POST');
+          throw new HttpError(405, 'This tool endpoint accepts POST only');
+        }
+        const input = await body(req);
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+        const mcp = makeToolServer(names, (name, args) => engine.tool(cap, name, args));
+        res.once('close', () => {
+          if (!res.writableEnded) engine.cancelContext(cap);
+          void mcp.close();
+        });
+        await mcp.connect(transport);
+        await transport.handleRequest(req, res, input);
+        return;
+      }
       if ((req.url === '/tools' || req.url === '/native-tools') && req.method === 'POST') {
         const cap = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
         if (!engine.hasContext(cap)) throw new HttpError(401, 'Expired tool capability');
+        res.on('close', () => { if (!res.writableEnded) engine.cancelContext(cap); });
         if (req.url === '/native-tools') return json(res, 200, await engine.nativeTool(cap, await body(req)));
         const request = z.object({ name: z.string(), arguments: z.unknown() }).strict().parse(await body(req));
         return json(res, 200, await engine.tool(cap, request.name, request.arguments));
       }
       if (!authorized(req, token)) throw new HttpError(401, 'Unauthorized');
       if (req.method === 'GET' && req.url === '/health') return json(res, 200, { name: 'Quotient', version: '0.0.1' });
-      if (req.method === 'GET' && req.url === '/usage') return json(res, 200, engine.store.usage());
-      const usageMatch = /^\/usage\/([^/?]+)$/.exec(req.url ?? '');
+      if (req.url?.startsWith('/knowledge/')) {
+        if (!knowledge) throw new HttpError(503, 'Knowledge updater unavailable');
+        if (req.method === 'GET' && req.url === '/knowledge/proposals') return json(res, 200, knowledge.list());
+        if (req.method === 'POST' && req.url === '/knowledge/refresh') {
+          z.object({}).strict().parse(await body(req));
+          return json(res, 200, await knowledge.refresh());
+        }
+        const proposal = /^\/knowledge\/proposals\/([a-f0-9-]{36})(\/apply)?$/.exec(req.url);
+        if (proposal && req.method === 'GET' && !proposal[2]) return json(res, 200, knowledge.proposal(proposal[1]));
+        if (proposal?.[2] && req.method === 'POST') {
+          const data = z.object({ sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(await body(req));
+          return json(res, 200, knowledge.apply(proposal[1], data.sha256));
+        }
+        throw new HttpError(404, 'Not found');
+      }
+      if (req.method === 'GET' && req.url?.split('?')[0] === '/usage') {
+        const params = Object.fromEntries(new URLSearchParams(req.url.split('?')[1]));
+        const range = z.object({ from: z.coerce.number().int().nonnegative().default(0), to: z.coerce.number().int().nonnegative().default(Date.now()) }).strict().refine(v => v.to >= v.from, 'to must be at or after from').parse(params);
+        return json(res, 200, engine.store.usage(range.from, range.to));
+      }
+      if (req.method === 'POST' && req.url === '/usage/query') {
+        const { sql } = z.object({ sql: z.string().min(1).max(10000) }).strict().parse(await body(req));
+        const controller = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+        return json(res, 200, await readUsageSql(engine.store.path, sql, controller.signal));
+      }
+      if (req.method === 'GET' && req.url?.split('?')[0] === '/usage/dashboard') {
+        const now = Date.now();
+        const params = new URLSearchParams(req.url.split('?')[1]);
+        const { from, to } = z.object({
+          from: z.coerce.number().int().nonnegative().default(now - 30 * usageDayMs),
+          to: z.coerce.number().int().positive().max(8.64e15).default(now),
+        }).strict().refine(range => range.to > range.from && range.to - range.from <= 92 * usageDayMs, 'Choose a usage window up to 92 days').parse(Object.fromEntries(params));
+        return json(res, 200, usageDashboard(engine.store, engine.config.models, from, to, now));
+      }
+      const usageMatch = /^\/usage\/([^/?]+)$/.exec(req.url?.split('?')[0] ?? '');
       if (req.method === 'GET' && usageMatch) {
         const provider = usageMatch[1];
         if (provider !== 'qoder' && provider !== 'kimi') throw new HttpError(400, 'Unsupported usage provider');
         if (!usageLookup) throw new HttpError(503, 'Usage lookup unavailable');
-        return json(res, 200, await usageLookup.lookup(provider));
+        const { account } = z.object({ account: z.string().regex(/^[a-zA-Z0-9._-]+$/).optional() }).strict()
+          .parse(Object.fromEntries(new URLSearchParams(req.url?.split('?')[1])));
+        if (account && (provider !== 'qoder' || !engine.config.accounts.some(entry => entry.provider === provider && entry.id === account))) throw new HttpError(404, 'Unknown usage account');
+        return json(res, 200, await usageLookup.lookup(provider, account));
+      }
+      if (req.method === 'POST' && req.url === '/evaluate') {
+        const data = await body(req), controller = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) controller.abort(new Error('Client disconnected')); });
+        return json(res, 200, await evaluate(engine, data, controller.signal));
+      }
+      if (req.method === 'POST' && req.url === '/generate') {
+        const data = z.object({ workspace: z.string().min(1).optional(), model: z.string().min(1), prompt: z.string().min(1).max(262144), operation: z.enum(generationOperations) }).strict().parse(await body(req));
+        const controller = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) controller.abort(new Error('Client disconnected')); });
+        return json(res, 200, await engine.generate(data.workspace, data.model, data.prompt, data.operation, controller.signal));
+      }
+      if (req.method === 'GET' && req.url === '/models') return json(res, 200, engine.catalog());
+      if (req.method === 'PATCH' && req.url === '/settings/orchestrator') {
+        const { model } = z.object({ model: z.string().min(1) }).strict().parse(await body(req));
+        engine.setOrchestratorModel(model);
+        return json(res, 200, { model: engine.orchestratorModel });
       }
       if (req.method === 'GET' && req.url === '/chats') return json(res, 200, engine.store.chats());
       if (req.method === 'POST' && req.url === '/chats') {
-        const data = z.object({ workspace: z.string(), model: z.string().optional() }).strict().parse(await body(req));
-        const model = data.model ?? engine.config.orchestrator.model;
-        if (!engine.config.models.some(m => m.id === model)) throw new HttpError(400, 'Unknown model');
-        if (engine.config.models.find(m => m.id === model)?.provider === 'codex') throw new HttpError(400, 'Codex execution is disabled in v0');
-        const path = await workspace(data.workspace, engine.config.workspace_roots);
-        return json(res, 201, engine.store.createChat(path, model));
+        const data = z.object({ workspace: z.string().min(1).optional(), model: z.string().optional(), orchestrator_mode: z.enum(orchestratorModes).optional() }).strict().parse(await body(req));
+        return json(res, 201, await engine.createChat(data.workspace, data.model, data.orchestrator_mode));
       }
       const chatMatch = /^\/chats\/([a-f0-9-]{36})$/.exec(req.url ?? '');
       if (chatMatch && req.method === 'GET') {
         const chat = engine.store.chat(chatMatch[1]);
         if (!chat) throw new HttpError(404, 'Unknown chat');
-        return json(res, 200, { ...chat, prompts: engine.store.transcript(chat.id), events: engine.store.history(chat.id) });
+        return json(res, 200, { ...chat, prompts: engine.store.transcript(chat.id), events: engine.store.history(chat.id), runs: engine.store.orchestratorRuns(chat.id).map(orchestratorRunActivity) });
       }
       if (chatMatch && req.method === 'PATCH') {
-        const data = z.object({ model: z.string() }).strict().parse(await body(req));
-        engine.setModel(chatMatch[1], data.model);
+        const data = z.union([
+          z.object({ model: z.string().optional(), runtime_mode: z.enum(['supervised', 'auto-edits', 'full-access']).optional() }).strict(),
+          z.object({ orchestrator_mode: z.enum(orchestratorModes) }).strict(),
+        ]).parse(await body(req));
+        if ('orchestrator_mode' in data) {
+          engine.setOrchestratorMode(chatMatch[1], data.orchestrator_mode);
+          return json(res, 200, engine.store.chat(chatMatch[1]));
+        }
+        if (data.model !== undefined) engine.setModel(chatMatch[1], data.model);
+        if (data.runtime_mode !== undefined) engine.setMode(chatMatch[1], data.runtime_mode);
         return json(res, 200, engine.store.chat(chatMatch[1]));
       }
-      const match = /^\/chats\/([a-f0-9-]{36})\/(turns|stop|events)$/.exec(req.url ?? '');
-      if (match && req.method === 'GET' && match[2] === 'events') {
-        if (!engine.store.chat(match[1])) throw new HttpError(404, 'Unknown chat');
-        return json(res, 200, engine.store.history(match[1]));
+      const artifacts = /^\/chats\/([a-f0-9-]{36})\/(artifacts|attachments)$/.exec(req.url ?? '');
+      if (artifacts && req.method === 'GET') {
+        if (!engine.store.chat(artifacts[1])) throw new HttpError(404, 'Unknown chat');
+        return json(res, 200, engine.store.artifacts(artifacts[1]).filter(a => a.kind === (artifacts[2] === 'attachments' ? 'attachment' : 'artifact')));
       }
+      if (artifacts && artifacts[2] === 'attachments' && req.method === 'POST') {
+        const data = z.object({ filename: z.string().min(1).max(255), data: z.string().max(Math.ceil(maxArtifactBytes / 3) * 4) }).strict().parse(await body(req, Math.ceil(maxArtifactBytes / 3) * 4 + 4096));
+        return json(res, 201, await new Artifacts(engine.store).upload(artifacts[1], data.filename, data.data));
+      }
+      const artifact = /^\/artifacts\/([a-f0-9-]{36})(\/preview)?$/.exec(req.url ?? '');
+      if (artifact && req.method === 'GET') {
+        const result = await new Artifacts(engine.store).read(artifact[1]);
+        if (artifact[2] && result.artifact.mime !== 'text/html') throw new HttpError(400, 'Only HTML artifacts support this preview');
+        res.writeHead(200, { 'Content-Type': result.artifact.mime, 'Content-Length': result.data.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': artifact[2] ? 'inline' : `attachment; filename*=UTF-8''${encodeURIComponent(result.artifact.filename)}`, 'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; frame-ancestors 'self'" });
+        return res.end(result.data);
+      }
+      const approvals = /^\/chats\/([a-f0-9-]{36})\/approvals(?:\/([a-f0-9-]{36}))?$/.exec(req.url ?? '');
+      if (approvals && !approvals[2] && req.method === 'GET') {
+        if (!engine.store.chat(approvals[1])) throw new HttpError(404, 'Unknown chat');
+        return json(res, 200, engine.store.approvals(approvals[1]));
+      }
+      if (approvals?.[2] && req.method === 'POST') {
+        const decision = z.object({ allowed: z.boolean() }).strict().parse(await body(req));
+        engine.approve(approvals[1], approvals[2], decision.allowed);
+        return json(res, 200, { recorded: true });
+      }
+      const match = /^\/chats\/([a-f0-9-]{36})\/(turns|stop|events|close|runs)$/.exec(req.url ?? '');
+      if (match && req.method === 'GET' && ['events', 'runs'].includes(match[2])) {
+        if (!engine.store.chat(match[1])) throw new HttpError(404, 'Unknown chat');
+        return json(res, 200, match[2] === 'runs' ? engine.store.orchestratorRuns(match[1]) : engine.store.history(match[1]));
+      }
+      if (match && req.method === 'POST' && match[2] === 'close') { await engine.closeChatRuntime(match[1]); return json(res, 200, { closed: true }); }
       if (match && req.method === 'POST' && match[2] === 'stop') { engine.stop(match[1]); return json(res, 200, { stopping: true }); }
       if (match && req.method === 'POST' && match[2] === 'turns') {
-        const data = z.object({ prompt: z.string().min(1).max(65536) }).strict().parse(await body(req));
+        const data = z.object({ prompt: z.string().min(1).max(65536), task_type: z.enum(taskTypes).default('general'), resume: z.boolean().optional() }).strict().parse(await body(req));
         const controller = new AbortController();
-        res.on('close', () => { if (!res.writableEnded) controller.abort(new Error('Client disconnected')); });
+        res.on('close', () => { if (!res.writableEnded) controller.abort(new OrchestratorRunInterrupted('Client disconnected')); });
         await engine.turn(match[1], data.prompt, event => {
           if (res.destroyed) return;
           if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
           res.write(`${JSON.stringify(event)}\n`);
-          if (res.writableLength > 1024 * 1024) { controller.abort(new Error('Slow client')); res.destroy(); }
-        }, controller.signal);
+          if (res.writableLength > 1024 * 1024) { controller.abort(new OrchestratorRunInterrupted('Slow client')); res.destroy(); }
+        }, controller.signal, data.task_type, undefined, undefined, data.resume);
         return res.end();
       }
       throw new HttpError(404, 'Not found');

@@ -6,6 +6,7 @@ interface AndroidAgentNotifications {
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
+  configurePrivatePush?(environment: string, scheme: string | null): void;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
 }
@@ -22,6 +23,17 @@ export function supportsAndroidAgentNotifications(): boolean {
 function appScheme(): string {
   const scheme = Constants.expoConfig?.scheme;
   return (Array.isArray(scheme) ? scheme[0] : scheme) ?? "t3code";
+}
+
+export function supportsPrivateAndroidPush(): boolean {
+  return (
+    Constants.expoConfig?.extra?.privateAndroidPush === true &&
+    typeof native?.configurePrivatePush === "function"
+  );
+}
+
+export function configurePrivateAndroidPush(environmentId: string, enabled: boolean): void {
+  native?.configurePrivatePush?.(environmentId, enabled ? appScheme() : null);
 }
 
 export function configureAndroidAgentNotifications(
