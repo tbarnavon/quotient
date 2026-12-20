@@ -217,6 +217,19 @@ export class Orchestrator {
     this.store.setOrchestratorModel(id);
   }
   private readonly discovered = new Map<Model['provider'], { expiresAt: number; pending: boolean; refresh: Promise<void> }>();
+  private readonly nativeLimits = new Map<Model['provider'], { expiresAt: number; refresh: Promise<void> }>();
+
+  refreshNativeLimits(provider: Model['provider']): Promise<void> {
+    const adapter = this.providers[provider];
+    if (!adapter?.readLimits) return Promise.resolve();
+    const previous = this.nativeLimits.get(provider);
+    if (previous && previous.expiresAt > Date.now()) return previous.refresh;
+    const refresh = adapter.readLimits().then(windows => {
+      for (const window of windows) this.store.quota(window);
+    }).catch(() => undefined);
+    this.nativeLimits.set(provider, { expiresAt: Date.now() + 120_000, refresh });
+    return refresh;
+  }
   private nativeModelRefresh?: NodeJS.Timeout;
   private qoderRates = new Map<string, number>();
   private qoderRatesObservedAt = 0;
@@ -236,6 +249,8 @@ export class Orchestrator {
 
   invalidateNativeModelDiscovery(provider: Model['provider']): void {
     this.discovered.delete(provider);
+    const oldLimits = this.nativeLimits.get(provider);
+    if (oldLimits) oldLimits.expiresAt = 0;
     if (provider === 'qoder') {
       this.qoderRates.clear();
       this.qoderRatesObservedAt = 0;
@@ -969,6 +984,7 @@ export class Orchestrator {
   async close(): Promise<void> {
     clearInterval(this.nativeModelRefresh);
     await Promise.all([...this.discovered.values()].map(entry => entry.refresh));
+    await Promise.all([...this.nativeLimits.values()].map(entry => entry.refresh));
     for (const t of this.turns.values()) {
       if (t.run && t.status === 'ok') t.status = 'interrupted';
       t.controller.abort(new Error('Server shutting down'));

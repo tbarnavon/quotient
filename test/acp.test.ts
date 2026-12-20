@@ -107,15 +107,25 @@ test('app model registration is authenticated, idempotent and available to Orche
   const input = { provider: 'claude', model: 'new-app-model' };
   const body = JSON.stringify(input);
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  let quotaReads = 0;
+  f.provider.readLimits = async () => {
+    quotaReads++;
+    return [{ subscription: 'claude', window: 'five_hour', percent: 42, resetsAt: null, limited: false, source: 'native_usage' }];
+  };
   assert.equal((await fetch(url, { method: 'POST', body })).status, 401);
   assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ provider: 'generic-acp' }) })).status, 400);
   const response = await fetch(url, { method: 'POST', headers, body });
   assert.equal(response.status, 200);
+  assert.equal(quotaReads, 0);
   const catalog = await response.json() as { models: { id: string; name?: string; provider: string }[] };
   const added = catalog.models.find(model => model.name === input.model);
   assert.ok(added);
   assert.equal(added.provider, 'claude');
   assert.equal((await fetch(url, { method: 'POST', headers, body })).status, 200);
+  await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...input, readUsage: true }) });
+  await f.engine.refreshNativeLimits('claude');
+  assert.equal(quotaReads, 1);
+  assert.ok(f.engine.catalog().quotas.some(quota => quota.window === 'five_hour' && quota.percent === 42));
   const reloaded = new Store(join(f.path, '..', 'state'));
   try { assert.equal((reloaded.nativeModels() as unknown[]).length, 1); }
   finally { reloaded.close(); }

@@ -6,6 +6,7 @@ import type { Config, Model } from './config.js';
 import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
 import { lines } from './process.js';
 import { sessionEnv } from './sessions.js';
+import type { Quota } from './types.js';
 
 export const nativeModelId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/);
 export type DiscoveredModel = { model: string; name: string; relative_cost?: number; creditMultiplier?: number };
@@ -147,6 +148,96 @@ export async function discoverNativeModels(config: Config, provider: Model['prov
       const output: string[] = [];
       for await (const line of lines(process.execPath, [entry, '--list-models', ...flags], options)) output.push(line);
       return qoderModelChoices(output);
+    }
+    return [];
+  } finally { await rm(home, { recursive: true, force: true }); }
+}
+
+export function parseClaudeLimits(data: unknown, now = Date.now()): Quota[] {
+  const snapshot = z.object({
+    rate_limits_available: z.literal(true),
+    rate_limits: z.record(z.string(), z.unknown()),
+  }).safeParse(data);
+  if (!snapshot.success) return [];
+  const windows = z.object({
+    utilization: z.number().min(0).nullish(),
+    resets_at: z.iso.datetime({ offset: true }).nullish(),
+  });
+  return Object.entries(snapshot.data.rate_limits).flatMap(([name, value]) => {
+    if (!/^five_hour$|^seven_day(?:_(?:opus|sonnet|haiku))?$/.test(name)) return [];
+    const quota = windows.safeParse(value);
+    if (!quota.success || quota.data.utilization == null) return [];
+    const resetsAt = quota.data.resets_at ? Date.parse(quota.data.resets_at) : null;
+    if (resetsAt !== null && resetsAt <= now) return [];
+    return [{ subscription: 'claude', window: name, percent: Math.min(100, quota.data.utilization),
+      resetsAt, limited: quota.data.utilization >= 100, source: 'native_usage' }];
+  });
+}
+
+export function parseCodexLimits(data: unknown, now = Date.now()): Quota[] {
+  const snapshot = z.object({
+    rateLimits: z.object({ primary: z.unknown().optional(), secondary: z.unknown().optional() }),
+  }).safeParse(data);
+  if (!snapshot.success) return [];
+  const windows = z.object({
+    usedPercent: z.number().min(0), windowDurationMins: z.number().positive().nullish(),
+    resetsAt: z.number().positive().max(8_640_000_000_000).nullish(),
+  });
+  return Object.entries(snapshot.data.rateLimits).flatMap(([name, value]) => {
+    const quota = windows.safeParse(value);
+    if (!quota.success) return [];
+    const { resetsAt: seconds, windowDurationMins, usedPercent } = quota.data;
+    const resetsAt = seconds ? seconds * 1000 : null;
+    if (resetsAt !== null && resetsAt <= now) return [];
+    const window = windowDurationMins === 300 ? 'five_hour' : windowDurationMins === 10_080 ? 'weekly' : name;
+    return [{ subscription: 'codex', window, percent: Math.min(100, usedPercent), resetsAt,
+      limited: usedPercent >= 100, source: 'native_usage' }];
+  });
+}
+
+export async function discoverNativeLimits(config: Config, provider: 'claude' | 'codex'): Promise<Quota[]> {
+  const { credential_home, codex_binary } = config.sessions;
+  const credential = provider === 'claude' ? '.claude/.credentials.json' : '.codex/auth.json';
+  if (!(await lstat(join(credential_home, credential)).catch(() => undefined))?.isFile()) return [];
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-limits-'));
+  const signal = AbortSignal.timeout(10_000);
+  const env = {
+    ...sessionEnv(home), NO_COLOR: '1', DO_NOT_TRACK: '1', CODEX_HOME: join(home, '.codex'),
+    // Claude includes its subscription meter in the traffic disabled for normal model probes.
+    ...(provider === 'claude' ? { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: undefined, DISABLE_TELEMETRY: '1' } : {}),
+  };
+  const options = { cwd: home, env, signal };
+  try {
+    await mkdir(join(home, 'tmp'), { mode: 0o700 });
+    await copyState(credential_home, home, provider === 'claude' ? [credential, '.claude.json'] : [credential]);
+    await lstat(join(home, credential));
+    let send!: (line: string) => void;
+    if (provider === 'claude') {
+      const frame = (subtype: string, extra = {}) => JSON.stringify({
+        type: 'control_request', request_id: subtype, request: { subtype, ...extra },
+      });
+      for await (const line of lines('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+        '--strict-mcp-config', '--mcp-config', emptyMcp, '--setting-sources', '', '--tools', '', '--settings', noHooks], options, write => {
+        send = write;
+        send(frame('initialize'));
+      })) {
+        const response = JSON.parse(line).response;
+        if (response?.subtype !== 'success') continue;
+        if (response.request_id === 'initialize') send(frame('get_usage', { skip_behaviors: true }));
+        if (response.request_id === 'get_usage') return parseClaudeLimits(response.response);
+      }
+    } else if (codex_binary) {
+      for await (const line of lines(codex_binary, ['-c', 'cli_auth_credentials_store="file"', 'app-server'], options, write => {
+        send = write;
+        send(JSON.stringify({ id: 1, method: 'initialize', params: { clientInfo: { name: 'quotient', version: '0.0.1' } } }));
+      })) {
+        const frame = JSON.parse(line);
+        if (frame.id === 1 && frame.result) {
+          send(JSON.stringify({ method: 'initialized' }));
+          send(JSON.stringify({ id: 2, method: 'account/rateLimits/read' }));
+        }
+        if (frame.id === 2) return parseCodexLimits(frame.result);
+      }
     }
     return [];
   } finally { await rm(home, { recursive: true, force: true }); }

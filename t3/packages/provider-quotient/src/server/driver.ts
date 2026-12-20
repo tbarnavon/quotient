@@ -341,6 +341,7 @@ const catalog = Effect.fn("QuotientDriver.catalog")(
     registration?: {
       readonly provider: QuotientNativeProvider["provider"];
       readonly model?: string;
+      readonly readUsage?: boolean;
     },
   ) {
     const connection = yield* Effect.tryPromise({
@@ -551,7 +552,14 @@ const create = Effect.fn("QuotientDriver.create")(function* (
               }).pipe(Effect.option)
             : Option.none();
           const signedIn = Option.getOrUndefined(login)?.signedIn;
-          const value = yield* catalog(config, registration).pipe(
+          const value = yield* catalog(
+            config,
+            registration &&
+              usageAccess &&
+              (native?.provider === "claude" || native?.provider === "codex")
+              ? { ...registration, readUsage: true }
+              : registration,
+          ).pipe(
             Effect.map((data) => {
               lastCatalog = data;
               return snapshot(checkedAt, data, undefined, usageAccess, signedIn);

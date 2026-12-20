@@ -114,9 +114,11 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         return json(res, 200, state);
       }
       if (req.method === 'POST' && req.url === '/settings/native-provider') {
-        const { provider, model } = z.object({
+        const { provider, model, readUsage } = z.object({
           provider: executionProvider, model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/).optional(),
+          readUsage: z.boolean().optional(),
         }).strict().parse(await body(req));
+        if (readUsage) void engine.refreshNativeLimits(provider);
         await engine.registerNativeProvider(provider, model, provider === 'qoder' ? 100 : 2_500);
         return json(res, 200, engine.catalog());
       }

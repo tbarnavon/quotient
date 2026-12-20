@@ -4,6 +4,12 @@ import { T } from "gt-react";
 /** What turning on usage access lets Quotient read for this agent. Keep in step with its usage reader. */
 export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKind }) {
   switch (driver) {
+    case "quotient":
+    case "quotientClaude":
+    case "quotientCodex":
+    case "quotientQoder":
+    case "quotientKimi":
+      return <T>Reads usage limits reported by the Quotient server for this provider.</T>;
     case "claudeAgent":
       return (
         <T>

@@ -5,7 +5,7 @@ import { CliProvider } from './providers.js';
 import { QoderProvider } from './qoder.js';
 import { KimiProvider } from './kimi.js';
 import type { UsageLookup } from './usage-lookup.js';
-import { discoverNativeModels } from './model-discovery.js';
+import { discoverNativeLimits, discoverNativeModels } from './model-discovery.js';
 import type { Model } from './config.js';
 
 export function configureBundledAdapters(config: Config): void {
@@ -31,6 +31,9 @@ export function providers(config: Config, sessions?: SessionRuntime, usage?: Usa
   };
   for (const [provider, adapter] of Object.entries(registered)) {
     adapter.listModels = () => discoverNativeModels(config, provider as Model['provider']);
+    if (provider === 'claude' || provider === 'codex') {
+      adapter.readLimits = () => discoverNativeLimits(config, provider);
+    }
   }
   return registered;
 }
