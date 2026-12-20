@@ -160,7 +160,7 @@ export interface Preferences {
   readonly codeWordBreak?: boolean;
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
-  /** Unset means on: crash reports are sent unless the user turns them off. */
+  /** Retained for compatibility with preferences from earlier builds. */
   readonly crashReportsEnabled?: boolean;
   /** Unset means on: connection traces are sent unless the user turns them off. */
   readonly connectionTracesEnabled?: boolean;

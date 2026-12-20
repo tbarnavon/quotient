@@ -37,7 +37,6 @@ function loadApp(): ComponentType {
 
 function startAppLoad(): Promise<ComponentType> {
   loadAppPromise ??= Promise.resolve().then(() => {
-    require("./src/features/observability/observe");
     const { waitForEarlyStartup } = require("./src/startup") as typeof import("./src/startup");
     return waitForEarlyStartup().then(loadApp);
   });
