@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { signInInteraction, nativeAuthRequest } from '../src/native-auth.js';
+import { codexLoginFailure, hasCodexLogin, signInInteraction, nativeAuthRequest } from '../src/native-auth.js';
 
 const id = 'login';
+
+test('requires a complete ChatGPT credential cache to report a saved Codex login', () => {
+  const cache = (value: unknown) => Buffer.from(JSON.stringify(value));
+  assert.equal(hasCodexLogin(cache({ auth_mode: 'chatgpt' })), false);
+  assert.equal(hasCodexLogin(cache({ auth_mode: 'chatgpt', tokens: { access_token: 'fixture' } })), false);
+  assert.equal(hasCodexLogin(cache({ auth_mode: 'apikey' })), false);
+  assert.equal(hasCodexLogin(cache({ auth_mode: 'chatgpt', tokens: { access_token: 'access-fixture', refresh_token: 'refresh-fixture' } })), true);
+});
+
+test('explains Codex device failures without exposing native output', () => {
+  assert.match(codexLoginFailure('Device code login is not enabled. raw-fixture'), /enable device code authorization/i);
+  assert.match(codexLoginFailure('Device auth timed out'), /expired/i);
+  assert.doesNotMatch(codexLoginFailure('Device code exchange failed: raw-fixture'), /raw-fixture/);
+});
 
 test('extracts interactions from the supported native CLIs', () => {
   const claude = 'https://claude.ai/oauth/authorize?code_challenge=test';

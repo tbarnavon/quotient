@@ -209,3 +209,30 @@ describe("Antigravity setup", () => {
     expect(screen.occurrences("Signed in.")).toBe(1);
   });
 });
+
+it("accepts a pasted Claude code when the provider advertises code completion", async () => {
+  resetSetup();
+  const url = "https://claude.ai/oauth/authorize";
+  setup.auth = authState({
+    authorizationUrl: url,
+    interaction: {
+      type: "browser",
+      id: "flow-1",
+      url,
+      requiresConsent: false,
+      acceptsCallback: true,
+      callbackKind: "code",
+    },
+  });
+  const screen = await renderSetup({
+    provider: { ...provider, driver: ProviderDriverKind.make("quotientClaude") },
+  });
+  const code = "test-code#test-state";
+  expect(screen.callbackInput().type).toBe("password");
+  await userEvent.fill(screen.callbackInput(), code);
+  await screen.click("Continue");
+  expect(setup.completeAuth).toHaveBeenCalledWith({
+    environmentId,
+    input: { instanceId, flowId: "flow-1", callbackUrl: code },
+  });
+});

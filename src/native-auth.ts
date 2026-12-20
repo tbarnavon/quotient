@@ -36,6 +36,25 @@ const labels = { claude: 'Claude Code', codex: 'ChatGPT', qoder: 'Qoder', kimi: 
 const active = (flow: Flow) => ['starting', 'waiting', 'verifying'].includes(flow.phase);
 const pendingFor = 10 * 60_000;
 
+const codexLogin = z.object({
+  auth_mode: z.literal('chatgpt'),
+  tokens: z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1) }),
+});
+
+export function hasCodexLogin(data: Buffer): boolean {
+  try { return codexLogin.safeParse(JSON.parse(data.toString('utf8'))).success; }
+  catch { return false; }
+}
+
+export function codexLoginFailure(output: string): string {
+  if (/device code login is not enabled/i.test(output)) {
+    return 'Enable device code authorization in ChatGPT security settings or ask your workspace admin to enable it. Then start sign-in again.';
+  }
+  if (/device auth timed out/i.test(output)) return 'The ChatGPT device code expired. Start sign-in again for a new code.';
+  if (/device code exchange failed/i.test(output)) return 'ChatGPT rejected the device code exchange. Start sign-in again and use the ChatGPT account that enabled device code authorization.';
+  return 'Codex could not complete ChatGPT device sign-in. Check the browser confirmation and try again.';
+}
+
 export function signInInteraction(provider: Provider, id: string, output: string): Interaction | undefined {
   const clean = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
   for (const match of clean.matchAll(/https:\/\/[^\s<>"'\x1b]+(?=[\s<>"'\x1b])/g)) {
@@ -101,7 +120,7 @@ export class NativeAuth {
       const home = this.config.sessions.credential_home;
       const [credential] = await loginFiles(provider, home);
       const data = await privateLoginFile(home, credential!);
-      return provider !== 'codex' || JSON.parse(data.toString('utf8')).auth_mode === 'chatgpt';
+      return provider !== 'codex' || hasCodexLogin(data);
     } catch { return false; }
   }
 
@@ -150,7 +169,12 @@ export class NativeAuth {
 
   private async run(provider: Provider, flow: Flow) {
     let home: string | undefined;
-    const timeout = setTimeout(() => stop(flow.child), pendingFor);
+    let timedOut = false;
+    let failure: string | undefined;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      stop(flow.child);
+    }, pendingFor);
     timeout.unref();
     try {
       home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-login-'));
@@ -184,8 +208,9 @@ export class NativeAuth {
       for (const stream of [child.stdout, child.stderr]) {
         stream.setEncoding('utf8');
         stream.on('data', (data: string) => {
-          if (flow.phase === 'verifying' || flow.interaction || flow.cancelled) return;
+          if (flow.cancelled) return;
           output = (output + data).slice(-32768);
+          if (flow.phase === 'verifying' || flow.interaction) return;
           const interaction = signInInteraction(provider, flow.id, output);
           if (interaction) {
             flow.interaction = interaction;
@@ -198,7 +223,10 @@ export class NativeAuth {
         child.once('error', reject);
         child.once('close', resolve);
       });
-      if (code !== 0 || flow.cancelled) throw new Error('Sign-in did not finish');
+      if (code !== 0 || flow.cancelled) {
+        if (provider === 'codex') failure = codexLoginFailure(timedOut ? 'device auth timed out' : output);
+        throw new Error('Sign-in did not finish');
+      }
       flow.phase = 'verifying';
       flow.publishing = true;
       flow.interaction = undefined;
@@ -207,7 +235,9 @@ export class NativeAuth {
       flow.message = 'Signed in to ' + labels[provider] + '.';
     } catch {
       flow.phase = flow.cancelled ? 'cancelled' : 'failed';
-      flow.message = flow.cancelled ? 'Sign-in cancelled.' : `Could not finish ${labels[provider]} sign-in. Start again and finish authorization in the browser.`;
+      flow.message = flow.cancelled ? 'Sign-in cancelled.' : failure ?? (flow.publishing
+        ? `${labels[provider]} authorized the browser request, but Quotient could not save the login in the core server credential volume.`
+        : `Could not finish ${labels[provider]} sign-in. Start again and finish authorization in the browser.`);
     } finally {
       clearTimeout(timeout);
       flow.interaction = undefined;
@@ -221,7 +251,8 @@ export class NativeAuth {
     if (await realpath(home) !== home) throw new Error('Invalid credential home');
     const names = await loginFiles(provider, temporary);
     const files = await Promise.all(names.map(async name => ({ name, data: await privateLoginFile(temporary, name, true) })));
-    if (provider === 'codex' && JSON.parse(files[0]!.data.toString('utf8')).auth_mode !== 'chatgpt') throw new Error('ChatGPT login required');
+    if (provider === 'codex' && !hasCodexLogin(files[0]!.data)) throw new Error('ChatGPT login required');
+    const homeOwner = (await lstat(home)).uid;
     const staged: Array<{ source: string; target: string }> = [];
     try {
       for (const { name, data } of files) {
@@ -233,11 +264,17 @@ export class NativeAuth {
             if (error.code !== 'EEXIST') throw error;
           });
           const stat = await lstat(directory);
-          if (!stat.isDirectory() || stat.mode & 0o022 || stat.uid !== process.getuid?.()) throw new Error('Unsafe login directory');
+          const managedByCore = stat.uid === process.getuid?.();
+          const ownedByOperator = provider === 'codex' && stat.uid === homeOwner && process.getuid?.() === 0;
+          if (!stat.isDirectory() || stat.mode & 0o022 || (!managedByCore && !ownedByOperator)) throw new Error('Unsafe login directory');
         }
         const source = join(dirname(target), '.quotient-' + randomUUID());
         await writeFile(source, data, { mode: 0o600, flag: 'wx' });
         staged.push({ source, target });
+        if (provider === 'codex' && process.getuid?.() === 0) {
+          const owner = await lstat(dirname(target));
+          await chown(source, owner.uid, owner.gid);
+        }
       }
       // Publish credential last so a first sign-in cannot be observed before its supporting files.
       for (const { source, target } of staged.reverse()) await rename(source, target);
