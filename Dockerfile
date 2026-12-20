@@ -64,8 +64,9 @@ RUN pnpm --dir t3 --filter quotient-t3 --prod deploy --legacy --ignore-scripts /
 FROM runtime AS client
 WORKDIR /app
 ENV NODE_ENV=production QUOTIENT_CONFIG=/app/quotient.yaml
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git libatomic1 && rm -rf /var/lib/apt/lists/*
 COPY --from=fork-build /usr/local/bin/node /usr/local/bin/node
+RUN node --version
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
