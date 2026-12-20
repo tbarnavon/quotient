@@ -122,8 +122,9 @@ Run this on a Linux host with Docker Engine and Compose. The stack builds the co
 sudo install -d -o "$(id -u)" -g 1000 -m 2775 \
   /var/tmp/quotient-test/projects /var/tmp/quotient-test/projects/smoke \
   /var/tmp/quotient-test/scratch
-export QUOTIENT_TEST_TOKEN="$(openssl rand -hex 32)"
-export QUOTIENT_TEST_SPAWNER_TOKEN="$(openssl rand -hex 32)"
+cp -n .env.exemple .env
+# Fill QUOTIENT_TEST_TOKEN and QUOTIENT_TEST_SPAWNER_TOKEN in .env.
+# Run openssl rand -hex 32 separately for each value.
 docker compose -f compose.test.yaml up -d --build
 docker compose -f compose.test.yaml exec orchestrator qodercli login
 docker compose -f compose.test.yaml exec client node t3/apps/server/dist/bin.mjs auth pairing create \
