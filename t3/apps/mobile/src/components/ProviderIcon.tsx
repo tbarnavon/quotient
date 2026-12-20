@@ -95,7 +95,16 @@ export function ProviderIcon(props: ProviderIconProps) {
     return <AcpRegistryProviderIcon color={mono} iconUrl={props.iconUrl} size={size} />;
   }
 
-  if (props.provider === "claudeAgent") {
+  if (props.provider === "quotient") {
+    return (
+      <Image
+        source={require("../../../../assets/quotient.png")}
+        style={{ width: size, height: size, borderRadius: size * 0.15 }}
+        contentFit="contain"
+      />
+    );
+  }
+  if (props.provider === "claudeAgent" || props.provider === "quotientClaude") {
     return (
       <Svg width={size} height={size} viewBox="0 0 256 257" fill="none">
         <Path

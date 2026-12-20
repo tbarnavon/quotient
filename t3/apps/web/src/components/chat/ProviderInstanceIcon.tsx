@@ -13,6 +13,7 @@ import { AntigravityIcon, ClaudeAI, Icon, OpenAI } from "../Icons";
 
 import { cn } from "~/lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
+import quotientLogo from "../../../../../assets/quotient.png";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
 import {
   AcpRegistryAgentIcon,
@@ -23,17 +24,22 @@ import {
 const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,
   [ProviderDriverKind.make("claudeAgent")]: ClaudeAI,
+  [ProviderDriverKind.make("quotientClaude")]: ClaudeAI,
+  [ProviderDriverKind.make("quotientCodex")]: OpenAI,
   [ProviderDriverKind.make("antigravity")]: AntigravityIcon,
 };
 
 const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
   [ProviderDriverKind.make("codex")]: "text-black dark:text-white",
   [ProviderDriverKind.make("claudeAgent")]: "text-[#d97757]",
+  [ProviderDriverKind.make("quotientClaude")]: "text-[#d97757]",
+  [ProviderDriverKind.make("quotientCodex")]: "text-black dark:text-white",
   [ProviderDriverKind.make("antigravity")]: "text-[#5b87bf]",
 };
 
 const BUNDLED_LOGO_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
   [ProviderDriverKind.make("claudeAgent")]: "#d97757",
+  [ProviderDriverKind.make("quotientClaude")]: "#d97757",
   [ProviderDriverKind.make("antigravity")]: "#5b87bf",
 };
 
@@ -167,7 +173,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpRegistry ? (
+      {props.driverKind === "quotient" ? (
+        <img
+          src={quotientLogo}
+          alt=""
+          className={cn("size-5 shrink-0 rounded-sm", iconClassName)}
+        />
+      ) : isAcpRegistry ? (
         <AcpRegistryAgentIcon
           className={cn("size-5 rounded-none bg-transparent", iconClassName)}
           fallbackClassName="size-full"

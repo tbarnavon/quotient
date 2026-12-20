@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { providerColors } from "./providerColors";
+import { quotientProviderAppearance } from "@t3tools/client-runtime/provider-clients";
 
 export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "codex",
@@ -35,6 +36,17 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
 
 export function useProviderColors(): Record<UsageProviderKind, string> {
   return providerColors(useAppearancePreferences().themeAppearance);
+}
+
+export function useUsageLimitColor() {
+  const { themeAppearance } = useAppearancePreferences();
+  const colors = providerColors(themeAppearance);
+  return (driver: string) => {
+    const native = quotientProviderAppearance(driver);
+    if (native) return native.colors[themeAppearance];
+    const kind = usageProviderKind(driver);
+    return kind ? colors[kind] : null;
+  };
 }
 
 export function useUsageMixColors() {

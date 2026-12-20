@@ -3,7 +3,10 @@ import { quotientClient, quotientNativeClients } from "@t3tools/provider-quotien
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
 
-export { quotientNativeClients };
+export {
+  quotientNativeClients,
+  quotientProviderAppearance,
+} from "@t3tools/provider-quotient/client";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {

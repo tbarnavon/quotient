@@ -1,8 +1,11 @@
 import type { EnvironmentId, ProviderInstanceId, QuotientUsageWindow } from "@t3tools/contracts";
 import { formatCount, formatPercent, formatUsageElapsed } from "@t3tools/shared/usageFormat";
+import { quotientProviderAppearance } from "@t3tools/client-runtime/provider-clients";
 import { useGT, useLocale } from "gt-react-native";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ProviderIcon } from "../../components/ProviderIcon";
+import { useUsageLimitColor } from "./usageProviders";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 
@@ -14,6 +17,7 @@ export function QuotientUsagePanel(props: {
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const colorForDriver = useUsageLimitColor();
   const usage = useEnvironmentQuery(
     serverEnvironment.quotientUsageDashboard({
       environmentId: props.environmentId,
@@ -28,10 +32,13 @@ export function QuotientUsagePanel(props: {
     <View className="gap-3 rounded-xl border border-border p-3">
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1">
-          <Text
-            accessibilityRole="header"
-            className="text-base font-t3-semibold text-foreground"
-          >{gt`Quotient usage`}</Text>
+          <View className="flex-row items-center gap-2">
+            <ProviderIcon provider="quotient" />
+            <Text
+              accessibilityRole="header"
+              className="text-base font-t3-semibold text-foreground"
+            >{gt`Quotient usage`}</Text>
+          </View>
           <Text className="text-xs text-foreground-muted">{props.environmentLabel}</Text>
         </View>
         <Pressable
@@ -110,51 +117,77 @@ export function QuotientUsagePanel(props: {
               className="text-sm font-t3-medium text-foreground"
             >{gt`Subscriptions`}</Text>
           ) : null}
-          {usage.data.subscriptions.map((sub) => (
-            <View
-              key={JSON.stringify([sub.provider, sub.account])}
-              className="gap-2 rounded-lg border border-border p-3"
-            >
-              <Text
-                accessibilityRole="header"
-                className="font-t3-medium capitalize text-foreground"
+          {usage.data.subscriptions.map((sub) => {
+            const provider = quotientProviderAppearance(sub.provider);
+            const color = colorForDriver(provider?.driverKind ?? sub.provider);
+            return (
+              <View
+                key={JSON.stringify([sub.provider, sub.account])}
+                className="gap-2 rounded-lg border border-border p-3"
               >
-                {sub.provider}
-                {sub.account === "default" ? "" : ` / ${sub.account}`}
-              </Text>
-              <View className="flex-row">
-                <Metric label={gt`Measured tokens`} value={count(sub.measuredTokens)} />
-                <Metric label={gt`Estimated tokens`} value={count(sub.estimatedTokens)} />
-              </View>
-              {sub.windows.length ? (
-                <View className="gap-2 border-t border-border pt-2">
-                  {sub.windows.map((quota) => (
-                    <View key={quota.window} className="flex-row flex-wrap justify-between gap-x-3">
-                      <Text className="text-sm capitalize text-foreground">
-                        {quota.window === "unknown" ? gt`Quota` : quota.window.replaceAll("_", " ")}
-                      </Text>
-                      <Text className="text-sm text-foreground-muted">
-                        {quota.limited
-                          ? gt`Limited`
-                          : quota.percent === null
-                            ? gt`Usage unknown`
-                            : formatPercent(quota.percent / 100, 1, locale)}
-                        {quota.resetsAt === null || quota.source === "expired"
-                          ? null
-                          : ` · ${
-                              sub.provider === "qoder" && quota.window === "plan"
-                                ? gt`Expires ${{ time: date.format(quota.resetsAt) }}`
-                                : gt`Resets ${{ time: date.format(quota.resetsAt) }}`
-                            }`}
-                      </Text>
-                    </View>
-                  ))}
+                <View className="flex-row items-center gap-2">
+                  {provider ? <ProviderIcon provider={provider.driverKind} /> : null}
+                  <Text
+                    accessibilityRole="header"
+                    className="font-t3-medium capitalize text-foreground"
+                  >
+                    {provider?.label ?? sub.provider}
+                    {sub.account === "default" ? "" : ` / ${sub.account}`}
+                  </Text>
                 </View>
-              ) : (
-                <Text className="text-sm text-foreground-muted">{gt`No quota reading yet.`}</Text>
-              )}
-            </View>
-          ))}
+                <View className="flex-row">
+                  <Metric label={gt`Measured tokens`} value={count(sub.measuredTokens)} />
+                  <Metric label={gt`Estimated tokens`} value={count(sub.estimatedTokens)} />
+                </View>
+                {sub.windows.length ? (
+                  <View className="gap-2 border-t border-border pt-2">
+                    {sub.windows.map((quota) => (
+                      <View key={quota.window} className="gap-1">
+                        <View className="flex-row flex-wrap justify-between gap-x-3">
+                          <Text className="text-sm capitalize text-foreground">
+                            {quota.window === "unknown"
+                              ? gt`Quota`
+                              : quota.window.replaceAll("_", " ")}
+                          </Text>
+                          <Text className="text-sm text-foreground-muted">
+                            {quota.limited
+                              ? gt`Limited`
+                              : quota.percent === null
+                                ? gt`Usage unknown`
+                                : formatPercent(quota.percent / 100, 1, locale)}
+                            {quota.resetsAt === null || quota.source === "expired"
+                              ? null
+                              : ` · ${
+                                  sub.provider === "qoder" && quota.window === "plan"
+                                    ? gt`Expires ${{ time: date.format(quota.resetsAt) }}`
+                                    : gt`Resets ${{ time: date.format(quota.resetsAt) }}`
+                                }`}
+                          </Text>
+                        </View>
+                        {quota.percent === null ? null : (
+                          <View
+                            accessibilityElementsHidden
+                            importantForAccessibility="no-hide-descendants"
+                            className="h-1 overflow-hidden rounded-full bg-subtle"
+                          >
+                            <View
+                              className="h-full rounded-full bg-foreground-muted"
+                              style={{
+                                width: `${Math.min(100, quota.percent)}%`,
+                                ...(color ? { backgroundColor: color } : {}),
+                              }}
+                            />
+                          </View>
+                        )}
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <Text className="text-sm text-foreground-muted">{gt`No quota reading yet.`}</Text>
+                )}
+              </View>
+            );
+          })}
         </>
       ) : null}
     </View>
