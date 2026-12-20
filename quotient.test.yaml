@@ -20,31 +20,15 @@ accounts:
     provider: qoder
     credential_home: /home/node/accounts/qoder-second
 orchestrator:
-  model: qoder-efficient
+  model: claude-sonnet
   parallelism:
     enabled: true
     max_workers: 2
     native_subagents: false
 models:
-  - id: qoder-efficient
-    provider: qoder
-    model: Efficient
-    relative_cost: 1
-    capabilities: [text, code]
-  - id: qoder-second
-    provider: qoder
-    model: Efficient
-    account: second
-    relative_cost: 1
-    capabilities: [text, code]
   - id: claude-sonnet
     provider: claude
     model: sonnet
-    relative_cost: 1
-    capabilities: [text, code]
-  - id: codex-main
-    provider: codex
-    model: gpt-5.3-codex
     relative_cost: 1
     capabilities: [text, code]
   - id: kimi-main

@@ -19,6 +19,7 @@ import { emptyUsage, totalUsage, orchestratorSelection, type OrchestratorSummary
 
 export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number };
 const qoderRefreshMs = 10 * 60_000;
+const usesDiscoveredModels = (provider: Model['provider']) => provider === 'codex' || provider === 'qoder';
 export type WorkerStatus = { id: string; model: string; status: string; step: string; done: string; next: string; summary: string; tokens: number; startedAt: number; lastProgressAt: number; failures: number; recentTools: string[]; changedFiles: string[] };
 type WorkerMessage = { id: string; kind: 'question' | 'redirect'; text: string };
 type Worker = { model: Model; reason?: string; checkpoint?: RunWorker; snapshot: WorkerStatus; controller: AbortController; done: Promise<void>; error?: string; sessionId?: string; queue: WorkerMessage[]; messages: number; taskType: TaskType; budgetThreshold: number; idleTimer?: NodeJS.Timeout };
@@ -140,6 +141,12 @@ export class Orchestrator {
   }
   constructor(readonly config: Config, readonly store: Store, private providers: Record<string, Provider>, private sandbox: Sandbox, public toolUrl = '') {
     for (const model of modelSchema.array().parse(store.nativeModels())) {
+      // Older versions saved placeholders with the model slug as their display name.
+      // Keep references from existing chats, but require rediscovery to advertise them.
+      if (usesDiscoveredModels(model.provider) && !model.account && model.name === model.model) {
+        this.unverifiedNativeModels.set(model.id, model);
+        continue;
+      }
       if (!config.models.some(entry => entry.id === model.id)) config.models.push(model);
     }
     const savedRates = z.object({
@@ -152,6 +159,7 @@ export class Orchestrator {
     }
     this.replaceClaudeDefaults();
   }
+  private readonly unverifiedNativeModels = new Map<string, Model>();
   private readonly retiredClaudeIds = new Map<string, string>();
 
   private replaceClaudeDefaults(): void {
@@ -194,7 +202,9 @@ export class Orchestrator {
     this.saveRun(ctx.turn, uncertain);
   }
   model(id: string): Model {
-    const model = this.config.models.find(m => m.id === this.activeModelId(id));
+    const activeId = this.activeModelId(id);
+    const model = this.config.models.find(m => m.id === activeId) ??
+      this.unverifiedNativeModels.get(activeId);
     if (!model) throw new HttpError(400, 'Unknown model');
     if (!this.providers[model.provider]) throw new HttpError(400, `Provider ${model.provider} is unavailable`);
     return model;
@@ -312,9 +322,9 @@ export class Orchestrator {
     }
     const candidate = this.config.models.find(model => model.provider === provider &&
       (requestedModel === undefined || model.model === requestedModel) && !model.account);
-    if (candidate) return;
+    if (candidate || provider === 'codex' || provider === 'qoder') return;
     if (this.config.models.length >= 256) throw new HttpError(400, 'The model catalog is full');
-    const defaults = { claude: 'opus', codex: 'gpt-5.3-codex', qoder: 'Efficient', kimi: 'kimi-code/kimi-for-coding' };
+    const defaults = { claude: 'opus', kimi: 'kimi-code/kimi-for-coding' };
     const model = defaults[provider];
     this.addNativeModel(provider, model, model);
   }
@@ -324,9 +334,11 @@ export class Orchestrator {
     const slug = model.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').slice(0, 64);
     const id = `${provider}-${slug}-${createHash('sha256').update(model).digest('hex').slice(0, 10)}`;
     if (this.config.models.some(entry => entry.id === id)) throw new HttpError(409, 'A configured model already uses this ID');
-    const added = modelSchema.parse({ id, name, model, provider, relative_cost });
+    const added = modelSchema.parse({
+      id, name: usesDiscoveredModels(provider) && name === model ? undefined : name, model, provider, relative_cost,
+    });
     const stored = modelSchema.array().parse(this.store.nativeModels());
-    this.store.saveNativeModels([...stored, added]);
+    this.store.saveNativeModels([...stored.filter(entry => entry.id !== id), added]);
     this.config.models.push(added);
   }
   private selectedModel(selection: string): Model {
@@ -345,6 +357,7 @@ export class Orchestrator {
         : undefined;
       return {
         ...model,
+        ...(usesDiscoveredModels(model.provider) && !model.account && !model.name ? { name: model.model } : {}),
         ...(rate === undefined ? {} : { name: `${model.name ?? model.model} · ${rate}×`, credit_multiplier: rate }),
         can_orchestrate: this.providers[model.provider]?.capabilities.canOrchestrate ?? false,
         runtime_capabilities: this.providers[model.provider]?.capabilities,

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { codexLoginFailure, hasCodexLogin, signInInteraction, nativeAuthRequest } from '../src/native-auth.js';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { configSchema } from '../src/config.js';
+import { NativeAuth, codexLoginFailure, hasCodexLogin, signInInteraction, nativeAuthRequest } from '../src/native-auth.js';
 
 const id = 'login';
 
@@ -46,4 +51,39 @@ test('rejects untrusted URLs, incomplete device prompts and terminal control inp
   assert.equal(nativeAuthRequest.safeParse({
     action: 'complete', owner: 'client', flowId: '23b71cfb-572f-4adb-a312-ccc025bc439e', code: 'code\nsecond command',
   }).success, false);
+});
+
+test('creates a writable private Codex home before launching device sign-in', { skip: process.platform !== 'linux' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'quotient-codex-login-test-'));
+  const credentialHome = join(root, 'credentials');
+  const binary = join(root, 'codex');
+  const auth = new NativeAuth(configSchema.parse({
+    workspace_roots: [root],
+    sessions: { codex_binary: binary, credential_home: credentialHome },
+  }));
+  try {
+    await mkdir(credentialHome);
+    // The core may drop privileges before running Codex.
+    await writeFile(binary, `#!/bin/sh
+set -eu
+test -d "$CODEX_HOME"
+test -w "$CODEX_HOME"
+umask 077
+printf '%s' '{"auth_mode":"chatgpt","tokens":{"access_token":"fixture","refresh_token":"fixture"}}' > "$CODEX_HOME/auth.json"
+`, { mode: 0o755 });
+    const owner = 'fixture';
+    // Keep the mock executable accessible to the login process.
+    await chmod(root, 0o755);
+    let status = await auth.handle('codex', { action: 'start', owner });
+    for (let attempt = 0; attempt < 100 && ['starting', 'verifying'].includes(status.phase); attempt++) {
+      await delay(10);
+      status = await auth.handle('codex', { action: 'status', owner });
+    }
+    assert.equal(status.phase, 'succeeded', status.message ?? undefined);
+    const saved = await auth.handle('codex', { action: 'status', owner: '' });
+    assert.ok('signedIn' in saved && saved.signedIn);
+  } finally {
+    await auth.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

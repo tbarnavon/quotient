@@ -1,8 +1,9 @@
-import { copyFile, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { Config, Model } from './config.js';
+import { hasCodexLogin } from './native-auth.js';
 import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
 import { lines } from './process.js';
 import { sessionEnv } from './sessions.js';
@@ -92,9 +93,12 @@ export async function discoverNativeModels(config: Config, provider: Model['prov
         if (frame.type === 'control_response' && frame.response?.request_id === 'models') return claudeModelChoices(frame.response.response);
       }
     } else if (provider === 'codex' && codex_binary) {
-      // Codex requires an existing CODEX_HOME even during a model-only probe before first sign-in.
-      await mkdir(env.CODEX_HOME, { mode: 0o700 });
-      await copyState(credential_home, home, ['.codex/auth.json']);
+      const authFile = '.codex/auth.json';
+      await copyState(credential_home, home, [authFile]);
+      const auth = await readFile(join(home, authFile)).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (!auth || !hasCodexLogin(auth)) return [];
       let send!: (line: string) => void;
       for await (const line of lines(codex_binary, ['-c', 'cli_auth_credentials_store="file"', 'app-server'], options, write => {
         send = write;

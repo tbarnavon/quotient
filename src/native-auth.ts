@@ -47,6 +47,9 @@ export function hasCodexLogin(data: Buffer): boolean {
 }
 
 export function codexLoginFailure(output: string): string {
+  if (/CODEX_HOME.*(?:does not exist|not a directory|permission denied)/i.test(output)) {
+    return 'Quotient could not initialize the Codex sign-in directory on the core server.';
+  }
   if (/device code login is not enabled/i.test(output)) {
     return 'Enable device code authorization in ChatGPT security settings or ask your workspace admin to enable it. Then start sign-in again.';
   }
@@ -180,15 +183,18 @@ export class NativeAuth {
       home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-login-'));
       const temp = join(home, 'tmp');
       await mkdir(temp, { mode: 0o700 });
+      const codexHome = join(home, '.codex');
+      if (provider === 'codex') await mkdir(codexHome, { mode: 0o700 });
       const identity = process.getuid?.() === 0 ? { uid: 65534, gid: 65534 } : {};
       if (identity.uid !== undefined) {
         await chown(temp, identity.uid, identity.gid);
+        if (provider === 'codex') await chown(codexHome, identity.uid, identity.gid);
         await chown(home, identity.uid, identity.gid);
       }
       const env = {
         ...sessionEnv(home), BROWSER: 'true', TERM: 'dumb', NO_COLOR: '1', DO_NOT_TRACK: '1',
         CLAUDE_CONFIG_DIR: undefined,
-        CODEX_HOME: join(home, '.codex'), QODER_CONFIG_DIR: join(home, '.qoder'), KIMI_CODE_HOME: join(home, '.kimi-code'),
+        CODEX_HOME: codexHome, QODER_CONFIG_DIR: join(home, '.qoder'), KIMI_CODE_HOME: join(home, '.kimi-code'),
       };
       const sessions = this.config.sessions;
       let command: string, args: string[];

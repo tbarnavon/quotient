@@ -183,7 +183,7 @@ test('slow native discovery leaves a catalog available while the probe completes
   try {
     await f.engine.registerNativeProvider('qoder', undefined, 1);
     assert.deepEqual(f.engine.catalog().pendingNativeModels, ['qoder']);
-    assert.ok(f.engine.catalog().models.some(model => model.name === 'Efficient'));
+    assert.ok(!f.engine.catalog().models.some(model => model.provider === 'qoder'));
     release();
     await f.engine.registerNativeProvider('qoder');
     assert.deepEqual(f.engine.catalog().pendingNativeModels, []);
