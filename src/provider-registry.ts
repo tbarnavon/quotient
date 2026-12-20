@@ -5,6 +5,8 @@ import { CliProvider } from './providers.js';
 import { QoderProvider } from './qoder.js';
 import { KimiProvider } from './kimi.js';
 import type { UsageLookup } from './usage-lookup.js';
+import { discoverNativeModels } from './model-discovery.js';
+import type { Model } from './config.js';
 
 export function configureBundledAdapters(config: Config): void {
   config.sessions.codex_binary ??= '/usr/local/bin/quotient-codex';
@@ -21,10 +23,14 @@ export function providers(config: Config, sessions?: SessionRuntime, usage?: Usa
     if (!account) throw new Error('Unknown provider account');
     return account.credential_home;
   };
-  return {
+  const registered: Partial<Record<Model['provider'], Provider>> = {
     claude: new CliProvider('claude', 'claude', sessions, accounts, home),
     ...(codex ? { codex: new CliProvider('codex', codex, sessions, accounts, home) } : {}),
     ...(qoder ? { qoder: new QoderProvider(qoder, sessions, accountHome('qoder')) } : {}),
     ...(kimi ? { kimi: new KimiProvider(kimi, sessions, accountHome('kimi'), usage?.kimiReset.bind(usage)) } : {}),
   };
+  for (const [provider, adapter] of Object.entries(registered)) {
+    adapter.listModels = () => discoverNativeModels(config, provider as Model['provider']);
+  }
+  return registered;
 }

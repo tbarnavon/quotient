@@ -79,7 +79,7 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude') {
   await call('initialize', { protocolVersion: 2 });
   const opened = await call('session/new', { cwd: path, mcpServers: [{ command: 'never-execute-this', args: [] }] });
   assert.ok(opened.result, JSON.stringify(opened));
-  return { bridge, call, messages, id: opened.result.sessionId as string, opened: opened.result, path, config, url, store, resetAt };
+  return { bridge, call, messages, id: opened.result.sessionId as string, opened: opened.result, path, config, url, store, resetAt, provider };
 }
 
 test('scoped ACP sessions offer Orchestrator or direct models from the explicit provider', async t => {
@@ -123,6 +123,33 @@ test('app model registration is authenticated, idempotent and available to Orche
   const prompt = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'model from the app' }] });
   assert.ok(prompt.result, JSON.stringify(prompt));
   assert.match(JSON.stringify(f.messages), /answer new-app-model/);
+});
+
+test('discovers exact provider models once and offers them in ACP without changing older selections', async t => {
+  const f = await fixture(t, 'claude');
+  let probes = 0;
+  f.provider.listModels = async () => {
+    probes++;
+    return [{ model: 'claude-opus-5-5', name: 'Opus 5.5', relative_cost: 3 }];
+  };
+  const register = () => fetch(`${f.url}/settings/native-provider`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: 'claude' }),
+  });
+  const responses = await Promise.all([register(), register()]);
+  assert.equal(probes, 1);
+  for (const response of responses) assert.equal(response.status, 200);
+  const catalog = await responses[0].json() as { models: Array<{ id: string; name: string; model: string }> };
+  await responses[1].body?.cancel();
+  const exact = catalog.models.find(model => model.model === 'claude-opus-5-5');
+  assert.ok(exact);
+  assert.equal(exact.name, 'Opus 5.5');
+  const opened = await f.call('session/new', { cwd: f.path, mcpServers: [] });
+  assert.equal(opened.result.models.currentModelId, 'claude-opus');
+  assert.ok(opened.result.models.availableModels.some((model: { modelId: string }) => model.modelId === exact.id));
+  assert.deepEqual((await f.call('session/set_model', { sessionId: f.id, modelId: exact.id })).result, {});
+  await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'exact model' }] });
+  assert.match(JSON.stringify(f.messages), /answer claude-opus-5-5/);
 });
 
 test('ACP quota failures carry the provider reset time and keep the session for resume', async t => {

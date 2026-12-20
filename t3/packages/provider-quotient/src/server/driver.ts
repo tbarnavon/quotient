@@ -365,7 +365,7 @@ const catalog = Effect.fn("QuotientDriver.catalog")(
     );
     return yield* decodeCatalog(output.toString("utf8"));
   },
-  Effect.timeout("4 seconds"),
+  Effect.timeout("11 seconds"),
   Effect.provide(FetchHttpClient.layer),
   Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
   Effect.provideService(HttpClient.TracerPropagationEnabled, false),

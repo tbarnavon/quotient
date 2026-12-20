@@ -1,0 +1,109 @@
+import { copyFile, lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { z } from 'zod';
+import type { Config, Model } from './config.js';
+import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
+import { lines } from './process.js';
+import { sessionEnv } from './sessions.js';
+
+export const nativeModelId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/);
+export type DiscoveredModel = { model: string; name: string; relative_cost?: number };
+const named = z.string().trim().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/u);
+const claudeModel = z.object({ resolvedModel: nativeModelId.optional(), value: nativeModelId, displayName: named });
+const codexModel = z.object({ model: nativeModelId, displayName: named, hidden: z.boolean().optional() });
+
+export function claudeModelChoices(response: unknown): DiscoveredModel[] {
+  const values = z.object({ models: z.array(z.unknown()).max(256) }).safeParse(response);
+  if (!values.success) return [];
+  return values.data.models.flatMap(entry => {
+    const result = claudeModel.safeParse(entry);
+    if (!result.success || result.data.value === 'default') return [];
+    const { value, resolvedModel, displayName } = result.data;
+    const model = resolvedModel ?? value;
+    const version = /^claude-[a-z]+-([0-9]+(?:-[0-9]+)?)(?:-|$)/.exec(model)?.[1]?.replaceAll('-', '.');
+    const name = version && !displayName.includes(version) ? `${displayName} ${version}` : displayName;
+    const relative_cost = /(?:^|-)haiku(?:-|$)/.test(model) ? 0.3 : /(?:^|-)fable(?:-|$)/.test(model) ? 6 : /(?:^|-)opus(?:-|$)/.test(model) ? 3 : 1;
+    return [{ model, name, relative_cost }];
+  });
+}
+
+export function qoderModelChoices(output: string[]): DiscoveredModel[] {
+  const header = output.findIndex(line => line.trim() === 'MODEL');
+  if (header < 0) return [];
+  return output.slice(header + 1).flatMap(line => {
+    const id = nativeModelId.safeParse(line.trim());
+    // Custom providers have a parenthesized ID. Only the built-in model names use our subscription.
+    return id.success ? [{ model: id.data, name: id.data }] : [];
+  });
+}
+
+const noHooks = '{"disableAllHooks":true}';
+const emptyMcp = '{"mcpServers":{}}';
+
+async function copyState(source: string, home: string, names: string[]) {
+  for (const name of names) {
+    const path = join(source, name);
+    try {
+      const file = await lstat(path);
+      if (!file.isFile() || (file.mode & 0o007) || file.size > 1024 * 1024 || await realpath(path) !== path) continue;
+      const target = join(home, name);
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      await copyFile(path, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+}
+
+export async function discoverNativeModels(config: Config, provider: Model['provider']): Promise<DiscoveredModel[]> {
+  const { credential_home, codex_binary, qoder_entry } = config.sessions;
+  if (provider === 'kimi') return (await kimiSessionConfig(credential_home)).models;
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-models-'));
+  const signal = AbortSignal.timeout(8000);
+  try {
+    await mkdir(join(home, 'tmp'), { mode: 0o700 });
+    const env = { ...sessionEnv(home), NO_COLOR: '1', DO_NOT_TRACK: '1', CODEX_HOME: join(home, '.codex'), QODER_CONFIG_DIR: join(home, '.qoder') };
+    const options = { cwd: home, env, signal };
+    if (provider === 'claude') {
+      await copyState(credential_home, home, ['.claude/.credentials.json', '.claude.json']);
+      const input = JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n';
+      for await (const line of lines('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+        '--strict-mcp-config', '--mcp-config', emptyMcp, '--setting-sources', '', '--tools', '', '--settings', noHooks], options, input)) {
+        const frame = JSON.parse(line);
+        if (frame.type === 'control_response' && frame.response?.request_id === 'models') return claudeModelChoices(frame.response.response);
+      }
+    } else if (provider === 'codex' && codex_binary) {
+      await copyState(credential_home, home, ['.codex/auth.json']);
+      let send!: (line: string) => void;
+      for await (const line of lines(codex_binary, ['-c', 'cli_auth_credentials_store="file"', 'app-server'], options, write => {
+        send = write;
+        send(JSON.stringify({ id: 1, method: 'initialize', params: { clientInfo: { name: 'quotient', version: '0.0.1' } } }));
+      })) {
+        const frame = JSON.parse(line);
+        if (frame.id === 1) {
+          if (!frame.result) return [];
+          send(JSON.stringify({ method: 'initialized' }));
+          send(JSON.stringify({ id: 2, method: 'model/list', params: { limit: 100, includeHidden: false } }));
+        }
+        if (frame.id === 2) {
+          const result = z.object({ data: z.array(z.unknown()).max(256) }).safeParse(frame.result);
+          return result.success ? result.data.data.flatMap(entry => {
+            const item = codexModel.safeParse(entry);
+            return item.success && !item.data.hidden ? [{ model: item.data.model, name: item.data.displayName }] : [];
+          }) : [];
+        }
+      }
+    } else if (provider === 'qoder' && qoder_entry) {
+      // Avoid starting the CLI's interactive login from a catalog refresh.
+      await lstat(join(credential_home, '.qoder/.auth/user'));
+      await copyState(credential_home, home, ['.qoder/.auth/user', '.qoder/.auth/machine_id']);
+      const { entry } = await nodeProviderEntry('qoder', qoder_entry);
+      const output: string[] = [];
+      for await (const line of lines(process.execPath, [entry, '--list-models', '--strict-mcp-config', '--mcp-config', emptyMcp,
+        '--setting-sources', '', '--settings', noHooks], options)) output.push(line);
+      return qoderModelChoices(output);
+    }
+    return [];
+  } finally { await rm(home, { recursive: true, force: true }); }
+}

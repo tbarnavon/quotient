@@ -108,13 +108,16 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
       if (req.method === 'POST' && login && nativeAuth) {
         res.setHeader('Cache-Control', 'no-store');
         const provider = executionProvider.parse(login[1]);
-        return json(res, 200, await nativeAuth.handle(provider, nativeAuthRequest.parse(await body(req))));
+        const input = nativeAuthRequest.parse(await body(req));
+        const state = await nativeAuth.handle(provider, input);
+        if (input.action === 'status' && state.phase === 'succeeded') engine.invalidateNativeModelDiscovery(provider);
+        return json(res, 200, state);
       }
       if (req.method === 'POST' && req.url === '/settings/native-provider') {
         const { provider, model } = z.object({
           provider: executionProvider, model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/).optional(),
         }).strict().parse(await body(req));
-        engine.registerNativeProvider(provider, model);
+        await engine.registerNativeProvider(provider, model);
         return json(res, 200, engine.catalog());
       }
       if (req.method === 'PATCH' && req.url === '/settings/orchestrator') {

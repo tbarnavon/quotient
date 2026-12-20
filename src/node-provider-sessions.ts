@@ -50,7 +50,7 @@ const kimiModel = z.object({
   display_name: z.string().optional(), support_efforts: z.array(z.string()).optional(), default_effort: z.string().optional(),
 });
 
-export async function kimiSessionConfig(home: string, model?: string): Promise<{ contents: string; credential: string; model: string }> {
+export async function kimiSessionConfig(home: string, model?: string) {
   const path = join(home, '.kimi-code/config.toml');
   if (await realpath(path) !== path) throw new Error('Kimi login configuration must be a regular file');
   let input: { providers: Record<string, unknown>; models: Record<string, unknown>; default_model?: string };
@@ -73,6 +73,7 @@ export async function kimiSessionConfig(home: string, model?: string): Promise<{
   const provider = providerResult.data;
   return {
     model: selected,
+    models: Object.entries(models).map(([id, entry]) => ({ model: id, name: entry.display_name ?? id })),
     credential: `.kimi-code/credentials/${provider.oauth.key.slice('oauth/'.length)}.json`,
     contents: stringify({ default_model: selected, telemetry: false,
       providers: { 'managed:kimi-code': provider }, models,

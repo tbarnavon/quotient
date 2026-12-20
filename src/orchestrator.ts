@@ -3,6 +3,7 @@ import { realpath, mkdir, mkdtemp, chmod, chown, lstat } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { z } from 'zod';
 import { modelSchema, type Config, type Model } from './config.js';
+import { nativeModelId } from './model-discovery.js';
 import { HttpError } from './http.js';
 import { brief, instructions } from './prompts.js';
 import { sessionIdentity } from './sessions.js';
@@ -184,18 +185,46 @@ export class Orchestrator {
     if (!this.providers[model.provider].capabilities.canOrchestrate) throw new HttpError(400, 'This model cannot run the Orchestrator');
     this.store.setOrchestratorModel(id);
   }
-  registerNativeProvider(provider: Model['provider'], requestedModel?: string): void {
+  private readonly discovered = new Map<Model['provider'], { expiresAt: number; refresh: Promise<void> }>();
+
+  invalidateNativeModelDiscovery(provider: Model['provider']): void {
+    this.discovered.delete(provider);
+  }
+
+  async registerNativeProvider(provider: Model['provider'], requestedModel?: string): Promise<void> {
     if (!this.providers[provider]?.capabilities.canOrchestrate) throw new HttpError(400, `${provider} requires its official Quotient adapter on the core server`);
+    const adapter = this.providers[provider];
+    if (adapter.listModels) {
+      let entry = this.discovered.get(provider);
+      if (!entry || entry.expiresAt <= Date.now()) {
+        const refresh = adapter.listModels().then(models => {
+          for (const model of models) {
+            if (this.config.models.length >= 256) break;
+            if (nativeModelId.safeParse(model.model).success && model.name.length > 0 && model.name.length <= 100) {
+              this.addNativeModel(provider, model.model, model.name, model.relative_cost);
+            }
+          }
+        }).catch(() => undefined);
+        entry = { expiresAt: Date.now() + 60_000, refresh };
+        this.discovered.set(provider, entry);
+      }
+      await entry.refresh;
+    }
     const candidate = this.config.models.find(model => model.provider === provider &&
       (requestedModel === undefined || model.model === requestedModel) && !model.account);
     if (candidate) return;
     if (this.config.models.length >= 256) throw new HttpError(400, 'The model catalog is full');
     const defaults = { claude: 'opus', codex: 'gpt-5.3-codex', qoder: 'Efficient', kimi: 'kimi-code/kimi-for-coding' };
     const model = requestedModel ?? defaults[provider];
+    this.addNativeModel(provider, model, model);
+  }
+
+  private addNativeModel(provider: Model['provider'], model: string, name: string, relative_cost = 1): void {
+    if (this.config.models.some(entry => entry.provider === provider && entry.model === model && !entry.account)) return;
     const slug = model.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').slice(0, 64);
     const id = `${provider}-${slug}-${createHash('sha256').update(model).digest('hex').slice(0, 10)}`;
     if (this.config.models.some(entry => entry.id === id)) throw new HttpError(409, 'A configured model already uses this ID');
-    const added = modelSchema.parse({ id, name: model, model, provider, relative_cost: 1 });
+    const added = modelSchema.parse({ id, name, model, provider, relative_cost });
     const stored = modelSchema.array().parse(this.store.nativeModels());
     this.store.saveNativeModels([...stored, added]);
     this.config.models.push(added);
