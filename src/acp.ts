@@ -77,7 +77,7 @@ export class AcpBridge {
     return JSON.parse(text) as T;
   }
   private session(id: string): Chat { const chat = this.sessions.get(id); if (!chat) throw new RpcError(-32602, 'Session is not loaded'); return chat; }
-  private async refreshCatalog(): Promise<void> { this.catalog = catalogSchema.parse(await this.request('/models', 'GET', undefined, AbortSignal.timeout(4000), 65536)); }
+  private async refreshCatalog(): Promise<void> { this.catalog = catalogSchema.parse(await this.request('/models', 'GET', undefined, AbortSignal.timeout(4000), 512 * 1024)); }
   private availableModels() {
     return this.catalog!.models.filter(model => model.can_orchestrate &&
       (!this.scope || (this.scope === 'orchestrator' ? model.id === orchestratorSelection : model.provider === this.scope)));

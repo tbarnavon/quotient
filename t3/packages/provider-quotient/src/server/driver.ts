@@ -81,6 +81,7 @@ const FailureData = Schema.Struct({
 const Catalog = Schema.Struct({
   defaultModel: Schema.String,
   orchestratorModel: Schema.optionalKey(Schema.String),
+  pendingNativeModels: Schema.optionalKey(Schema.Array(Schema.String)),
   models: Schema.Array(
     Schema.Struct({
       id: Schema.String,
@@ -358,7 +359,7 @@ const catalog = Effect.fn("QuotientDriver.catalog")(
       Stream.runFoldEffect(
         (): Buffer => Buffer.alloc(0),
         (previous, chunk) =>
-          previous.length + chunk.length > 65536
+          previous.length + chunk.length > 512 * 1024
             ? Effect.fail(new QuotientConnectionError({ detail: "Catalog exceeds its limit" }))
             : Effect.succeed(Buffer.concat([previous, chunk])),
       ),
@@ -471,7 +472,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       enabled,
       installed: data !== undefined,
       version: null,
-      status: !enabled ? "disabled" : data ? "ready" : "error",
+      status: !enabled ? "disabled" : data && !message ? "ready" : "error",
       auth: {
         status: signedIn === undefined ? "unknown" : signedIn ? "authenticated" : "unauthenticated",
         ...(native ? { canLogout: false } : {}),
@@ -537,6 +538,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     ),
   );
   const settingsLock = yield* Semaphore.make(1);
+  let lastCatalog: typeof Catalog.Type | undefined;
   const refresh = enabled
     ? settingsLock.withPermit(
         Effect.gen(function* () {
@@ -548,25 +550,19 @@ const create = Effect.fn("QuotientDriver.create")(function* (
                 owner: "",
               }).pipe(Effect.option)
             : Option.none();
+          const signedIn = Option.getOrUndefined(login)?.signedIn;
           const value = yield* catalog(config, registration).pipe(
-            Effect.map((data) =>
-              snapshot(
-                checkedAt,
-                data,
-                undefined,
-                usageAccess,
-                Option.getOrUndefined(login)?.signedIn,
-              ),
-            ),
-            Effect.orElseSucceed(() =>
-              snapshot(
-                checkedAt,
-                undefined,
-                native
-                  ? `Could not register ${native.label} with the Quotient core`
-                  : "Quotient core is unavailable or its connection is invalid",
-              ),
-            ),
+            Effect.map((data) => {
+              lastCatalog = data;
+              return snapshot(checkedAt, data, undefined, usageAccess, signedIn);
+            }),
+            Effect.orElseSucceed(() => {
+              const message = native
+                ? `Could not refresh ${native.label} from the Quotient core`
+                : "Quotient core is unavailable or its connection is invalid";
+              // Keep a previously discovered list during a transient core or provider failure.
+              return snapshot(checkedAt, lastCatalog, message, usageAccess, signedIn);
+            }),
           );
           yield* SubscriptionRef.set(current, value);
           return value;
@@ -574,11 +570,15 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       )
     : SubscriptionRef.get(current);
   yield* refresh;
-  if (enabled && (!native || native.provider === "qoder")) {
-    // Display refreshed credit multipliers even while the model picker stays open.
-    yield* Effect.forever(Effect.sleep("1 minute").pipe(Effect.andThen(refresh))).pipe(
-      Effect.forkScoped,
-    );
+  if (enabled) {
+    // Publish models discovered after startup even while the model picker stays open.
+    yield* Effect.forever(
+      Effect.suspend(() => {
+        const pending = lastCatalog?.pendingNativeModels;
+        const waiting = pending?.some((provider) => !native || provider === native.provider);
+        return Effect.sleep(waiting ? "2 seconds" : "1 minute").pipe(Effect.andThen(refresh));
+      }),
+    ).pipe(Effect.forkScoped);
   }
   const auth =
     enabled && native

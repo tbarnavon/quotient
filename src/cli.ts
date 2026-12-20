@@ -109,7 +109,7 @@ async function main(): Promise<void> {
     const server = apiServer(engine, token, usageLookup, knowledge, nativeAuth);
     await listen(server, config.server.port, config.server.host);
     usageLookup.startQoderRefresh();
-    engine.startQoderModelRefresh();
+    engine.startNativeModelRefresh();
     knowledge.start();
     console.log(`Quotient v0 listening on ${config.server.host}:${config.server.port}`);
     let closing = false;

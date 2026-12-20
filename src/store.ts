@@ -117,6 +117,15 @@ export class Store {
   saveNativeModels(models: Model[]): void {
     this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('native_models',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(models));
   }
+  qoderRateSnapshot(): unknown {
+    const stored = this.db.prepare("SELECT value FROM server_preferences WHERE key='qoder_model_rates'").get()?.value;
+    try { return typeof stored === 'string' ? JSON.parse(stored) : undefined; }
+    catch { return undefined; }
+  }
+  saveQoderRateSnapshot(snapshot: { observedAt: number; rates: Array<[string, number]> } | null): void {
+    if (snapshot === null) this.db.prepare("DELETE FROM server_preferences WHERE key='qoder_model_rates'").run();
+    else this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('qoder_model_rates',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(snapshot));
+  }
   transcript(chat: string): { id: string; original_text: string }[] { return this.db.prepare('SELECT id,original_text FROM prompts WHERE chat_id=? ORDER BY ts,rowid').all(chat) as { id: string; original_text: string }[]; }
   chats(): Chat[] { return this.db.prepare('SELECT * FROM chats ORDER BY created_at DESC').all() as Chat[]; }
   session(chat: string, session: string, key = 'claude/default'): void { this.db.prepare('UPDATE chats SET session_id=?,session_key=? WHERE id=?').run(session, key, chat); }

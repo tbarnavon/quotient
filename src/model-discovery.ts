@@ -76,7 +76,8 @@ export async function discoverNativeModels(config: Config, provider: Model['prov
   const { credential_home, codex_binary, qoder_entry } = config.sessions;
   if (provider === 'kimi') return (await kimiSessionConfig(credential_home)).models;
   const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-models-'));
-  const signal = AbortSignal.timeout(8000);
+  // Qoder authenticates the SDK daemon before fetching the live account catalog.
+  const signal = AbortSignal.timeout(provider === 'qoder' ? 30_000 : 8_000);
   try {
     await mkdir(join(home, 'tmp'), { mode: 0o700 });
     const env = { ...sessionEnv(home), NO_COLOR: '1', DO_NOT_TRACK: '1', CODEX_HOME: join(home, '.codex'), QODER_CONFIG_DIR: join(home, '.qoder') };
@@ -90,6 +91,8 @@ export async function discoverNativeModels(config: Config, provider: Model['prov
         if (frame.type === 'control_response' && frame.response?.request_id === 'models') return claudeModelChoices(frame.response.response);
       }
     } else if (provider === 'codex' && codex_binary) {
+      // Codex requires an existing CODEX_HOME even during a model-only probe before first sign-in.
+      await mkdir(env.CODEX_HOME, { mode: 0o700 });
       await copyState(credential_home, home, ['.codex/auth.json']);
       let send!: (line: string) => void;
       for await (const line of lines(codex_binary, ['-c', 'cli_auth_credentials_store="file"', 'app-server'], options, write => {

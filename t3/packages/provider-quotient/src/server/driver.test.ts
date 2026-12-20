@@ -314,7 +314,11 @@ it.effect(
       expect((yield* first.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(80);
       expect((yield* second.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(42);
       state.fail = true;
-      expect((yield* first.snapshot.refresh).status).toBe("error");
+      expect(yield* first.snapshot.refresh).toMatchObject({
+        status: "error",
+        models: [{ slug: "quotient-orchestrator" }],
+        textGenerationModels: [{ slug: "fixture-model" }],
+      });
       expect((yield* second.snapshot.getSnapshot).status).toBe("ready");
     }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );

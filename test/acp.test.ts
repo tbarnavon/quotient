@@ -130,7 +130,11 @@ test('discovers exact provider models once and offers them in ACP without changi
   let probes = 0;
   f.provider.listModels = async () => {
     probes++;
-    return [{ model: 'claude-opus-5-5', name: 'Opus 5.5', relative_cost: 3 }];
+    return [
+      { model: 'claude-opus-5-5', name: 'Opus 5.5', relative_cost: 3 },
+      { model: 'claude-sonnet-5-5', name: 'Sonnet 5.5' },
+      { model: 'claude-haiku-5-5', name: 'Haiku 5.5', relative_cost: 0.3 },
+    ];
   };
   const register = () => fetch(`${f.url}/settings/native-provider`, {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -144,12 +148,37 @@ test('discovers exact provider models once and offers them in ACP without changi
   const exact = catalog.models.find(model => model.model === 'claude-opus-5-5');
   assert.ok(exact);
   assert.equal(exact.name, 'Opus 5.5');
+  assert.ok(catalog.models.every(model => !['opus', 'sonnet', 'haiku'].includes(model.model)));
+  assert.ok(f.config.models.every(model => !['opus', 'sonnet', 'haiku'].includes(model.model)));
   const opened = await f.call('session/new', { cwd: f.path, mcpServers: [] });
-  assert.equal(opened.result.models.currentModelId, 'claude-opus');
+  assert.notEqual(opened.result.models.currentModelId, 'claude-opus');
   assert.ok(opened.result.models.availableModels.some((model: { modelId: string }) => model.modelId === exact.id));
+  assert.ok(!opened.result.models.availableModels.some((model: { modelId: string }) => model.modelId === 'claude-opus'));
+  assert.equal(f.store.chat(f.id)?.model, 'claude-opus');
+  const resumed = await f.call('session/load', { sessionId: f.id, cwd: f.path, mcpServers: [] });
+  assert.equal(resumed.result.models.currentModelId, exact.id);
   assert.deepEqual((await f.call('session/set_model', { sessionId: f.id, modelId: exact.id })).result, {});
   await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'exact model' }] });
   assert.match(JSON.stringify(f.messages), /answer claude-opus-5-5/);
+});
+
+test('slow native discovery leaves a catalog available while the probe completes', async t => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture(t, 'orchestrator', async () => {
+    await pending;
+    return [{ model: 'auto', name: 'Auto' }];
+  });
+  t.after(release);
+  try {
+    await f.engine.registerNativeProvider('qoder', undefined, 1);
+    assert.deepEqual(f.engine.catalog().pendingNativeModels, ['qoder']);
+    assert.ok(f.engine.catalog().models.some(model => model.name === 'Efficient'));
+    release();
+    await f.engine.registerNativeProvider('qoder');
+    assert.deepEqual(f.engine.catalog().pendingNativeModels, []);
+    assert.ok(f.engine.catalog().models.some(model => model.name === 'Auto'));
+  } finally { release(); }
 });
 
 test('Qoder model titles track native rate changes without changing model IDs', async t => {
@@ -167,6 +196,10 @@ test('Qoder model titles track native rate changes without changing model IDs', 
   await f.engine.registerNativeProvider('qoder');
   const changed = f.engine.catalog().models.find(model => model.id === first.id);
   assert.equal(changed?.name, 'Efficient · 0×');
+  assert.deepEqual(f.store.qoderRateSnapshot(), {
+    observedAt: Date.now(),
+    rates: [['efficient', 0]],
+  });
 });
 
 test('ACP quota failures carry the provider reset time and keep the session for resume', async t => {

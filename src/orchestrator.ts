@@ -142,6 +142,33 @@ export class Orchestrator {
     for (const model of modelSchema.array().parse(store.nativeModels())) {
       if (!config.models.some(entry => entry.id === model.id)) config.models.push(model);
     }
+    const savedRates = z.object({
+      observedAt: z.number(),
+      rates: z.array(z.tuple([z.string().max(100), z.number().nonnegative()])).max(512),
+    }).safeParse(store.qoderRateSnapshot());
+    if (savedRates.success) {
+      this.qoderRates = new Map(savedRates.data.rates);
+      this.qoderRatesObservedAt = savedRates.data.observedAt;
+    }
+    this.replaceClaudeDefaults();
+  }
+  private readonly retiredClaudeIds = new Map<string, string>();
+
+  private replaceClaudeDefaults(): void {
+    for (const family of ['opus', 'sonnet', 'haiku']) {
+      const id = `claude-${family}`;
+      const replacement = this.config.models.findLast(model =>
+        model.provider === 'claude' && !model.account && model.model.startsWith(`${id}-`));
+      if (!replacement) continue;
+      const index = this.config.models.findIndex(model =>
+        model.id === id && model.provider === 'claude' && !model.account && model.model === family);
+      if (index >= 0) this.config.models.splice(index, 1);
+      if (index >= 0 || this.retiredClaudeIds.has(id)) this.retiredClaudeIds.set(id, replacement.id);
+    }
+  }
+
+  activeModelId(id: string): string {
+    return this.retiredClaudeIds.get(id) ?? id;
   }
   private emit(t: Turn, event: Event): void { this.store.event(t.id, event); t.sink(event); }
   private saveRun(t: Turn, notify = true): void {
@@ -167,7 +194,7 @@ export class Orchestrator {
     this.saveRun(ctx.turn, uncertain);
   }
   model(id: string): Model {
-    const model = this.config.models.find(m => m.id === id);
+    const model = this.config.models.find(m => m.id === this.activeModelId(id));
     if (!model) throw new HttpError(400, 'Unknown model');
     if (!this.providers[model.provider]) throw new HttpError(400, `Provider ${model.provider} is unavailable`);
     return model;
@@ -178,42 +205,63 @@ export class Orchestrator {
   }
   get orchestratorModel(): string {
     const stored = this.store.orchestratorModel();
-    const model = this.config.models.find(candidate => candidate.id === stored);
-    return model && this.providers[model.provider]?.capabilities.canOrchestrate ? model.id : this.config.orchestrator.model;
+    const active = stored ? this.activeModelId(stored) : undefined;
+    const model = this.config.models.find(candidate => candidate.id === active);
+    return model && this.providers[model.provider]?.capabilities.canOrchestrate
+      ? model.id
+      : this.activeModelId(this.config.orchestrator.model);
   }
   setOrchestratorModel(id: string): void {
     const model = this.model(id);
     if (!this.providers[model.provider].capabilities.canOrchestrate) throw new HttpError(400, 'This model cannot run the Orchestrator');
     this.store.setOrchestratorModel(id);
   }
-  private readonly discovered = new Map<Model['provider'], { expiresAt: number; refresh: Promise<void> }>();
-  private qoderRefresh?: NodeJS.Timeout;
+  private readonly discovered = new Map<Model['provider'], { expiresAt: number; pending: boolean; refresh: Promise<void> }>();
+  private nativeModelRefresh?: NodeJS.Timeout;
   private qoderRates = new Map<string, number>();
   private qoderRatesObservedAt = 0;
 
-  startQoderModelRefresh(): void {
-    if (this.qoderRefresh || !this.providers.qoder?.listModels) return;
+  startNativeModelRefresh(): void {
+    if (this.nativeModelRefresh) return;
     const refresh = () => {
-      if (this.config.models.some(model => model.provider === 'qoder' && !model.account)) {
-        void this.registerNativeProvider('qoder').catch(() => undefined);
+      const providers = new Set(this.config.models.filter(model => !model.account).map(model => model.provider));
+      for (const provider of providers) {
+        void this.registerNativeProvider(provider).catch(() => undefined);
       }
     };
     refresh();
     // The catalog cache caps native requests at one per ten minutes.
-    this.qoderRefresh = setInterval(refresh, 60_000).unref();
+    this.nativeModelRefresh = setInterval(refresh, 60_000).unref();
   }
 
   invalidateNativeModelDiscovery(provider: Model['provider']): void {
     this.discovered.delete(provider);
+    if (provider === 'qoder') {
+      this.qoderRates.clear();
+      this.qoderRatesObservedAt = 0;
+      this.store.saveQoderRateSnapshot(null);
+    }
   }
 
-  async registerNativeProvider(provider: Model['provider'], requestedModel?: string): Promise<void> {
+  async registerNativeProvider(provider: Model['provider'], requestedModel?: string, catalogWaitMs?: number): Promise<void> {
     if (!this.providers[provider]?.capabilities.canOrchestrate) throw new HttpError(400, `${provider} requires its official Quotient adapter on the core server`);
+    if (provider === 'claude' && requestedModel) {
+      const versionId = this.retiredClaudeIds.get(`claude-${requestedModel}`);
+      requestedModel = this.config.models.find(model => model.id === versionId)?.model ?? requestedModel;
+    }
+    if (requestedModel) {
+      const known = this.config.models.some(model => model.provider === provider && model.model === requestedModel && !model.account);
+      if (!known && this.config.models.length >= 256) throw new HttpError(400, 'The model catalog is full');
+      this.addNativeModel(provider, requestedModel, requestedModel);
+    }
     const adapter = this.providers[provider];
     if (adapter.listModels) {
       let entry = this.discovered.get(provider);
       if (!entry || entry.expiresAt <= Date.now()) {
-        const refresh = adapter.listModels().then(models => {
+        const probe = { expiresAt: Date.now() + 60_000, pending: true, refresh: Promise.resolve() };
+        probe.refresh = adapter.listModels().then(models => {
+          if (this.discovered.get(provider) !== probe) return;
+          if (models.length > 0) probe.expiresAt = Date.now() + qoderRefreshMs;
           if (provider === 'qoder' && models.some(model => model.creditMultiplier !== undefined)) {
             const rates = new Map<string, number>();
             for (const { model, name, creditMultiplier } of models) {
@@ -223,6 +271,7 @@ export class Orchestrator {
             }
             this.qoderRates = rates;
             this.qoderRatesObservedAt = Date.now();
+            this.store.saveQoderRateSnapshot({ observedAt: this.qoderRatesObservedAt, rates: Array.from(rates) });
           }
           for (const model of models) {
             if (this.config.models.length >= 256) break;
@@ -230,18 +279,28 @@ export class Orchestrator {
               this.addNativeModel(provider, model.model, model.name, model.relative_cost);
             }
           }
-        }).catch(() => undefined);
-        entry = { expiresAt: Date.now() + (provider === 'qoder' ? qoderRefreshMs : 60_000), refresh };
+          if (provider === 'claude') this.replaceClaudeDefaults();
+        }).catch(() => undefined).finally(() => { probe.pending = false; });
+        entry = probe;
         this.discovered.set(provider, entry);
       }
-      await entry.refresh;
+      if (catalogWaitMs === undefined) await entry.refresh;
+      else {
+        let timeout: NodeJS.Timeout | undefined;
+        try {
+          await Promise.race([entry.refresh, new Promise<void>(resolve => {
+            timeout = setTimeout(resolve, catalogWaitMs);
+            timeout.unref();
+          })]);
+        } finally { clearTimeout(timeout); }
+      }
     }
     const candidate = this.config.models.find(model => model.provider === provider &&
       (requestedModel === undefined || model.model === requestedModel) && !model.account);
     if (candidate) return;
     if (this.config.models.length >= 256) throw new HttpError(400, 'The model catalog is full');
     const defaults = { claude: 'opus', codex: 'gpt-5.3-codex', qoder: 'Efficient', kimi: 'kimi-code/kimi-for-coding' };
-    const model = requestedModel ?? defaults[provider];
+    const model = defaults[provider];
     this.addNativeModel(provider, model, model);
   }
 
@@ -276,7 +335,8 @@ export class Orchestrator {
         runtime_capabilities: this.providers[model.provider]?.capabilities,
       };
     });
-    return { defaultModel: orchestratorSelection, orchestratorModel,
+    const pendingNativeModels = [...this.discovered].flatMap(([provider, probe]) => probe.pending ? [provider] : []);
+    return { defaultModel: orchestratorSelection, orchestratorModel, pendingNativeModels,
       models: [{ id: orchestratorSelection, name: 'Orchestrator', provider: 'quotient', can_orchestrate: models.some(m => m.id === orchestratorModel && m.can_orchestrate), orchestrator_modes: this.fastAvailable ? ['efficient', 'fast'] : ['efficient'] }, ...models],
       quotas: this.store.quotas(), runtimeModes: ['supervised', 'auto-edits', 'full-access'] };
   }
@@ -907,7 +967,7 @@ export class Orchestrator {
   }
   stop(chatId: string): void { const turn = this.turns.get(chatId); if (!turn) throw new HttpError(404, 'No active turn'); turn.controller.abort(new Error('Turn stopped')); }
   async close(): Promise<void> {
-    clearInterval(this.qoderRefresh);
+    clearInterval(this.nativeModelRefresh);
     await Promise.all([...this.discovered.values()].map(entry => entry.refresh));
     for (const t of this.turns.values()) {
       if (t.run && t.status === 'ok') t.status = 'interrupted';
