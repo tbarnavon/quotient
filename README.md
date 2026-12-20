@@ -122,7 +122,7 @@ Run this on a Linux host with Docker Engine and Compose. The stack builds the co
 sudo install -d -o "$(id -u)" -g 1000 -m 2775 \
   /var/tmp/quotient-test/projects /var/tmp/quotient-test/projects/smoke \
   /var/tmp/quotient-test/scratch
-cp -n .env.exemple .env
+cp -n .env.example .env
 # Fill QUOTIENT_TEST_TOKEN and QUOTIENT_TEST_SPAWNER_TOKEN in .env.
 # Run openssl rand -hex 32 separately for each value.
 docker compose -f compose.test.yaml up -d --build
