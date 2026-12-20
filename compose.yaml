@@ -1,4 +1,13 @@
 services:
+  sandbox-image:
+    image: quotient-sandbox:0.0.1
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    user: "0:0"
+    restart: "no"
+    command: ["install", "-d", "-g", "1000", "-m", "2775", "/projects", "/scratch"]
+    volumes: [projects:/projects, scratch:/scratch]
   orchestrator:
     build:
       context: .
@@ -10,9 +19,8 @@ services:
       QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
       QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set a different spawner token}
     volumes:
-      - ./quotient.yaml:/app/quotient.yaml:ro
-      - /projects:/projects
-      - /scratch:/scratch
+      - projects:/projects
+      - scratch:/scratch
       - data:/data
       - knowledge:/app/knowledge
       - claude-home:/home/node
@@ -34,9 +42,8 @@ services:
     environment:
       QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
     volumes:
-      - ./quotient.yaml:/app/quotient.yaml:ro
-      - /projects:/projects
-      - /scratch:/scratch
+      - projects:/projects
+      - scratch:/scratch
       - fork-state:/fork-state
     depends_on:
       orchestrator:
@@ -48,16 +55,21 @@ services:
       target: spawner
     init: true
     restart: unless-stopped
+    depends_on:
+      sandbox-image:
+        condition: service_completed_successfully
     environment:
       QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set QUOTIENT_SPAWNER_TOKEN}
       QUOTIENT_INSTALLATION: ${COMPOSE_PROJECT_NAME}
+      QUOTIENT_VOLUME_WORKSPACES: "1"
     volumes:
-      - ./quotient.yaml:/app/quotient.yaml:ro
-      - /projects:/projects
-      - /scratch:/scratch
+      - projects:/projects
+      - scratch:/scratch
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [default]
 volumes:
+  projects:
+  scratch:
   data:
   knowledge:
   claude-home:

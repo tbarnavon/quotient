@@ -100,7 +100,13 @@ export const configSchema = z.object({
 export type Config = z.infer<typeof configSchema>;
 export type Model = Config['models'][number];
 export function loadConfig(path = process.env.QUOTIENT_CONFIG ?? 'quotient.yaml'): Config {
-  return configSchema.parse(parse(readFileSync(path, 'utf8')));
+  let contents: string;
+  try { contents = readFileSync(path, 'utf8'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EISDIR') throw new Error(`Quotient configuration path ${path} is a directory. Mount a YAML file at that path or remove the mount to use the image configuration.`, { cause: error });
+    throw error;
+  }
+  return configSchema.parse(parse(contents));
 }
 export function secret(name: string): string {
   const value = process.env[name];

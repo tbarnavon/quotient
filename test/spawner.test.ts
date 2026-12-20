@@ -38,6 +38,36 @@ test('container policy is unprivileged, networkless, bounded and credential-free
   assert.doesNotMatch(args.join(' '), /docker.sock|\.claude|ANTHROPIC|QUOTIENT_TOKEN/);
 });
 
+test('spawner uses Docker-assigned volume names and mounts only the selected directory', async t => {
+  const dir = await root(t);
+  const projects = join(dir, 'projects'), scratch = join(dir, 'scratch');
+  const project = join(projects, 'team', 'repo');
+  await mkdir(project, { recursive: true });
+  await mkdir(scratch);
+  const config = configSchema.parse({ workspace_roots: [projects], scratch_root: scratch });
+  const calls: string[][] = [];
+  const mounts = [
+    { Type: 'volume', Destination: projects, Name: 'coolify-projects', RW: true },
+    { Type: 'volume', Destination: scratch, Name: 'coolify-scratch', RW: true },
+    { Type: 'bind', Destination: '/var/run/docker.sock', RW: true },
+  ];
+  const spawner = new DockerSpawner(config, async args => {
+    calls.push(args);
+    return args[0] === 'inspect' ? { ...ok, stdout: JSON.stringify(mounts) } : ok;
+  }, 'test', 'abcdef123456');
+  const id = randomUUID();
+  const request = { action: 'create', id, chat_id: id, role: 'orchestrator', workspace: project, uid: 200001 };
+  await assert.rejects(spawner.action(request), /volumes have not been initialized/);
+  await spawner.recover();
+  await spawner.action(request);
+  const args = calls.find(args => args[0] === 'run')!;
+  assert.equal(args[args.indexOf('--mount') + 1], `type=volume,src=coolify-projects,dst=${project},volume-nocopy,volume-subpath=team/repo`);
+  assert.equal(args.filter(arg => arg === '--mount').length, 1);
+  await spawner.close();
+  mounts[1].Type = 'bind';
+  await assert.rejects(spawner.recover(), /Expected a writable Docker volume at .*scratch/);
+});
+
 test('spawner accepts only whitelisted operations and rejects concurrent exec', async t => {
   const dir = await root(t); const config = configSchema.parse({ workspace_roots: [dir] });
   const calls: string[][] = []; let release: (() => void) | undefined;

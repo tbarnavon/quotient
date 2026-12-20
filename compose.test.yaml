@@ -1,18 +1,11 @@
 name: quotient-test
 
-x-projects: &projects
-  type: bind
-  source: /var/tmp/quotient-test/projects
-  target: /var/tmp/quotient-test/projects
-  bind:
-    create_host_path: false
-x-scratch: &scratch
-  type: bind
-  source: /var/tmp/quotient-test/scratch
-  target: /var/tmp/quotient-test/scratch
-  bind:
-    create_host_path: false
-x-config: &config ./quotient.test.yaml:/app/quotient.yaml:ro
+x-projects: &projects projects:/var/tmp/quotient-test/projects
+x-scratch: &scratch scratch:/var/tmp/quotient-test/scratch
+x-test-build: &test-build
+  context: .
+  args:
+    QUOTIENT_CONFIG_SOURCE: quotient.test.yaml
 
 services:
   sandbox-image:
@@ -20,10 +13,13 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.sandbox
-    command: ["true"]
+    user: "0:0"
+    restart: "no"
+    command: ["install", "-d", "-g", "1000", "-m", "2775", "/var/tmp/quotient-test/projects", "/var/tmp/quotient-test/projects/smoke", "/var/tmp/quotient-test/scratch"]
+    volumes: [*projects, *scratch]
   spawner:
     build:
-      context: .
+      <<: *test-build
       target: spawner
     init: true
     depends_on:
@@ -31,15 +27,15 @@ services:
         condition: service_completed_successfully
     environment:
       QUOTIENT_INSTALLATION: ${COMPOSE_PROJECT_NAME}
+      QUOTIENT_VOLUME_WORKSPACES: "1"
       QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_TEST_SPAWNER_TOKEN:?Set a separate test spawner token}
     volumes:
-      - *config
       - *projects
       - *scratch
       - /var/run/docker.sock:/var/run/docker.sock
   orchestrator:
     build:
-      context: .
+      <<: *test-build
       target: orchestrator
     init: true
     depends_on: [spawner]
@@ -48,7 +44,6 @@ services:
       QUOTIENT_TOKEN: ${QUOTIENT_TEST_TOKEN:?Set a test API token}
       QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_TEST_SPAWNER_TOKEN:?Set a separate test spawner token}
     volumes:
-      - *config
       - *projects
       - *scratch
       - state:/data
@@ -62,7 +57,7 @@ services:
       retries: 20
   client:
     build:
-      context: .
+      <<: *test-build
       target: client
     init: true
     depends_on:
@@ -72,13 +67,14 @@ services:
     environment:
       QUOTIENT_TOKEN: ${QUOTIENT_TEST_TOKEN:?Set a test API token}
     volumes:
-      - *config
       - *projects
       - *scratch
       - fork-state:/fork-state
     networks: [client]
 
 volumes:
+  projects:
+  scratch:
   state:
   credentials:
   sessions:

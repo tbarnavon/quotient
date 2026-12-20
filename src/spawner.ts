@@ -3,6 +3,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { relative, isAbsolute, resolve, dirname, basename, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { hostname } from 'node:os';
 import { z } from 'zod';
 import type { Config } from './config.js';
 import { authorized, body, failure, HttpError, json, post } from './http.js';
@@ -64,12 +65,22 @@ export function installationId(config: Config, namespace = process.env.QUOTIENT_
   return createHash('sha256').update(JSON.stringify([namespace ?? null, config.data_dir])).digest('hex');
 }
 function containerName(installation: string, id: string): string { return `quotient-${id}-${installation.slice(0, 16)}`; }
-export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config)): string[] {
+function workspaceMount(path: string, volumes?: ReadonlyMap<string, string>): string {
+  if (!volumes) return `type=bind,src=${path},dst=${path}`;
+  // Prefer the deepest configured root when one root contains another.
+  for (const [root, name] of volumes) {
+    const subpath = relative(root, path);
+    if (subpath === '..' || subpath.startsWith('../') || isAbsolute(subpath)) continue;
+    return `type=volume,src=${name},dst=${path},volume-nocopy${subpath ? `,volume-subpath=${subpath}` : ''}`;
+  }
+  throw new Error('Workspace is outside the configured Docker volumes');
+}
+export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, string>): string[] {
   return ['run', '--detach', '--name', containerName(installation, id), '--label', 'quotient.managed=true', '--label', `quotient.installation=${installation}`,
     '--network', config.spawner.network, '--cpus', '1', '--memory', '1g', '--memory-swap', '1g', '--pids-limit', '128',
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
     '--user', `${uid}:${config.spawner.gid}`, '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
-    '--mount', `type=bind,src=${path},dst=${path}`, '--workdir', path,
+    '--mount', workspaceMount(path, volumes), '--workdir', path,
     '--env', 'HOME=/tmp/home', '--env', 'NPM_CONFIG_PREFIX=/tmp/home/.local', '--env', 'PYTHONUSERBASE=/tmp/home/.local', '--env', 'XDG_CACHE_HOME=/tmp/home/.cache', '--env', 'PATH=/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin', config.spawner.image, 'sleep', 'infinity'];
 }
 const requestSchema = z.discriminatedUnion('action', [
@@ -80,7 +91,9 @@ const requestSchema = z.discriminatedUnion('action', [
 export class DockerSpawner {
   private containers = new Map<string, { path: string; chatId: string; role: 'orchestrator' | 'worker'; uid: number; ready: boolean }>();
   private busy = new Set<string>();
-  constructor(private config: Config, private run: DockerRunner = dockerRun, private installation = installationId(config)) {}
+  private workspaceVolumes?: ReadonlyMap<string, string>;
+  constructor(private config: Config, private run: DockerRunner = dockerRun, private installation = installationId(config),
+    private volumeContainer = process.env.QUOTIENT_VOLUME_WORKSPACES === '1' ? hostname() : undefined) {}
   private async remove(id: string): Promise<void> {
     const result = await this.run(['rm', '-f', containerName(this.installation, id)], 10000);
     if (result.timedOut || (result.exitCode !== 0 && !/^Error response from daemon: No such container: /m.test(result.stderr))) {
@@ -96,6 +109,7 @@ export class DockerSpawner {
       if (r.action === 'create') {
         const path = await workspace(r.workspace, [...this.config.workspace_roots, this.config.scratch_root]);
         await protectWorkspace(path, this.config);
+        if (this.volumeContainer && !this.workspaceVolumes) throw new Error('Workspace volumes have not been initialized');
         const existing = this.containers.get(r.id);
         if (existing) {
           if (existing.path !== path || existing.chatId !== r.chat_id || existing.role !== r.role || existing.uid !== r.uid) throw new HttpError(409, 'Sandbox belongs to another conversation');
@@ -108,7 +122,7 @@ export class DockerSpawner {
         const container = { path, chatId: r.chat_id, role: r.role, uid: r.uid, ready: false };
         this.containers.set(r.id, container);
         try {
-          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation), 30000, signal);
+          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes), 30000, signal);
           if (result.exitCode !== 0 || result.timedOut) throw new Error(`Sandbox create failed: ${result.stderr}`);
           signal?.throwIfAborted();
           container.ready = true;
@@ -136,6 +150,23 @@ export class DockerSpawner {
     } finally { this.busy.delete(r.id); }
   }
   async recover(): Promise<void> {
+    if (this.volumeContainer) {
+      if (!/^[a-f0-9]{12,64}$/.test(this.volumeContainer)) throw new Error('Volume-backed spawner requires Docker’s default container hostname');
+      const mounts = await this.run(['inspect', '--type', 'container', '--format', '{{json .Mounts}}', this.volumeContainer], 10000);
+      if (mounts.exitCode !== 0 || mounts.timedOut || mounts.truncated) throw new Error('Cannot inspect the spawner’s workspace volume mounts');
+      const entries = z.array(z.object({ Type: z.string(), Destination: z.string(), Name: z.string().optional(), RW: z.boolean() })).parse(JSON.parse(mounts.stdout));
+      const roots = [...new Set([this.config.scratch_root, ...this.config.workspace_roots])].sort((a, b) => b.length - a.length);
+      const volumes = new Map<string, string>();
+      for (const root of roots) {
+        const mount = entries.find(entry => entry.Destination === root);
+        if (mount?.Type !== 'volume' || !mount.RW || !mount.Name || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(mount.Name)) {
+          throw new Error(`Expected a writable Docker volume at ${root}`);
+        }
+        volumes.set(await realpath(root), mount.Name);
+      }
+      if (new Set(volumes.values()).size !== roots.length) throw new Error('Workspace and scratch roots must use distinct Docker volumes');
+      this.workspaceVolumes = volumes;
+    }
     const result = await this.run(['ps', '-aq', '--filter', 'label=quotient.managed=true', '--filter', `label=quotient.installation=${this.installation}`], 10000);
     if (result.exitCode !== 0) throw new Error(`Docker unavailable: ${result.stderr}`);
     const ids = result.stdout.trim().split(/\s+/).filter(Boolean);

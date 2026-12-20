@@ -19,9 +19,11 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY knowledge ./knowledge
+ARG QUOTIENT_CONFIG_SOURCE=quotient.example.yaml
+COPY ${QUOTIENT_CONFIG_SOURCE} ./quotient.yaml
 
 FROM base AS spawner
-RUN apt-get update && apt-get install -y --no-install-recommends docker.io && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends docker-cli && rm -rf /var/lib/apt/lists/*
 CMD ["node", "dist/src/cli.js", "spawner"]
 
 FROM node:24.24.0-trixie-slim AS provider-build
@@ -67,5 +69,6 @@ COPY --from=fork-build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
+COPY --from=base /app/quotient.yaml ./quotient.yaml
 COPY --from=fork-build /opt/quotient-t3 ./t3/apps/server
 CMD ["node", "dist/src/cli.js", "t3", "--fork-home", "/fork-state", "--url", "http://orchestrator:4317", "--host", "0.0.0.0", "--port", "4319", "--no-browser"]

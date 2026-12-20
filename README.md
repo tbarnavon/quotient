@@ -116,12 +116,9 @@ Desktop is configured as a remote client, with local/WSL backends and auto-updat
 
 ### Disposable test stack
 
-Run this on a Linux host with Docker Engine and Compose. The stack builds the core, T3 client, spawner, and sandbox images from the checkout. It uses its own volumes and binds the API and T3 client to loopback ports `44317` and `44319`. The workspace and scratch directories have identical host and container paths so the spawner can bind them into model sandboxes.
+Run this on a Linux host with Docker Engine 26 or newer and Compose. The stack builds the core, T3 client, spawner, and sandbox images from the checkout with `quotient.test.yaml` in the application images. Projects, scratch work, credentials, sessions, and application state use named volumes. The spawner connects to the host Docker socket. The API and T3 client bind to host loopback ports `44317` and `44319`.
 
 ```sh
-sudo install -d -o "$(id -u)" -g 1000 -m 2775 \
-  /var/tmp/quotient-test/projects /var/tmp/quotient-test/projects/smoke \
-  /var/tmp/quotient-test/scratch
 cp -n .env.example .env
 # Fill QUOTIENT_TEST_TOKEN and QUOTIENT_TEST_SPAWNER_TOKEN in .env.
 # Run openssl rand -hex 32 separately for each value.
@@ -144,15 +141,14 @@ Open **Usage → Quotient usage** and refresh to see both snapshots. The same te
 
 ### Standard deployment
 
-One Linux Docker host, one spawner instance. Host workspace paths must match mount paths **exactly** across the fork server, core, spawner and sandboxes. The supplied Compose file uses `/projects`; provision workspace directories and files as writable by the configured sandbox GID (default 1000), including group-writable existing files and group-writable/searchable directories. Session processes share that workspace group and use umask 0002; Landlock restricts them to the selected project despite shared group access. Quotient does **not** recursively change host-mounted ownership, modes or ACLs. Do not use a directory containing credentials as a workspace root.
+Use one Linux Docker host with Engine 26 or newer and one spawner instance. The standard images include `quotient.example.yaml` as their configuration. Compose initializes named project and scratch volumes at `/projects` and `/scratch`. Create or clone projects into `/projects` from the client container, and give imported files and directories group write access for the sandbox GID (default 1000). Each sandbox mounts its selected project directory from the volume. If you have files in the old host-bound folders, copy them into the new volumes to use them from this deployment.
+
+Edit `quotient.example.yaml` before rebuilding if you need a custom standard deployment. Keep its workspace and scratch paths in sync with the Compose volume destinations.
 
 ```sh
-cp quotient.example.yaml quotient.yaml
-# Export both tokens as above; prepare /projects with appropriate ownership.
-docker build -f Dockerfile.sandbox -t quotient-sandbox:0.0.1 .
-docker compose build
-docker compose run --rm --no-deps orchestrator claude auth login
-docker compose up -d
+# Set QUOTIENT_TOKEN and QUOTIENT_SPAWNER_TOKEN in .env.
+docker compose up -d --build
+docker compose exec orchestrator claude auth login
 docker compose exec client node t3/apps/server/dist/bin.mjs auth pairing create \
   --base-dir /fork-state --base-url http://127.0.0.1:4319
 ```
@@ -162,7 +158,7 @@ Compose builds the core and the fork server as separate services. The core API b
 To enable Codex, set `sessions.codex_binary` to `/usr/local/bin/quotient-codex` and add a `provider: codex` model using your Codex model ID. The core image pins Codex CLI 0.174.0. Use the official CLI to save a ChatGPT login in the persisted credential home:
 
 ```sh
-docker compose run --rm --no-deps orchestrator codex -c 'cli_auth_credentials_store="file"' login --device-auth
+docker compose exec orchestrator codex -c 'cli_auth_credentials_store="file"' login --device-auth
 ```
 
 For a named Codex account, set its `credential_home` to the directory containing `.codex/auth.json` and reference the account ID from the model. Selecting that model as `orchestrator.model` makes Codex the default. Live login refresh and workspace coding remain to be verified on a Docker host.
@@ -170,8 +166,8 @@ For a named Codex account, set its `credential_home` to the directory containing
 To enable Qoder CLI **1.2.1** or Kimi Code **2.9.0**, uncomment the provider entry in `sessions` and add a model as shown in [quotient.example.yaml](quotient.example.yaml). Use the native model ID from your subscription. Qoder uses its headless JSON stream and Kimi uses its native ACP server. Both use a private login home and the same scoped workspace tools. Kimi token accounting uses estimates when the CLI reports only context usage.
 
 ```sh
-docker compose run --rm --no-deps orchestrator qodercli login
-docker compose run --rm --no-deps orchestrator kimi login
+docker compose exec orchestrator qodercli login
+docker compose exec orchestrator kimi login
 ```
 
 Named accounts can point `credential_home` at a separate private login directory containing `.qoder` or `.kimi-code`. Reference the account ID in each model that should use it.
