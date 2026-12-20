@@ -11,12 +11,21 @@ on:
       - 't3/**'
       - '.github/workflows/client-android.yml'
   workflow_dispatch:
+    inputs:
+      architectures:
+        description: Native architectures for the APK
+        type: choice
+        default: arm64-v8a
+        options:
+          - arm64-v8a
+          - x86_64
+          - arm64-v8a,x86_64
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.workflow }}-${{ github.ref }}
+  group: android-${{ github.workflow }}-${{ github.ref }}-${{ inputs.architectures || 'arm64-v8a' }}
   cancel-in-progress: true
 
 jobs:
@@ -76,9 +85,12 @@ jobs:
         run: sdkmanager 'cmake;3.22.1'
       - name: Build self-contained APK with development signing
         working-directory: t3/apps/mobile/android
+        env:
+          APK_ARCHITECTURES: ${{ inputs.architectures || 'arm64-v8a' }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a,x86_64
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 --build-cache \
+            "-PreactNativeArchitectures=$APK_ARCHITECTURES"
       - name: Upload test-signed APK
         uses: actions/upload-artifact@v4
         with:
