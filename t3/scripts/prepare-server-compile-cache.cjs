@@ -6,7 +6,13 @@ const os = require("node:os");
 
 // afterPack runs before signing and installer creation, against the final ASAR layout.
 module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => {
-  if (!["darwin", "win32", "linux"].includes(electronPlatformName)) {
+  // The prepared cache contains hundreds of loose files, which defeats the Windows ASAR layout.
+  // Windows can populate the normal compile cache at runtime.
+  if (electronPlatformName === "win32") {
+    console.log("[server-compile-cache] Skipping prepared cache for Windows installers");
+    return;
+  }
+  if (!["darwin", "linux"].includes(electronPlatformName)) {
     console.log(`[server-compile-cache] Skipping unsupported target ${electronPlatformName}`);
     return;
   }
@@ -38,10 +44,7 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
   const executable =
     electronPlatformName === "darwin"
       ? path.join(appOutDir, `${product}.app`, "Contents", "MacOS", product)
-      : path.join(
-          appOutDir,
-          electronPlatformName === "win32" ? `${product}.exe` : packager.executableName,
-        );
+      : path.join(appOutDir, packager.executableName);
   const helper = path.join(
     resources,
     "app.asar",

@@ -40,6 +40,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Free disk space for Android native builds
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/swift /opt/hostedtoolcache/CodeQL
+          df -h "$GITHUB_WORKSPACE"
       - uses: pnpm/action-setup@v4
         with:
           version: 12.26.0
