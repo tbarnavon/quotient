@@ -208,6 +208,25 @@ export const QuotientCapabilities = {
   },
 };
 
+const quotaWindows = new Map<string, Pick<ServerProviderUsageWindow, "kind" | "label">>([
+  ["session", { kind: "session", label: "Session limit" }],
+  ["five_hour", { kind: "session", label: "5-hour limit" }],
+  ["weekly", { kind: "weekly", label: "Weekly limit" }],
+  ["seven_day", { kind: "weekly", label: "Weekly limit" }],
+  ["seven_day_opus", { kind: "weekly", label: "Weekly Opus limit" }],
+  ["seven_day_sonnet", { kind: "weekly", label: "Weekly Sonnet limit" }],
+  ["seven_day_haiku", { kind: "weekly", label: "Weekly Haiku limit" }],
+  ["monthly", { kind: "monthly", label: "Monthly limit" }],
+  ["month_total", { kind: "monthly", label: "Monthly limit" }],
+  ["month_code", { kind: "monthly", label: "Monthly coding limit" }],
+  ["primary", { kind: "other", label: "Primary limit" }],
+  ["secondary", { kind: "other", label: "Secondary limit" }],
+  ["account_credits", { kind: "other", label: "Account credits" }],
+  ["plan", { kind: "other", label: "Plan credits" }],
+  ["add_on", { kind: "other", label: "Add-on credits" }],
+  ["organization", { kind: "other", label: "Organization credits" }],
+]);
+
 export function quotientUsageLimits(
   data: typeof Catalog.Type,
   checkedAt: string,
@@ -224,14 +243,15 @@ export function quotientUsageLimits(
       )
       .map((model) => model.id);
     if (!modelIds.length) continue;
-    const kind =
-      quota.window === "session" || quota.window === "weekly" || quota.window === "monthly"
-        ? quota.window
-        : "other";
+    const { kind, label } = quotaWindows.get(quota.window) ?? {
+      kind: "other",
+      label: quota.window.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()),
+    };
+    const account = quota.subscription.split("/")[1];
     windows.push({
       id: `${quota.subscription}/${quota.window}`,
       kind,
-      label: `${quota.subscription}: ${quota.window}`,
+      label: account ? `${label} · ${account}` : label,
       usedPercent: quota.percent,
       modelIds,
       ...(quota.resetsAt !== null

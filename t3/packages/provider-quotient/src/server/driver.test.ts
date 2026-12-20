@@ -616,7 +616,12 @@ it("attributes observed quota windows to configured account models without inven
     {
       defaultModel: model.id,
       models: [model, { ...model, id: "other-account", account: "other" }],
-      quotas: [quota, { ...quota, window: "unknown", percent: null, limited: true }],
+      quotas: [
+        quota,
+        { ...quota, window: "five_hour" },
+        { ...quota, window: "seven_day_opus" },
+        { ...quota, window: "unknown", percent: null, limited: true },
+      ],
     },
     "2026-01-01T00:00:00.000Z",
   );
@@ -624,7 +629,21 @@ it("attributes observed quota windows to configured account models without inven
     {
       id: "fixture/primary/weekly",
       kind: "weekly",
-      label: "fixture/primary: weekly",
+      label: "Weekly limit · primary",
+      usedPercent: 42,
+      modelIds: ["fixture-model"],
+    },
+    {
+      id: "fixture/primary/five_hour",
+      kind: "session",
+      label: "5-hour limit · primary",
+      usedPercent: 42,
+      modelIds: ["fixture-model"],
+    },
+    {
+      id: "fixture/primary/seven_day_opus",
+      kind: "weekly",
+      label: "Weekly Opus limit · primary",
       usedPercent: 42,
       modelIds: ["fixture-model"],
     },

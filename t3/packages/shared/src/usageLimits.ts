@@ -229,6 +229,7 @@ export function providersWithLimits(
     (provider) =>
       provider.enabled &&
       provider.installed &&
+      provider.driver !== "quotient" &&
       isProviderAvailable(provider) &&
       provider.usageLimits !== undefined,
   );

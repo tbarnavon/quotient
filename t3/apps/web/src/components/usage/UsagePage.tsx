@@ -16,11 +16,7 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import {
-  environmentIdsKey,
-  refreshQuotientUsage,
-  refreshUsageLimits,
-} from "@t3tools/client-runtime/state/usage";
+import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -93,7 +89,6 @@ import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
-import { QuotientUsagePanel } from "./QuotientUsagePanel";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -241,34 +236,19 @@ export function UsagePage() {
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
-  const quotientSources = selectedEnvironments.flatMap((environment) =>
-    environment.canReadDiagnostics
-      ? (presentationsWithProviders.get(environment.environmentId)?.serverConfig?.providers ?? [])
-          .filter((provider) => provider.enabled && provider.driver === "quotient")
-          .map((provider) => ({ environment, provider }))
-      : [],
-  );
-  const quotientOnly =
-    quotientSources.length > 0 &&
-    selectedEnvironments.every((environment) => {
-      const providers =
-        presentationsWithProviders.get(environment.environmentId)?.serverConfig?.providers ?? [];
-      return (
-        providers.some((provider) => provider.enabled && provider.driver === "quotient") &&
-        providers.every((provider) => !provider.enabled || provider.driver === "quotient")
-      );
-    });
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
 
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
-    environment.accessRequests.map((request) => ({
-      environmentId: environment.environmentId,
-      environmentLabel: environment.label,
-      instanceId: request.instanceId,
-      driver: request.driver,
-    })),
+    environment.accessRequests
+      .filter((request) => request.driver !== "quotient")
+      .map((request) => ({
+        environmentId: environment.environmentId,
+        environmentLabel: environment.label,
+        instanceId: request.instanceId,
+        driver: request.driver,
+      })),
   );
 
   const canReadDiagnostics = selectedEnvironments.some(
@@ -371,18 +351,7 @@ export function UsagePage() {
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
-    void Promise.all([
-      ...(quotientOnly && merged.providers.length === 0 ? [] : [refresh(nextWindow)]),
-      refreshQuotientUsage(
-        appAtomRegistry,
-        serverEnvironment,
-        quotientSources.map(({ environment, provider }) => ({
-          environmentId: environment.environmentId,
-          instanceId: provider.instanceId,
-        })),
-        nextWindow,
-      ),
-    ]).finally(() => {
+    void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
       setIsRefreshing(false);
     });
@@ -576,17 +545,6 @@ export function UsagePage() {
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
-            {!showingLimits
-              ? quotientSources.map(({ environment, provider }) => (
-                  <QuotientUsagePanel
-                    key={JSON.stringify([environment.environmentId, provider.instanceId])}
-                    environmentId={environment.environmentId}
-                    environmentLabel={environment.label}
-                    instanceId={provider.instanceId}
-                    window={window}
-                  />
-                ))
-              : null}
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
             ) : selectedEnvironments.length === 0 ? (
@@ -605,7 +563,7 @@ export function UsagePage() {
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}
               />
-            ) : quotientOnly && merged.providers.length === 0 ? null : shown === null ? (
+            ) : shown === null ? (
               <UsageSkeleton />
             ) : !canReadDiagnostics ? (
               <div className="space-y-2 py-12 text-center text-sm text-muted-foreground">
