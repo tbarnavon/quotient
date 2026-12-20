@@ -148,7 +148,6 @@ Edit `quotient.example.yaml` before rebuilding if you need a custom standard dep
 ```sh
 # Set QUOTIENT_TOKEN and QUOTIENT_SPAWNER_TOKEN in .env.
 docker compose up -d --build
-docker compose exec orchestrator claude auth login
 docker compose exec client node t3/apps/server/dist/bin.mjs auth pairing create \
   --base-dir /fork-state --base-url http://127.0.0.1:4319
 ```
@@ -157,7 +156,9 @@ Compose builds the core and the fork server as separate services. The core API b
 
 Open **Settings → Providers → Add provider** to add Claude, Codex, Qoder, or Kimi. On desktop and web, setup accepts an optional native model ID. Quotient saves the model on the core server and makes it available to both the standalone chat provider and Orchestrator. The **Quotient** chat entry shows Orchestrator. Use **Orchestrator model** in Quotient’s settings to select its coordinator.
 
-Sign into each provider you use in the `orchestrator` container. The official CLIs reuse their saved logins from the credential volume.
+In **Settings → Providers**, open a provider and choose **Sign in**. Open the official sign-in link on your device. For Claude, paste the browser's one-time code back into Quotient. For ChatGPT and Kimi, enter the device code on the provider's page. For Qoder, approve access in the browser and wait for Quotient to confirm sign-in. ChatGPT accounts may need to enable device code authorization in their security settings first.
+
+The official CLI saves the login in the core server's credential volume. Each provider has one default login shared by its standalone instances and Orchestrator. Existing conversations retain their isolated login state. The CLI remains available for manual sign-in and sign-out.
 
 ```sh
 docker compose exec orchestrator claude auth login

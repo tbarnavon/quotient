@@ -41,6 +41,7 @@ import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
 import { providerClients } from "./providerDriverMeta";
+import { quotientNativeClients } from "@t3tools/client-runtime/provider-clients";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
@@ -213,6 +214,7 @@ export function AddProviderInstanceDialog({
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
+  const isQuotientNative = quotientNativeClients.some((option) => option.driverKind === driver);
   const showRegistrySearch =
     acpRegistryAllowed &&
     !createdInstanceId &&
@@ -428,7 +430,7 @@ export function AddProviderInstanceDialog({
       return;
     }
     onCreated?.(brandedId, driver);
-    if (signIn || (isAcpRegistry && !isLocalAcp)) {
+    if (signIn || isQuotientNative || (isAcpRegistry && !isLocalAcp)) {
       setCreatedInstanceId(brandedId);
       setIsSaving(false);
       setWizardStep(2);
@@ -817,7 +819,7 @@ export function AddProviderInstanceDialog({
                 >
                   {isSaving
                     ? gt`Adding...`
-                    : isAcpRegistry && !isLocalAcp
+                    : isQuotientNative || (isAcpRegistry && !isLocalAcp)
                       ? gt`Continue to sign-in`
                       : gt`Add instance`}
                 </Button>

@@ -13,8 +13,9 @@ import { makeToolServer } from './mcp-tools.js';
 import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestrator-run.js';
 import { usageDashboard, usageDayMs } from './usage-dashboard.js';
 import { executionProvider } from './config.js';
+import { NativeAuth, nativeAuthRequest } from './native-auth.js';
 
-export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, knowledge?: KnowledgeUpdates): Server {
+export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, knowledge?: KnowledgeUpdates, nativeAuth?: NativeAuth): Server {
   const server = createServer(async (req, res) => {
     try {
       const providerTools = /^\/(codex|qoder|kimi)-tools$/.exec(req.url ?? '');
@@ -103,6 +104,12 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         return json(res, 200, await engine.generate(data.workspace, data.model, data.prompt, data.operation, controller.signal));
       }
       if (req.method === 'GET' && req.url === '/models') return json(res, 200, engine.catalog());
+      const login = /^\/settings\/native-auth\/([a-z]+)$/.exec(req.url ?? '');
+      if (req.method === 'POST' && login && nativeAuth) {
+        res.setHeader('Cache-Control', 'no-store');
+        const provider = executionProvider.parse(login[1]);
+        return json(res, 200, await nativeAuth.handle(provider, nativeAuthRequest.parse(await body(req))));
+      }
       if (req.method === 'POST' && req.url === '/settings/native-provider') {
         const { provider, model } = z.object({
           provider: executionProvider, model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/).optional(),

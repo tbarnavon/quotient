@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { loadConfig, secret } from './config.js';
 import { capture } from './process.js';
 import { configureBundledAdapters, providers } from './provider-registry.js';
+import { NativeAuth } from './native-auth.js';
 import { Store } from './store.js';
 import { DockerSpawner, SpawnerClient, spawnerServer } from './spawner.js';
 import { apiServer, listen } from './server.js';
@@ -104,7 +105,8 @@ async function main(): Promise<void> {
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
     const engine = new Orchestrator(config, store, providers(config, sessions, usageLookup), new SpawnerClient(config.spawner.url, secret('QUOTIENT_SPAWNER_TOKEN')), `${url}/tools`);
     const knowledge = new KnowledgeUpdates(config, store);
-    const server = apiServer(engine, token, usageLookup, knowledge);
+    const nativeAuth = new NativeAuth(config);
+    const server = apiServer(engine, token, usageLookup, knowledge, nativeAuth);
     await listen(server, config.server.port, config.server.host);
     usageLookup.startQoderRefresh();
     knowledge.start();
@@ -112,7 +114,7 @@ async function main(): Promise<void> {
     let closing = false;
     const shutdown = async () => {
       if (closing) return; closing = true;
-      server.close(); await Promise.all([engine.close(), usageLookup.close(), knowledge.close()]); server.closeAllConnections(); store.close();
+      server.close(); await Promise.all([engine.close(), usageLookup.close(), knowledge.close(), nativeAuth.close()]); server.closeAllConnections(); store.close();
     };
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
     return;

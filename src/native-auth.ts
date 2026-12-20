@@ -1,0 +1,256 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { chown, lstat, mkdir, mkdtemp, open, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, relative } from 'node:path';
+import { tmpdir } from 'node:os';
+import { z } from 'zod';
+import { executionProvider, type Config } from './config.js';
+import { HttpError } from './http.js';
+import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
+import { sessionEnv } from './sessions.js';
+
+type Provider = z.infer<typeof executionProvider>;
+export const nativeAuthRequest = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('status'), owner: z.string().max(512) }).strict(),
+  z.object({ action: z.literal('start'), owner: z.string().min(1).max(512) }).strict(),
+  z.object({ action: z.literal('cancel'), owner: z.string().min(1).max(512), flowId: z.uuid() }).strict(),
+  z.object({ action: z.literal('complete'), owner: z.string().min(1).max(512), flowId: z.uuid(), code: z.string().regex(/^[A-Za-z0-9._~#:/?=&+%-]{1,2048}$/) }).strict(),
+]);
+
+type Interaction = { type: 'browser'; id: string; url: string; requiresConsent: false; acceptsCallback?: true; callbackKind?: 'code' } |
+  { type: 'deviceCode'; id: string; url: string; userCode: string };
+type Phase = 'idle' | 'starting' | 'waiting' | 'verifying' | 'succeeded' | 'failed' | 'cancelled';
+type Flow = {
+  owner: string; id: string; phase: Phase; expiresAt: number;
+  child?: ChildProcessWithoutNullStreams; interaction?: Interaction;
+  message?: string; cancelled?: boolean; publishing?: boolean; task?: Promise<void>;
+};
+const roots = {
+  claude: /(?:^|\.)(?:claude\.ai|claude\.com|anthropic\.com)$/,
+  codex: /(?:^|\.)(?:openai\.com|chatgpt\.com)$/,
+  qoder: /(?:^|\.)qoder\.com$/,
+  kimi: /(?:^|\.)(?:kimi\.com|kimi\.ai|moonshot\.cn|moonshot\.ai)$/,
+};
+const labels = { claude: 'Claude Code', codex: 'ChatGPT', qoder: 'Qoder', kimi: 'Kimi Code' };
+const active = (flow: Flow) => ['starting', 'waiting', 'verifying'].includes(flow.phase);
+const pendingFor = 10 * 60_000;
+
+export function signInInteraction(provider: Provider, id: string, output: string): Interaction | undefined {
+  const clean = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+  for (const match of clean.matchAll(/https:\/\/[^\s<>"'\x1b]+(?=[\s<>"'\x1b])/g)) {
+    const raw = match[0].replace(/[),.]+$/, '');
+    let url: URL;
+    try { url = new URL(raw); } catch { continue; }
+    if (!roots[provider].test(url.hostname) || url.username || url.password || url.port || raw.length > 16384) continue;
+    if (provider === 'codex' || provider === 'kimi') {
+      const code = provider === 'kimi'
+        ? /enter code:\s*([A-Z0-9-]{4,32})(?=\s)/i.exec(clean)?.[1]
+        : /\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b/.exec(clean.slice((match.index ?? 0) + raw.length))?.[1];
+      if (code) return { type: 'deviceCode', id, url: raw, userCode: code };
+    } else {
+      return { type: 'browser', id, url: raw, requiresConsent: false,
+        ...(provider === 'claude' ? { acceptsCallback: true, callbackKind: 'code' } : {}) };
+    }
+  }
+}
+
+async function loginFiles(provider: Provider, home: string): Promise<string[]> {
+  switch (provider) {
+    case 'claude': return ['.claude/.credentials.json', '.claude.json'];
+    case 'codex': return ['.codex/auth.json'];
+    case 'qoder': return ['.qoder/.auth/user', '.qoder/.auth/machine_id'];
+    case 'kimi': return [(await kimiSessionConfig(home)).credential, '.kimi-code/device_id', '.kimi-code/config.toml'];
+  }
+}
+
+async function privateLoginFile(home: string, name: string, staged = false) {
+  const path = join(home, name);
+  if (await realpath(path) !== path) throw new Error('Invalid credential path');
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size === 0 || stat.size > 1024 * 1024 || (!staged && (stat.mode & 0o007))) throw new Error('Invalid credential file');
+    const data = Buffer.alloc(stat.size + 1);
+    const { bytesRead } = await file.read(data, 0, data.length, 0);
+    if (bytesRead !== stat.size) throw new Error('Credential file changed during login');
+    return data.subarray(0, bytesRead);
+  } finally { await file.close(); }
+}
+
+function stop(child?: ChildProcessWithoutNullStreams) {
+  if (child?.pid === undefined) return;
+  try { process.kill(-child.pid, 'SIGKILL'); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+}
+
+export class NativeAuth {
+  private readonly flows = new Map<Provider, Flow>();
+
+  constructor(private readonly config: Config) {}
+
+  private available(provider: Provider) {
+    const sessions = this.config.sessions;
+    return process.platform === 'linux' && (provider === 'claude' || !!(
+      provider === 'codex' ? sessions.codex_binary : provider === 'qoder' ? sessions.qoder_entry : sessions.kimi_entry
+    ));
+  }
+
+  private async signedIn(provider: Provider) {
+    try {
+      const home = this.config.sessions.credential_home;
+      const [credential] = await loginFiles(provider, home);
+      const data = await privateLoginFile(home, credential!);
+      return provider !== 'codex' || JSON.parse(data.toString('utf8')).auth_mode === 'chatgpt';
+    } catch { return false; }
+  }
+
+  private state(flow?: Flow) {
+    return {
+      phase: flow?.phase ?? 'idle', flowId: flow?.id ?? null,
+      authorizationUrl: flow?.interaction?.url ?? null,
+      expiresAt: flow && active(flow) ? new Date(flow.expiresAt).toISOString() : null,
+      message: flow?.message ?? null, interaction: flow?.interaction ?? null,
+    };
+  }
+
+  async handle(provider: Provider, input: z.infer<typeof nativeAuthRequest>) {
+    if (!this.available(provider)) throw new HttpError(404, 'Native provider sign-in is unavailable');
+    const current = this.flows.get(provider);
+    if (input.action === 'status') {
+      return input.owner
+        ? this.state(current?.owner === input.owner ? current : undefined)
+        : { ...this.state(), signedIn: await this.signedIn(provider) };
+    }
+    if (input.action === 'start') {
+      if (current && active(current)) {
+        if (input.owner !== current.owner) throw new HttpError(409, 'A sign-in is already in progress for this provider');
+        return this.state(current);
+      }
+      const flow: Flow = { owner: input.owner, id: randomUUID(), phase: 'starting', expiresAt: Date.now() + pendingFor };
+      this.flows.set(provider, flow);
+      flow.task = this.run(provider, flow);
+      return this.state(flow);
+    }
+    if (!current || current.id !== input.flowId || current.owner !== input.owner) throw new HttpError(404, 'Sign-in session is unavailable');
+    if (input.action === 'cancel') {
+      if (active(current) && !current.publishing) {
+        current.cancelled = true;
+        stop(current.child);
+        await current.task;
+      }
+    } else {
+      if (provider !== 'claude' || current.phase !== 'waiting' || !current.child || !current.interaction) throw new HttpError(400, 'This sign-in does not accept a code');
+      current.phase = 'verifying';
+      current.interaction = undefined;
+      current.child.stdin.write(input.code + '\n');
+    }
+    return this.state(current);
+  }
+
+  private async run(provider: Provider, flow: Flow) {
+    let home: string | undefined;
+    const timeout = setTimeout(() => stop(flow.child), pendingFor);
+    timeout.unref();
+    try {
+      home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-login-'));
+      const temp = join(home, 'tmp');
+      await mkdir(temp, { mode: 0o700 });
+      const identity = process.getuid?.() === 0 ? { uid: 65534, gid: 65534 } : {};
+      if (identity.uid !== undefined) {
+        await chown(temp, identity.uid, identity.gid);
+        await chown(home, identity.uid, identity.gid);
+      }
+      const env = {
+        ...sessionEnv(home), BROWSER: 'true', TERM: 'dumb', NO_COLOR: '1', DO_NOT_TRACK: '1',
+        CLAUDE_CONFIG_DIR: undefined,
+        CODEX_HOME: join(home, '.codex'), QODER_CONFIG_DIR: join(home, '.qoder'), KIMI_CODE_HOME: join(home, '.kimi-code'),
+      };
+      const sessions = this.config.sessions;
+      let command: string, args: string[];
+      if (provider === 'claude') {
+        command = 'claude'; args = ['auth', 'login', '--claudeai'];
+      } else if (provider === 'codex') {
+        command = sessions.codex_binary!; args = ['-c', 'cli_auth_credentials_store="file"', 'login', '--device-auth'];
+      } else {
+        const { entry } = await nodeProviderEntry(provider, (provider === 'qoder' ? sessions.qoder_entry : sessions.kimi_entry)!);
+        command = process.execPath; args = [entry, 'login'];
+      }
+      if (flow.cancelled) throw new Error('Cancelled');
+      const child = spawn(command, args, { ...identity, env, cwd: home, detached: true, stdio: 'pipe' });
+      flow.child = child;
+      child.stdin.on('error', () => {});
+      let output = '';
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.setEncoding('utf8');
+        stream.on('data', (data: string) => {
+          if (flow.phase === 'verifying' || flow.interaction || flow.cancelled) return;
+          output = (output + data).slice(-32768);
+          const interaction = signInInteraction(provider, flow.id, output);
+          if (interaction) {
+            flow.interaction = interaction;
+            flow.phase = 'waiting';
+            output = '';
+          }
+        });
+      }
+      const code = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      });
+      if (code !== 0 || flow.cancelled) throw new Error('Sign-in did not finish');
+      flow.phase = 'verifying';
+      flow.publishing = true;
+      flow.interaction = undefined;
+      await this.publish(provider, home);
+      flow.phase = 'succeeded';
+      flow.message = 'Signed in to ' + labels[provider] + '.';
+    } catch {
+      flow.phase = flow.cancelled ? 'cancelled' : 'failed';
+      flow.message = flow.cancelled ? 'Sign-in cancelled.' : `Could not finish ${labels[provider]} sign-in. Start again and finish authorization in the browser.`;
+    } finally {
+      clearTimeout(timeout);
+      flow.interaction = undefined;
+      flow.child = undefined;
+      if (home) await rm(home, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  private async publish(provider: Provider, temporary: string) {
+    const home = this.config.sessions.credential_home;
+    if (await realpath(home) !== home) throw new Error('Invalid credential home');
+    const names = await loginFiles(provider, temporary);
+    const files = await Promise.all(names.map(async name => ({ name, data: await privateLoginFile(temporary, name, true) })));
+    if (provider === 'codex' && JSON.parse(files[0]!.data.toString('utf8')).auth_mode !== 'chatgpt') throw new Error('ChatGPT login required');
+    const staged: Array<{ source: string; target: string }> = [];
+    try {
+      for (const { name, data } of files) {
+        const target = join(home, name);
+        let directory = home;
+        for (const part of relative(home, dirname(target)).split('/').filter(Boolean)) {
+          directory = join(directory, part);
+          await mkdir(directory, { mode: 0o700 }).catch(error => {
+            if (error.code !== 'EEXIST') throw error;
+          });
+          const stat = await lstat(directory);
+          if (!stat.isDirectory() || stat.mode & 0o022 || stat.uid !== process.getuid?.()) throw new Error('Unsafe login directory');
+        }
+        const source = join(dirname(target), '.quotient-' + randomUUID());
+        await writeFile(source, data, { mode: 0o600, flag: 'wx' });
+        staged.push({ source, target });
+      }
+      // Publish credential last so a first sign-in cannot be observed before its supporting files.
+      for (const { source, target } of staged.reverse()) await rename(source, target);
+    } finally { await Promise.all(staged.map(file => unlink(file.source).catch(() => {}))); }
+  }
+
+  async close() {
+    await Promise.all([...this.flows.values()].map(flow => {
+      if (active(flow) && !flow.publishing) {
+        flow.cancelled = true;
+        stop(flow.child);
+      }
+      return flow.task;
+    }));
+  }
+}

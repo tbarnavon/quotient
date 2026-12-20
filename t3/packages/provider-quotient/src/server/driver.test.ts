@@ -19,6 +19,7 @@ import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { QuotientSettings } from "../settings.ts";
 import {
   makeQuotientFlavor,
@@ -59,6 +60,7 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     orchestratorModes: ["efficient"] as readonly ("efficient" | "fast")[],
     orchestratorModel: undefined as string | undefined,
     registration: undefined as { provider: string; model?: string } | undefined,
+    nativeAuthAction: undefined as string | undefined,
     usageWindow: undefined as { from: number; to: number } | undefined,
   };
   const server = NodeHttp.createServer((request, response) => {
@@ -72,6 +74,7 @@ const core = Effect.fn("QuotientTest.core")(function* () {
         "/settings/orchestrator",
         "/usage/dashboard",
         "/settings/native-provider",
+        "/settings/native-auth/qoder",
       ].includes(url.pathname)
     ) {
       response.writeHead(401);
@@ -95,7 +98,8 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     if (
       request.url === "/generate" ||
       request.url === "/settings/orchestrator" ||
-      request.url === "/settings/native-provider"
+      request.url === "/settings/native-provider" ||
+      request.url === "/settings/native-auth/qoder"
     ) {
       let body = "";
       request.setEncoding("utf8");
@@ -103,6 +107,26 @@ const core = Effect.fn("QuotientTest.core")(function* () {
         body += chunk;
       });
       request.on("end", () => {
+        if (request.url === "/settings/native-auth/qoder") {
+          const { action, owner } = JSON.parse(body);
+          state.nativeAuthAction = action;
+          const waiting = owner !== "" && action !== "cancel";
+          const url = "https://qoder.com/device/selectAccounts";
+          response.end(
+            JSON.stringify({
+              phase: waiting ? "waiting" : action === "cancel" ? "cancelled" : "idle",
+              flowId: waiting ? "core-fixture-flow" : null,
+              authorizationUrl: waiting ? url : null,
+              expiresAt: null,
+              message: null,
+              interaction: waiting
+                ? { type: "browser", id: "core-fixture-flow", url, requiresConsent: false }
+                : null,
+              signedIn: false,
+            }),
+          );
+          return;
+        }
         if (request.url === "/settings/native-provider") {
           expect(request.method).toBe("POST");
           state.registration = JSON.parse(body);
@@ -223,9 +247,25 @@ it.effect("adds a standalone adapter through the core and lists only its models"
     expect(yield* instance.snapshot.getSnapshot).toMatchObject({
       driver: "quotientQoder",
       status: "ready",
+      auth: { status: "unauthenticated", canLogout: false },
+      setup: { canAuthenticate: true },
       models: [{ slug: "app-native-model", name: "Efficient", isDefault: true }],
     });
     expect((yield* instance.snapshot.getSnapshot).models).toHaveLength(1);
+    const auth = instance.auth!;
+    const signIn = yield* auth.start("test-client");
+    const waiting = yield* auth.subscribe("test-client").pipe(
+      Stream.filter((value) => value.phase === "waiting"),
+      Stream.runHead,
+    );
+    expect(waiting).toMatchObject({
+      value: {
+        flowId: signIn.flowId,
+        interaction: { type: "browser", url: "https://qoder.com/device/selectAccounts" },
+      },
+    });
+    expect((yield* auth.cancel("test-client", signIn.flowId!)).phase).toBe("cancelled");
+    expect(state.nativeAuthAction).toBe("cancel");
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 

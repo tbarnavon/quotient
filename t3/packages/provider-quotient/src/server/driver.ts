@@ -3,12 +3,15 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
+  ProviderAuthState,
   ProviderDriverKind,
+  ProviderSetupError,
   QuotientUsageDashboard,
   type QuotientUsageWindow,
   TextGenerationError,
   UsageReadError,
   type ServerProvider,
+  type ProviderInstanceId,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -25,6 +28,7 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as AcpErrors from "effect-acp/errors";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
@@ -367,11 +371,66 @@ const catalog = Effect.fn("QuotientDriver.catalog")(
   Effect.provideService(HttpClient.TracerPropagationEnabled, false),
 );
 
+const { instanceId: _nativeAuthInstanceId, ...nativeAuthFields } = ProviderAuthState.fields;
+const NativeAuthState = Schema.Struct({
+  ...nativeAuthFields,
+  signedIn: Schema.optionalKey(Schema.Boolean),
+});
+
+const nativeAuthRequest = Effect.fn("QuotientDriver.nativeAuthRequest")(
+  function* (
+    config: QuotientSettings,
+    native: QuotientNativeProvider,
+    instanceId: ProviderInstanceId,
+    input: {
+      readonly action: "status" | "start" | "complete" | "cancel";
+      readonly owner: string;
+      readonly flowId?: string;
+      readonly code?: string;
+    },
+  ) {
+    return yield* Effect.gen(function* () {
+      const { url, token } = yield* Effect.tryPromise({
+        try: () => readConnection(config),
+        catch: () => new QuotientConnectionError({ detail: "Invalid private connection" }),
+      });
+      const request = yield* HttpClientRequest.post(
+        `${url}/settings/native-auth/${native.provider}`,
+      ).pipe(
+        HttpClientRequest.setHeader("Authorization", `Bearer ${token}`),
+        HttpClientRequest.bodyJson(input),
+      );
+      return yield* HttpClient.execute(request).pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(NativeAuthState)),
+      );
+    }).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.mapError(
+        () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- HTTP and decoding errors can carry the login code or private sign-in link.
+          new ProviderSetupError({
+            instanceId,
+            operation: input.action,
+            detail:
+              input.action === "complete"
+                ? "Could not submit the sign-in code. Check the code or start sign-in again."
+                : `Could not reach ${native.label} sign-in. Check the Quotient core and retry.`,
+          }),
+      ),
+    );
+  },
+  Effect.provide(FetchHttpClient.layer),
+  Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+  Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+);
+
 const create = Effect.fn("QuotientDriver.create")(function* (
   input: ProviderDriverCreateInput<unknown>,
   native?: QuotientNativeProvider,
 ) {
-  const { instanceId, displayName, accentColor, enabled } = input;
+  const { instanceId, accentColor, enabled } = input;
+  const displayName = input.displayName ?? native?.label;
   const driver = native?.driverKind ?? DRIVER;
   // Direct providers share the core connection provisioned by the trusted launcher.
   const launcher = yield* HostProcess.Environment;
@@ -392,6 +451,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     data?: typeof Catalog.Type,
     message?: string,
     usageAccess = false,
+    signedIn?: boolean,
   ): ServerProvider => {
     const available = (data?.models ?? []).filter((model) => model.can_orchestrate);
     const visible = available.filter((model) =>
@@ -412,7 +472,10 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       installed: data !== undefined,
       version: null,
       status: !enabled ? "disabled" : data ? "ready" : "error",
-      auth: { status: "unknown" },
+      auth: {
+        status: signedIn === undefined ? "unknown" : signedIn ? "authenticated" : "unauthenticated",
+        ...(native ? { canLogout: false } : {}),
+      },
       checkedAt,
       ...(message ? { message } : {}),
       supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
@@ -430,7 +493,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           }
         : {}),
       reportsContextWindow: false,
-      setup: { canAuthenticate: false, canInstall: false },
+      setup: { canAuthenticate: signedIn !== undefined, canInstall: false },
       models: visible.map((model) => ({
         slug: model.id,
         name: modelName(model),
@@ -479,8 +542,22 @@ const create = Effect.fn("QuotientDriver.create")(function* (
         Effect.gen(function* () {
           const usageAccess = yield* input.usageAccess ?? Effect.succeed(false);
           const checkedAt = DateTime.formatIso(yield* DateTime.now);
+          const login = native
+            ? yield* nativeAuthRequest(config, native, instanceId, {
+                action: "status",
+                owner: "",
+              }).pipe(Effect.option)
+            : Option.none();
           const value = yield* catalog(config, registration).pipe(
-            Effect.map((data) => snapshot(checkedAt, data, undefined, usageAccess)),
+            Effect.map((data) =>
+              snapshot(
+                checkedAt,
+                data,
+                undefined,
+                usageAccess,
+                Option.getOrUndefined(login)?.signedIn,
+              ),
+            ),
             Effect.orElseSucceed(() =>
               snapshot(
                 checkedAt,
@@ -497,6 +574,82 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       )
     : SubscriptionRef.get(current);
   yield* refresh;
+  const auth =
+    enabled && native
+      ? yield* ProviderAuthFlow.make({
+          instanceId,
+          credentialBinding: {
+            owner: "provider",
+            key: `quotient:${config.connectionFile}:${native.provider}`,
+          },
+          defaultMethodId: "subscription",
+          methods: Effect.succeed([
+            {
+              id: "subscription",
+              name:
+                native.provider === "codex" ? "Sign in with ChatGPT" : `Sign in to ${native.label}`,
+              description: null,
+              type: "agent",
+            },
+          ]),
+          timeoutMs: 600_000,
+          authenticate: Effect.fn("QuotientDriver.authenticate")(function* (_method, context) {
+            const owner = context.flowId;
+            const request = (input: Omit<Parameters<typeof nativeAuthRequest>[3], "owner">) =>
+              nativeAuthRequest(config, native, instanceId, { ...input, owner });
+            let state = yield* request({ action: "start" });
+            const flowId = state.flowId;
+            if (!flowId)
+              return yield* new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: "Quotient did not start a sign-in session.",
+              });
+            yield* Effect.addFinalizer(() =>
+              request({ action: "cancel", flowId }).pipe(Effect.ignore),
+            );
+            let phase: ProviderAuthState["phase"] | undefined;
+            while (
+              state.phase === "starting" ||
+              state.phase === "waiting" ||
+              state.phase === "verifying"
+            ) {
+              if (state.phase !== phase) {
+                phase = state.phase;
+                if (state.interaction) {
+                  const interaction = { ...state.interaction, id: owner };
+                  yield* context.setInteraction(
+                    interaction,
+                    undefined,
+                    interaction.type === "browser" && interaction.acceptsCallback
+                      ? (code) =>
+                          request({ action: "complete", flowId, code: code.trim() }).pipe(
+                            Effect.asVoid,
+                          )
+                      : undefined,
+                  );
+                } else if (phase === "verifying") yield* context.verifying;
+              }
+              yield* Effect.sleep("1 second");
+              state = yield* request({ action: "status" });
+            }
+            if (state.phase !== "succeeded")
+              return yield* new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: state.message ?? "Sign-in did not finish. Start again.",
+              });
+            yield* refresh;
+          }),
+          logout: Effect.fail(
+            new ProviderSetupError({
+              instanceId,
+              operation: "logout",
+              detail: "Sign out using the provider CLI on the Quotient core server.",
+            }),
+          ),
+        })
+      : undefined;
   const orchestrationAdapter = yield* makeLazyProviderAdapter({
     instanceId,
     driver,
@@ -793,6 +946,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     enabled,
     orchestrationAdapter,
     textGeneration,
+    ...(auth ? { auth } : {}),
     ...(enabled && !native ? { setOrchestratorModel, readQuotientUsageDashboard } : {}),
     snapshot: {
       resolveMaintenance: () =>
@@ -826,6 +980,9 @@ const create = Effect.fn("QuotientDriver.create")(function* (
             usageLimits,
             auth: {
               status: previous.auth.status,
+              ...(previous.auth.canLogout !== undefined
+                ? { canLogout: previous.auth.canLogout }
+                : {}),
               ...(allowed && !update.needsUsageAccess && (update.authLabel ?? previous.auth.label)
                 ? { label: update.authLabel ?? previous.auth.label }
                 : {}),
