@@ -14,12 +14,18 @@ import { makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
 import { makeAcpContractDriver } from "@t3tools/provider-acp/testing";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { QuotientSettings } from "../settings.ts";
-import { makeQuotientFlavor, QuotientDriver, quotientUsageLimits } from "./driver.ts";
+import {
+  makeQuotientFlavor,
+  QuotientDriver,
+  QuotientNativeDrivers,
+  quotientUsageLimits,
+} from "./driver.ts";
 
 const model = {
   id: "fixture-model",
@@ -50,8 +56,9 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     generationStatus: "ok",
     generationText: '{"title":"Fixture title"}',
     generationBody: undefined as unknown,
-    orchestratorModes: undefined as readonly ("efficient" | "fast")[] | undefined,
+    orchestratorModes: ["efficient"] as readonly ("efficient" | "fast")[],
     orchestratorModel: undefined as string | undefined,
+    registration: undefined as { provider: string; model?: string } | undefined,
     usageWindow: undefined as { from: number; to: number } | undefined,
   };
   const server = NodeHttp.createServer((request, response) => {
@@ -59,7 +66,13 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     const url = new URL(request.url ?? "/", "http://localhost");
     if (
       request.headers.authorization !== `Bearer ${token}` ||
-      !["/models", "/generate", "/settings/orchestrator", "/usage/dashboard"].includes(url.pathname)
+      ![
+        "/models",
+        "/generate",
+        "/settings/orchestrator",
+        "/usage/dashboard",
+        "/settings/native-provider",
+      ].includes(url.pathname)
     ) {
       response.writeHead(401);
       response.end();
@@ -79,13 +92,23 @@ const core = Effect.fn("QuotientTest.core")(function* () {
       response.end(JSON.stringify({ period: state.usageWindow, modes: [], subscriptions: [] }));
       return;
     }
-    if (request.url === "/generate" || request.url === "/settings/orchestrator") {
+    if (
+      request.url === "/generate" ||
+      request.url === "/settings/orchestrator" ||
+      request.url === "/settings/native-provider"
+    ) {
       let body = "";
       request.setEncoding("utf8");
       request.on("data", (chunk) => {
         body += chunk;
       });
       request.on("end", () => {
+        if (request.url === "/settings/native-provider") {
+          expect(request.method).toBe("POST");
+          state.registration = JSON.parse(body);
+          sendCatalog();
+          return;
+        }
         if (request.url === "/settings/orchestrator") {
           expect(request.method).toBe("PATCH");
           state.orchestratorModel = JSON.parse(body).model;
@@ -99,31 +122,44 @@ const core = Effect.fn("QuotientTest.core")(function* () {
       });
       return;
     }
-    response.end(
-      JSON.stringify({
-        defaultModel: state.orchestratorModes ? "quotient-orchestrator" : model.id,
-        orchestratorModel: state.orchestratorModel,
-        models: [
-          ...(state.orchestratorModes
-            ? [
-                {
-                  id: "quotient-orchestrator",
-                  name: "Orchestrator",
-                  provider: "quotient",
-                  can_orchestrate: true,
-                  orchestrator_modes: state.orchestratorModes,
-                },
-              ]
-            : []),
-          model,
-          ...(state.orchestratorModel
-            ? [{ ...model, id: "another-model", account: "secondary" }]
-            : []),
-          { ...model, id: "worker-only", can_orchestrate: false },
-        ],
-        quotas: [quota],
-      }),
-    );
+    sendCatalog();
+    function sendCatalog() {
+      response.end(
+        JSON.stringify({
+          defaultModel: state.orchestratorModes ? "quotient-orchestrator" : model.id,
+          orchestratorModel: state.orchestratorModel,
+          models: [
+            ...(state.orchestratorModes
+              ? [
+                  {
+                    id: "quotient-orchestrator",
+                    name: "Orchestrator",
+                    provider: "quotient",
+                    can_orchestrate: true,
+                    orchestrator_modes: state.orchestratorModes,
+                  },
+                ]
+              : []),
+            model,
+            ...(state.registration
+              ? [
+                  {
+                    id: "app-native-model",
+                    name: state.registration.model ?? "Provider default",
+                    provider: state.registration.provider,
+                    can_orchestrate: true,
+                  },
+                ]
+              : []),
+            ...(state.orchestratorModel
+              ? [{ ...model, id: "another-model", account: "secondary" }]
+              : []),
+            { ...model, id: "worker-only", can_orchestrate: false },
+          ],
+          quotas: [quota],
+        }),
+      );
+    }
   });
   yield* Effect.acquireRelease(
     Effect.promise(
@@ -163,6 +199,36 @@ const core = Effect.fn("QuotientTest.core")(function* () {
   };
 });
 
+it.effect("adds a standalone adapter through the core and lists only its models", () =>
+  Effect.gen(function* () {
+    const { config, state } = yield* core();
+    const launcherEnv = {
+      T3CODE_HOME: NodePath.dirname(config.connectionFile),
+      QUOTIENT_BRIDGE_NODE_PATH: config.nodePath,
+      QUOTIENT_BRIDGE_CLI_PATH: config.cliPath,
+    };
+    const driver = QuotientNativeDrivers.find(
+      (candidate) => candidate.driverKind === "quotientQoder",
+    )!;
+    const instance = yield* driver
+      .create({
+        instanceId: ProviderInstanceId.make("qoder-direct"),
+        displayName: undefined,
+        enabled: true,
+        environment: [],
+        config: { ...driver.defaultConfig(), model: "Efficient" },
+      })
+      .pipe(Effect.provideService(HostProcess.Environment, launcherEnv));
+    expect(state.registration).toEqual({ provider: "qoder", model: "Efficient" });
+    expect(yield* instance.snapshot.getSnapshot).toMatchObject({
+      driver: "quotientQoder",
+      status: "ready",
+      models: [{ slug: "app-native-model", name: "Efficient", isDefault: true }],
+    });
+    expect((yield* instance.snapshot.getSnapshot).models).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
 it.effect(
   "reads only the authenticated core catalog, filters unavailable models and keeps instances independent",
   () =>
@@ -189,7 +255,8 @@ it.effect(
         driver: "quotient",
         status: "ready",
         auth: { status: "unknown" },
-        models: [{ slug: "fixture-model" }],
+        models: [{ slug: "quotient-orchestrator" }],
+        textGenerationModels: [{ slug: "fixture-model" }],
       });
       expect((yield* first.snapshot.getSnapshot).models).toHaveLength(1);
       yield* first.snapshot.applyUsageLimits({
@@ -307,8 +374,11 @@ it.effect("offers orchestration settings only on the Orchestrator picker entry",
         ],
       },
     });
-    expect(models[1]).toMatchObject({ slug: model.id, capabilities: null });
-    expect(yield* instance.snapshot.getSnapshot).toMatchObject({ orchestratorModel: model.id });
+    expect(models).toHaveLength(1);
+    expect(yield* instance.snapshot.getSnapshot).toMatchObject({
+      orchestratorModel: model.id,
+      textGenerationModels: [{ slug: model.id }, { slug: "another-model" }],
+    });
     expect(
       Exit.isFailure(yield* Effect.exit(instance.setOrchestratorModel!("quotient-orchestrator"))),
     ).toBe(true);

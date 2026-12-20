@@ -6,6 +6,7 @@ import type { OrchestratorMode, Quota, Usage } from './types.js';
 import { totalUsage } from './types.js';
 import { interruptedRun, type OrchestratorRun } from './orchestrator-run.js';
 import { qoderQuotaMaxAgeMs, type SubscriptionUsage } from './usage-lookup.js';
+import type { Model } from './config.js';
 
 export type RuntimeMode = 'supervised' | 'auto-edits' | 'full-access';
 export type Chat = { id: string; workspace: string; model: string; session_id: string | null; created_at: number; runtime_mode: RuntimeMode | null; workspace_kind: 'project' | 'scratch'; session_key: string | null; orchestrator_mode: OrchestratorMode };
@@ -109,6 +110,13 @@ export class Store {
   setOrchestratorMode(chat: string, mode: OrchestratorMode): void { this.db.prepare('UPDATE chats SET orchestrator_mode=? WHERE id=?').run(mode, chat); }
   orchestratorModel(): string | undefined { return this.db.prepare("SELECT value FROM server_preferences WHERE key='orchestrator_model'").get()?.value as string | undefined; }
   setOrchestratorModel(model: string): void { this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('orchestrator_model',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(model); }
+  nativeModels(): unknown {
+    const stored = this.db.prepare("SELECT value FROM server_preferences WHERE key='native_models'").get()?.value;
+    return typeof stored === 'string' ? JSON.parse(stored) : [];
+  }
+  saveNativeModels(models: Model[]): void {
+    this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('native_models',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(models));
+  }
   transcript(chat: string): { id: string; original_text: string }[] { return this.db.prepare('SELECT id,original_text FROM prompts WHERE chat_id=? ORDER BY ts,rowid').all(chat) as { id: string; original_text: string }[]; }
   chats(): Chat[] { return this.db.prepare('SELECT * FROM chats ORDER BY created_at DESC').all() as Chat[]; }
   session(chat: string, session: string, key = 'claude/default'): void { this.db.prepare('UPDATE chats SET session_id=?,session_key=? WHERE id=?').run(session, key, chat); }

@@ -16,7 +16,7 @@ import { configureFork, readBridgeConnection } from '../src/t3.js';
 import { orchestratorSelection, type Provider, type RunRequest, type ProviderEvent } from '../src/types.js';
 
 const token = 'not-a-real-secret-for-acp-tests-123456789';
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude') {
   const root = mkdtempSync(join(tmpdir(), 'quotient-acp-')), path = join(root, 'project'); mkdirSync(path); const store = new Store(join(root, 'state'));
   const config = configSchema.parse({ workspace_roots: [path] }); let engine: Orchestrator;
   const resetAt = Date.now() + 60_000;
@@ -74,13 +74,56 @@ async function fixture(t: TestContext) {
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   t.after(async () => { await engine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); rmSync(root, { recursive: true, force: true }); });
   const messages: any[] = []; let next = 0;
-  const bridge = new AcpBridge(config, url, token, m => messages.push(m));
+  const bridge = new AcpBridge(config, url, token, m => messages.push(m), scope);
   const call = async (method: string, params: unknown) => { const id = ++next; await bridge.dispatch({ jsonrpc: '2.0', id, method, params }); return messages.find(m => m.id === id); };
   await call('initialize', { protocolVersion: 2 });
   const opened = await call('session/new', { cwd: path, mcpServers: [{ command: 'never-execute-this', args: [] }] });
   assert.ok(opened.result, JSON.stringify(opened));
-  return { bridge, call, messages, id: opened.result.sessionId as string, path, config, url, store, resetAt };
+  return { bridge, call, messages, id: opened.result.sessionId as string, opened: opened.result, path, config, url, store, resetAt };
 }
+
+test('scoped ACP sessions offer Orchestrator or direct models from the explicit provider', async t => {
+  const coordinator = await fixture(t, 'orchestrator');
+  assert.deepEqual(coordinator.opened.models.availableModels.map((model: { modelId: string }) => model.modelId), [orchestratorSelection]);
+  const blocked = await coordinator.call('session/set_model', { sessionId: coordinator.id, modelId: 'claude-opus' });
+  assert.match(blocked.error.message, /unavailable for this provider/);
+  const response = await coordinator.call('session/prompt', {
+    sessionId: coordinator.id, prompt: [{ type: 'text', text: 'delegate' }],
+  });
+  assert.ok(response.result, JSON.stringify(response));
+  assert.match(JSON.stringify(coordinator.messages), /Ask for an independent inspection/);
+
+  const claude = await fixture(t, 'claude');
+  assert.equal(claude.opened.models.currentModelId, 'claude-opus');
+  assert.deepEqual(claude.opened.models.availableModels.map((model: { modelId: string }) => model.modelId),
+    ['claude-opus', 'claude-sonnet', 'claude-haiku']);
+  const direct = await claude.call('session/set_model', { sessionId: claude.id, modelId: 'claude-haiku' });
+  assert.deepEqual(direct.result, {});
+});
+
+test('app model registration is authenticated, idempotent and available to Orchestrator', async t => {
+  const f = await fixture(t, 'orchestrator');
+  const url = `${f.url}/settings/native-provider`;
+  const input = { provider: 'claude', model: 'new-app-model' };
+  const body = JSON.stringify(input);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  assert.equal((await fetch(url, { method: 'POST', body })).status, 401);
+  assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ provider: 'generic-acp' }) })).status, 400);
+  const response = await fetch(url, { method: 'POST', headers, body });
+  assert.equal(response.status, 200);
+  const catalog = await response.json() as { models: { id: string; name?: string; provider: string }[] };
+  const added = catalog.models.find(model => model.name === input.model);
+  assert.ok(added);
+  assert.equal(added.provider, 'claude');
+  assert.equal((await fetch(url, { method: 'POST', headers, body })).status, 200);
+  const reloaded = new Store(join(f.path, '..', 'state'));
+  try { assert.equal((reloaded.nativeModels() as unknown[]).length, 1); }
+  finally { reloaded.close(); }
+  assert.equal((await fetch(`${f.url}/settings/orchestrator`, { method: 'PATCH', headers, body: JSON.stringify({ model: added.id }) })).status, 200);
+  const prompt = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'model from the app' }] });
+  assert.ok(prompt.result, JSON.stringify(prompt));
+  assert.match(JSON.stringify(f.messages), /answer new-app-model/);
+});
 
 test('ACP quota failures carry the provider reset time and keep the session for resume', async t => {
   const f = await fixture(t);
@@ -306,11 +349,14 @@ test('fork setup keeps credentials out of settings and the actual ACP CLI speaks
   const settings = readFileSync(join(home, 'userdata/settings.json'), 'utf8');
   assert.ok(!settings.includes(token)); assert.deepEqual(Object.keys(JSON.parse(settings).providerInstances), ['quotient']); assert.equal(JSON.parse(settings).providerInstances.quotient.driver, 'quotient');
   assert.equal(statSync(join(home, 'bridge.json')).mode & 0o777, 0o600);
-  writeFileSync(join(home, 'userdata/settings.json'), JSON.stringify({ theme: 'dark', textGenerators: { retired: { apiKey: 'retired-fixture' } }, providerInstances: { quotient: { driver: 'acpRegistry', usageAccess: 'denied' } } }));
+  const qoder = { driver: 'quotientQoder', enabled: true, config: { model: 'Efficient' } };
+  writeFileSync(join(home, 'userdata/settings.json'), JSON.stringify({ theme: 'dark', textGenerators: { retired: { apiKey: 'retired-fixture' } }, providerInstances: { quotient: { driver: 'acpRegistry', usageAccess: 'denied' }, qoder, generic: { driver: 'acpRegistry' } } }));
   configureFork(f.config, configPath, f.url, token, home);
   const migrated = JSON.parse(readFileSync(join(home, 'userdata/settings.json'), 'utf8'));
   assert.equal(migrated.theme, 'dark'); assert.equal(migrated.providerInstances.quotient.driver, 'quotient');
   assert.equal(migrated.providerInstances.quotient.usageAccess, 'denied');
+  assert.deepEqual(migrated.providerInstances.qoder, qoder);
+  assert.ok(!Object.hasOwn(migrated.providerInstances, 'generic'));
   assert.ok(!Object.hasOwn(migrated, 'textGenerators'));
   const previousBridge = readFileSync(join(home, 'bridge.json'), 'utf8');
   for (const instance of [{ driver: 'unknown' }, { enabled: true }]) {

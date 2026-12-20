@@ -1,8 +1,8 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { realpath, mkdir, mkdtemp, chmod, chown, lstat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { z } from 'zod';
-import type { Config, Model } from './config.js';
+import { modelSchema, type Config, type Model } from './config.js';
 import { HttpError } from './http.js';
 import { brief, instructions } from './prompts.js';
 import { sessionIdentity } from './sessions.js';
@@ -136,7 +136,11 @@ export class Orchestrator {
     await this.requestApproval(ctx.turn, 'tool', { operation, detail, mode }, ctx.signal, ctx.worker?.snapshot.id);
     ctx.signal.throwIfAborted();
   }
-  constructor(readonly config: Config, readonly store: Store, private providers: Record<string, Provider>, private sandbox: Sandbox, public toolUrl = '') {}
+  constructor(readonly config: Config, readonly store: Store, private providers: Record<string, Provider>, private sandbox: Sandbox, public toolUrl = '') {
+    for (const model of modelSchema.array().parse(store.nativeModels())) {
+      if (!config.models.some(entry => entry.id === model.id)) config.models.push(model);
+    }
+  }
   private emit(t: Turn, event: Event): void { this.store.event(t.id, event); t.sink(event); }
   private saveRun(t: Turn, notify = true): void {
     if (!t.run) return;
@@ -179,6 +183,22 @@ export class Orchestrator {
     const model = this.model(id);
     if (!this.providers[model.provider].capabilities.canOrchestrate) throw new HttpError(400, 'This model cannot run the Orchestrator');
     this.store.setOrchestratorModel(id);
+  }
+  registerNativeProvider(provider: Model['provider'], requestedModel?: string): void {
+    if (!this.providers[provider]?.capabilities.canOrchestrate) throw new HttpError(400, `${provider} requires its official Quotient adapter on the core server`);
+    const candidate = this.config.models.find(model => model.provider === provider &&
+      (requestedModel === undefined || model.model === requestedModel) && !model.account);
+    if (candidate) return;
+    if (this.config.models.length >= 256) throw new HttpError(400, 'The model catalog is full');
+    const defaults = { claude: 'opus', codex: 'gpt-5.3-codex', qoder: 'Efficient', kimi: 'kimi-code/kimi-for-coding' };
+    const model = requestedModel ?? defaults[provider];
+    const slug = model.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').slice(0, 64);
+    const id = `${provider}-${slug}-${createHash('sha256').update(model).digest('hex').slice(0, 10)}`;
+    if (this.config.models.some(entry => entry.id === id)) throw new HttpError(409, 'A configured model already uses this ID');
+    const added = modelSchema.parse({ id, name: model, model, provider, relative_cost: 1 });
+    const stored = modelSchema.array().parse(this.store.nativeModels());
+    this.store.saveNativeModels([...stored, added]);
+    this.config.models.push(added);
   }
   private selectedModel(selection: string): Model {
     return this.model(selection === orchestratorSelection ? this.orchestratorModel : selection);

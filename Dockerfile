@@ -44,7 +44,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends bsdutils && rm 
     && ln -s /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs /usr/local/bin/kimi \
     && mkdir -p /data/quotient /projects /scratch /sessions && chmod 0711 /sessions && chmod 0755 /usr/local/bin/quotient-session
 RUN codex_binary="$(find /usr/local/lib/node_modules/@openai/codex/node_modules -path '*/vendor/*/bin/codex' -type f -print -quit)" && test -x "$codex_binary" && ln -s "$codex_binary" /usr/local/bin/quotient-codex
-ENV HOME=/home/node
+ENV HOME=/home/node QUOTIENT_BUNDLED_ADAPTERS=1
 CMD ["node", "dist/src/cli.js", "serve"]
 
 FROM node:26.15.1-trixie-slim AS fork-build

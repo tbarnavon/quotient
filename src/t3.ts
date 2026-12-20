@@ -51,6 +51,11 @@ export function configureFork(config: Config, configPath: string, url: string, t
   try { previous = z.record(z.string(), z.unknown()).parse(readJson(settingsPath, false)); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; previous = {}; }
   const instances = z.record(z.string(), z.unknown()).parse(previous.providerInstances ?? {});
+  const nativeDrivers = new Set(['quotientClaude', 'quotientCodex', 'quotientQoder', 'quotientKimi']);
+  const nativeInstances = Object.fromEntries(Object.entries(instances).filter(([, value]) => {
+    const instance = z.object({ driver: z.string() }).safeParse(value);
+    return instance.success && nativeDrivers.has(instance.data.driver);
+  }));
   const quotient = z.object({ driver: z.string() }).passthrough().safeParse(instances.quotient);
   if (instances.quotient !== undefined && !quotient.success) throw new Error('Malformed Quotient instance; refusing to replace its settings');
   if (quotient.success && !['acpRegistry', 'quotient'].includes(quotient.data.driver)) throw new Error('Unknown Quotient instance driver; refusing to replace its settings');
@@ -59,6 +64,7 @@ export function configureFork(config: Config, configPath: string, url: string, t
   writeJson(settingsPath, {
       ...previous,
       providerInstances: {
+        ...nativeInstances,
         quotient: { driver: 'quotient', displayName: 'Quotient', enabled: true, usageAccess: quotient.success && quotient.data.usageAccess === 'denied' ? 'denied' : 'allowed', config: {
           connectionFile: connection, nodePath: process.execPath, cliPath: join(projectRoot, 'dist/src/cli.js') },
         },
@@ -81,7 +87,10 @@ export async function launchFork(home: string, args: string[], development: bool
   const entry = join(projectRoot, 't3', development ? 'scripts/dev-runner.ts' : 'apps/server/dist/bin.mjs');
   if (!existsSync(entry)) throw new Error('Build the fork first with npm run fork:build');
   const child = spawn(executable, [entry, ...(development ? ['dev', '--home-dir', home, '--no-seed'] : ['--base-dir', home]), ...args.filter(arg => !development || arg !== '--no-browser')], {
-    cwd: development ? join(projectRoot, 't3') : workspace, stdio: 'inherit', env: { ...forkEnvironment(home), PATH: `${dirname(executable)}:${process.env.PATH ?? ''}` },
+    cwd: development ? join(projectRoot, 't3') : workspace, stdio: 'inherit', env: {
+      ...forkEnvironment(home), PATH: `${dirname(executable)}:${process.env.PATH ?? ''}`,
+      QUOTIENT_BRIDGE_NODE_PATH: executable, QUOTIENT_BRIDGE_CLI_PATH: join(projectRoot, 'dist/src/cli.js'),
+    },
   });
   const stop = () => child.kill('SIGTERM'); process.once('SIGINT', stop); process.once('SIGTERM', stop);
   try {

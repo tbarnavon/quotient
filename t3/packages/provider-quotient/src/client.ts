@@ -1,6 +1,6 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { defineProviderClient } from "@t3tools/provider-core/client";
-import { QuotientSettings } from "./settings.ts";
+import { QuotientNativeProviders, QuotientNativeSettings, QuotientSettings } from "./settings.ts";
 
 export const quotientClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("quotient"),
@@ -8,3 +8,12 @@ export const quotientClient = defineProviderClient({
   settingsSchema: QuotientSettings,
   hasDefaultInstance: false,
 });
+
+export const quotientNativeClients = QuotientNativeProviders.map(({ driverKind, label }) =>
+  defineProviderClient({
+    driverKind,
+    label,
+    settingsSchema: QuotientNativeSettings,
+    hasDefaultInstance: false,
+  }),
+);

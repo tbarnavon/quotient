@@ -524,10 +524,11 @@ function computeModelOptions(
       });
     } else if (
       // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
-      model?.isCustom ||
-      !config?.settings?.providerModelPreferences?.[
-        fallbackModelSelection.instanceId
-      ]?.hiddenModels?.includes(slug)
+      (provider?.driver !== "quotient" || !provider.installed || model !== undefined) &&
+      (model?.isCustom ||
+        !config?.settings?.providerModelPreferences?.[
+          fallbackModelSelection.instanceId
+        ]?.hiddenModels?.includes(slug))
     ) {
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
       const providerDriver =

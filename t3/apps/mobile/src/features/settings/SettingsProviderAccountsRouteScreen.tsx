@@ -1,4 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { getProviderClient, quotientNativeClients } from "@t3tools/client-runtime/provider-clients";
+import { deriveAvailableInstanceId } from "@t3tools/client-runtime/provider-instance-ids";
 import { useMessages, T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -9,6 +11,7 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
+  ProviderInstanceId,
   PROVIDER_DISPLAY_NAMES,
   type ProviderAuthResponse,
   type ServerProvider,
@@ -106,10 +109,10 @@ function EnvironmentProviders({
   const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
   );
-  const canAddClaude = isManagedDriverAllowed(
-    environment.serverConfig.managedPolicy,
-    CLAUDE_DRIVER,
-  );
+  const canAddClaude =
+    isManagedDriverAllowed(environment.serverConfig.managedPolicy, CLAUDE_DRIVER) &&
+    getProviderClient(CLAUDE_DRIVER) !== undefined;
+  const isQuotientEnvironment = providers.some((provider) => provider.driver === "quotient");
   return (
     <>
       {accounts.map((provider, index) => (
@@ -120,9 +123,7 @@ function EnvironmentProviders({
           divider={index > 0}
         />
       ))}
-      {accounts.length === 0 &&
-      claudeAccounts.length === 0 &&
-      !providers.some((provider) => provider.orchestratorModel !== undefined) ? (
+      {accounts.length === 0 && claudeAccounts.length === 0 && !isQuotientEnvironment ? (
         <Text className="p-4 text-foreground-muted">
           <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
         </Text>
@@ -136,7 +137,77 @@ function EnvironmentProviders({
         />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
+      {isQuotientEnvironment ? <AddNativeProvider environment={environment} /> : null}
     </>
+  );
+}
+
+function AddNativeProvider({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
+  const label = gt`Add provider`;
+  const settings = environment.serverConfig.settings;
+  const instances = Object.values(settings.providerInstances);
+  const options = quotientNativeClients.filter(
+    ({ driverKind }) =>
+      isManagedDriverAllowed(environment.serverConfig.managedPolicy, driverKind) &&
+      !instances.some((instance) => instance?.driver === driverKind && instance.enabled !== false),
+  );
+  const add = useAtomCommand(serverEnvironment.mutateProviderInstance);
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
+
+  async function select(driver: string) {
+    const option = options.find((candidate) => candidate.driverKind === driver);
+    if (!option || pendingRef.current) return;
+    const instanceId = ProviderInstanceId.make(
+      deriveAvailableInstanceId(
+        () => option.driverKind,
+        option.label,
+        new Set(Object.keys(settings.providerInstances)),
+      ),
+    );
+    pendingRef.current = true;
+    setPending(true);
+    try {
+      const result = await add({
+        environmentId: environment.environmentId,
+        input: {
+          patch: {},
+          providerInstanceMutation: {
+            operation: "create",
+            instanceId,
+            instance: { driver: option.driverKind, enabled: true },
+          },
+        },
+      });
+      if (result._tag === "Success") {
+        await refresh({
+          environmentId: environment.environmentId,
+          input: { refreshModels: true },
+        });
+      }
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  }
+
+  if (options.length === 0) return null;
+  return (
+    <View className="items-start p-4">
+      {pending ? (
+        <AppActivityIndicator />
+      ) : (
+        <Menu
+          title={label}
+          actions={options.map((option) => ({ id: option.driverKind, title: option.label }))}
+          onPressAction={({ nativeEvent }) => void select(nativeEvent.event)}
+        >
+          <ControlPill variant="pill" label={label} accessibilityLabel={label} />
+        </Menu>
+      )}
+    </View>
   );
 }
 
@@ -154,7 +225,9 @@ function OrchestratorModelSetting({
   const save = useAtomCommand(command);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const models = provider.models.filter((model) => model.supportsTextGeneration === true);
+  const models =
+    provider.textGenerationModels ??
+    provider.models.filter((model) => model.supportsTextGeneration === true);
   const active = models.find((model) => model.slug === provider.orchestratorModel);
   async function select(model: string) {
     if (!canWrite || pending || model === provider.orchestratorModel) return;

@@ -3,13 +3,13 @@ import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { loadConfig, secret } from './config.js';
 import { capture } from './process.js';
-import { providers } from './provider-registry.js';
+import { configureBundledAdapters, providers } from './provider-registry.js';
 import { Store } from './store.js';
 import { DockerSpawner, SpawnerClient, spawnerServer } from './spawner.js';
 import { apiServer, listen } from './server.js';
 import { Orchestrator } from './orchestrator.js';
 import { post } from './http.js';
-import { AcpBridge } from './acp.js';
+import { AcpBridge, acpScope } from './acp.js';
 import { configureFork, launchFork, readBridgeConnection } from './t3.js';
 import { UsageLookup } from './usage-lookup.js';
 import { LinuxSessions } from './sessions.js';
@@ -66,12 +66,13 @@ async function main(): Promise<void> {
     const bridge = new AcpBridge(config, connection.url ?? `http://127.0.0.1:${config.server.port}`, connection.token, message => {
       if (process.stdout.writableLength > 1024 * 1024) throw new Error('Slow ACP client');
       process.stdout.write(`${JSON.stringify(message)}\n`);
-    });
+    }, acpScope.optional().parse(values.provider));
     const stop = () => { process.stdin.destroy(); void bridge.close(); };
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     await bridge.run(process.stdin); return;
   }
   const config = loadConfig(values.config);
+  if (process.env.QUOTIENT_BUNDLED_ADAPTERS === '1') configureBundledAdapters(config);
   const adapter = providers(config);
   if (command === 'doctor') {
     console.log(`Config OK; models: ${config.models.map(m => m.id).join(', ')}; workspace roots: ${config.workspace_roots.join(', ')}`);

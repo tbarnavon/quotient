@@ -6,9 +6,10 @@ import { knowledgeSourceSchema } from './knowledge.js';
 import { orchestratorSelection } from './types.js';
 
 const absolutePath = z.string().refine(isAbsolute, 'must be an absolute path');
-const executionProvider = z.enum(['claude', 'codex', 'qoder', 'kimi']);
-const model = z.object({
+export const executionProvider = z.enum(['claude', 'codex', 'qoder', 'kimi']);
+export const modelSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9._-]+$/),
+  name: z.string().min(1).max(100).optional(),
   provider: executionProvider,
   account: z.string().regex(/^[a-zA-Z0-9._-]+$/).optional(),
   context_tokens: z.number().int().positive().optional(),
@@ -34,7 +35,7 @@ export const configSchema = z.object({
     parallelism: z.object({ enabled: z.boolean(), max_workers: z.number().int().min(1).max(10), native_subagents: z.boolean() }).strict()
       .default({ enabled: false, max_workers: 1, native_subagents: false }),
   }).strict().default(() => ({ model: 'claude-opus', parallelism: { enabled: false, max_workers: 1, native_subagents: false } })),
-  models: z.array(model).min(1).default((): z.infer<typeof model>[] => ([
+  models: z.array(modelSchema).min(1).default((): z.infer<typeof modelSchema>[] => ([
     { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 3, capabilities: ['text', 'code'], strengths: [] },
     { id: 'claude-sonnet', provider: 'claude', model: 'sonnet', relative_cost: 1, capabilities: ['text', 'code'], strengths: [] },
     { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.3, capabilities: ['text', 'code'], strengths: [] },

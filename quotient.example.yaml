@@ -17,8 +17,6 @@ server:
   host: 0.0.0.0
   port: 4317
 orchestrator:
-  provider: claude
-  model: claude-opus
   parallelism:
     # Fast is available when enabled is true and max_workers is at least 2.
     enabled: false
@@ -26,43 +24,8 @@ orchestrator:
     native_subagents: false
 sessions:
   launcher: /usr/local/bin/quotient-session
-  # codex_binary: /usr/local/bin/quotient-codex
-  # qoder_entry: /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qodercli.js
-  # kimi_entry: /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs
   home_root: /sessions
   credential_home: /home/node
-models:
-  - id: claude-opus
-    provider: claude
-    model: opus
-    relative_cost: 3
-    capabilities: [text, code]
-  - id: claude-sonnet
-    provider: claude
-    model: sonnet
-    relative_cost: 1
-    capabilities: [text, code]
-  - id: claude-haiku
-    provider: claude
-    model: haiku
-    relative_cost: 0.3
-    capabilities: [text, code]
-  # To add a Codex model, configure codex_binary above and use your native CLI model ID.
-  # - id: codex-main
-  #   provider: codex
-  #   model: <codex-model-id>
-  #   relative_cost: 1
-  #   capabilities: [text, code]
-  # - id: qoder-main
-  #   provider: qoder
-  #   model: <qoder-model-id>
-  #   relative_cost: 1
-  #   capabilities: [text, code]
-  # - id: kimi-main
-  #   provider: kimi
-  #   model: kimi-code/kimi-for-coding
-  #   relative_cost: 1
-  #   capabilities: [text, code]
 budget:
   max_tokens: 100000
   max_delegations: 3

@@ -213,11 +213,13 @@ export class UsageLookup {
     return task;
   }
   startQoderRefresh(): void {
-    if (this.refresh || this.controller.signal.aborted || !this.config) return;
-    const accounts = new Set(this.config.models.filter(model => model.provider === 'qoder').map(model => model.account));
-    for (const entry of this.config.accounts) if (entry.provider === 'qoder') accounts.add(entry.id);
-    if (!accounts.size) return;
-    const refresh = () => { void Promise.allSettled([...accounts].map(account => this.lookup('qoder', account))); };
+    const config = this.config;
+    if (this.refresh || this.controller.signal.aborted || !config?.sessions.qoder_entry) return;
+    const refresh = () => {
+      const accounts = new Set(config.models.filter(model => model.provider === 'qoder').map(model => model.account));
+      for (const entry of config.accounts) if (entry.provider === 'qoder') accounts.add(entry.id);
+      void Promise.allSettled([...accounts].map(account => this.lookup('qoder', account)));
+    };
     refresh();
     this.refresh = setInterval(refresh, 60_000).unref();
   }

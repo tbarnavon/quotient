@@ -41,6 +41,7 @@ import {
 } from "@t3tools/provider-core/server/textGenerationUtils";
 import { generatedThreadTitle } from "@t3tools/provider-core/server/textGenerationOperations";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { ModelSelection } from "@t3tools/contracts";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import { applyUsageLimitsUpdate, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
@@ -56,9 +57,15 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { QuotientSettings } from "../settings.ts";
+import {
+  QuotientNativeProviders,
+  QuotientNativeSettings,
+  QuotientSettings,
+  type QuotientNativeProvider,
+} from "../settings.ts";
 
 const DRIVER = ProviderDriverKind.make("quotient");
+const ORCHESTRATOR = "quotient-orchestrator";
 const Connection = Schema.Struct({
   url: Schema.String,
   token: Schema.String,
@@ -74,6 +81,7 @@ const Catalog = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       name: Schema.optional(Schema.String),
+      model: Schema.optional(Schema.String),
       provider: Schema.String,
       account: Schema.optional(Schema.String),
       can_orchestrate: Schema.Boolean,
@@ -129,7 +137,8 @@ function dashboardRange(window: QuotientUsageWindow) {
   if (Option.isNone(start) || Option.isNone(finish)) return undefined;
   return { from: DateTime.toEpochMillis(start.value), to: DateTime.toEpochMillis(finish.value) };
 }
-const decodeSettings = Schema.decodeSync(QuotientSettings);
+const decodeSettings = Schema.decodeUnknownSync(QuotientSettings);
+const decodeNativeSettings = Schema.decodeUnknownSync(QuotientNativeSettings);
 const isRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isFailureData = Schema.is(FailureData);
 const isProviderDriverError = Schema.is(ProviderDriverError);
@@ -228,9 +237,9 @@ export function quotientUsageLimits(
   return { checkedAt, windows };
 }
 
-export function makeQuotientFlavor(): Omit<AcpAdapterFlavor, "makeRuntime"> {
+export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "makeRuntime"> {
   return {
-    driver: DRIVER,
+    driver,
     capabilities: QuotientCapabilities,
     alwaysSetModel: true,
     supportsMcpTools: false,
@@ -322,17 +331,25 @@ class QuotientConnectionError extends Schema.TaggedError<QuotientConnectionError
 ) {}
 
 const catalog = Effect.fn("QuotientDriver.catalog")(
-  function* (config: QuotientSettings) {
+  function* (
+    config: QuotientSettings,
+    registration?: {
+      readonly provider: QuotientNativeProvider["provider"];
+      readonly model?: string;
+    },
+  ) {
     const connection = yield* Effect.tryPromise({
       try: () => readConnection(config),
       catch: () => new QuotientConnectionError({ detail: "Invalid private connection" }),
     });
-    const request = HttpClientRequest.get(`${connection.url}/models`).pipe(
-      HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`),
-    );
-    const response = yield* HttpClient.execute(request).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-    );
+    const request = registration
+      ? yield* HttpClientRequest.post(`${connection.url}/settings/native-provider`).pipe(
+          HttpClientRequest.bodyJson(registration),
+        )
+      : HttpClientRequest.get(`${connection.url}/models`);
+    const response = yield* HttpClient.execute(
+      request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`)),
+    ).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
     const output = yield* response.stream.pipe(
       Stream.runFoldEffect(
         (): Buffer => Buffer.alloc(0),
@@ -351,41 +368,74 @@ const catalog = Effect.fn("QuotientDriver.catalog")(
 );
 
 const create = Effect.fn("QuotientDriver.create")(function* (
-  input: ProviderDriverCreateInput<QuotientSettings>,
+  input: ProviderDriverCreateInput<unknown>,
+  native?: QuotientNativeProvider,
 ) {
-  const { instanceId, displayName, accentColor, enabled, config } = input;
-  const identity = defaultProviderContinuationIdentity({ driverKind: DRIVER, instanceId });
+  const { instanceId, displayName, accentColor, enabled } = input;
+  const driver = native?.driverKind ?? DRIVER;
+  // Direct providers share the core connection provisioned by the trusted launcher.
+  const launcher = yield* HostProcess.Environment;
+  const config = native
+    ? decodeSettings({
+        connectionFile: launcher.T3CODE_HOME && NodePath.join(launcher.T3CODE_HOME, "bridge.json"),
+        cliPath: launcher.QUOTIENT_BRIDGE_CLI_PATH,
+        nodePath: launcher.QUOTIENT_BRIDGE_NODE_PATH,
+      })
+    : decodeSettings(input.config);
+  const nativeModel = native ? decodeNativeSettings(input.config).model : undefined;
+  const registration = native
+    ? { provider: native.provider, ...(nativeModel ? { model: nativeModel } : {}) }
+    : undefined;
+  const identity = defaultProviderContinuationIdentity({ driverKind: driver, instanceId });
   const snapshot = (
     checkedAt: string,
     data?: typeof Catalog.Type,
     message?: string,
     usageAccess = false,
-  ): ServerProvider => ({
-    instanceId,
-    driver: DRIVER,
-    ...(displayName ? { displayName } : {}),
-    ...(accentColor ? { accentColor } : {}),
-    continuation: { groupKey: identity.continuationKey },
-    enabled,
-    installed: data !== undefined,
-    version: null,
-    status: !enabled ? "disabled" : data ? "ready" : "error",
-    auth: { status: "unknown" },
-    checkedAt,
-    ...(message ? { message } : {}),
-    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
-    supportsConversationRollback: false,
-    supportsTextGeneration: true,
-    ...(data?.orchestratorModel ? { orchestratorModel: data.orchestratorModel } : {}),
-    reportsContextWindow: false,
-    setup: { canAuthenticate: false, canInstall: false },
-    models: (data?.models ?? [])
-      .filter((model) => model.can_orchestrate)
-      .map((model) => ({
+  ): ServerProvider => {
+    const available = (data?.models ?? []).filter((model) => model.can_orchestrate);
+    const visible = available.filter((model) =>
+      native ? model.provider === native.provider : model.id === ORCHESTRATOR,
+    );
+    const defaultModel =
+      visible.find((model) => nativeModel && model.model === nativeModel) ?? visible[0];
+    const direct = available.filter((model) => model.id !== ORCHESTRATOR);
+    const modelName = (model: (typeof available)[number]) =>
+      model.name ?? (model.account ? `${model.id} (${model.account})` : model.id);
+    return {
+      instanceId,
+      driver,
+      ...(displayName ? { displayName } : {}),
+      ...(accentColor ? { accentColor } : {}),
+      continuation: { groupKey: identity.continuationKey },
+      enabled,
+      installed: data !== undefined,
+      version: null,
+      status: !enabled ? "disabled" : data ? "ready" : "error",
+      auth: { status: "unknown" },
+      checkedAt,
+      ...(message ? { message } : {}),
+      supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
+      supportsConversationRollback: false,
+      supportsTextGeneration: !native,
+      ...(!native && data?.orchestratorModel ? { orchestratorModel: data.orchestratorModel } : {}),
+      ...(!native && data
+        ? {
+            textGenerationModels: direct.map((model) => ({
+              slug: model.id,
+              name: modelName(model),
+              isCustom: false,
+              capabilities: null,
+            })),
+          }
+        : {}),
+      reportsContextWindow: false,
+      setup: { canAuthenticate: false, canInstall: false },
+      models: visible.map((model) => ({
         slug: model.id,
-        name: model.name ?? (model.account ? `${model.id} (${model.account})` : model.id),
+        name: modelName(model),
         isCustom: false,
-        isDefault: model.id === data?.defaultModel,
+        isDefault: model === defaultModel,
         capabilities: model.orchestrator_modes
           ? {
               optionDescriptors: [
@@ -403,18 +453,19 @@ const create = Effect.fn("QuotientDriver.create")(function* (
               ],
             }
           : null,
-        supportsTextGeneration: model.orchestrator_modes === undefined,
+        supportsTextGeneration: false,
       })),
-    slashCommands: [],
-    skills: [],
-    ...(data
-      ? {
-          usageLimits: usageAccess
-            ? quotientUsageLimits(data, checkedAt)
-            : { checkedAt, windows: [], needsUsageAccess: true },
-        }
-      : {}),
-  });
+      slashCommands: [],
+      skills: [],
+      ...(data
+        ? {
+            usageLimits: usageAccess
+              ? quotientUsageLimits(native ? { ...data, models: visible } : data, checkedAt)
+              : { checkedAt, windows: [], needsUsageAccess: true },
+          }
+        : {}),
+    };
+  };
   const current = yield* SubscriptionRef.make(
     snapshot(
       DateTime.formatIso(yield* DateTime.now),
@@ -428,13 +479,15 @@ const create = Effect.fn("QuotientDriver.create")(function* (
         Effect.gen(function* () {
           const usageAccess = yield* input.usageAccess ?? Effect.succeed(false);
           const checkedAt = DateTime.formatIso(yield* DateTime.now);
-          const value = yield* catalog(config).pipe(
+          const value = yield* catalog(config, registration).pipe(
             Effect.map((data) => snapshot(checkedAt, data, undefined, usageAccess)),
             Effect.orElseSucceed(() =>
               snapshot(
                 checkedAt,
                 undefined,
-                "Quotient core is unavailable or its connection is invalid",
+                native
+                  ? `Could not register ${native.label} with the Quotient core`
+                  : "Quotient core is unavailable or its connection is invalid",
               ),
             ),
           );
@@ -446,7 +499,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
   yield* refresh;
   const orchestrationAdapter = yield* makeLazyProviderAdapter({
     instanceId,
-    driver: DRIVER,
+    driver,
     getCapabilities: () => Effect.succeed(QuotientCapabilities),
     planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
     loadModule: () => import("@t3tools/provider-acp/server/adapter"),
@@ -457,7 +510,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
         selfInvocation,
         clientTerminals: { shellCommands: false },
         flavor: {
-          ...makeQuotientFlavor(),
+          ...makeQuotientFlavor(driver),
           makeRuntime: (runtime) =>
             AcpSessionRuntime.make({
               ...runtime,
@@ -468,7 +521,14 @@ const create = Effect.fn("QuotientDriver.create")(function* (
               authenticateOnAuthRequired: false,
               spawn: {
                 command: config.nodePath,
-                args: [config.cliPath, "acp", "--connection", config.connectionFile],
+                args: [
+                  config.cliPath,
+                  "acp",
+                  "--connection",
+                  config.connectionFile,
+                  "--provider",
+                  native?.provider ?? "orchestrator",
+                ],
                 env: { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" },
                 extendEnv: false,
               },
@@ -489,9 +549,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       const currentProvider = yield* SubscriptionRef.get(current);
       if (
         !currentProvider.orchestratorModel ||
-        !currentProvider.models.some(
-          (candidate) => candidate.slug === model && candidate.supportsTextGeneration,
-        )
+        !currentProvider.textGenerationModels?.some((candidate) => candidate.slug === model)
       ) {
         return yield* new ProviderDriverError({
           driver: DRIVER,
@@ -728,17 +786,17 @@ const create = Effect.fn("QuotientDriver.create")(function* (
   };
   return {
     instanceId,
-    driverKind: DRIVER,
+    driverKind: driver,
     continuationIdentity: identity,
     displayName,
     accentColor,
     enabled,
     orchestrationAdapter,
     textGeneration,
-    ...(enabled ? { setOrchestratorModel, readQuotientUsageDashboard } : {}),
+    ...(enabled && !native ? { setOrchestratorModel, readQuotientUsageDashboard } : {}),
     snapshot: {
       resolveMaintenance: () =>
-        Effect.succeed({ provider: DRIVER, packageName: null, update: null }),
+        Effect.succeed({ provider: driver, packageName: null, update: null }),
       getSnapshot: SubscriptionRef.get(current),
       refresh,
       streamChanges: SubscriptionRef.changes(current),
@@ -780,21 +838,33 @@ const create = Effect.fn("QuotientDriver.create")(function* (
 });
 
 export type QuotientDriverEnv = Effect.Services<ReturnType<typeof create>>;
-export const QuotientDriver: ProviderDriver<QuotientSettings, QuotientDriverEnv> = {
-  driverKind: DRIVER,
-  metadata: { displayName: "Quotient", supportsMultipleInstances: true, hasDefaultInstance: false },
-  configSchema: QuotientSettings,
-  defaultConfig: () => decodeSettings({}),
+const providerDriver = <Settings>(
+  configSchema: Schema.Codec<Settings, unknown>,
+  defaultConfig: () => Settings,
+  native?: QuotientNativeProvider,
+): ProviderDriver<Settings, QuotientDriverEnv> => ({
+  driverKind: native?.driverKind ?? DRIVER,
+  metadata: {
+    displayName: native?.label ?? "Quotient",
+    supportsMultipleInstances: true,
+    hasDefaultInstance: false,
+  },
+  configSchema,
+  defaultConfig,
   create: (input) =>
-    create(input).pipe(
+    create(input, native).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
-            driver: DRIVER,
+            driver: native?.driverKind ?? DRIVER,
             instanceId: input.instanceId,
             detail: "Could not create Quotient provider",
             cause,
           }),
       ),
     ),
-};
+});
+export const QuotientDriver = providerDriver(QuotientSettings, () => decodeSettings({}));
+export const QuotientNativeDrivers = QuotientNativeProviders.map((native) =>
+  providerDriver(QuotientNativeSettings, () => decodeNativeSettings({}), native),
+);

@@ -1,7 +1,9 @@
 import { isProviderDriverKind, type ProviderDriverKind } from "@t3tools/contracts";
-import { quotientClient } from "@t3tools/provider-quotient/client";
+import { quotientClient, quotientNativeClients } from "@t3tools/provider-quotient/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
+
+export { quotientNativeClients };
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
@@ -35,7 +37,10 @@ export const xaiIcon: ProviderIcon = {
   ],
 };
 
-export const providerClients = makeProviderClientRegistry([quotientClient]);
+export const providerClients = makeProviderClientRegistry([
+  quotientClient,
+  ...quotientNativeClients,
+]);
 
 export function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;

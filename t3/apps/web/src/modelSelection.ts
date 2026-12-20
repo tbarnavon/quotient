@@ -391,6 +391,18 @@ function getTextGenerationModelOptionsForInstance(
   );
 }
 
+function textGenerationEntries(providers: ReadonlyArray<ServerProvider>) {
+  return deriveProviderInstanceEntries(
+    providers
+      .filter((provider) => provider.supportsTextGeneration !== false)
+      .map((provider) =>
+        provider.textGenerationModels
+          ? { ...provider, models: provider.textGenerationModels }
+          : provider,
+      ),
+  );
+}
+
 export function getTextGenerationModelOptionsByInstance(
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
@@ -398,9 +410,7 @@ export function getTextGenerationModelOptionsByInstance(
   selectedModel?: string | null,
 ): ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>> {
   return new Map(
-    deriveProviderInstanceEntries(
-      providers.filter((provider) => provider.supportsTextGeneration !== false),
-    ).map((entry) => [
+    textGenerationEntries(providers).map((entry) => [
       entry.instanceId,
       getTextGenerationModelOptionsForInstance(
         settings,
@@ -425,10 +435,7 @@ export function resolveAppModelSelectionState(
     instanceId: DEFAULT_TEXT_GENERATION_INSTANCE_ID,
     model: DEFAULT_TEXT_GENERATION_MODEL,
   };
-  const supportedProviders = providers.filter(
-    (provider) => provider.supportsTextGeneration !== false,
-  );
-  const entries = deriveProviderInstanceEntries(supportedProviders).filter(
+  const entries = textGenerationEntries(providers).filter(
     (entry) =>
       !scopedEntries ||
       scopedEntries.some((scoped) => scoped.instanceId === entry.instanceId && scoped.enabled),

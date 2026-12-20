@@ -24,7 +24,9 @@ export function OrchestratorModelSetting({
   const save = useAtomCommand(command);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const models = provider.models.filter((model) => model.supportsTextGeneration === true);
+  const models =
+    provider.textGenerationModels ??
+    provider.models.filter((model) => model.supportsTextGeneration === true);
   const active = models.find((model) => model.slug === provider.orchestratorModel);
   async function select(model: string | null) {
     if (!model || model === provider.orchestratorModel || pending) return;

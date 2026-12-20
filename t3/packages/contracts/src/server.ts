@@ -297,6 +297,7 @@ export const ServerProvider = Schema.Struct({
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
   orchestratorModel: Schema.optionalKey(TrimmedNonEmptyString),
+  textGenerationModels: Schema.optionalKey(Schema.Array(ServerProviderModel)),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),

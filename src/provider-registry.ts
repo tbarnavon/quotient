@@ -6,6 +6,12 @@ import { QoderProvider } from './qoder.js';
 import { KimiProvider } from './kimi.js';
 import type { UsageLookup } from './usage-lookup.js';
 
+export function configureBundledAdapters(config: Config): void {
+  config.sessions.codex_binary ??= '/usr/local/bin/quotient-codex';
+  config.sessions.qoder_entry ??= '/usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qodercli.js';
+  config.sessions.kimi_entry ??= '/usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs';
+}
+
 export function providers(config: Config, sessions?: SessionRuntime, usage?: UsageLookup): Record<string, Provider> {
   const { accounts } = config;
   const { codex_binary: codex, qoder_entry: qoder, kimi_entry: kimi, credential_home: home } = config.sessions;

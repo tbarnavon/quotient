@@ -155,22 +155,18 @@ docker compose exec client node t3/apps/server/dist/bin.mjs auth pairing create 
 
 Compose builds the core and the fork server as separate services. The core API binds to host loopback on port `4317` and the fork server on `4319`. Use the printed one-time pairing link with the browser or a remote client. For remote access, put a TLS reverse proxy with additional authentication and rate limiting in front of port `4319`, and use the proxy's public URL as `--base-url` when creating a pairing link. Keep the core API and spawner private.
 
-To enable Codex, set `sessions.codex_binary` to `/usr/local/bin/quotient-codex` and add a `provider: codex` model using your Codex model ID. The core image pins Codex CLI 0.174.0. Use the official CLI to save a ChatGPT login in the persisted credential home:
+Open **Settings → Providers → Add provider** to add Claude, Codex, Qoder, or Kimi. On desktop and web, setup accepts an optional native model ID. Quotient saves the model on the core server and makes it available to both the standalone chat provider and Orchestrator. The **Quotient** chat entry shows Orchestrator. Use **Orchestrator model** in Quotient’s settings to select its coordinator.
+
+Sign into each provider you use in the `orchestrator` container. The official CLIs reuse their saved logins from the credential volume.
 
 ```sh
+docker compose exec orchestrator claude auth login
 docker compose exec orchestrator codex -c 'cli_auth_credentials_store="file"' login --device-auth
-```
-
-For a named Codex account, set its `credential_home` to the directory containing `.codex/auth.json` and reference the account ID from the model. Selecting that model as `orchestrator.model` makes Codex the default. Live login refresh and workspace coding remain to be verified on a Docker host.
-
-To enable Qoder CLI **1.2.1** or Kimi Code **2.9.0**, uncomment the provider entry in `sessions` and add a model as shown in [quotient.example.yaml](quotient.example.yaml). Use the native model ID from your subscription. Qoder uses its headless JSON stream and Kimi uses its native ACP server. Both use a private login home and the same scoped workspace tools. Kimi token accounting uses estimates when the CLI reports only context usage.
-
-```sh
 docker compose exec orchestrator qodercli login
 docker compose exec orchestrator kimi login
 ```
 
-Named accounts can point `credential_home` at a separate private login directory containing `.qoder` or `.kimi-code`. Reference the account ID in each model that should use it.
+Existing YAML models and named credential homes remain supported. Kimi token accounting uses estimates when the CLI reports only context usage.
 
 When Kimi reports a quota failure without a reset timestamp, Quotient checks the same private login's native usage endpoint for exhausted windows. Resume at reset becomes available when the provider supplies usable timing.
 
@@ -188,6 +184,7 @@ Every endpoint needs `Authorization: Bearer <QUOTIENT_TOKEN>`, except `/tools` a
 |---|---|---|
 | GET | `/health` | Version |
 | PATCH | `/settings/orchestrator` | `{ "model": "claude-sonnet" }` → save the coordinating model |
+| POST | `/settings/native-provider` | `{ "provider": "qoder", "model": "Efficient" }` → register an explicit adapter model and return the shared catalog |
 | GET | `/chats` | Persistent chat list |
 | POST | `/chats` | `{ "workspace": "/projects/example" }` → Efficient Orchestrator chat. Pass `model` for direct execution or `orchestrator_mode: fast` when enabled. |
 | GET | `/chats/:id` | Chat, prompts, events and run checkpoints for ACP history |

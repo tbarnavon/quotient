@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Config } from './config.js';
 import { HttpError } from './http.js';
 import type { Chat } from './store.js';
-import { emptyUsage, totalUsage, orchestratorModes, type Event, type OrchestratorSummary, type Usage } from './types.js';
+import { emptyUsage, totalUsage, orchestratorModes, orchestratorSelection, type Event, type OrchestratorSummary, type Usage } from './types.js';
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
 import type { orchestratorRunActivity } from './orchestrator-run.js';
 
@@ -19,6 +19,7 @@ const catalogSchema = z.object({ defaultModel: z.string(), models: z.array(z.obj
   id: z.string(), name: z.string().optional(), provider: z.string(), account: z.string().optional(), can_orchestrate: z.boolean(),
   orchestrator_modes: z.array(z.enum(orchestratorModes)).optional(),
 })).max(257) });
+export const acpScope = z.enum(['orchestrator', 'claude', 'codex', 'qoder', 'kimi']);
 
 export class AcpBridge {
   private initialized = false;
@@ -44,7 +45,7 @@ export class AcpBridge {
     const result = z.object({ outcome: z.object({ outcome: z.literal('selected'), optionId: z.enum(['approve', 'deny']) }) }).safeParse(response);
     if (!signal.aborted) await this.request(`/chats/${sessionId}/approvals/${event.id}`, 'POST', { allowed: result.success && result.data.outcome.optionId === 'approve' }).catch(error => { if (!(error instanceof HttpError && error.status === 404)) throw error; });
   }
-  constructor(private config: Config, private url: string, private token: string, private send: (message: Wire) => void) {}
+  constructor(private config: Config, private url: string, private token: string, private send: (message: Wire) => void, private scope?: z.infer<typeof acpScope>) {}
   private update(sessionId: string, update: Wire): void { this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } }); }
   private showOrchestratorSummary(sessionId: string, event: Event): void {
     if (typeof event.promptId !== 'string' || !event.summary) return;
@@ -77,9 +78,13 @@ export class AcpBridge {
   }
   private session(id: string): Chat { const chat = this.sessions.get(id); if (!chat) throw new RpcError(-32602, 'Session is not loaded'); return chat; }
   private async refreshCatalog(): Promise<void> { this.catalog = catalogSchema.parse(await this.request('/models', 'GET', undefined, AbortSignal.timeout(4000), 65536)); }
+  private availableModels() {
+    return this.catalog!.models.filter(model => model.can_orchestrate &&
+      (!this.scope || (this.scope === 'orchestrator' ? model.id === orchestratorSelection : model.provider === this.scope)));
+  }
   private modelState(chat: Chat): Wire {
     const model = chat.model, mode = chat.runtime_mode ?? this.config.permissions.default_mode;
-    const availableModels = this.catalog!.models.filter(m => m.can_orchestrate).map(m => ({
+    const availableModels = this.availableModels().map(m => ({
       modelId: m.id, name: m.name ?? (m.account ? `${m.id} (${m.account})` : m.id),
       description: m.orchestrator_modes ? 'Let Quotient choose models for the task' : `Official ${m.provider} subscription${m.account ? ` (${m.account})` : ''} through Quotient`,
     }));
@@ -128,7 +133,9 @@ export class AcpBridge {
     if (method === 'session/new') {
       const data = await this.setup(params);
       await this.refreshCatalog();
-      const chat = await this.request<Chat>('/chats', 'POST', { workspace: data.cwd, model: this.catalog!.defaultModel });
+      const model = this.scope ? this.availableModels()[0]?.id : this.catalog!.defaultModel;
+      if (!model) throw new RpcError(-32602, 'No model is configured for this provider');
+      const chat = await this.request<Chat>('/chats', 'POST', { workspace: data.cwd, model });
       this.sessions.set(chat.id, chat);
       return { sessionId: chat.id, ...this.modelState(chat) };
     }
@@ -137,6 +144,9 @@ export class AcpBridge {
       if (this.turns.has(sessionId)) throw new RpcError(-32602, 'Session already has an active turn');
       await this.refreshCatalog();
       const chat = await this.request<LoadedChat>(`/chats/${sessionId}`);
+      if (this.scope && this.scope !== 'orchestrator' && !this.availableModels().some(model => model.id === chat.model)) {
+        throw new RpcError(-32602, 'Session belongs to a different provider or its model is unavailable');
+      }
       if (await realpath(data.cwd) !== chat.workspace) throw new RpcError(-32602, 'Session workspace does not match');
       this.sessions.set(chat.id, chat);
       const runs = new Map((chat.runs ?? []).map(run => [run.id, run]));
@@ -186,7 +196,9 @@ export class AcpBridge {
         const data = z.object({ configId: z.literal('model'), value: z.string() }).parse(params); model = data.value;
       }
       await this.refreshCatalog();
-      if (!this.catalog!.models.some(m => m.id === model && m.can_orchestrate)) throw new RpcError(-32602, 'Unsupported orchestrator model');
+      if (!this.availableModels().some(m => m.id === model) && !(this.scope === 'orchestrator' && model === this.session(sessionId).model)) {
+        throw new RpcError(-32602, 'Model is unavailable for this provider');
+      }
       const chat = await this.request<Chat>(`/chats/${sessionId}`, 'PATCH', { model }); this.sessions.set(sessionId, chat);
       const configOptions = this.modelState(chat).configOptions;
       this.update(sessionId, { sessionUpdate: 'config_option_update', configOptions });

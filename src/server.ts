@@ -12,6 +12,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { makeToolServer } from './mcp-tools.js';
 import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestrator-run.js';
 import { usageDashboard, usageDayMs } from './usage-dashboard.js';
+import { executionProvider } from './config.js';
 
 export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, knowledge?: KnowledgeUpdates): Server {
   const server = createServer(async (req, res) => {
@@ -102,6 +103,13 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         return json(res, 200, await engine.generate(data.workspace, data.model, data.prompt, data.operation, controller.signal));
       }
       if (req.method === 'GET' && req.url === '/models') return json(res, 200, engine.catalog());
+      if (req.method === 'POST' && req.url === '/settings/native-provider') {
+        const { provider, model } = z.object({
+          provider: executionProvider, model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/).optional(),
+        }).strict().parse(await body(req));
+        engine.registerNativeProvider(provider, model);
+        return json(res, 200, engine.catalog());
+      }
       if (req.method === 'PATCH' && req.url === '/settings/orchestrator') {
         const { model } = z.object({ model: z.string().min(1) }).strict().parse(await body(req));
         engine.setOrchestratorModel(model);
