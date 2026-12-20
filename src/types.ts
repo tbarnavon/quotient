@@ -27,7 +27,7 @@ export type RunRequest = {
 export type ProviderCapabilities = { canOrchestrate: boolean; nativeFiles: boolean; nativeSubagents: boolean; compact: boolean; image: boolean; audio: boolean; embeddedContext: boolean };
 export interface Provider {
   readonly capabilities: ProviderCapabilities;
-  listModels?(): Promise<Array<{ model: string; name: string; relative_cost?: number }>>;
+  listModels?(): Promise<Array<{ model: string; name: string; relative_cost?: number; creditMultiplier?: number }>>;
   run(request: RunRequest): AsyncIterable<ProviderEvent>;
   auth(account?: string): Promise<{ loggedIn: boolean; detail: string; plan?: string; account?: string }>;
 }

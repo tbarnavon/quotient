@@ -574,6 +574,12 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       )
     : SubscriptionRef.get(current);
   yield* refresh;
+  if (enabled && (!native || native.provider === "qoder")) {
+    // Display refreshed credit multipliers even while the model picker stays open.
+    yield* Effect.forever(Effect.sleep("1 minute").pipe(Effect.andThen(refresh))).pipe(
+      Effect.forkScoped,
+    );
+  }
   const auth =
     enabled && native
       ? yield* ProviderAuthFlow.make({

@@ -18,6 +18,7 @@ import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orches
 import { emptyUsage, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
 
 export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number };
+const qoderRefreshMs = 10 * 60_000;
 export type WorkerStatus = { id: string; model: string; status: string; step: string; done: string; next: string; summary: string; tokens: number; startedAt: number; lastProgressAt: number; failures: number; recentTools: string[]; changedFiles: string[] };
 type WorkerMessage = { id: string; kind: 'question' | 'redirect'; text: string };
 type Worker = { model: Model; reason?: string; checkpoint?: RunWorker; snapshot: WorkerStatus; controller: AbortController; done: Promise<void>; error?: string; sessionId?: string; queue: WorkerMessage[]; messages: number; taskType: TaskType; budgetThreshold: number; idleTimer?: NodeJS.Timeout };
@@ -186,6 +187,21 @@ export class Orchestrator {
     this.store.setOrchestratorModel(id);
   }
   private readonly discovered = new Map<Model['provider'], { expiresAt: number; refresh: Promise<void> }>();
+  private qoderRefresh?: NodeJS.Timeout;
+  private qoderRates = new Map<string, number>();
+  private qoderRatesObservedAt = 0;
+
+  startQoderModelRefresh(): void {
+    if (this.qoderRefresh || !this.providers.qoder?.listModels) return;
+    const refresh = () => {
+      if (this.config.models.some(model => model.provider === 'qoder' && !model.account)) {
+        void this.registerNativeProvider('qoder').catch(() => undefined);
+      }
+    };
+    refresh();
+    // The catalog cache caps native requests at one per ten minutes.
+    this.qoderRefresh = setInterval(refresh, 60_000).unref();
+  }
 
   invalidateNativeModelDiscovery(provider: Model['provider']): void {
     this.discovered.delete(provider);
@@ -198,6 +214,16 @@ export class Orchestrator {
       let entry = this.discovered.get(provider);
       if (!entry || entry.expiresAt <= Date.now()) {
         const refresh = adapter.listModels().then(models => {
+          if (provider === 'qoder' && models.some(model => model.creditMultiplier !== undefined)) {
+            const rates = new Map<string, number>();
+            for (const { model, name, creditMultiplier } of models) {
+              if (creditMultiplier === undefined || !Number.isFinite(creditMultiplier) || creditMultiplier < 0) continue;
+              rates.set(model.toLowerCase(), creditMultiplier);
+              rates.set(name.toLowerCase(), creditMultiplier);
+            }
+            this.qoderRates = rates;
+            this.qoderRatesObservedAt = Date.now();
+          }
           for (const model of models) {
             if (this.config.models.length >= 256) break;
             if (nativeModelId.safeParse(model.model).success && model.name.length > 0 && model.name.length <= 100) {
@@ -205,7 +231,7 @@ export class Orchestrator {
             }
           }
         }).catch(() => undefined);
-        entry = { expiresAt: Date.now() + 60_000, refresh };
+        entry = { expiresAt: Date.now() + (provider === 'qoder' ? qoderRefreshMs : 60_000), refresh };
         this.discovered.set(provider, entry);
       }
       await entry.refresh;
@@ -238,7 +264,18 @@ export class Orchestrator {
   }
   catalog() {
     const orchestratorModel = this.orchestratorModel;
-    const models = this.config.models.map(model => ({ ...model, can_orchestrate: this.providers[model.provider]?.capabilities.canOrchestrate ?? false, runtime_capabilities: this.providers[model.provider]?.capabilities }));
+    const ratesCurrent = Date.now() - this.qoderRatesObservedAt < qoderRefreshMs * 2;
+    const models = this.config.models.map(model => {
+      const rate = ratesCurrent && model.provider === 'qoder' && !model.account
+        ? this.qoderRates.get(model.model.toLowerCase()) ?? this.qoderRates.get(model.name?.toLowerCase() ?? '')
+        : undefined;
+      return {
+        ...model,
+        ...(rate === undefined ? {} : { name: `${model.name ?? model.model} · ${rate}×`, credit_multiplier: rate }),
+        can_orchestrate: this.providers[model.provider]?.capabilities.canOrchestrate ?? false,
+        runtime_capabilities: this.providers[model.provider]?.capabilities,
+      };
+    });
     return { defaultModel: orchestratorSelection, orchestratorModel,
       models: [{ id: orchestratorSelection, name: 'Orchestrator', provider: 'quotient', can_orchestrate: models.some(m => m.id === orchestratorModel && m.can_orchestrate), orchestrator_modes: this.fastAvailable ? ['efficient', 'fast'] : ['efficient'] }, ...models],
       quotas: this.store.quotas(), runtimeModes: ['supervised', 'auto-edits', 'full-access'] };
@@ -870,6 +907,8 @@ export class Orchestrator {
   }
   stop(chatId: string): void { const turn = this.turns.get(chatId); if (!turn) throw new HttpError(404, 'No active turn'); turn.controller.abort(new Error('Turn stopped')); }
   async close(): Promise<void> {
+    clearInterval(this.qoderRefresh);
+    await Promise.all([...this.discovered.values()].map(entry => entry.refresh));
     for (const t of this.turns.values()) {
       if (t.run && t.status === 'ok') t.status = 'interrupted';
       t.controller.abort(new Error('Server shutting down'));

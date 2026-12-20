@@ -16,7 +16,7 @@ import { configureFork, readBridgeConnection } from '../src/t3.js';
 import { orchestratorSelection, type Provider, type RunRequest, type ProviderEvent } from '../src/types.js';
 
 const token = 'not-a-real-secret-for-acp-tests-123456789';
-async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude') {
+async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude', qoder?: Provider['listModels']) {
   const root = mkdtempSync(join(tmpdir(), 'quotient-acp-')), path = join(root, 'project'); mkdirSync(path); const store = new Store(join(root, 'state'));
   const config = configSchema.parse({ workspace_roots: [path] }); let engine: Orchestrator;
   const resetAt = Date.now() + 60_000;
@@ -67,7 +67,7 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude') {
       yield { type: 'done' };
     },
   };
-  engine = new Orchestrator(config, store, { claude: provider }, {
+  engine = new Orchestrator(config, store, { claude: provider, ...(qoder ? { qoder: { ...provider, listModels: qoder } } : {}) }, {
     create: async () => { throw new Error('No sandbox tools expected'); }, exec: async () => { throw new Error('No execution expected'); }, stop: async () => {},
   });
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
@@ -79,7 +79,7 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude') {
   await call('initialize', { protocolVersion: 2 });
   const opened = await call('session/new', { cwd: path, mcpServers: [{ command: 'never-execute-this', args: [] }] });
   assert.ok(opened.result, JSON.stringify(opened));
-  return { bridge, call, messages, id: opened.result.sessionId as string, opened: opened.result, path, config, url, store, resetAt, provider };
+  return { bridge, call, messages, id: opened.result.sessionId as string, opened: opened.result, path, config, url, store, resetAt, provider, engine };
 }
 
 test('scoped ACP sessions offer Orchestrator or direct models from the explicit provider', async t => {
@@ -150,6 +150,23 @@ test('discovers exact provider models once and offers them in ACP without changi
   assert.deepEqual((await f.call('session/set_model', { sessionId: f.id, modelId: exact.id })).result, {});
   await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'exact model' }] });
   assert.match(JSON.stringify(f.messages), /answer claude-opus-5-5/);
+});
+
+test('Qoder model titles track native rate changes without changing model IDs', async t => {
+  let creditMultiplier = 0.3;
+  const f = await fixture(t, 'orchestrator', async () => [{ model: 'efficient', name: 'Efficient', creditMultiplier }]);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  await f.engine.registerNativeProvider('qoder');
+  const first = f.engine.catalog().models.find(model => model.name === 'Efficient · 0.3×');
+  assert.ok(first);
+  creditMultiplier = 0;
+  t.mock.timers.tick(599_999);
+  await f.engine.registerNativeProvider('qoder');
+  assert.equal(f.engine.catalog().models.find(model => model.id === first.id)?.name, 'Efficient · 0.3×');
+  t.mock.timers.tick(1);
+  await f.engine.registerNativeProvider('qoder');
+  const changed = f.engine.catalog().models.find(model => model.id === first.id);
+  assert.equal(changed?.name, 'Efficient · 0×');
 });
 
 test('ACP quota failures carry the provider reset time and keep the session for resume', async t => {

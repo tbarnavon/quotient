@@ -8,10 +8,26 @@ import { lines } from './process.js';
 import { sessionEnv } from './sessions.js';
 
 export const nativeModelId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/);
-export type DiscoveredModel = { model: string; name: string; relative_cost?: number };
+export type DiscoveredModel = { model: string; name: string; relative_cost?: number; creditMultiplier?: number };
 const named = z.string().trim().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/u);
 const claudeModel = z.object({ resolvedModel: nativeModelId.optional(), value: nativeModelId, displayName: named });
 const codexModel = z.object({ model: nativeModelId, displayName: named, hidden: z.boolean().optional() });
+const qoderModel = z.object({
+  value: nativeModelId, displayName: named, isEnabled: z.boolean().optional(),
+  isFree: z.boolean().optional(), priceFactor: z.number().nonnegative().optional(),
+  outerProvider: z.unknown().optional(),
+});
+
+export function qoderPricedModels(response: unknown): DiscoveredModel[] {
+  const result = z.object({ models: z.array(z.unknown()).max(256) }).safeParse(response);
+  if (!result.success) return [];
+  return result.data.models.flatMap(entry => {
+    const model = qoderModel.safeParse(entry);
+    if (!model.success || model.data.isEnabled === false || model.data.outerProvider) return [];
+    const rate = model.data.priceFactor ?? (model.data.isFree ? 0 : undefined);
+    return [{ model: model.data.value, name: model.data.displayName, ...(rate === undefined ? {} : { creditMultiplier: rate }) }];
+  });
+}
 
 export function claudeModelChoices(response: unknown): DiscoveredModel[] {
   const values = z.object({ models: z.array(z.unknown()).max(256) }).safeParse(response);
@@ -99,9 +115,34 @@ export async function discoverNativeModels(config: Config, provider: Model['prov
       await lstat(join(credential_home, '.qoder/.auth/user'));
       await copyState(credential_home, home, ['.qoder/.auth/user', '.qoder/.auth/machine_id']);
       const { entry } = await nodeProviderEntry('qoder', qoder_entry);
+      const flags = ['--strict-mcp-config', '--mcp-config', emptyMcp, '--setting-sources', '', '--settings', noHooks];
+      const frame = (type: string, fields: object) => JSON.stringify({
+        type: 'control_request', request_id: type, request: { type: `daemon.${type}`, ...fields },
+      });
+      let send!: (line: string) => void;
+      try {
+        for await (const line of lines(process.execPath, [entry, ...flags, '--sdk'], options, write => {
+          send = write;
+          send(frame('initialize', { daemon_protocol_version: 2, sdk_version: '1.0.63',
+            capabilities: ['multi_session_v2'], auth: { type: 'qodercli' } }));
+        })) {
+          if (!line.startsWith('{')) continue;
+          const message = JSON.parse(line);
+          if (message.type !== 'control_response') continue;
+          const response = message.response;
+          if (response?.subtype !== 'success') break;
+          if (response.request_id === 'initialize') send(frame('get_models', { fetchStrategy: 'live' }));
+          if (response.request_id === 'get_models') {
+            const models = qoderPricedModels(response.response);
+            if (models.length) return models;
+            break;
+          }
+        }
+      } catch {
+        signal.throwIfAborted();
+      }
       const output: string[] = [];
-      for await (const line of lines(process.execPath, [entry, '--list-models', '--strict-mcp-config', '--mcp-config', emptyMcp,
-        '--setting-sources', '', '--settings', noHooks], options)) output.push(line);
+      for await (const line of lines(process.execPath, [entry, '--list-models', ...flags], options)) output.push(line);
       return qoderModelChoices(output);
     }
     return [];
