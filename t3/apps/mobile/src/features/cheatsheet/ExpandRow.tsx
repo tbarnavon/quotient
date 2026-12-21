@@ -63,7 +63,7 @@ export function ExpandRow({
               {title}
             </Text>
             {subtitle ? (
-              <Text textRole="footnote" className="font-mono text-foreground-muted">
+              <Text textRole="footnote" className="text-foreground-muted">
                 {subtitle}
               </Text>
             ) : null}

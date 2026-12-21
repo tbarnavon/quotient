@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { IconButton } from "../../components/ui/IconButton";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -338,11 +339,24 @@ function Models({
   );
 }
 
+function knownLabel(strengths: number, weaknesses: number, notes: number, gt: Gt) {
+  const parts = [
+    strengths === 1 ? gt`1 strength` : strengths > 1 ? gt`${{ count: strengths }} strengths` : null,
+    weaknesses === 1
+      ? gt`1 weakness`
+      : weaknesses > 1
+        ? gt`${{ count: weaknesses }} weaknesses`
+        : null,
+    notes === 1 ? gt`1 note` : notes > 1 ? gt`${{ count: notes }} notes` : null,
+  ].filter((entry) => entry !== null);
+  return parts.length > 0 ? parts.join(", ") : gt`nothing known yet`;
+}
+
 function costLabel(card: ModelCheatSheetCard, gt: Gt) {
   if (card.cost.creditMultiplier === 0) return gt`Free`;
   if (card.cost.creditMultiplier !== null)
     return gt`${{ rate: card.cost.creditMultiplier }}× credits`;
-  if (card.cost.relativeCost !== null) return gt`Relative cost ${{ cost: card.cost.relativeCost }}`;
+  if (card.cost.relativeCost !== null) return gt`${{ cost: card.cost.relativeCost }}× cost`;
   return null;
 }
 
@@ -368,37 +382,31 @@ function ModelRow({
   const notes = card.notes.filter((note) => note.status === "approved" && visibleNote(note)).length;
   const pending = pendingOf(card);
   const [starting, setStarting] = useState(false);
-  const summary = [
+  // Two short lines on a phone: who runs it and its price, then what is known about it.
+  const facts = [
+    card.provider,
     costLabel(card, gt),
     card.contextTokens ? gt`${{ tokens: compact.format(card.contextTokens.value) }} context` : null,
-    card.vision?.value ? gt`reads images` : null,
-    strengths > 0 ? gt`${{ count: strengths }} strengths` : null,
-    weaknesses > 0 ? gt`${{ count: weaknesses }} weaknesses` : null,
-    notes > 0 ? gt`${{ count: notes }} notes` : null,
-    strengths + weaknesses + notes === 0 ? gt`nothing known yet` : null,
   ].filter((entry) => entry !== null);
   const tags: Tag[] = [
     ...(pending > 0 ? [{ label: gt`${{ count: pending }} to review`, tone: "info" as const }] : []),
     ...(card.loggedIn === false ? [{ label: gt`Signed out`, tone: "warning" as const }] : []),
     ...(card.offered ? [] : [{ label: gt`Not offered`, tone: "warning" as const }]),
-    ...(card.researchDue ? [{ label: gt`Research due` }] : []),
   ];
   return (
     <ExpandRow
       title={card.name}
-      subtitle={`${card.provider} · ${card.model}`}
-      meta={summary.join(" · ")}
+      subtitle={facts.join(" · ")}
+      meta={knownLabel(strengths, weaknesses, notes, gt)}
       tags={tags}
       divider={divider}
       trailing={
         canWrite ? (
-          <Button
-            size="compact"
-            tone="secondary"
-            label={gt`Research`}
-            accessibilityHint={gt`Research only this model now, even if it was researched recently.`}
-            loading={starting}
-            disabled={sheet.research.running || sheet.research.blockedReason !== null}
+          <IconButton
+            icon="arrow.clockwise"
+            variant="tonal"
+            accessibilityLabel={gt`Research only this model now, even if it was researched recently.`}
+            disabled={starting || sheet.research.running || sheet.research.blockedReason !== null}
             onPress={() => {
               setStarting(true);
               void apply({
@@ -516,6 +524,7 @@ function ModelDetail({
           }
         />
         <Fact label={gt`Cost`} value={costLabel(card, gt) ?? unknown} />
+        <Fact label={gt`Model ID`} value={card.model} />
         <Fact label={gt`CLI version`} value={card.cliVersion ?? unknown} />
         <Fact
           label={gt`Last researched`}

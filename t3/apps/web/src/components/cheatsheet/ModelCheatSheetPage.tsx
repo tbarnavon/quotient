@@ -469,11 +469,29 @@ function ProjectFilter({
   );
 }
 
+function knownLabel(
+  strengths: number,
+  weaknesses: number,
+  notes: number,
+  gt: ReturnType<typeof useGT>,
+) {
+  const parts = [
+    strengths === 1 ? gt`1 strength` : strengths > 1 ? gt`${{ count: strengths }} strengths` : null,
+    weaknesses === 1
+      ? gt`1 weakness`
+      : weaknesses > 1
+        ? gt`${{ count: weaknesses }} weaknesses`
+        : null,
+    notes === 1 ? gt`1 note` : notes > 1 ? gt`${{ count: notes }} notes` : null,
+  ].filter((entry) => entry !== null);
+  return parts.length > 0 ? parts.join(", ") : gt`nothing known yet`;
+}
+
 function costLabel(card: ModelCheatSheetCard, gt: ReturnType<typeof useGT>) {
   if (card.cost.creditMultiplier === 0) return gt`Free`;
   if (card.cost.creditMultiplier !== null)
     return gt`${{ rate: card.cost.creditMultiplier }}× credits`;
-  if (card.cost.relativeCost !== null) return gt`Relative cost ${{ cost: card.cost.relativeCost }}`;
+  if (card.cost.relativeCost !== null) return gt`${{ cost: card.cost.relativeCost }}× cost`;
   return null;
 }
 
@@ -501,10 +519,7 @@ function ModelRow({
     costLabel(card, gt),
     card.contextTokens ? gt`${{ tokens: compact.format(card.contextTokens.value) }} context` : null,
     card.vision?.value ? gt`reads images` : null,
-    strengths > 0 ? gt`${{ count: strengths }} strengths` : null,
-    weaknesses > 0 ? gt`${{ count: weaknesses }} weaknesses` : null,
-    notes > 0 ? gt`${{ count: notes }} notes` : null,
-    strengths + weaknesses + notes === 0 ? gt`nothing known yet` : null,
+    knownLabel(strengths, weaknesses, notes, gt),
   ].filter((entry) => entry !== null);
   return (
     <ExpandRow
