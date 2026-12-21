@@ -8,6 +8,7 @@ import { Store } from '../src/store.js';
 import { Orchestrator } from '../src/orchestrator.js';
 import { OrchestratorRunInterrupted } from '../src/orchestrator-run.js';
 import { emptyUsage, orchestratorSelection, type Provider, type ProviderEvent, type RunRequest, type Event } from '../src/types.js';
+import { HttpError } from '../src/http.js';
 import type { Sandbox } from '../src/spawner.js';
 
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { resolve, promise }; }
@@ -479,4 +480,29 @@ test('GitHub reads run freely, GitHub changes ask first unless the chat has full
     assert.equal(asked.length, approvals, mode);
     assert.deepEqual(ran, ['pr list', 'pr comment 1 --body=hi']);
   }
+});
+
+test('a sandbox lost to a spawner restart is recreated and the refused command retried once', async t => {
+  const known = new Set<string>(), ran: string[] = []; let creates = 0, keep = true, attempts = 0;
+  const sandbox: Sandbox = {
+    create: async id => { creates++; if (keep) known.add(id); },
+    exec: async (id, command) => {
+      attempts++;
+      if (!known.has(id)) throw new HttpError(404, 'Service 404: {"error":"Unknown sandbox"}');
+      ran.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false };
+    },
+    stop: async id => { known.delete(id); },
+  };
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    const exec = (command: string) => s.engine.tool(r.mcpToken, 'exec', { command });
+    await exec('first');
+    known.clear(); await exec('second'); await exec('third');
+    assert.deepEqual(ran, ['first', 'second', 'third']); assert.equal(creates, 2);
+    known.clear(); keep = false; attempts = 0;
+    await assert.rejects(exec('fourth'), /Unknown sandbox/);
+    assert.equal(attempts, 2); assert.equal(creates, 3);
+    yield { type: 'done' };
+  }, {}, {}, sandbox);
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });

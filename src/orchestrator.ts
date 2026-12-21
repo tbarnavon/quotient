@@ -88,6 +88,17 @@ export class Orchestrator {
     catch (error) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
     return runtimeId;
   }
+  /** A restarted spawner forgets its sandboxes. It refuses the command before running it, so a retry cannot repeat work. */
+  private async execRuntime(ctx: Context, runtimeId: string, command: string, timeout: number): Promise<Awaited<ReturnType<Sandbox['exec']>>> {
+    try { return await this.sandbox.exec(runtimeId, command, timeout, ctx.signal); }
+    catch (error) {
+      if (!(error instanceof HttpError && error.status === 404 && error.message.includes('Unknown sandbox'))) throw error;
+      ctx.signal.throwIfAborted();
+      this.runtimes.delete(runtimeId);
+      await this.openRuntime(ctx);
+      return await this.sandbox.exec(runtimeId, command, timeout, ctx.signal);
+    }
+  }
   private requestApproval(t: Turn, kind: Approval['kind'], detail: unknown, signal: AbortSignal, workerId?: string): Promise<void> {
     signal.throwIfAborted();
     const approval = this.store.createApproval(t.chat.id, t.id, kind, detail);
@@ -1081,7 +1092,7 @@ export class Orchestrator {
         let completed = false;
         try {
           const result = await this.github.git(githubGitSchema.parse(args), t.chat.workspace, async (command, timeout) => {
-            const output = await this.sandbox.exec(runtimeId, command, timeout, ctx.signal);
+            const output = await this.execRuntime(ctx, runtimeId, command, timeout);
             if (output.timedOut) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); }
             return output;
           }, ctx.signal);
@@ -1098,7 +1109,7 @@ export class Orchestrator {
       this.markEffect(ctx, 'exec');
       let result: Awaited<ReturnType<Sandbox['exec']>>;
       try {
-        result = await this.sandbox.exec(runtimeId, command, args.timeout_ms ?? 30000, ctx.signal);
+        result = await this.execRuntime(ctx, runtimeId, command, args.timeout_ms ?? 30000);
       } catch (error) {
         this.markEffect(ctx, undefined, true);
         throw error;
