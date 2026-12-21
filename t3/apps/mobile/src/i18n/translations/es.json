@@ -2593,6 +2593,7 @@
   "e190b823b89bedc7": "Session idle timeout (seconds)",
   "c58ac2cd49fefe80": "An unused provider session closes after this long.",
   "04cd4a042699d760": "Session idle timeout",
+  "66aef9266ae334f7": "A value is out of range and was not saved.",
   "8da2cb2319c96a81": "Discard",
   "90078c14e75a9abf": "Reset to defaults",
   "6e01051c277edcf0": "Streaming de respuestas",

@@ -26,6 +26,7 @@ function NumberInput(props: {
   readonly value: number;
   readonly disabled: boolean;
   readonly onChange: (value: number) => void;
+  readonly onCommit: () => void;
 }) {
   return (
     <Input
@@ -37,11 +38,15 @@ function NumberInput(props: {
       disabled={props.disabled}
       value={Number.isFinite(props.value) ? String(props.value) : ""}
       onChange={(event) => props.onChange(event.currentTarget.valueAsNumber)}
+      onBlur={props.onCommit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
     />
   );
 }
 
-/** Orchestrator behaviour stored by the Quotient core, edited as one form and saved together. */
+/** Orchestrator behaviour stored by the Quotient core; each field saves when it is committed. */
 export function QuotientSettingsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
@@ -78,7 +83,13 @@ export function QuotientSettingsSection(props: {
     .filter(Boolean)
     .map(Number);
   const dirty = draft !== null || thresholds !== null;
-  const disabled = !canWrite || saving;
+  // Fields stay editable while a save runs, so moving to the next field keeps focus.
+  const disabled = !canWrite;
+  const candidate = {
+    ...values,
+    quota: { ...values.quota, budget_thresholds: parsedThresholds },
+  };
+  const valid = isValid(candidate);
   const edit = (next: (current: QuotientSettingsValues) => QuotientSettingsValues) =>
     setDraft(next(values));
   const seconds = (ms: number) => Math.round(ms / 100) / 10;
@@ -89,16 +100,28 @@ export function QuotientSettingsSection(props: {
       input: { instanceId: props.instanceId, change },
     });
     setSaving(false);
-    if (result._tag === "Success") {
+    if (result._tag !== "Success") return;
+    if (change.action === "reset") {
       setDraft(null);
       setThresholds(null);
+      return;
     }
+    // Keep edits made while this save was in flight.
+    const sent = JSON.stringify(change.values);
+    setDraft((current) => (JSON.stringify(current) === sent ? null : current));
   };
-  const candidate = {
-    ...values,
-    quota: { ...values.quota, budget_thresholds: parsedThresholds },
+  const editAndSave = (next: (current: QuotientSettingsValues) => QuotientSettingsValues) => {
+    const changed = next(candidate);
+    setDraft(changed);
+    setThresholds(null);
+    if (isValid(changed)) void submit({ action: "save", values: changed });
   };
-  const save = () => submit({ action: "save", values: candidate });
+  const commit = () => {
+    if (!dirty || !valid) return;
+    setDraft(candidate);
+    setThresholds(null);
+    void submit({ action: "save", values: candidate });
+  };
 
   const row = (title: string, description: ReactNode, control: ReactNode) => (
     <SettingsRow title={title} description={description} control={control} />
@@ -113,6 +136,7 @@ export function QuotientSettingsSection(props: {
       value={value}
       disabled={disabled}
       onChange={(next) => edit((current) => onChange(current, next))}
+      onCommit={commit}
     />
   );
   const msField = (
@@ -134,6 +158,11 @@ export function QuotientSettingsSection(props: {
       headerAction={
         canWrite ? (
           <div className="flex items-center gap-2">
+            {dirty && !valid ? (
+              <span className="text-destructive-foreground text-xs">
+                <T>A value is out of range and was not saved.</T>
+              </span>
+            ) : null}
             {data.customized && !dirty ? (
               <Button
                 size="sm"
@@ -144,7 +173,7 @@ export function QuotientSettingsSection(props: {
                 <T>Reset to defaults</T>
               </Button>
             ) : null}
-            {dirty ? (
+            {dirty && !valid ? (
               <>
                 <Button
                   size="sm"
@@ -156,13 +185,6 @@ export function QuotientSettingsSection(props: {
                   }}
                 >
                   <T>Discard</T>
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={saving || !isValid(candidate)}
-                  onClick={() => void save()}
-                >
-                  <T>Save</T>
                 </Button>
               </>
             ) : null}
@@ -178,7 +200,7 @@ export function QuotientSettingsSection(props: {
           disabled={disabled}
           onValueChange={(mode) =>
             mode &&
-            edit((current) => ({
+            editAndSave((current) => ({
               ...current,
               permissions: { ...current.permissions, default_mode: mode },
             }))
@@ -212,7 +234,7 @@ export function QuotientSettingsSection(props: {
           disabled={disabled}
           aria-label={gt`Parallel workers`}
           onCheckedChange={(enabled) =>
-            edit((current) => ({
+            editAndSave((current) => ({
               ...current,
               parallelism: { ...current.parallelism, enabled: Boolean(enabled) },
             }))
@@ -235,7 +257,7 @@ export function QuotientSettingsSection(props: {
           disabled={disabled}
           aria-label={gt`Native subagents`}
           onCheckedChange={(enabled) =>
-            edit((current) => ({
+            editAndSave((current) => ({
               ...current,
               parallelism: { ...current.parallelism, native_subagents: Boolean(enabled) },
             }))
@@ -300,6 +322,10 @@ export function QuotientSettingsSection(props: {
           disabled={disabled}
           value={thresholdText}
           onChange={(event) => setThresholds(event.currentTarget.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.currentTarget.blur();
+          }}
         />,
       )}
       {row(

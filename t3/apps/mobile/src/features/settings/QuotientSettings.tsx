@@ -45,6 +45,7 @@ function Field(props: {
   readonly disabled: boolean;
   readonly numeric?: boolean;
   readonly onChange: (text: string) => void;
+  readonly onCommit: () => void;
 }) {
   return (
     <TextInput
@@ -54,11 +55,13 @@ function Field(props: {
       editable={!props.disabled}
       value={props.value}
       onChangeText={props.onChange}
+      onEndEditing={props.onCommit}
+      returnKeyType="done"
     />
   );
 }
 
-/** Orchestrator behaviour the Quotient core stores, edited as one form and saved together. */
+/** Orchestrator behaviour the Quotient core stores; each field saves when editing ends. */
 export function QuotientSettings(props: {
   readonly environment: SettingsTarget;
   readonly instanceId: ProviderInstanceId;
@@ -90,7 +93,8 @@ export function QuotientSettings(props: {
   }
 
   const values = draft ?? data.values;
-  const disabled = !canWrite || saving;
+  const disabled = !canWrite;
+  const valid = isValid(values);
   const dirty = draft !== null || Object.keys(texts).length > 0;
   const thresholdText = texts.thresholds ?? values.quota.budget_thresholds.join(", ");
   const submit = async (change: QuotientSettingsChange) => {
@@ -100,10 +104,26 @@ export function QuotientSettings(props: {
       input: { instanceId: props.instanceId, change },
     });
     setSaving(false);
-    if (result._tag === "Success") {
+    if (result._tag !== "Success") return;
+    if (change.action === "reset") {
       setDraft(null);
       setTexts({});
+      return;
     }
+    // Keep edits made while this save was in flight.
+    const sent = JSON.stringify(change.values);
+    setDraft((current) => {
+      if (JSON.stringify(current) !== sent) return current;
+      setTexts({});
+      return null;
+    });
+  };
+  const commit = () => {
+    if (dirty && valid) void submit({ action: "save", values });
+  };
+  const saveNow = (changed: QuotientSettingsValues) => {
+    setDraft(changed);
+    if (isValid(changed)) void submit({ action: "save", values: changed });
   };
   const number = (key: string, label: string, value: number, edit: Edit, scale = 1) => (
     <Field
@@ -112,10 +132,11 @@ export function QuotientSettings(props: {
       value={texts[key] ?? String(Math.round((value / scale) * 10) / 10)}
       onChange={(text) => {
         setTexts((current) => ({ ...current, [key]: text }));
-        // A blank or unreadable entry stays in the draft so Save turns off until it is fixed.
+        // A blank or unreadable entry stays in the draft, so nothing saves until it is fixed.
         const parsed = text.trim() === "" ? Number.NaN : Number(text.replace(",", "."));
         setDraft(edit(values, Math.round(parsed * scale)));
       }}
+      onCommit={commit}
     />
   );
   const toggle = (
@@ -127,7 +148,7 @@ export function QuotientSettings(props: {
       accessibilityLabel={label}
       disabled={disabled}
       value={value}
-      onValueChange={(on) => setDraft(edit(values, on))}
+      onValueChange={(on) => saveNow(edit(values, on))}
     />
   );
   const modeLabels: Record<Mode, string> = {
@@ -166,7 +187,7 @@ export function QuotientSettings(props: {
                 (candidate) => candidate === nativeEvent.event,
               );
               if (mode) {
-                setDraft({ ...values, permissions: { ...values.permissions, default_mode: mode } });
+                saveNow({ ...values, permissions: { ...values.permissions, default_mode: mode } });
               }
             }}
           >
@@ -295,6 +316,7 @@ export function QuotientSettings(props: {
           disabled={disabled}
           numeric={false}
           value={thresholdText}
+          onCommit={commit}
           onChange={(text) => {
             setTexts((current) => ({ ...current, thresholds: text }));
             setDraft({
@@ -348,37 +370,31 @@ export function QuotientSettings(props: {
           1000,
         )}
       </Row>
-      {canWrite && (dirty || data.customized) ? (
-        <View className="flex-row flex-wrap justify-end gap-2 border-t border-border-subtle p-4">
-          {dirty ? (
-            <>
-              <Button
-                tone="secondary"
-                size="compact"
-                label={gt`Discard`}
-                disabled={saving}
-                onPress={() => {
-                  setDraft(null);
-                  setTexts({});
-                }}
-              />
-              <Button
-                size="compact"
-                label={gt`Save`}
-                loading={saving}
-                disabled={saving || !isValid(values)}
-                onPress={() => void submit({ action: "save", values })}
-              />
-            </>
-          ) : (
-            <Button
-              tone="secondary"
-              size="compact"
-              label={gt`Reset to defaults`}
-              disabled={saving}
-              onPress={() => void submit({ action: "reset" })}
-            />
-          )}
+      {canWrite && dirty && !valid ? (
+        <View className="flex-row flex-wrap items-center justify-end gap-2 border-t border-border-subtle p-4">
+          <Text className="flex-1 text-sm text-danger-foreground">
+            {gt`A value is out of range and was not saved.`}
+          </Text>
+          <Button
+            tone="secondary"
+            size="compact"
+            label={gt`Discard`}
+            onPress={() => {
+              setDraft(null);
+              setTexts({});
+            }}
+          />
+        </View>
+      ) : canWrite && data.customized && !dirty ? (
+        <View className="flex-row justify-end border-t border-border-subtle p-4">
+          <Button
+            tone="secondary"
+            size="compact"
+            label={gt`Reset to defaults`}
+            loading={saving}
+            disabled={saving}
+            onPress={() => void submit({ action: "reset" })}
+          />
         </View>
       ) : null}
     </View>

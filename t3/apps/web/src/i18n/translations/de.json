@@ -18571,6 +18571,7 @@
   "e190b823b89bedc7": "Session idle timeout (seconds)",
   "c58ac2cd49fefe80": "An unused provider session closes after this long.",
   "04cd4a042699d760": "Session idle timeout",
+  "45f592d1e117e09c": "A value is out of range and was not saved.",
   "1730d6b8786f9dd9": "Reset to defaults",
   "add9fe899cdbb545": "Verbinde dich mit dieser Umgebung, um sie umzubenennen.",
   "8b7e08af5f10b050": "Update Quotient on this environment to rename it.",

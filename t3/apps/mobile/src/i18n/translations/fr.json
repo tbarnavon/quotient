@@ -2616,6 +2616,7 @@
   "e190b823b89bedc7": "Délai d’inactivité d’une session (secondes)",
   "c58ac2cd49fefe80": "Une session de fournisseur inutilisée se ferme après cette durée.",
   "04cd4a042699d760": "Délai d’inactivité d’une session",
+  "66aef9266ae334f7": "Une valeur est hors limites et n’a pas été enregistrée.",
   "8da2cb2319c96a81": "Annuler les modifications",
   "90078c14e75a9abf": "Rétablir les valeurs par défaut",
   "6e01051c277edcf0": "Affichage progressif des réponses",
