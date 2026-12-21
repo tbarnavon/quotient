@@ -13888,7 +13888,11 @@
   "5846189b1e9cb0e3": [["due"], " modèles et ", ["guides"], " guides sont à rechercher"],
   "47aa8da3fbf58dad": [["due"], " modèles sont à rechercher"],
   "eead2b8b9ef108b6": [["guides"], " guides sont à rechercher"],
-  "e4cb532397ee3668": "La recherche est à jour",
+  "35af6adafdf9db7a": [
+    "La recherche est à jour : tout a été recherché au cours des ",
+    ["days"],
+    " derniers jours"
+  ],
   "1e27fd636be81e34": ["La dernière exécution (", ["when"], ") n’a pas abouti :"],
   "390ad857926790e6": ["Dernière exécution ", ["when"], "."],
   "9dc953a7797d03df": "La recherche consulte en ligne les modèles et les guides de prompting. Une exécution couvre jusqu’à 12 modèles.",
@@ -13982,6 +13986,8 @@
   "c777dcec7fc957e8": [["tokens"], " jetons"],
   "d57eef71f53204b9": "Coût",
   "d8537a040231d496": "Version de la CLI",
+  "97d8b5fee820d92e": "Dernière recherche",
+  "f9f3f5a213e56730": "Jamais",
   "653174c7ad0b469b": [["rate"], "× crédits"],
   "b0e7b16eaa764a03": ["Coût relatif ", ["cost"]],
   "69230a2eb0ee56d8": "Points forts et points faibles",

@@ -72,7 +72,8 @@ Each card has a **Block** button. A blocked model leaves the orchestrator's cata
 
 Fills strengths, weaknesses, vision and context size from online sources.
 
-- **Trigger:** no unattended run. When a model is new or was last researched more than 7 days ago, the page shows "research due" and counts it in the badge. I press **Research now**.
+- **Trigger:** no unattended run. When a model is new or was last researched more than 7 days ago, the page shows "research due" and counts it in the badge. I press **Research**. A run covers only what is due; when nothing is, the button is off.
+- **Recently researched:** a model counts as researched as soon as research proposes findings for it, and a guide as soon as a change is proposed, so a run that fails partway does not redo them.
 - **Who researches:** the button starts an orchestrator run with a research task. The orchestrator chooses the researcher model, because a fixed model may be unavailable or rate-limited. It only chooses among adapters that declare a new `webSearch` capability.
 - **Researcher session:** a dedicated worker kind using the CLI's normal web search (see [Web search](#web-search-re-enabled)). No workspace, no `exec`, and a single Quotient tool, `propose_model_profile`, which takes items with a mandatory source URL and fetch date.
 - **Budget:** research cannot ask for more, so a run gets 60k tokens per model and guide it covers (at least the normal turn budget). Cache reads count at a tenth, like every turn budget. It does not run on a subscription that is rate-limited or above the switch threshold.

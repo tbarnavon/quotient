@@ -152,7 +152,7 @@ function Research({
               ? gt`${{ due }} models are due for research`
               : dueGuides > 0
                 ? gt`${{ guides: dueGuides }} guides are due for research`
-                : gt`Research is up to date`}
+                : gt`Research is up to date: everything was researched in the last ${{ days: sheet.limits.researchDueDays }} days`}
       </Text>
       <Text textRole="footnote" className="text-foreground-muted">
         {research.blockedReason ??
@@ -172,7 +172,9 @@ function Research({
         tone={due + dueGuides > 0 ? "primary" : "secondary"}
         label={research.running ? gt`Researching…` : gt`Research`}
         loading={starting}
-        disabled={!canWrite || research.running || research.blockedReason !== null}
+        disabled={
+          !canWrite || research.running || due + dueGuides === 0 || research.blockedReason !== null
+        }
         onPress={() => {
           setStarting(true);
           void apply({ action: "research.start" }).finally(() => setStarting(false));
@@ -495,6 +497,14 @@ function ModelDetail({
         />
         <Fact label={gt`Cost`} value={costLabel(card, gt) ?? unknown} />
         <Fact label={gt`CLI version`} value={card.cliVersion ?? unknown} />
+        <Fact
+          label={gt`Last researched`}
+          value={
+            card.researchedAt === null
+              ? gt`Never`
+              : new Date(card.researchedAt).toLocaleDateString()
+          }
+        />
       </View>
 
       <DetailBlock title={gt`Strengths and weaknesses`} action={addButton("item")}>

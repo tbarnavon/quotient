@@ -901,7 +901,10 @@ export class Orchestrator {
       if (name === 'propose_model_profile') {
         const model = this.model(args.model);
         if (!t.research?.targets.has(modelKeyString(modelKeyOf(model)))) throw new HttpError(403, 'This model is not part of the current research run');
-        return this.cheatSheet.proposeItems(modelKeyOf(model), args.items, t.id);
+        const proposed = this.cheatSheet.proposeItems(modelKeyOf(model), args.items, t.id);
+        // Counts as researched now, so a run that fails later does not research it again.
+        this.cheatSheet.markResearched([modelKeyOf(model)]);
+        return proposed;
       }
       if (name === 'propose_prompt_guide') {
         if (!t.research?.guideProviders.has(args.provider)) throw new HttpError(403, 'This provider’s guide is not part of the current research run');
@@ -911,7 +914,9 @@ export class Orchestrator {
           if (model.provider !== args.provider) throw new HttpError(400, 'That model belongs to another provider');
           target = { kind: 'model', provider: model.provider, model: model.model };
         }
-        return this.prompting.proposeFromResearch(target, args.text, args.source_urls, t.id);
+        const proposed = this.prompting.proposeFromResearch(target, args.text, args.source_urls, t.id);
+        this.prompting.markResearched([args.provider]);
+        return proposed;
       }
       if (name === 'propose_prompt_guide_change') {
         let target: GuideTarget;
@@ -1099,7 +1104,7 @@ export class Orchestrator {
     await Promise.race([entry.refresh, new Promise<void>(resolve => setTimeout(resolve, 3_000).unref())]);
     return entry.loggedIn;
   }
-  private researchTargets(all = false): ModelKey[] {
+  private researchTargets(): ModelKey[] {
     const researched = this.cheatSheet.researchedAt();
     const now = Date.now();
     const keys = new Map<string, ModelKey>();
@@ -1109,7 +1114,7 @@ export class Orchestrator {
       const key = modelKeyOf(model);
       if (blocked.has(modelKeyString(key))) continue;
       const at = researched.get(modelKeyString(key));
-      if (all || at === undefined || now - at >= cheatSheetLimits.researchDueMs) keys.set(modelKeyString(key), key);
+      if (at === undefined || now - at >= cheatSheetLimits.researchDueMs) keys.set(modelKeyString(key), key);
     }
     return [...keys.values()];
   }
@@ -1308,10 +1313,10 @@ export class Orchestrator {
     await Promise.all((Object.keys(this.providers) as Model['provider'][]).map(provider => this.loggedIn(provider)));
     const due = this.researchTargets();
     const dueGuides = this.prompting.dueProviders(this.guideProviders());
-    const nothingDue = !due.length && !dueGuides.length;
-    const targets = (nothingDue ? this.researchTargets(true) : due).slice(0, 12);
-    const guideProviders = nothingDue ? this.guideProviders() : dueGuides;
-    if (!targets.length && !guideProviders.length) return { started: false, models: 0 };
+    // Models and guides researched in the last week are skipped, even when the button is pressed.
+    if (!due.length && !dueGuides.length) throw new HttpError(409, `Every model and guide was researched in the last ${cheatSheetLimits.researchDueMs / 86_400_000} days`);
+    const targets = due.slice(0, 12);
+    const guideProviders = dueGuides;
     const coordinator = this.model(this.orchestratorModel);
     this.routeAllowed(coordinator);
     const researchers = Object.entries(this.providers).filter(([provider, adapter]) => adapter.capabilities.webSearch &&

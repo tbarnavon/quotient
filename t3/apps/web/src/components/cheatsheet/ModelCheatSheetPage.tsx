@@ -197,10 +197,12 @@ function ResearchButton({
     <Button
       size="sm"
       variant={due > 0 && !running ? "default" : "outline"}
-      disabled={!canWrite || running || research.blockedReason !== null}
+      disabled={!canWrite || running || due === 0 || research.blockedReason !== null}
       title={
         research.blockedReason ??
-        gt`Look up models and prompting guides online. Findings wait for your review.`
+        (due === 0
+          ? gt`Everything was researched in the last ${{ days: sheet.limits.researchDueDays }} days.`
+          : gt`Look up models and prompting guides online. Findings wait for your review.`)
       }
       onClick={() => {
         setStarting(true);
@@ -215,7 +217,7 @@ function ResearchButton({
 function ResearchStatus({ sheet }: { readonly sheet: ModelCheatSheet }) {
   const gt = useGT();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const { research } = sheet;
+  const research = { ...sheet.research, dueDays: sheet.limits.researchDueDays };
   const due = research.dueModels;
   const dueGuides = sheet.prompting.dueGuides;
   const last = research.lastRun;
@@ -231,7 +233,7 @@ function ResearchStatus({ sheet }: { readonly sheet: ModelCheatSheet }) {
               ? gt`${{ due }} models are due for research`
               : dueGuides > 0
                 ? gt`${{ guides: dueGuides }} guides are due for research`
-                : gt`Research is up to date`}
+                : gt`Research is up to date: everything was researched in the last ${{ days: research.dueDays }} days`}
       </span>
       <span className="text-muted-foreground text-xs">
         {research.blockedReason ??
@@ -648,6 +650,11 @@ function ModelDetail({
         </Fact>
         <Fact label={gt`Cost`}>{cost ?? gt`Unknown`}</Fact>
         <Fact label={gt`CLI version`}>{card.cliVersion ?? gt`Unknown`}</Fact>
+        <Fact label={gt`Last researched`}>
+          {card.researchedAt === null
+            ? gt`Never`
+            : new Date(card.researchedAt).toLocaleDateString()}
+        </Fact>
         <Fact label={gt`Signed in`}>
           {card.loggedIn === null ? gt`Unknown` : card.loggedIn ? yes : no}
         </Fact>

@@ -13075,7 +13075,11 @@
   "5846189b1e9cb0e3": [["due"], " models and ", ["guides"], " guides are due for research"],
   "47aa8da3fbf58dad": [["due"], " models are due for research"],
   "eead2b8b9ef108b6": [["guides"], " guides are due for research"],
-  "e4cb532397ee3668": "Research is up to date",
+  "35af6adafdf9db7a": [
+    "Research is up to date: everything was researched in the last ",
+    ["days"],
+    " days"
+  ],
   "1e27fd636be81e34": ["The last run (", ["when"], ") did not finish:"],
   "390ad857926790e6": ["Last run ", ["when"], "."],
   "9dc953a7797d03df": "Research looks models and prompting guides up online. A run covers up to 12 models.",
@@ -13169,6 +13173,8 @@
   "c777dcec7fc957e8": [["tokens"], " tokens"],
   "d57eef71f53204b9": "Cost",
   "d8537a040231d496": "CLI version",
+  "97d8b5fee820d92e": "Last researched",
+  "f9f3f5a213e56730": "Never",
   "653174c7ad0b469b": [["rate"], "× credits"],
   "b0e7b16eaa764a03": ["Relative cost ", ["cost"]],
   "69230a2eb0ee56d8": "Strengths and weaknesses",

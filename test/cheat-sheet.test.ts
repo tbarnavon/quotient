@@ -188,3 +188,26 @@ test('a signed-out provider shows no cards and is left out of research and routi
   assert.equal(view.research.dueModels, 0);
   await assert.rejects(s.engine.startResearch(), /No signed-in CLI can search the web/);
 });
+
+test('research skips recently researched models, even after a run that failed partway', async t => {
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    if (r.prompt.includes('Research what these models')) {
+      await s.engine.tool(r.mcpToken, 'propose_model_profile', { model: 'claude-opus', items: [
+        { kind: 'strength', text: 'Strong at multi-file refactors', source_url: 'https://docs.example.com/opus' },
+      ] });
+      yield { type: 'error', message: 'Model research max_tokens budget exhausted' };
+    }
+    yield { type: 'done' };
+  });
+  await s.engine.startResearch();
+  while (s.engine.cheatSheet.lastResearch()?.status === 'running') await new Promise(resolve => setImmediate(resolve));
+  assert.notEqual(s.engine.cheatSheet.lastResearch()?.status, 'ok');
+  const view = await s.engine.cheatSheetView();
+  assert.equal(view.models.find(model => model.model === 'opus')!.researchDue, false);
+  assert.ok(view.models.some(model => model.researchDue), 'models the failed run never reached stay due');
+
+  s.engine.cheatSheet.markResearched(view.models.map(model => ({ provider: model.provider, model: model.model })) as Parameters<typeof s.engine.cheatSheet.markResearched>[0]);
+  s.engine.prompting.markResearched(s.engine.promptingView().providers.map(entry => entry.provider));
+  await assert.rejects(s.engine.startResearch(), /researched in the last 7 days/);
+});
