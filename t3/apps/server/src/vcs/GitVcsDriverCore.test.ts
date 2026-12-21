@@ -9202,7 +9202,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       { location: "nested", conflict: true, encoding: "utf8" },
       { location: "worktree", conflict: true, encoding: "utf8" },
       { location: "root", conflict: true, encoding: "utf16le" },
-      { location: "root", conflict: true, encoding: "utf16le", large: true },
+      // Past the 16 MiB output cap. UTF-8, because Git takes over a second per MB to convert UTF-16.
+      { location: "root", conflict: true, encoding: "utf8", large: true },
     ])(
       "rejects selected-file merge commits without mutation ($location, conflict: $conflict, $encoding)",
       ({ location, conflict, encoding, large }) =>

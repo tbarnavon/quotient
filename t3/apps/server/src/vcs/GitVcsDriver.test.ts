@@ -36,6 +36,12 @@ import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-git-vcs-contract-",
 });
+/** `git sparse-checkout check-rules`, from Git 2.41. Without it, manual skip-worktree files fall back. */
+const hasCheckRules = (version: string) => {
+  const [, major, minor] = /(\d+)\.(\d+)/u.exec(version) ?? [];
+  return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 41);
+};
+
 const layerGitContract = Layer.mergeAll(GitVcsDriver.layerVcs, GitVcsDriver.layer).pipe(
   Layer.provide(layerServerConfig),
   Layer.provideMerge(VcsProcess.layer),
@@ -1380,7 +1386,10 @@ it.effect.each(
           "working outside\n",
         );
       }
-      assert.strictEqual(freshReadTrees, indexState === "missing" ? 2 : 0);
+      const needsFreshIndex =
+        indexState === "missing" ||
+        (indexState === "manual-skip" && !hasCheckRules((yield* git(["--version"])).stdout));
+      assert.strictEqual(freshReadTrees, needsFreshIndex ? 2 : 0);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -2114,6 +2123,7 @@ it.effect("sparse restore rewrites manual skip-worktree files and keeps exclusio
     yield* fs.writeFileString(path.join(cwd, "in/skipped"), "later\n");
     yield* fs.writeFileString(path.join(cwd, "in/s space"), "later\n");
     yield* fs.writeFileString(path.join(cwd, "in/normal"), "later\n");
+    const skipped = hasCheckRules((yield* git(["--version"])).stdout) ? "original\n" : "later\n";
 
     for (const restoreCwd of [captureCwd, cwd]) {
       assert.isTrue(
@@ -2123,8 +2133,8 @@ it.effect("sparse restore rewrites manual skip-worktree files and keeps exclusio
           fallbackToHead: false,
         }),
       );
-      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/skipped")), "original\n");
-      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/s space")), "original\n");
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/skipped")), skipped);
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/s space")), skipped);
       assert.strictEqual(yield* fs.readFileString(path.join(cwd, "in/normal")), "original\n");
       assert.isFalse(yield* fs.exists(path.join(cwd, "out")));
     }
