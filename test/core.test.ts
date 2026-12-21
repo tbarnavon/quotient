@@ -10,7 +10,7 @@ import { sessionIdentity } from '../src/sessions.js';
 import { readUsageSql } from '../src/analytics-query.js';
 import { usageDashboard } from '../src/usage-dashboard.js';
 import { qoderUsage, kimiUsage, kimiReady } from '../src/usage-lookup.js';
-import { claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv } from '../src/providers.js';
+import { assistantBlock, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv } from '../src/providers.js';
 
 function temp(t: any): string { const dir = mkdtempSync(join(tmpdir(), 'quotient-test-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -268,4 +268,14 @@ test('subscription snapshots persist separately from model tokens and expire win
   assert.equal(store.quotas()[0].percent, 100);
   assert.equal(store.subscriptionUsages(Date.parse('2027-01-02T00:00:00Z'))[0].windows[0].percent, null);
   assert.equal(store.db.prepare('SELECT COUNT(*) n FROM calls').get()?.n, 0);
+});
+
+test('Claude replies streamed one block per event keep every block and count usage once', () => {
+  const seen = new Set<string>(), usage = { input_tokens: 10, output_tokens: 4 };
+  const block = (content: unknown[]) => ({ type: 'assistant', message: { id: 'msg_1', content, usage } });
+  const events = [block([{ type: 'thinking', thinking: 'plan' }]), block([{ type: 'text', text: 'Asking the workers' }]),
+    block([{ type: 'text', text: 'Asking the workers' }]), block([{ type: 'tool_use', name: 'start_worker', input: {} }])]
+    .flatMap(event => { const kept = assistantBlock(event, seen); return kept ? claudeEvents(kept) : []; });
+  assert.deepEqual(events.map(event => event.type), ['usage', 'text', 'tool']);
+  assert.equal(events.filter(event => event.type === 'text').length, 1);
 });

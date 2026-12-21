@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { lines } from './process.js';
 import type { SessionRuntime } from './sessions.js';
 import { emptyUsage, type Provider, type ProviderEvent, type RunRequest } from './types.js';
-import { claudeEvents, parseUsage } from './providers.js';
+import { assistantBlock, claudeEvents, parseUsage } from './providers.js';
 import { savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
 
@@ -32,11 +32,8 @@ export class QoderProvider implements Provider {
       const launch = await this.sessions.prepare({ ...r, provider: 'qoder' }, this.entry, qoderArgs);
       const input = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: r.prompt }] } });
       for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? r.cwd, env: launch.env, signal: r.signal }, `${input}\n`)) {
-        const event = JSON.parse(line);
-        if (event.type === 'assistant' && typeof event.message?.id === 'string') {
-          if (messages.has(event.message.id)) continue;
-          messages.add(event.message.id);
-        }
+        const event = assistantBlock(JSON.parse(line), messages);
+        if (!event) continue;
         if (event.type === 'result' && event.usage && typeof event.usage.input_tokens === 'number') {
           const total = parseUsage(event.usage);
           yield { type: 'usage', usage: { input: Math.max(0, total.input - accounted.input), output: Math.max(0, total.output - accounted.output), cacheRead: Math.max(0, total.cacheRead - accounted.cacheRead), cacheWrite: Math.max(0, total.cacheWrite - accounted.cacheWrite), estimated: false } };

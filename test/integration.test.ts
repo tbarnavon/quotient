@@ -329,13 +329,14 @@ test('real subprocess adapter accounts assistant usage once, reconciles result, 
   const events = [
     { type: 'system', subtype: 'init', session_id: 'session' },
     { type: 'assistant', message: { id: 'message', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 2 } } },
-    { type: 'assistant', message: { id: 'message', content: [{ type: 'text', text: 'duplicate' }], usage: { input_tokens: 10, output_tokens: 5 } } },
+    { type: 'assistant', message: { id: 'message', content: [{ type: 'text', text: 'next block' }], usage: { input_tokens: 10, output_tokens: 5 } } },
+    { type: 'assistant', message: { id: 'message', content: [{ type: 'text', text: 'next block' }], usage: { input_tokens: 10, output_tokens: 5 } } },
     { type: 'result', is_error: false, usage: { input_tokens: 12, output_tokens: 5, cache_read_input_tokens: 2 } },
   ];
   writeFileSync(executable, `#!/usr/bin/env node\nprocess.stdin.resume();process.stdin.on('end',()=>{for(const e of ${JSON.stringify(events)})console.log(JSON.stringify(e));});`, { mode: 0o755 });
   const request: RunRequest = { model: 'haiku', prompt: 'hi', instructions: 'safe', cwd: path, mcpUrl: 'http://localhost/tools', mcpToken: token, role: 'orchestrator', signal: AbortSignal.timeout(10000) };
   const result = []; for await (const e of new CliProvider('claude', executable, fixtureSessions).run(request)) result.push(e);
-  assert.deepEqual(result.filter(e => e.type === 'text'), [{ type: 'text', text: 'ok' }]);
+  assert.deepEqual(result.filter(e => e.type === 'text'), [{ type: 'text', text: 'ok' }, { type: 'text', text: 'next block' }]);
   assert.equal(result.filter(e => e.type === 'usage').reduce((n, e) => n + (e.type === 'usage' ? e.usage.input : 0), 0), 12);
   writeFileSync(executable, '#!/usr/bin/env node\nprocess.stdin.resume();process.stdin.on("end",()=>console.log("{}"));', { mode: 0o755 });
   const failed = []; for await (const e of new CliProvider('claude', executable, fixtureSessions).run(request)) failed.push(e);

@@ -18,6 +18,18 @@ export function quotaEvent(window: string, info: Json): Quota {
   const resetsAt = typeof reset === 'number' && reset > 0 && Number.isFinite(reset) ? (reset < 1e12 ? reset * 1000 : reset) : null;
   return { subscription: 'claude', window, percent, resetsAt, limited: info.status === 'rejected', source: 'cli' };
 }
+/**
+ * Claude streams one assistant message as one event per content block (thinking, text, tool use),
+ * each repeating the message's usage. Keep every block, drop exact repeats, count usage once.
+ */
+export function assistantBlock(event: Json, seen: Set<string>): Json | undefined {
+  if (event.type !== 'assistant' || typeof event.message?.id !== 'string') return event;
+  const id = event.message.id, block = `${id}\u0000${JSON.stringify(event.message.content ?? [])}`;
+  if (seen.has(block)) return undefined;
+  seen.add(block);
+  if (!seen.has(id)) { seen.add(id); return event; }
+  return { ...event, message: { ...event.message, usage: undefined } };
+}
 export function claudeEvents(e: Json): ProviderEvent[] {
   if (e.type === 'system' && e.subtype === 'init') return [{ type: 'session', id: e.session_id }];
   if (e.type === 'assistant') {
@@ -136,12 +148,10 @@ export class CliProvider implements Provider {
     try {
       launch = await this.sessions.prepare({ ...r, provider: this.name }, this.command, this.name === 'claude' ? claudeArgs : codexArgs);
       for await (const line of lines(launch.command, launch.args, { cwd: r.cwd, env: launch.env, signal: r.signal }, prompt)) {
-        let event: Json;
-        try { event = JSON.parse(line); } catch { throw new Error('Provider emitted invalid JSON'); }
-        if (event.type === 'assistant' && typeof event.message?.id === 'string') {
-          if (messages.has(event.message.id)) continue;
-          messages.add(event.message.id);
-        }
+        let parsed: Json;
+        try { parsed = JSON.parse(line); } catch { throw new Error('Provider emitted invalid JSON'); }
+        const event = assistantBlock(parsed, messages);
+        if (!event) continue;
         for (const normalized of (this.name === 'claude' ? claudeEvents(event) : codexEvents(event))) {
           if (normalized.type === 'usage' && this.name === 'claude') {
             const u = normalized.usage;
