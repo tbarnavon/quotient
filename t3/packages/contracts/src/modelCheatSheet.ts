@@ -63,6 +63,7 @@ export const ModelCheatSheetCard = Schema.Struct({
   model: Schema.String,
   name: Schema.String,
   offered: Schema.Boolean,
+  blocked: Schema.Boolean,
   catalogIds: Schema.Array(Schema.String),
   accounts: Schema.Array(Schema.String),
   cliVersion: Schema.NullOr(Schema.String),
@@ -195,6 +196,11 @@ export const ModelCheatSheetAction = Schema.Union([
     to: ModelCheatSheetModelKey,
   }),
   Schema.Struct({ action: Schema.Literal("research.start") }),
+  Schema.Struct({
+    action: Schema.Literal("model.block"),
+    ...ModelCheatSheetModelKey.fields,
+    blocked: Schema.Boolean,
+  }),
 ]);
 export type ModelCheatSheetAction = typeof ModelCheatSheetAction.Type;
 

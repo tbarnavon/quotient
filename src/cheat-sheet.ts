@@ -53,6 +53,7 @@ export const cheatSheetAction = z.discriminatedUnion('action', [
   z.object({ action: z.literal('item.delete'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('copy'), from: modelKey, to: modelKey }).strict(),
   z.object({ action: z.literal('research.start') }).strict(),
+  z.object({ action: z.literal('model.block'), ...modelKey.shape, blocked: z.boolean() }).strict(),
 ]);
 export type CheatSheetAction = z.infer<typeof cheatSheetAction>;
 
@@ -96,6 +97,17 @@ export class ModelCheatSheet {
     const item = this.db.prepare('SELECT * FROM model_profile_items WHERE id=?').get(id) as ProfileItem | undefined;
     if (!item) throw new HttpError(404, 'Unknown cheat-sheet item');
     return item;
+  }
+  /** Models the operator blocked: the orchestrator cannot start workers on them. Keys are modelKeyString values. */
+  blocked(): Set<string> {
+    const value = this.db.prepare("SELECT value FROM server_preferences WHERE key='blocked_models'").get()?.value;
+    const keys: unknown = value ? JSON.parse(String(value)) : [];
+    return new Set(Array.isArray(keys) ? keys.filter((key): key is string => typeof key === 'string') : []);
+  }
+  setBlocked(key: ModelKey, blocked: boolean): void {
+    const keys = this.blocked();
+    if (blocked) keys.add(modelKeyString(key)); else keys.delete(modelKeyString(key));
+    this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('blocked_models',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify([...keys]));
   }
   pendingCount(): number {
     const row = this.db.prepare(`SELECT (SELECT COUNT(*) FROM model_notes WHERE status='pending') +

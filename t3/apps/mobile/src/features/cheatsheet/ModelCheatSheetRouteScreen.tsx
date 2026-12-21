@@ -222,6 +222,11 @@ function Research({
             ? gt`Last run ${{ when: new Date(last.startedAt).toLocaleString() }}: ${{ status: last.status }}`
             : gt`The orchestrator picks a model with web search. Findings wait for your approval.`)}
       </Text>
+      {!research.running && last?.error ? (
+        <Text textRole="footnote" className="text-danger">
+          {last.error}
+        </Text>
+      ) : null}
       <Button
         size="compact"
         tone={due + dueGuides > 0 ? "primary" : "secondary"}
@@ -264,6 +269,7 @@ function ModelCard({
   const dismissedCount = dismissedItems.length + dismissedNotes.length;
   const flags = [
     card.offered ? null : gt`Not currently offered`,
+    card.blocked ? gt`Blocked` : null,
     card.loggedIn === false ? gt`Not logged in` : null,
     card.researchDue ? gt`Research due` : null,
     card.cliVersion ? gt`CLI ${{ version: card.cliVersion }}` : null,
@@ -289,6 +295,21 @@ function ModelCard({
           {card.model}
           {flags.length > 0 ? ` · ${flags.join(" · ")}` : ""}
         </Text>
+        {canWrite ? (
+          <Button
+            size="compact"
+            tone={card.blocked ? "secondary" : "text"}
+            label={card.blocked ? gt`Unblock for the orchestrator` : gt`Block for the orchestrator`}
+            onPress={() =>
+              void apply({
+                action: "model.block",
+                provider: card.provider,
+                model: card.model,
+                blocked: !card.blocked,
+              })
+            }
+          />
+        ) : null}
         <Fact label={gt`Quotient can send it`} value={adapter} />
         <Fact
           label={gt`Reads images`}

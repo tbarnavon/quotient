@@ -292,6 +292,9 @@ function ResearchPanel({
               ? gt`Last run ${{ when: formatDateTimeTimestamp(new Date(last.startedAt).toISOString(), timestampFormat) }}: ${{ status: last.status }}`
               : gt`The orchestrator picks a model with web search. Findings wait for your approval.`)}
         </span>
+        {!research.running && last?.error ? (
+          <span className="break-words text-destructive text-xs">{last.error}</span>
+        ) : null}
       </div>
       <Button
         size="sm"
@@ -343,6 +346,11 @@ function ModelCard({
             <T>Not currently offered</T>
           </Badge>
         )}
+        {card.blocked ? (
+          <Badge variant="error">
+            <T>Blocked</T>
+          </Badge>
+        ) : null}
         {card.loggedIn === false ? (
           <Badge variant="warning">
             <T>Not logged in</T>
@@ -355,6 +363,28 @@ function ModelCard({
         ) : null}
         {card.cliVersion ? (
           <Badge variant="outline">{gt`CLI ${{ version: card.cliVersion }}`}</Badge>
+        ) : null}
+        {canWrite ? (
+          <Button
+            size="xs"
+            variant={card.blocked ? "outline" : "ghost-muted"}
+            className="ms-auto"
+            title={
+              card.blocked
+                ? gt`Let the orchestrator start workers on this model again`
+                : gt`Stop the orchestrator from starting workers on this model`
+            }
+            onClick={() =>
+              void apply({
+                action: "model.block",
+                provider: card.provider,
+                model: card.model,
+                blocked: !card.blocked,
+              })
+            }
+          >
+            {card.blocked ? <T>Unblock</T> : <T>Block</T>}
+          </Button>
         ) : null}
       </header>
 

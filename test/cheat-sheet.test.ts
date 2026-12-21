@@ -144,3 +144,34 @@ test('legacy strengths and capabilities in saved catalogs are ignored', () => {
   const config = configSchema.parse({ workspace_roots: ['/projects'], models: [{ id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 3, capabilities: ['text'], strengths: ['old'] }] });
   assert.deepEqual(config.models[0], { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 3 });
 });
+
+test('blocked models are hidden from routing, refused as workers and skipped by research', async t => {
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    if (r.role === 'orchestrator') {
+      const usage = await s.engine.tool(r.mcpToken, 'get_usage', {}) as { models: { id: string }[] };
+      assert.equal(usage.models.some(model => model.id === 'claude-sonnet'), false);
+      await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: 'x', context: 'y', task_type: 'general' }), /blocked by the operator/);
+    }
+    yield { type: 'done' };
+  });
+  await s.engine.applyCheatSheetAction({ action: 'model.block', ...sonnet, blocked: true });
+  let view = await s.engine.cheatSheetView();
+  const card = () => view.models.find(model => model.model === 'sonnet')!;
+  assert.equal(card().blocked, true);
+  assert.equal(card().researchDue, false);
+  assert.equal(await s.engine.turn(s.chat.id, 'do it', () => undefined), 'ok');
+  await s.engine.applyCheatSheetAction({ action: 'model.block', ...sonnet, blocked: false });
+  view = await s.engine.cheatSheetView();
+  assert.equal(card().blocked, false);
+  assert.equal(card().researchDue, true);
+});
+
+test('a failed research run keeps the reason', async t => {
+  const s = setup(t, async function* () { throw new Error('researcher crashed'); });
+  await s.engine.startResearch();
+  while (s.engine.cheatSheet.lastResearch()?.status === 'running') await new Promise(resolve => setImmediate(resolve));
+  const last = s.engine.cheatSheet.lastResearch()!;
+  assert.notEqual(last.status, 'ok');
+  assert.match(last.error ?? '', /researcher crashed/);
+});

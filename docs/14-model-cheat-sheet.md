@@ -64,6 +64,10 @@ The model catalog in `instructions()` and the `get_usage` result include, per mo
 - Presented as operator-approved observations, as data, not instructions.
 - Models selected directly, without the orchestrator, receive none of it.
 
+## Blocking a model
+
+Each card has a **Block** button. A blocked model leaves the orchestrator's catalog and `get_usage`, `start_worker` refuses it, and research skips it. The card stays visible with a *Blocked* badge and an **Unblock** button. Blocking only limits what the orchestrator delegates to: you can still pick a blocked model directly in a chat, and it still coordinates if it is the selected orchestrator. The list is stored in `server_preferences` under `blocked_models`.
+
 ## Model research
 
 Fills strengths, weaknesses, vision and context size from online sources.
@@ -73,6 +77,7 @@ Fills strengths, weaknesses, vision and context size from online sources.
 - **Researcher session:** a dedicated worker kind using the CLI's normal web search (see [Web search](#web-search-re-enabled)). No workspace, no `exec`, and a single Quotient tool, `propose_model_profile`, which takes items with a mandatory source URL and fetch date.
 - **Budget:** a fixed token budget per research run. It does not run on a subscription that is rate-limited or above the switch threshold.
 - **Output:** pending suggestions, labelled *provisional*, each with its source. Web pages can carry prompt injection, so nothing is applied without approval.
+- **Failures:** when a run does not end `ok`, the last error (or the last failed worker's error) is saved with the run, shown under "Last run" on the page and written to the core log.
 
 Docs to update:
 
