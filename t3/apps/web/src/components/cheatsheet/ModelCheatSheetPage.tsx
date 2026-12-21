@@ -37,15 +37,24 @@ type Apply = (change: ModelCheatSheetAction) => Promise<boolean>;
 const ALL_PROJECTS = "__all__";
 const GLOBAL_SCOPE = "__global__";
 
-/** The Quotient provider on the primary environment, which owns the cheat sheet. */
+/**
+ * The Quotient provider that owns the cheat sheet: the primary environment's, else the first
+ * connected environment running one (desktop's primary is its local server, not Quotient).
+ */
 export function useModelCheatSheetTarget(): Target | null {
-  const environmentId = usePrimaryEnvironmentId();
+  const primaryId = usePrimaryEnvironmentId();
   const providers = useEnvironmentProviders();
-  if (environmentId === null) return null;
-  const provider = providers
-    .get(environmentId)
-    ?.find((candidate) => candidate.driver === "quotient" && candidate.enabled);
-  return provider ? { environmentId, instanceId: provider.instanceId } : null;
+  const ids = [
+    ...(primaryId === null ? [] : [primaryId]),
+    ...[...providers.keys()].filter((id) => id !== primaryId),
+  ];
+  for (const environmentId of ids) {
+    const provider = providers
+      .get(environmentId)
+      ?.find((candidate) => candidate.driver === "quotient" && candidate.enabled);
+    if (provider) return { environmentId, instanceId: provider.instanceId };
+  }
+  return null;
 }
 
 /** Everything waiting for review or research on both tabs, for the sidebar badge. */
