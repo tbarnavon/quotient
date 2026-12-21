@@ -107,6 +107,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   modelCheatSheet: "book",
+  prompting: "book",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
@@ -408,6 +409,13 @@ export function CommandPalette(props: {
               title: gt`Model cheat sheet`,
               searchTerms: ["models", "notes", "strengths", "weaknesses", "research"],
               run: () => openSettings(navigation, "SettingsModelCheatSheet"),
+            },
+            {
+              key: "prompting",
+              kind: "action" as const,
+              title: gt`Prompting guides`,
+              searchTerms: ["prompt", "guides", "rewrite", "briefs", "delegation"],
+              run: () => openSettings(navigation, "SettingsModelCheatSheet", { tab: "prompting" }),
             },
           ]
         : []),

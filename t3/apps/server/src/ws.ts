@@ -4,6 +4,7 @@ import {
   OrchestrationDispatchCommandError,
   UsageReadError,
   ModelCheatSheetError,
+  PromptingError,
 } from "@t3tools/contracts";
 import * as PrivateAndroidPush from "./notifications/PrivateAndroidPush.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
@@ -1219,6 +1220,8 @@ const pickServerWsRpcGroup = <const Tags extends ReadonlyArray<ServerWsRpc["_tag
   );
 };
 
+const noPrompting = "This provider does not expose prompting guides.";
+
 const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverGetConfig,
   WS_METHODS.subscribeServerConfig,
@@ -1231,6 +1234,10 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverGetQuotientUsageDashboard,
   WS_METHODS.serverGetModelCheatSheet,
   WS_METHODS.serverUpdateModelCheatSheet,
+  WS_METHODS.serverGetPrompting,
+  WS_METHODS.serverGetDelegationBriefs,
+  WS_METHODS.serverGetPromptGuideVersions,
+  WS_METHODS.serverUpdatePrompting,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2529,6 +2536,40 @@ export const layerServerConfigWsRpc = (options: {
             });
           }
           yield* instance.updateModelCheatSheet(change);
+        }),
+        [WS_METHODS.serverGetPrompting]: Effect.fnUntraced(function* ({ instanceId }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readPrompting) {
+            return yield* new PromptingError({ detail: noPrompting });
+          }
+          return yield* instance.readPrompting();
+        }),
+        [WS_METHODS.serverGetDelegationBriefs]: Effect.fnUntraced(function* ({
+          instanceId,
+          filter,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readDelegationBriefs) {
+            return yield* new PromptingError({ detail: noPrompting });
+          }
+          return yield* instance.readDelegationBriefs(filter);
+        }),
+        [WS_METHODS.serverGetPromptGuideVersions]: Effect.fnUntraced(function* ({
+          instanceId,
+          target,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readPromptGuideVersions) {
+            return yield* new PromptingError({ detail: noPrompting });
+          }
+          return yield* instance.readPromptGuideVersions(target);
+        }),
+        [WS_METHODS.serverUpdatePrompting]: Effect.fnUntraced(function* ({ instanceId, change }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.updatePrompting) {
+            return yield* new PromptingError({ detail: noPrompting });
+          }
+          yield* instance.updatePrompting(change);
         }),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */

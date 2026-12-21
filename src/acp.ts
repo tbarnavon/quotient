@@ -236,6 +236,9 @@ export class AcpBridge {
     const mainUsage = new Map<string, { usage: Usage; actual: boolean }>();
     const permissionTasks = new Set<Promise<void>>();
     const toolUpdate = (toolCallId: string, status: string, text?: string) => this.update(id, { sessionUpdate: 'tool_call_update', toolCallId, status, ...(text ? { content: [{ type: 'content', content: { type: 'text', text } }] } : {}) });
+    // The worker card's text is replaced on every update, so the brief is kept at its top.
+    const briefs = new Map<string, string>();
+    const workerUpdate = (worker: string, status: string, text: string) => toolUpdate(worker, status, `${briefs.get(worker) ?? ''}${text}`);
     const settle = (status: string) => { for (const worker of workers.keys()) toolUpdate(worker, status); for (const calls of tools.values()) for (const call of calls) toolUpdate(call, status); workers.clear(); tools.clear(); };
     try {
       const response = await fetch(`${this.url.replace(/\/$/, '')}/chats/${id}/turns`, {
@@ -266,12 +269,18 @@ export class AcpBridge {
         if (e.type === 'call_usage' && e.role === 'orchestrator') mainUsage.set(String(e.conversationId), { usage: e.usage as Usage, actual: e.actual === true });
         if (e.type === 'text' && e.role === 'orchestrator') this.update(id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: e.text } });
         if (e.type === 'quota_note') this.update(id, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: e.text } });
-        if (e.type === 'worker_started') { const worker = String(e.id); workers.set(worker, ''); this.update(id, { sessionUpdate: 'tool_call', toolCallId: worker, title: `Worker: ${e.model}`, kind: 'other', status: 'in_progress' }); }
-        if (e.type === 'text' && e.role === 'worker' && typeof e.workerId === 'string' && workers.has(e.workerId)) {
-          const text = (workers.get(e.workerId)! + e.text).slice(-32000); workers.set(e.workerId, text); toolUpdate(e.workerId, 'in_progress', text);
+        if (e.type === 'worker_started') {
+          const worker = String(e.id); workers.set(worker, '');
+          const brief = e.brief as { task?: unknown; context?: unknown } | undefined;
+          const text = typeof brief?.task === 'string' ? `Brief\n${brief.task.slice(0, 4000)}${typeof brief.context === 'string' && brief.context ? `\n\nContext\n${brief.context.slice(0, 4000)}` : ''}\n\n---\n\n` : '';
+          if (text) briefs.set(worker, text);
+          this.update(id, { sessionUpdate: 'tool_call', toolCallId: worker, title: `Worker: ${e.model}`, kind: 'other', status: 'in_progress', ...(brief ? { rawInput: brief } : {}), ...(text ? { content: [{ type: 'content', content: { type: 'text', text } }] } : {}) });
         }
-        if (e.type === 'progress' && typeof e.workerId === 'string') toolUpdate(e.workerId, 'in_progress', `${e.step}\n${e.done}\nNext: ${e.next}`);
-        if (e.type === 'worker_done') { toolUpdate(String(e.id), e.status === 'ok' ? 'completed' : 'failed', String(e.summary ?? e.error ?? e.status)); workers.delete(String(e.id)); }
+        if (e.type === 'text' && e.role === 'worker' && typeof e.workerId === 'string' && workers.has(e.workerId)) {
+          const text = (workers.get(e.workerId)! + e.text).slice(-32000); workers.set(e.workerId, text); workerUpdate(e.workerId, 'in_progress', text);
+        }
+        if (e.type === 'progress' && typeof e.workerId === 'string') workerUpdate(e.workerId, 'in_progress', `${e.step}\n${e.done}\nNext: ${e.next}`);
+        if (e.type === 'worker_done') { workerUpdate(String(e.id), e.status === 'ok' ? 'completed' : 'failed', String(e.summary ?? e.error ?? e.status)); workers.delete(String(e.id)); briefs.delete(String(e.id)); }
         const scope = String(e.workerId ?? e.conversationId ?? 'orchestrator');
         if (e.type === 'tool') {
           const tool = randomUUID(); const calls = tools.get(scope) ?? []; calls.push(tool); tools.set(scope, calls);

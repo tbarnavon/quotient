@@ -22,6 +22,8 @@ const descriptions: Record<string, string> = {
   escalate: 'Stop and report a blocker, missing decision or underestimated scope.',
   record_model_note: 'Propose a short note about a catalog model for the operator’s model cheat sheet: a repeated failure, a clear strength, a quirk or a cost surprise. Scope "project" limits it to this chat’s project. Notes stay pending until the operator approves them. At most three per prompt.',
   propose_model_profile: 'Propose sourced findings about a model under research: strength, weakness, vision ("yes"/"no") or context_tokens (a number). Every finding needs an https source_url you read. Findings stay pending until the operator approves them.',
+  propose_prompt_guide: 'Propose a revised prompting guide for a provider under research (full text), or a short addition for one of its models (give model as a catalog ID). Needs the https source_urls of the official documentation you read. Proposals stay pending until the operator approves them.',
+  propose_prompt_guide_change: 'Propose a short addition (one or two sentences) to the prompting guide of a provider or a catalog model, when briefs written for it were misunderstood or failed in a way a guide line would prevent, more than once. Give either provider or model, the reason, and the worker_id that showed it when there is one. Proposals stay pending until the operator approves them; the chat does not wait. At most two per prompt.',
 };
 export function makeToolServer(names: readonly string[], call: (name: string, args: unknown) => Promise<unknown>): Server {
   const server = new Server({ name: 'quotient', version: '0.0.1' }, { capabilities: { tools: {} } });

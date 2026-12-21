@@ -4,7 +4,7 @@
 
 ---
 
-Status: **planned**. Decided 2026-12-21.
+Status: **implemented** 2026-12-21 (core, web, mobile). Decided 2026-12-21.
 
 A second tab on the model cheat sheet: **Models | Prompting**. It shows and edits how the orchestrator rewrites tasks for workers ([07](07-prompt-rewriting.md)): the prompting guides, the orchestrator's own instruction files, what was actually sent to each worker, and whether a guide change helped. Nothing on it is configured in `quotient.yaml`.
 
@@ -51,7 +51,7 @@ Migration v13. Guides are keyed by provider and native model ID, like the cheat 
   - Size caps: 8 KB for a provider guide, 2 KB for a model addition, 16 KB for an instruction file.
 - **Seed:** on first start, each `knowledge/guides/*.md` and editable `knowledge/orchestrator/*.md` becomes version 1 (`seed`). The files then serve only as the default behind **Reset to default**, which creates a new version.
 - Each target has at most one `active` version. Approving or saving supersedes the previous one. **Revert** creates a new version from an old text, so history is never rewritten.
-- `delegation_briefs`: worker ID, prompt ID, chat, project folder, provider, model, task, context, guide versions used, outcome, retries and tokens.
+- `delegation_briefs`: worker ID, prompt ID, chat, project folder, provider, model, task, context, guide versions used, outcome, failed commands and tokens.
   - The guide versions used are the provider guide, the model addition and `rewrite`.
   - The outcome (`ok | escalated | failed | cancelled`) is filled from `worker_done`.
   - The original prompt is joined from `prompts`, not copied.
@@ -91,7 +91,7 @@ New MCP tool `propose_prompt_guide_change`, orchestrator only, like `record_mode
 
 For each active and previous version of a guide, delegations using it show:
 
-- ok / escalated / failed rate, mean retries, mean tokens, and a split by task type.
+- ok / escalated / failed rate, mean failed commands, mean tokens, and a split by task type.
 - Shown after 3 delegations; below that, "not enough data".
 - A line comparing it with the previous version.
 - A caveat: tasks differ between periods, so a difference is a hint, not proof.
@@ -102,10 +102,10 @@ Human API token only; tool tokens get 401.
 
 - `GET /prompting`: active guides and instruction texts, pending proposals with diffs, due research, stats, and limits.
 - `GET /prompting/briefs?cursor&model&project&outcome`: brief history, 50 per page.
-- `GET /prompting/guides/:id/versions`: version history of one target.
+- `GET /prompting/versions?target=<JSON target>`: version history of one target.
 - `POST /prompting/actions`: one action, validated by `promptingAction`.
-  - `guide.save` (with base version) and `guide.revert`.
-  - `guide.reset`, `override.create` and `override.delete`.
+  - `guide.save` (with base version; also creates a model addition) and `guide.revert`.
+  - `guide.reset` and `guide.clear` (removes a provider guide or model addition).
   - `proposal.approve` (optionally with edited text) and `proposal.dismiss`.
 - Remove the `/knowledge/*` routes, `KnowledgeUpdates` and `knowledge_sources`.
 
@@ -119,8 +119,8 @@ Human API token only; tool tokens get 401.
   3. **Orchestrator instructions**: rewrite, delegate and routing, with edit, history, revert and reset. A note says that the boundary rules are fixed and listed below, read-only.
   4. **History**: briefs filtered by model, project and outcome. Opening one shows the original prompt, task, context, guide versions and outcome. A **Stats** toggle shows each card's version stats.
 - **Badge:** `useModelCheatSheetPendingCount` adds pending guide proposals and due guides. The command palette gets "Prompting guides", which opens the tab.
-- **Timeline:** the ACP `worker_started` tool call carries the brief (task and context) as `rawInput`. The worker card shows it behind a "Brief" disclosure. If T3 already renders `rawInput`, no change is needed; otherwise add the disclosure to the web and mobile work-entry view.
-- **Mobile:** a segmented control on the cheat sheet screen. Same features as web.
+- **Timeline:** the ACP `worker_started` tool call carries the brief (task and context) as `rawInput` and as the top of the worker card's text, kept above the worker's output on every update. T3 shows tool input only for dynamic tools, so the card text is what makes it visible on web and mobile.
+- **Mobile:** a segmented control on the cheat sheet screen, and a "Prompting guides" command-palette entry that opens it on that tab. Same features as web.
 - **Translations:** generated keys in all 11 locales; French translated.
 
 ## Tests

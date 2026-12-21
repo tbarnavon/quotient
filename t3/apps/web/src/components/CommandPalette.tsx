@@ -2128,6 +2128,16 @@ function OpenCommandPaletteDialog(props: {
         await navigate({ to: "/cheatsheet" });
       },
     });
+    actionItems.push({
+      kind: "action",
+      value: "action:prompting",
+      searchTerms: ["prompting", "prompt", "guides", "rewrite", "brief", "reprompt", "delegation"],
+      title: gt`Open prompting guides`,
+      icon: <BookOpenCheckIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/cheatsheet", search: { tab: "prompting" } });
+      },
+    });
   }
 
   for (const direction of [1, -1] as const) {

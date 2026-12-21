@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { StaticScreenProps } from "@react-navigation/native";
 import type {
   ModelCheatSheet,
   ModelCheatSheetAction,
@@ -17,6 +18,7 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -24,11 +26,14 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { useModelCheatSheetTarget } from "./modelCheatSheetTarget";
+import { PromptingSection } from "./PromptingSection";
 
 type Apply = (change: ModelCheatSheetAction) => Promise<boolean>;
 type Gt = ReturnType<typeof useGT>;
 
-export function ModelCheatSheetRouteScreen() {
+export function ModelCheatSheetRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly tab?: "prompting" } | undefined>) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const target = useModelCheatSheetTarget();
@@ -44,6 +49,8 @@ export function ModelCheatSheetRouteScreen() {
   const canWrite = useAtomValue(command.permissionAtom(target?.environmentId ?? null));
   const run = useAtomCommand(command);
   const [project, setProject] = useState<string | null>(null);
+  const [tab, setTab] = useState<"models" | "prompting">(route.params?.tab ?? "models");
+  const promptingCount = data ? data.prompting.pendingCount + data.prompting.dueGuides : 0;
   const apply: Apply = async (change) => {
     if (target === null) return false;
     const result = await run({
@@ -62,10 +69,31 @@ export function ModelCheatSheetRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         keyboardShouldPersistTaps="handled"
       >
+        {target === null ? null : (
+          <SegmentedControl
+            options={[
+              { value: "models", label: gt`Models` },
+              {
+                value: "prompting",
+                label:
+                  promptingCount > 0 ? gt`Prompting (${{ count: promptingCount }})` : gt`Prompting`,
+              },
+            ]}
+            selected={tab}
+            onSelect={setTab}
+            role="tab"
+          />
+        )}
         {target === null ? (
           <Text className="text-foreground-muted">
             <T>Connect a Quotient server to see its model cheat sheet.</T>
           </Text>
+        ) : tab === "prompting" ? (
+          <PromptingSection
+            target={target}
+            researchRunning={data?.research.running ?? false}
+            onResearch={() => apply({ action: "research.start" })}
+          />
         ) : data === null ? (
           <Text className="text-foreground-muted">
             {error ?? (isPending ? gt`Loading the cheat sheet…` : null)}
@@ -175,6 +203,7 @@ function Research({
   const [starting, setStarting] = useState(false);
   const { research } = sheet;
   const due = research.dueModels;
+  const dueGuides = sheet.prompting.dueGuides;
   const last = research.lastRun;
   return (
     <View className="gap-2">
@@ -183,7 +212,9 @@ function Research({
           ? gt`Model research is running`
           : due > 0
             ? gt`Research due for ${{ due }} models`
-            : gt`Model research is up to date`}
+            : dueGuides > 0
+              ? gt`Research due for ${{ due: dueGuides }} provider guides`
+              : gt`Model research is up to date`}
       </Text>
       <Text textRole="footnote" className="text-foreground-muted">
         {research.blockedReason ??
@@ -193,7 +224,7 @@ function Research({
       </Text>
       <Button
         size="compact"
-        tone={due > 0 ? "primary" : "secondary"}
+        tone={due + dueGuides > 0 ? "primary" : "secondary"}
         label={gt`Research now`}
         loading={starting}
         disabled={!canWrite || research.running || research.blockedReason !== null}

@@ -5,7 +5,7 @@
 ---
 
 - **Purpose:** add missing context and constraints, make the expected output explicit. Not style tricks — current models need fewer "techniques", and some old ones hurt.
-- **Per target model:** rewrite following that model's current prompting guide (`knowledge/guides/<provider>.md`).
+- **Per target model:** rewrite following the guide of that worker's provider, plus any addition for that model. Guides are edited, researched and reviewed in the [Prompting tab](15-prompting.md).
 - **Always attach the original prompt** to avoid drifting from what I meant.
 - Explain *why* in instructions rather than shouting rules (Claude follows reasoned instructions better).
 

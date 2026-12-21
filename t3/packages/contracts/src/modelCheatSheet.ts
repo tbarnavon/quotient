@@ -120,6 +120,8 @@ export type ModelCheatSheetCard = typeof ModelCheatSheetCard.Type;
 export const ModelCheatSheet = Schema.Struct({
   generatedAt: Timestamp,
   pendingCount: Count,
+  /** Counts from the Prompting tab, so one badge covers both tabs. */
+  prompting: Schema.Struct({ pendingCount: Count, dueGuides: Count }),
   projects: Schema.Array(
     Schema.Struct({ path: Schema.String, name: Schema.String, missing: Schema.Boolean }),
   ),

@@ -13,6 +13,7 @@
 | Poisoned instruction updates | Updater proposes diffs, human approves |
 | Agent leaks data through web tools (search queries, fetched URLs) | Accepted risk: CLI web tools are enabled because research and current docs need them. They run outside the sandbox. Don't put secrets in prompts; research findings and orchestrator notes stay pending until approved |
 | Poisoned research findings | Every finding needs an https source, stays pending until approved, and only approved data reaches prompts |
+| A guide edit or proposal weakens safety rules | Safety rules live in the read-only `knowledge/orchestrator/boundaries.md`, always sent after the guides. Research and the orchestrator can only propose model-guide changes, which stay pending until approved |
 | Runaway loops burning quota | Per-prompt budget, ask above it |
 | Quota bursts from fan-out | Parallelism off by default; when on, capped by `max_workers` and still bound by the per-prompt budget |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |

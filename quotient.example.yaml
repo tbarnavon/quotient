@@ -1,6 +1,5 @@
 data_dir: /data/quotient
 knowledge_dir: /app/knowledge
-knowledge_sources: []
 scratch_root: /scratch
 runtime:
   idle_timeout_ms: 300000

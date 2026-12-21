@@ -87,6 +87,22 @@ export class Store {
       CREATE INDEX model_profile_items_model ON model_profile_items(provider,model,status);
       CREATE TABLE model_research(provider TEXT NOT NULL,model TEXT NOT NULL,researched_at INTEGER NOT NULL,PRIMARY KEY(provider,model));
       PRAGMA user_version=12; COMMIT;`);
+    // Prompting guides move from files to versioned rows. Fetched knowledge proposals are dropped:
+    // their sources were configured in quotient.yaml, which is gone, and they were empty by default.
+    if (version < 13) this.db.exec(`BEGIN;
+      CREATE TABLE prompt_guides(id TEXT PRIMARY KEY,target_kind TEXT NOT NULL,target TEXT NOT NULL,version INTEGER,text TEXT NOT NULL,
+        author TEXT NOT NULL,status TEXT NOT NULL,base_version INTEGER,mode TEXT NOT NULL DEFAULT 'replace',reason TEXT,
+        source_urls TEXT NOT NULL DEFAULT '[]',source_chat TEXT,source_prompt TEXT,source_worker TEXT,created_at INTEGER NOT NULL,reviewed_at INTEGER);
+      CREATE INDEX prompt_guides_target ON prompt_guides(target_kind,target,status);
+      CREATE UNIQUE INDEX prompt_guides_active ON prompt_guides(target_kind,target) WHERE status='active';
+      CREATE TABLE prompt_guide_research(provider TEXT PRIMARY KEY,researched_at INTEGER NOT NULL);
+      CREATE TABLE delegation_briefs(worker_id TEXT PRIMARY KEY,prompt_id TEXT NOT NULL,chat_id TEXT NOT NULL,project TEXT,provider TEXT NOT NULL,
+        model TEXT NOT NULL,model_id TEXT NOT NULL,task_type TEXT NOT NULL,task TEXT NOT NULL,context TEXT NOT NULL,reason TEXT,
+        guide_versions TEXT NOT NULL,outcome TEXT,failures INTEGER,tokens INTEGER,created_at INTEGER NOT NULL,finished_at INTEGER);
+      CREATE INDEX delegation_briefs_time ON delegation_briefs(created_at);
+      DROP TABLE IF EXISTS knowledge_proposals;
+      DROP TABLE IF EXISTS knowledge_updates;
+      PRAGMA user_version=13; COMMIT;`);
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {

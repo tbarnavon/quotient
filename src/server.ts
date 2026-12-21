@@ -7,7 +7,6 @@ import { readUsageSql } from './analytics-query.js';
 import { taskTypes, generationOperations, orchestratorModes } from './types.js';
 import { Artifacts, maxArtifactBytes } from './artifacts.js';
 import { evaluate } from './evaluation.js';
-import type { KnowledgeUpdates } from './knowledge.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { makeToolServer } from './mcp-tools.js';
 import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestrator-run.js';
@@ -15,7 +14,7 @@ import { usageDashboard, usageDayMs } from './usage-dashboard.js';
 import { executionProvider } from './config.js';
 import { NativeAuth, nativeAuthRequest } from './native-auth.js';
 
-export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, knowledge?: KnowledgeUpdates, nativeAuth?: NativeAuth): Server {
+export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, nativeAuth?: NativeAuth): Server {
   const server = createServer(async (req, res) => {
     try {
       const providerTools = /^\/(codex|qoder|kimi)-tools$/.exec(req.url ?? '');
@@ -47,21 +46,6 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
       }
       if (!authorized(req, token)) throw new HttpError(401, 'Unauthorized');
       if (req.method === 'GET' && req.url === '/health') return json(res, 200, { name: 'Quotient', version: '0.0.1' });
-      if (req.url?.startsWith('/knowledge/')) {
-        if (!knowledge) throw new HttpError(503, 'Knowledge updater unavailable');
-        if (req.method === 'GET' && req.url === '/knowledge/proposals') return json(res, 200, knowledge.list());
-        if (req.method === 'POST' && req.url === '/knowledge/refresh') {
-          z.object({}).strict().parse(await body(req));
-          return json(res, 200, await knowledge.refresh());
-        }
-        const proposal = /^\/knowledge\/proposals\/([a-f0-9-]{36})(\/apply)?$/.exec(req.url);
-        if (proposal && req.method === 'GET' && !proposal[2]) return json(res, 200, knowledge.proposal(proposal[1]));
-        if (proposal?.[2] && req.method === 'POST') {
-          const data = z.object({ sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(await body(req));
-          return json(res, 200, knowledge.apply(proposal[1], data.sha256));
-        }
-        throw new HttpError(404, 'Not found');
-      }
       if (req.method === 'GET' && req.url?.split('?')[0] === '/usage') {
         const params = Object.fromEntries(new URLSearchParams(req.url.split('?')[1]));
         const range = z.object({ from: z.coerce.number().int().nonnegative().default(0), to: z.coerce.number().int().nonnegative().default(Date.now()) }).strict().refine(v => v.to >= v.from, 'to must be at or after from').parse(params);
@@ -106,6 +90,19 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
       if (req.method === 'GET' && req.url === '/models') return json(res, 200, engine.catalog());
       if (req.method === 'GET' && req.url === '/cheatsheet') return json(res, 200, await engine.cheatSheetView());
       if (req.method === 'POST' && req.url === '/cheatsheet/actions') return json(res, 200, await engine.applyCheatSheetAction(await body(req)));
+      if (req.method === 'GET' && req.url === '/prompting') return json(res, 200, engine.promptingView());
+      if (req.method === 'POST' && req.url === '/prompting/actions') return json(res, 200, engine.applyPromptingAction(await body(req)));
+      if (req.method === 'GET' && req.url?.split('?')[0] === '/prompting/briefs') {
+        const filter = z.object({
+          cursor: z.string().regex(/^\d+_[a-f0-9-]{36}$/).optional(), provider: z.string().max(40).optional(), model: z.string().max(200).optional(),
+          project: z.string().max(4096).optional(), outcome: z.enum(['running', 'ok', 'escalated', 'failed', 'cancelled']).optional(),
+        }).strict().parse(Object.fromEntries(new URLSearchParams(req.url.split('?')[1])));
+        return json(res, 200, engine.prompting.briefs(filter));
+      }
+      if (req.method === 'GET' && req.url?.split('?')[0] === '/prompting/versions') {
+        const { target } = z.object({ target: z.string().max(4000) }).strict().parse(Object.fromEntries(new URLSearchParams(req.url.split('?')[1])));
+        return json(res, 200, engine.promptGuideVersions(target));
+      }
       const login = /^\/settings\/native-auth\/([a-z]+)$/.exec(req.url ?? '');
       if (req.method === 'POST' && login && nativeAuth) {
         res.setHeader('Cache-Control', 'no-store');

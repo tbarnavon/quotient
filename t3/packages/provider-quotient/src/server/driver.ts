@@ -10,6 +10,13 @@ import {
   ModelCheatSheet,
   ModelCheatSheetError,
   type ModelCheatSheetAction,
+  DelegationBriefPage,
+  PromptGuideHistoryEntry,
+  PromptingError,
+  PromptingView,
+  type DelegationBriefFilter,
+  type PromptGuideTarget,
+  type PromptingAction,
   type QuotientUsageWindow,
   TextGenerationError,
   UsageReadError,
@@ -124,6 +131,12 @@ const decodeCoreError = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
 );
 const isModelCheatSheetError = Schema.is(ModelCheatSheetError);
+const decodePrompting = Schema.decodeUnknownEffect(Schema.fromJsonString(PromptingView));
+const decodeBriefPage = Schema.decodeUnknownEffect(Schema.fromJsonString(DelegationBriefPage));
+const decodeGuideVersions = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(PromptGuideHistoryEntry)),
+);
+const isPromptingError = Schema.is(PromptingError);
 
 /** The core's refusal reason, when it is a sentence rather than a validation dump. */
 function coreErrorDetail(body: string, fallback: string) {
@@ -892,6 +905,72 @@ const create = Effect.fn("QuotientDriver.create")(function* (
         : new ModelCheatSheetError({ detail: "Quotient could not apply this change." }),
     ),
   );
+  const promptingRequest = Effect.fn("QuotientDriver.promptingRequest")(function* (
+    path: string,
+    change: PromptingAction | null,
+    fallback: string,
+  ) {
+    const connection = yield* Effect.tryPromise({
+      try: () => readConnection(config),
+      catch: () => new PromptingError({ detail: "Invalid private connection" }),
+    });
+    const request =
+      change === null
+        ? HttpClientRequest.get(`${connection.url}${path}`)
+        : yield* HttpClientRequest.post(`${connection.url}${path}`).pipe(
+            HttpClientRequest.bodyJson(change),
+          );
+    const response = yield* HttpClient.execute(
+      request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`)),
+    );
+    const body = yield* response.text;
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new PromptingError({ detail: coreErrorDetail(body, fallback) });
+    }
+    return body;
+  });
+  const promptingCall = <A, E, R>(effect: Effect.Effect<A, E, R>, fallback: string) =>
+    effect.pipe(
+      Effect.timeout("8 seconds"),
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.mapError((cause) =>
+        isPromptingError(cause) ? cause : new PromptingError({ detail: fallback }),
+      ),
+    );
+  const readFailure = "Could not read the prompting guides.";
+  const readPrompting = () =>
+    promptingCall(
+      promptingRequest("/prompting", null, readFailure).pipe(Effect.flatMap(decodePrompting)),
+      readFailure,
+    );
+  const readDelegationBriefs = (filter: DelegationBriefFilter) => {
+    const query = new URLSearchParams(
+      Object.entries(filter).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    ).toString();
+    return promptingCall(
+      promptingRequest(`/prompting/briefs${query ? `?${query}` : ""}`, null, readFailure).pipe(
+        Effect.flatMap(decodeBriefPage),
+      ),
+      readFailure,
+    );
+  };
+  const readPromptGuideVersions = (target: PromptGuideTarget) =>
+    promptingCall(
+      promptingRequest(
+        `/prompting/versions?target=${encodeURIComponent(JSON.stringify(target))}`,
+        null,
+        readFailure,
+      ).pipe(Effect.flatMap(decodeGuideVersions)),
+      readFailure,
+    );
+  const updateFailure = "Quotient could not apply this change.";
+  const updatePrompting = (change: PromptingAction) =>
+    promptingCall(
+      promptingRequest("/prompting/actions", change, updateFailure).pipe(Effect.asVoid),
+      updateFailure,
+    );
   const generate = Effect.fn("QuotientDriver.generate")(
     function* (
       input: { cwd: string; modelSelection: ModelSelection },
@@ -1060,6 +1139,10 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           readQuotientUsageDashboard,
           readModelCheatSheet,
           updateModelCheatSheet,
+          readPrompting,
+          readDelegationBriefs,
+          readPromptGuideVersions,
+          updatePrompting,
         }
       : {}),
     snapshot: {

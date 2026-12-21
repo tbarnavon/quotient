@@ -1464,7 +1464,6 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
   });
 
-  // Read when an item's view opens: the live list holds only the newest runs of every subject.
   const modelCheatSheet = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:model-cheat-sheet",
     tag: WS_METHODS.serverGetModelCheatSheet,
@@ -1472,6 +1471,24 @@ export function createServerEnvironmentAtoms<R, E>(
     // Keeps the pending badge and a running research state current while the page is open.
     refreshIntervalMs: 60_000,
   });
+  const prompting = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:prompting",
+    tag: WS_METHODS.serverGetPrompting,
+    staleTimeMs: 15_000,
+    refreshIntervalMs: 60_000,
+  });
+  const delegationBriefs = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:delegation-briefs",
+    tag: WS_METHODS.serverGetDelegationBriefs,
+    staleTimeMs: 15_000,
+    refreshIntervalMs: 60_000,
+  });
+  const promptGuideVersions = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:prompt-guide-versions",
+    tag: WS_METHODS.serverGetPromptGuideVersions,
+    staleTimeMs: 0,
+  });
+  // Read when an item's view opens: the live list holds only the newest runs of every subject.
   const workflowRunsAbout = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:workflows:about",
     tag: WS_METHODS.workflowsAbout,
@@ -1873,6 +1890,25 @@ export function createServerEnvironmentAtoms<R, E>(
             modelCheatSheet({ environmentId, input: { instanceId: input.instanceId } }),
           ),
         ),
+    }),
+    prompting,
+    delegationBriefs,
+    promptGuideVersions,
+    updatePrompting: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-prompting",
+      tag: WS_METHODS.serverUpdatePrompting,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+      // The cheat sheet carries the shared badge count, so both refresh.
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(prompting({ environmentId, input: { instanceId: input.instanceId } }));
+          registry.refresh(
+            modelCheatSheet({ environmentId, input: { instanceId: input.instanceId } }),
+          );
+        }),
     }),
     quotientUsageDashboard: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:quotient-usage-dashboard",

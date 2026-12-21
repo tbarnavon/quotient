@@ -1,5 +1,4 @@
 import { test } from 'node:test';
-import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,13 +16,12 @@ import { QoderProvider } from '../src/qoder.js';
 import { KimiProvider } from '../src/kimi.js';
 import { emptyUsage, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
 import { post } from '../src/http.js';
-import { lines, capture } from '../src/process.js';
+import { lines } from '../src/process.js';
 import { UsageLookup } from '../src/usage-lookup.js';
 import { sessionEnv, type SessionRuntime } from '../src/sessions.js';
 import { Artifacts } from '../src/artifacts.js';
 import { evaluate, evaluationCases } from '../src/evaluation.js';
-import { KnowledgeUpdates, knowledgeInstructions } from '../src/knowledge.js';
-import { chmod, mkdir, symlink, unlink } from 'node:fs/promises';
+import { chmod, mkdir, symlink } from 'node:fs/promises';
 
 const fixtureSessions: SessionRuntime = { prepare: async (r, command, args) => ({ command, args: args({ ...r, isolatedHome: r.cwd }), env: { ...sessionEnv(r.cwd), PATH: process.env.PATH }, home: r.cwd }) };
 
@@ -101,75 +99,6 @@ test('Kimi resumes with fresh scoped MCP credentials and rejects native permissi
     mcpUrl: 'http://127.0.0.1:4317/tools', mcpToken: 'scoped-fixture', role: 'orchestrator', signal: AbortSignal.timeout(3000),
   })) events.push(event);
   assert.deepEqual(events, [{ type: 'session', id: 'prior-session' }, { type: 'text', text: 'continued' }, { type: 'done' }]);
-});
-
-test('weekly knowledge proposals use official sources, persist diffs and require exact human approval', async t => {
-  const root = dir(t), knowledgeDir = join(root, 'knowledge');
-  await mkdir(join(knowledgeDir, 'guides'), { recursive: true });
-  await mkdir(join(knowledgeDir, 'orchestrator'));
-  for (const file of ['models.md', 'orchestrator/rewrite.md', 'orchestrator/delegate.md', 'orchestrator/routing.md', 'guides/anthropic.md']) writeFileSync(join(knowledgeDir, file), 'Keep original guidance.\n');
-  const source = { file: 'guides/anthropic.md', url: 'https://platform.claude.com/docs' };
-  const config = configSchema.parse({ workspace_roots: [root], knowledge_dir: knowledgeDir, knowledge_sources: [source] });
-  for (const url of ['http://platform.claude.com/docs', 'https://127.0.0.1/docs', 'https://platform.claude.com.evil.test/docs', 'https://user@platform.claude.com/docs', 'https://platform.claude.com/docs?token=x']) assert.throws(() => configSchema.parse({ workspace_roots: [root], knowledge_sources: [{ ...source, url }] }));
-  assert.throws(() => configSchema.parse({ workspace_roots: [root], knowledge_sources: [{ ...source, file: '../secret' }] }));
-  assert.throws(() => configSchema.parse({ workspace_roots: [root], knowledge_sources: [source, source] }));
-  const store = new Store(join(root, 'state'));
-  let reads = 0, release!: () => void, started!: () => void, failure = false, oversized = false;
-  const ready = new Promise<void>(resolve => { started = resolve; });
-  const fetcher: typeof fetch = async (url, options) => {
-    assert.equal(url, source.url); assert.equal(options?.redirect, 'error'); assert.equal(options?.method, undefined);
-    assert.ok(!JSON.stringify(options?.headers).includes(token)); reads++;
-    if (reads === 1) { started(); await new Promise<void>(resolve => { release = resolve; }); }
-    if (failure) throw new Error('Fixture fetch failure');
-    return new Response(oversized ? 'x'.repeat(1024 * 1024 + 1) : '<script>never execute this</script><main>Official prompting guidance.</main>', { headers: { 'content-type': 'text/html' } });
-  };
-  const updates = new KnowledgeUpdates(config, store, fetcher);
-  const engine = new Orchestrator(config, store, {}, { create: async () => { throw new Error('No sandbox'); }, exec: async () => { throw new Error('No execution'); }, stop: async () => {} });
-  const server = apiServer(engine, token, undefined, updates); await listen(server, 0, '127.0.0.1');
-  t.after(async () => { await updates.close(); await engine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); });
-  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  assert.equal((await fetch(`${url}/knowledge/proposals`)).status, 401);
-  assert.equal((await fetch(`${url}/knowledge/refresh`, { method: 'POST', body: '{}' })).status, 401);
-  const pending = post<{ proposals: string[]; errors: unknown[] }>(`${url}/knowledge/refresh`, token, {});
-  await ready;
-  await assert.rejects(post(`${url}/knowledge/refresh`, token, {}), /409/); release();
-  const result = await pending; assert.equal(result.proposals.length, 1); assert.deepEqual(result.errors, []);
-  const proposal = updates.proposal(result.proposals[0]);
-  assert.match(proposal.diff, /--- a\/guides\/anthropic.md/); assert.match(proposal.content, /Official prompting guidance/); assert.doesNotMatch(proposal.content, /never execute/);
-  const patch = spawnSync('git', ['apply', '--check'], { cwd: knowledgeDir, input: proposal.diff, encoding: 'utf8' });
-  assert.equal(patch.status, 0, patch.stderr);
-  assert.equal(readFileSync(join(knowledgeDir, source.file), 'utf8'), 'Keep original guidance.\n');
-  assert.doesNotMatch(knowledgeInstructions(knowledgeDir, 'claude', 'orchestrator'), /Official prompting guidance/);
-  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM calls').get()?.n, 0);
-  assert.deepEqual(await updates.refresh(false), { proposals: [], errors: [] }); assert.equal(reads, 1);
-  assert.deepEqual((await updates.refresh()).proposals, []); assert.equal(reads, 2);
-  const apply = `${url}/knowledge/proposals/${proposal.id}/apply`;
-  assert.equal((await fetch(apply, { method: 'POST', headers: { Authorization: 'Bearer scoped-provider-token' }, body: JSON.stringify({ sha256: proposal.sha256 }) })).status, 401);
-  await assert.rejects(post(apply, token, { sha256: '0'.repeat(64) }), /409/);
-  writeFileSync(join(knowledgeDir, source.file), 'Changed after proposal.');
-  await assert.rejects(post(apply, token, { sha256: proposal.sha256 }), /409/);
-  writeFileSync(join(knowledgeDir, source.file), 'Keep original guidance.\n');
-  await unlink(join(knowledgeDir, source.file));
-  await symlink(join(knowledgeDir, 'models.md'), join(knowledgeDir, source.file));
-  await assert.rejects(post(apply, token, { sha256: proposal.sha256 }), /403/);
-  assert.equal(readFileSync(join(knowledgeDir, 'models.md'), 'utf8'), 'Keep original guidance.\n');
-  await unlink(join(knowledgeDir, source.file)); writeFileSync(join(knowledgeDir, source.file), 'Keep original guidance.\n');
-  assert.throws(() => new KnowledgeUpdates({ ...config, knowledge_sources: [] }, store, fetcher).apply(proposal.id, proposal.sha256), /no longer approved/);
-  const reopened = new Store(join(root, 'state'));
-  try { assert.equal(new KnowledgeUpdates(config, reopened, fetcher).proposal(proposal.id).diff, proposal.diff); } finally { reopened.close(); }
-  assert.deepEqual(await post(apply, token, { sha256: proposal.sha256 }), { applied: true });
-  assert.equal(updates.proposal(proposal.id).status, 'applied');
-  const cliConfig = join(root, 'cli.yaml'); writeFileSync(cliConfig, `workspace_roots:\n  - ${root}\n`);
-  const cli = async (args: string[]) => capture(process.execPath, [fileURLToPath(new URL('../src/cli.js', import.meta.url)), 'knowledge', ...args, '--config', cliConfig, '--url', url], 10000, { ...process.env, QUOTIENT_TOKEN: token });
-  assert.equal(JSON.parse(await cli(['list']))[0].id, proposal.id);
-  assert.equal(JSON.parse(await cli(['show', '--proposal', proposal.id])).diff, proposal.diff);
-  await assert.rejects(cli(['apply', '--proposal', '../outside', '--sha256', proposal.sha256]));
-  assert.match(knowledgeInstructions(knowledgeDir, 'claude', 'orchestrator'), /Keep original guidance[\s\S]*Official prompting guidance/);
-  await assert.rejects(post(apply, token, { sha256: proposal.sha256 }), /409/);
-  failure = true; assert.match((await updates.refresh()).errors[0].error, /Fixture fetch failure/);
-  failure = false; oversized = true; assert.match((await updates.refresh()).errors[0].error, /exceeds 1 MiB/);
-  updates.start(); await updates.close(); assert.equal(reads, 4);
-  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM knowledge_proposals').get()?.n, 1);
 });
 
 const token = 'test-token-not-a-real-secret-123456789';

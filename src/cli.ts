@@ -15,7 +15,6 @@ import { configureFork, launchFork, readBridgeConnection } from './t3.js';
 import { UsageLookup } from './usage-lookup.js';
 import { LinuxSessions } from './sessions.js';
 import { evaluationSchema } from './evaluation.js';
-import { KnowledgeUpdates } from './knowledge.js';
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
 import type { orchestratorRunActivity } from './orchestrator-run.js';
 
@@ -35,10 +34,6 @@ npm start -- <command> [options]
   usage                   Read stored model token totals and quota windows
   usage --provider NAME   Look up qoder or kimi subscription usage (no model call)
                           Use --account ID for a named Qoder account
-  knowledge list          List pending and applied knowledge proposals
-  knowledge show          Read a proposal with --proposal UUID
-  knowledge refresh       Fetch configured official docs without model calls
-  knowledge apply         Approve --proposal UUID with its reviewed --sha256
   stop --chat UUID        Cancel the active turn
   close --chat UUID       Close its idle runtime; keep workspace and history
   acp                     Run the stdio ACP bridge (server-side)
@@ -57,7 +52,6 @@ async function main(): Promise<void> {
     connection: { type: 'string' }, dev: { type: 'boolean' }, port: { type: 'string' }, host: { type: 'string' }, 'fork-home': { type: 'string' },
     'no-browser': { type: 'boolean' }, lan: { type: 'boolean' }, 'tailscale-serve': { type: 'boolean' }, provider: { type: 'string' }, account: { type: 'string' },
     run: { type: 'boolean' }, orchestrators: { type: 'string' }, worker: { type: 'string' }, 'max-tokens': { type: 'string' }, 'timeout-ms': { type: 'string' },
-    proposal: { type: 'string' }, sha256: { type: 'string' },
   } });
   const command = positionals[0];
   if (!command || values.help) { console.log(help); return; }
@@ -104,18 +98,16 @@ async function main(): Promise<void> {
     try { await sessions.check(); } catch (error) { console.error(`Native model execution unavailable: ${(error as Error).message}. Usage lookup remains available.`); }
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
     const engine = new Orchestrator(config, store, providers(config, sessions, usageLookup), new SpawnerClient(config.spawner.url, secret('QUOTIENT_SPAWNER_TOKEN')), `${url}/tools`);
-    const knowledge = new KnowledgeUpdates(config, store);
     const nativeAuth = new NativeAuth(config);
-    const server = apiServer(engine, token, usageLookup, knowledge, nativeAuth);
+    const server = apiServer(engine, token, usageLookup, nativeAuth);
     await listen(server, config.server.port, config.server.host);
     usageLookup.startQoderRefresh();
     engine.startNativeModelRefresh();
-    knowledge.start();
     console.log(`Quotient v0 listening on ${config.server.host}:${config.server.port}`);
     let closing = false;
     const shutdown = async () => {
       if (closing) return; closing = true;
-      server.close(); await Promise.all([engine.close(), usageLookup.close(), knowledge.close(), nativeAuth.close()]); server.closeAllConnections(); store.close();
+      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close()]); server.closeAllConnections(); store.close();
     };
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
     return;
@@ -128,21 +120,6 @@ async function main(): Promise<void> {
     let closing = false;
     const shutdown = async () => { if (closing) return; closing = true; server.close(); await spawner.close(); server.closeAllConnections(); };
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
-    return;
-  }
-  if (command === 'knowledge') {
-    const action = positionals[1] ?? 'list';
-    if (!['list', 'show', 'refresh', 'apply'].includes(action)) throw new Error('knowledge requires list, show, refresh or apply');
-    if ((action === 'show' || action === 'apply') && (!values.proposal || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(values.proposal))) throw new Error('--proposal requires a UUID');
-    if (action === 'apply' && (!values.sha256 || !/^[a-f0-9]{64}$/.test(values.sha256))) throw new Error('--sha256 must match the reviewed proposal');
-    const route = action === 'refresh' ? 'knowledge/refresh' : action === 'list' ? 'knowledge/proposals' : `knowledge/proposals/${values.proposal}${action === 'apply' ? '/apply' : ''}`;
-    const signal = AbortSignal.timeout(160000);
-    if (action === 'refresh' || action === 'apply') console.log(JSON.stringify(await post(`${url}/${route}`, token, action === 'apply' ? { sha256: values.sha256 } : {}, signal), null, 2));
-    else {
-      const response = await fetch(`${url}/${route}`, { headers: { Authorization: `Bearer ${token}` }, signal });
-      if (!response.ok) throw new Error(`Server ${response.status}: ${await response.text()}`);
-      console.log(JSON.stringify(await response.json(), null, 2));
-    }
     return;
   }
   if (command === 'usage' || command === 'chats' || command === 'runs') {

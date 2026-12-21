@@ -12,6 +12,13 @@ import type {
   ModelCheatSheet,
   ModelCheatSheetAction,
   ModelCheatSheetError,
+  DelegationBriefFilter,
+  DelegationBriefPage,
+  PromptGuideHistoryEntry,
+  PromptGuideTarget,
+  PromptingAction,
+  PromptingError,
+  PromptingView,
   QuotientUsageDashboard,
   QuotientUsageWindow,
   ServerProvider,
@@ -79,6 +86,14 @@ export interface ProviderInstance {
   readonly updateModelCheatSheet?: (
     change: ModelCheatSheetAction,
   ) => Effect.Effect<void, ModelCheatSheetError>;
+  readonly readPrompting?: () => Effect.Effect<PromptingView, PromptingError>;
+  readonly readDelegationBriefs?: (
+    filter: DelegationBriefFilter,
+  ) => Effect.Effect<DelegationBriefPage, PromptingError>;
+  readonly readPromptGuideVersions?: (
+    target: PromptGuideTarget,
+  ) => Effect.Effect<ReadonlyArray<PromptGuideHistoryEntry>, PromptingError>;
+  readonly updatePrompting?: (change: PromptingAction) => Effect.Effect<void, PromptingError>;
   readonly invalidateCaches?: Effect.Effect<void>;
   /** Stops idle processes T3 keeps running from the binary an update is about to replace. */
   readonly beforeUpdate?: Effect.Effect<void>;

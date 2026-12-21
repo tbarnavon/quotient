@@ -16,6 +16,7 @@
 | **6 — Eval & tune** | Eval set, quota weights, thresholds, weekly updater with approval |
 | **7 — Dashboard** | Optional usage page, visible in the desktop and phone apps |
 | **8 — Model cheat sheet** | Per-model card with adapter capabilities, researched strengths, approved notes, measured results ([plan](14-model-cheat-sheet.md)) |
+| **9 — Prompting tab** | Versioned prompting guides, reviewed proposals, brief history and per-version results ([plan](15-prompting.md)) |
 
 ---
 

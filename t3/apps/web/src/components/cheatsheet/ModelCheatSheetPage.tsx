@@ -10,6 +10,7 @@ import type {
   ModelProfileItemKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
@@ -28,6 +29,8 @@ import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { PromptingTab } from "./PromptingTab";
 
 type Target = { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
 type Apply = (change: ModelCheatSheetAction) => Promise<boolean>;
@@ -45,7 +48,7 @@ export function useModelCheatSheetTarget(): Target | null {
   return provider ? { environmentId, instanceId: provider.instanceId } : null;
 }
 
-/** Pending notes and findings plus models due for research, for the sidebar badge. */
+/** Everything waiting for review or research on both tabs, for the sidebar badge. */
 export function useModelCheatSheetPendingCount(): number {
   const target = useModelCheatSheetTarget();
   const { data } = useEnvironmentQuery(
@@ -56,7 +59,12 @@ export function useModelCheatSheetPendingCount(): number {
           input: { instanceId: target.instanceId },
         }),
   );
-  return data ? data.pendingCount + data.research.dueModels : 0;
+  return data
+    ? data.pendingCount +
+        data.research.dueModels +
+        data.prompting.pendingCount +
+        data.prompting.dueGuides
+    : 0;
 }
 
 export function ModelCheatSheetPage() {
@@ -74,6 +82,14 @@ export function ModelCheatSheetPage() {
   const canWrite = useAtomValue(command.permissionAtom(target?.environmentId ?? null));
   const run = useAtomCommand(command);
   const [project, setProject] = useState(ALL_PROJECTS);
+  const tab = useSearch({ from: "/_chat/cheatsheet" }).tab ?? "models";
+  const navigate = useNavigate();
+  const setTab = (next: "models" | "prompting") =>
+    void navigate({
+      to: "/cheatsheet",
+      search: next === "prompting" ? { tab: next } : {},
+      replace: true,
+    });
   const apply: Apply = async (change) => {
     if (target === null) return false;
     const result = await run({
@@ -90,7 +106,27 @@ export function ModelCheatSheetPage() {
           <h1 className="min-w-0 flex-1 truncate font-medium text-sm">
             <T>Model cheat sheet</T>
           </h1>
-          {data ? (
+          {target !== null ? (
+            <ToggleGroup
+              aria-label={gt`Cheat sheet section`}
+              variant="segmented"
+              value={[tab]}
+              onValueChange={(value) => {
+                const next = value[0];
+                if (next === "models" || next === "prompting") setTab(next);
+              }}
+            >
+              <Toggle value="models">
+                <T>Models</T>
+              </Toggle>
+              <Toggle value="prompting">
+                {data && data.prompting.pendingCount + data.prompting.dueGuides > 0
+                  ? gt`Prompting (${{ count: data.prompting.pendingCount + data.prompting.dueGuides }})`
+                  : gt`Prompting`}
+              </Toggle>
+            </ToggleGroup>
+          ) : null}
+          {data && tab === "models" ? (
             <ProjectFilter projects={data.projects} value={project} onChange={setProject} />
           ) : null}
           <AppRouteModalClose />
@@ -101,6 +137,14 @@ export function ModelCheatSheetPage() {
               <p className="py-12 text-center text-muted-foreground text-sm">
                 <T>Connect a Quotient server to see its model cheat sheet.</T>
               </p>
+            ) : tab === "prompting" ? (
+              <PromptingTab
+                target={target}
+                researchRunning={data?.research.running ?? false}
+                onResearch={async () => {
+                  await apply({ action: "research.start" });
+                }}
+              />
             ) : data === null ? (
               <p className="py-12 text-center text-muted-foreground text-sm">
                 {error ?? (isPending ? gt`Loading the cheat sheet…` : null)}
@@ -220,6 +264,7 @@ function ResearchPanel({
   const [starting, setStarting] = useState(false);
   const { research } = sheet;
   const due = research.dueModels;
+  const dueGuides = sheet.prompting.dueGuides;
   const last = research.lastRun;
   const start = async () => {
     setStarting(true);
@@ -237,7 +282,9 @@ function ResearchPanel({
             ? gt`Model research is running`
             : due > 0
               ? gt`Research due for ${{ due }} models`
-              : gt`Model research is up to date`}
+              : dueGuides > 0
+                ? gt`Research due for ${{ due: dueGuides }} provider guides`
+                : gt`Model research is up to date`}
         </span>
         <span className="text-muted-foreground text-xs">
           {research.blockedReason ??
@@ -248,7 +295,7 @@ function ResearchPanel({
       </div>
       <Button
         size="sm"
-        variant={due > 0 ? "default" : "outline"}
+        variant={due + dueGuides > 0 ? "default" : "outline"}
         disabled={!canWrite || research.running || starting || research.blockedReason !== null}
         onClick={() => void start()}
       >

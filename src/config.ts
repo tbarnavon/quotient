@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import { resolve, isAbsolute } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
-import { knowledgeSourceSchema } from './knowledge.js';
 import { orchestratorSelection } from './types.js';
 
 const absolutePath = z.string().refine(isAbsolute, 'must be an absolute path');
@@ -26,7 +25,8 @@ export const modelSchema = z.preprocess(value => {
 export const configSchema = z.object({
   data_dir: absolutePath.default(resolve('.quotient')),
   knowledge_dir: absolutePath.default(resolve('knowledge')),
-  knowledge_sources: z.array(knowledgeSourceSchema).max(5).refine(sources => new Set(sources.map(source => source.file)).size === sources.length, 'Knowledge targets must be unique').default([]),
+  // Prompting guides are edited in the Prompting tab now; say so instead of a bare "unrecognized key".
+  knowledge_sources: z.never({ error: 'knowledge_sources was removed: prompting guides are managed in the Prompting tab of the model cheat sheet. Delete this key.' }).optional(),
   scratch_root: absolutePath.default(resolve('.quotient-scratch')),
   runtime: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(300000) }).strict().default({ idle_timeout_ms: 300000 }),
   workspace_roots: z.array(absolutePath).min(1),

@@ -454,6 +454,15 @@ import {
 } from "./usage.ts";
 import { ModelCheatSheet, ModelCheatSheetAction, ModelCheatSheetError } from "./modelCheatSheet.ts";
 import {
+  DelegationBriefFilter,
+  DelegationBriefPage,
+  PromptGuideHistoryEntry,
+  PromptGuideTarget,
+  PromptingAction,
+  PromptingError,
+  PromptingView,
+} from "./prompting.ts";
+import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -710,6 +719,10 @@ export const WS_METHODS = {
   serverGetQuotientUsageDashboard: "server.getQuotientUsageDashboard",
   serverGetModelCheatSheet: "server.getModelCheatSheet",
   serverUpdateModelCheatSheet: "server.updateModelCheatSheet",
+  serverGetPrompting: "server.getPrompting",
+  serverGetDelegationBriefs: "server.getDelegationBriefs",
+  serverGetPromptGuideVersions: "server.getPromptGuideVersions",
+  serverUpdatePrompting: "server.updatePrompting",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1365,6 +1378,28 @@ const WsServerGetModelCheatSheetRpc = Rpc.make(WS_METHODS.serverGetModelCheatShe
   payload: Schema.Struct({ instanceId: ProviderInstanceId }),
   success: ModelCheatSheet,
   error: Schema.Union([EnvironmentAuthorizationError, ModelCheatSheetError]),
+});
+
+const PromptingRpcError = Schema.Union([EnvironmentAuthorizationError, PromptingError]);
+const WsServerGetPromptingRpc = Rpc.make(WS_METHODS.serverGetPrompting, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId }),
+  success: PromptingView,
+  error: PromptingRpcError,
+});
+const WsServerGetDelegationBriefsRpc = Rpc.make(WS_METHODS.serverGetDelegationBriefs, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, filter: DelegationBriefFilter }),
+  success: DelegationBriefPage,
+  error: PromptingRpcError,
+});
+const WsServerGetPromptGuideVersionsRpc = Rpc.make(WS_METHODS.serverGetPromptGuideVersions, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, target: PromptGuideTarget }),
+  success: Schema.Array(PromptGuideHistoryEntry),
+  error: PromptingRpcError,
+});
+const WsServerUpdatePromptingRpc = Rpc.make(WS_METHODS.serverUpdatePrompting, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, change: PromptingAction }),
+  success: Schema.Void,
+  error: PromptingRpcError,
 });
 
 const WsServerUpdateModelCheatSheetRpc = Rpc.make(WS_METHODS.serverUpdateModelCheatSheet, {
@@ -2905,6 +2940,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetQuotientUsageDashboardRpc,
   WsServerGetModelCheatSheetRpc,
   WsServerUpdateModelCheatSheetRpc,
+  WsServerGetPromptingRpc,
+  WsServerGetDelegationBriefsRpc,
+  WsServerGetPromptGuideVersionsRpc,
+  WsServerUpdatePromptingRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
