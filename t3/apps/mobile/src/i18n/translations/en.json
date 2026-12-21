@@ -13696,6 +13696,13 @@
   "fa86f29ee41fae18": "Helps the Quotient team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Quotient > Diagnostics.",
   "2f1fbe5e223ab62d": "Agents also report Quotient problems they hit on their own.",
   "df0b1926f0b24578": "Add provider",
+  "7471dec1deaa688e": "Remove provider",
+  "65b2bd09ed92bcab": ["Remove ", ["provider"], "?"],
+  "fb7956463810a673": [
+    "Its models leave the model picker on ",
+    ["environment"],
+    ". Its sign-in on the server is kept, so adding it again needs no new login."
+  ],
   "12407e47c9826003": ["Turn off ", ["server"], " for agents in Quotient"],
   "7802bb863f1fa900": [
     ["task"],

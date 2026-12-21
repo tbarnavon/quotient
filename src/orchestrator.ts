@@ -250,7 +250,7 @@ export class Orchestrator {
     if (previous && previous.expiresAt > Date.now()) return previous.refresh;
     const refresh = adapter.readLimits().then(windows => {
       for (const window of windows) this.store.quota(window);
-    }).catch(() => undefined);
+    }).catch(error => console.error(`Could not read ${provider} usage limits: ${error instanceof Error ? error.message : String(error)}`));
     this.nativeLimits.set(provider, { expiresAt: Date.now() + 120_000, refresh });
     return refresh;
   }

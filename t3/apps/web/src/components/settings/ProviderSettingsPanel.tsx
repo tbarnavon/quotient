@@ -794,7 +794,7 @@ export function EnvironmentProviderSettings({
         instanceId: defaultInstanceId,
         explicitInstance,
         driver,
-        isDefault: true,
+        isDefault: providerSettings.hasDefaultInstance,
         isDirty,
       });
     }

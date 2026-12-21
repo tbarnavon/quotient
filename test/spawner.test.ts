@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, symlink, rm, writeFile } from 'node:fs/promises';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +9,7 @@ import { configSchema } from '../src/config.js';
 import { containerArgs, DockerSpawner, installationId, workspace, protectWorkspace, type CommandResult } from '../src/spawner.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LinuxSessions, sessionEnv } from '../src/sessions.js';
+import { LinuxSessions, sessionEnv, syncClaudeLogin } from '../src/sessions.js';
 import { Store } from '../src/store.js';
 import { CliProvider } from '../src/providers.js';
 
@@ -201,4 +202,26 @@ test('CLI identities survive reopen, cannot switch workspaces, and native sessio
   process.env.QUOTIENT_TOKEN = 'never-forward';
   assert.equal(sessionEnv(dir).QUOTIENT_TOKEN, undefined); assert.equal(sessionEnv(dir).ANTHROPIC_API_KEY, undefined);
   delete process.env.QUOTIENT_TOKEN;
+});
+
+test('Claude logins stay in step between the shared home and a session copy', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'quotient-login-sync-'));
+  const shared = join(root, 'shared'), session = join(root, 'session'), uid = process.getuid!();
+  const login = (refreshToken: string, expiresAt: number) => JSON.stringify({ claudeAiOauth: { accessToken: `a-${refreshToken}`, refreshToken, expiresAt } });
+  const path = (home: string) => join(home, '.claude/.credentials.json');
+  try {
+    for (const home of [shared, session]) mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(path(shared), login('r1', 1000), { mode: 0o600 });
+    writeFileSync(path(session), login('r0', 500), { mode: 0o640 });
+    await syncClaudeLogin(session, shared, uid);
+    assert.equal(readFileSync(path(session), 'utf8'), login('r1', 1000));
+    writeFileSync(path(session), login('r2', 2000));
+    await syncClaudeLogin(session, shared, uid);
+    assert.equal(readFileSync(path(shared), 'utf8'), login('r2', 2000));
+    assert.equal(statSync(path(shared)).mode & 0o777, 0o600);
+    writeFileSync(path(session), '{"not":"a login"}');
+    await syncClaudeLogin(session, shared, uid);
+    assert.equal(readFileSync(path(shared), 'utf8'), login('r2', 2000));
+    assert.equal(readFileSync(path(session), 'utf8'), login('r2', 2000));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

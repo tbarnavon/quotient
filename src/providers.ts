@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import type { Config } from './config.js';
-import type { SessionRuntime } from './sessions.js';
+import type { SessionLaunch, SessionRuntime } from './sessions.js';
 import { capture, lines } from './process.js';
 import { providerLimit } from './provider-limits.js';
 import { emptyUsage, type Provider, type ProviderEvent, type RunRequest, type Usage, type Quota } from './types.js';
@@ -132,8 +132,9 @@ export class CliProvider implements Provider {
     let codexTurnFailed = false;
     let accounted = emptyUsage();
     const messages = new Set<string>();
+    let launch: SessionLaunch | undefined;
     try {
-      const launch = await this.sessions.prepare({ ...r, provider: this.name }, this.command, this.name === 'claude' ? claudeArgs : codexArgs);
+      launch = await this.sessions.prepare({ ...r, provider: this.name }, this.command, this.name === 'claude' ? claudeArgs : codexArgs);
       for await (const line of lines(launch.command, launch.args, { cwd: r.cwd, env: launch.env, signal: r.signal }, prompt)) {
         let event: Json;
         try { event = JSON.parse(line); } catch { throw new Error('Provider emitted invalid JSON'); }
@@ -165,6 +166,8 @@ export class CliProvider implements Provider {
       if (codexTurnFailed || claudeResultFailed) return;
       const message = e instanceof Error ? e.message : String(e);
       yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message) };
+    } finally {
+      await launch?.finish?.().catch(error => console.error(`Could not save the refreshed ${this.name} login: ${error instanceof Error ? error.message : String(error)}`));
     }
   }
 }

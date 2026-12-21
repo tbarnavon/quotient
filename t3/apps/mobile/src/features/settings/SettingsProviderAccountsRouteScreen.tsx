@@ -137,7 +137,12 @@ function EnvironmentProviders({
         />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
-      {isQuotientEnvironment ? <AddNativeProvider environment={environment} /> : null}
+      {isQuotientEnvironment ? (
+        <View className="flex-row flex-wrap gap-2">
+          <AddNativeProvider environment={environment} />
+          <RemoveNativeProvider environment={environment} />
+        </View>
+      ) : null}
     </>
   );
 }
@@ -203,6 +208,76 @@ function AddNativeProvider({ environment }: { readonly environment: SettingsTarg
           title={label}
           actions={options.map((option) => ({ id: option.driverKind, title: option.label }))}
           onPressAction={({ nativeEvent }) => void select(nativeEvent.event)}
+        >
+          <ControlPill variant="pill" label={label} accessibilityLabel={label} />
+        </Menu>
+      )}
+    </View>
+  );
+}
+
+function RemoveNativeProvider({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
+  const label = gt`Remove provider`;
+  const removable = Object.entries(environment.serverConfig.settings.providerInstances).flatMap(
+    ([instanceId, instance]) => {
+      const client = quotientNativeClients.find((entry) => entry.driverKind === instance?.driver);
+      return client ? [{ instanceId, label: instance?.displayName ?? client.label }] : [];
+    },
+  );
+  const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance);
+  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
+  const [pending, setPending] = useState(false);
+
+  function confirmRemove(instanceId: string) {
+    const entry = removable.find((candidate) => candidate.instanceId === instanceId);
+    if (!entry || pending) return;
+    Dialog.alert(
+      gt`Remove ${{ provider: entry.label }}?`,
+      gt`Its models leave the model picker on ${{ environment: environment.label }}. Its sign-in on the server is kept, so adding it again needs no new login.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt`Remove`,
+          style: "destructive",
+          onPress: () => {
+            setPending(true);
+            void mutate({
+              environmentId: environment.environmentId,
+              input: {
+                patch: {},
+                providerInstanceMutation: {
+                  operation: "remove",
+                  instanceId: ProviderInstanceId.make(entry.instanceId),
+                },
+              },
+            })
+              .then((result) =>
+                result._tag === "Success"
+                  ? refresh({ environmentId: environment.environmentId, input: {} })
+                  : undefined,
+              )
+              .finally(() => setPending(false));
+          },
+        },
+      ],
+    );
+  }
+
+  if (removable.length === 0) return null;
+  return (
+    <View className="items-start p-4">
+      {pending ? (
+        <AppActivityIndicator />
+      ) : (
+        <Menu
+          title={label}
+          actions={removable.map((entry) => ({
+            id: entry.instanceId,
+            title: entry.label,
+            attributes: { destructive: true },
+          }))}
+          onPressAction={({ nativeEvent }) => confirmRemove(nativeEvent.event)}
         >
           <ControlPill variant="pill" label={label} accessibilityLabel={label} />
         </Menu>

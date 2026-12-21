@@ -9,7 +9,7 @@ import type { Store } from './store.js';
 import type { RunRequest } from './types.js';
 import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
 
-export type SessionLaunch = { command: string; args: string[]; env: NodeJS.ProcessEnv; home: string; cwd?: string; model?: string };
+export type SessionLaunch = { command: string; args: string[]; env: NodeJS.ProcessEnv; home: string; cwd?: string; model?: string; finish?: () => Promise<void> };
 export interface SessionRuntime { prepare(request: RunRequest, command: string, args: (request: RunRequest) => string[]): Promise<SessionLaunch> }
 
 export function sessionEnv(home: string): NodeJS.ProcessEnv {
@@ -64,6 +64,48 @@ async function copyLoginFile(home: string, credentialHome: string, name: string,
     }
     await copyFile(source, target, constants.COPYFILE_EXCL);
     await chown(target, uid, uid); await chmod(target, claude ? 0o640 : 0o600);
+  }
+}
+
+const claudeCredential = '.claude/.credentials.json';
+/** The access-token expiry of a well-formed Claude login, or undefined when the text is not one. */
+export function claudeLoginExpiry(text: string): number | undefined {
+  try {
+    const oauth = JSON.parse(text)?.claudeAiOauth;
+    return typeof oauth?.accessToken === 'string' && typeof oauth.refreshToken === 'string' && Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : undefined;
+  } catch { return undefined; }
+}
+async function readLogin(path: string): Promise<{ text: string; uid: number; gid: number; mode: number } | undefined> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined);
+  if (!handle) return undefined;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > 1024 * 1024) return undefined;
+    return { text: await handle.readFile('utf8'), uid: stat.uid, gid: stat.gid, mode: stat.mode & 0o777 };
+  } finally { await handle.close(); }
+}
+async function replaceLogin(path: string, text: string, uid: number, gid: number, mode: number): Promise<void> {
+  const temp = join(dirname(path), `.quotient-${randomUUID()}`);
+  try {
+    await writeFile(temp, text, { flag: 'wx', mode: 0o600 });
+    await chown(temp, uid, gid); await chmod(temp, mode);
+    await rename(temp, path);
+  } finally { await unlink(temp).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
+}
+/**
+ * Claude rotates its refresh token on every refresh, so copies of one login made per session go stale
+ * as soon as any of them refreshes. Keep the shared login and the session copy in step: whichever
+ * holds the later access-token expiry wins and is written over the other.
+ */
+export async function syncClaudeLogin(home: string, credentialHome: string, uid: number): Promise<void> {
+  const sessionPath = join(home, claudeCredential), sharedPath = join(credentialHome, claudeCredential);
+  const [session, shared] = await Promise.all([readLogin(sessionPath), readLogin(sharedPath)]);
+  const sessionExpiry = session && session.uid === uid ? claudeLoginExpiry(session.text) : undefined;
+  const sharedExpiry = shared ? claudeLoginExpiry(shared.text) : undefined;
+  if (sessionExpiry !== undefined && shared && (sharedExpiry === undefined || sessionExpiry > sharedExpiry)) {
+    await replaceLogin(sharedPath, session!.text, shared.uid, shared.gid, shared.mode & 0o770);
+  } else if (sharedExpiry !== undefined && session?.text !== shared!.text && (sessionExpiry === undefined || sharedExpiry > sessionExpiry)) {
+    await replaceLogin(sessionPath, shared!.text, uid, uid, 0o640);
   }
 }
 
@@ -132,6 +174,7 @@ export class LinuxSessions implements SessionRuntime {
     const loginFiles = kimi ? [kimi.credential, '.kimi-code/device_id'] : provider === 'qoder'
       ? ['.qoder/.auth/user', '.qoder/.auth/machine_id'] : codex ? ['.codex/auth.json'] : ['.claude/.credentials.json', '.claude.json'];
     for (const name of loginFiles) await copyLoginFile(home, credentialHome, name, uid, claude);
+    if (claude) await syncClaudeLogin(home, credentialHome, uid);
     const env = sessionEnv(home);
     let cwd = path;
     if (!claude) {
@@ -159,6 +202,7 @@ export class LinuxSessions implements SessionRuntime {
     const providerArgs = args({ ...r, cwd, isolatedHome: home });
     return { command: this.config.sessions.launcher, args: [...launcherArgs, ...(nodeCli
       ? ['--node-cli', executable, nodeCli.root, '--permission', '--allow-fs-read=*', `--allow-fs-write=${home}`, nodeCli.entry]
-      : [codex ? '--single-executable' : '--', executable]), ...providerArgs], env, home, cwd, model: kimi?.model };
+      : [codex ? '--single-executable' : '--', executable]), ...providerArgs], env, home, cwd, model: kimi?.model,
+      ...(claude ? { finish: () => syncClaudeLogin(home, credentialHome, uid) } : {}) };
   }
 }

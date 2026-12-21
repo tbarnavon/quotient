@@ -6,7 +6,7 @@ import type { Config, Model } from './config.js';
 import { hasCodexLogin } from './native-auth.js';
 import { kimiSessionConfig, nodeProviderEntry, providerPackages } from './node-provider-sessions.js';
 import { capture, lines } from './process.js';
-import { sessionEnv } from './sessions.js';
+import { sessionEnv, syncClaudeLogin } from './sessions.js';
 import type { Quota } from './types.js';
 
 export const nativeModelId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/);
@@ -59,6 +59,11 @@ export function qoderModelChoices(output: string[]): DiscoveredModel[] {
 const noHooks = '{"disableAllHooks":true}';
 const emptyMcp = '{"mcpServers":{}}';
 
+/** Probes run Claude on a throwaway copy of the login; a token it refreshed must not be lost. */
+async function keepRefreshedClaudeLogin(home: string, credentialHome: string): Promise<void> {
+  await syncClaudeLogin(home, credentialHome, process.getuid?.() ?? -1)
+    .catch(error => console.error(`Could not save the refreshed Claude login: ${error instanceof Error ? error.message : String(error)}`));
+}
 async function copyState(source: string, home: string, names: string[]) {
   for (const name of names) {
     const path = join(source, name);
@@ -154,7 +159,10 @@ export async function discoverNativeModels(config: Config, provider: Model['prov
       return qoderModelChoices(output);
     }
     return [];
-  } finally { await rm(home, { recursive: true, force: true }); }
+  } finally {
+    if (provider === 'claude') await keepRefreshedClaudeLogin(home, credential_home);
+    await rm(home, { recursive: true, force: true });
+  }
 }
 
 export function parseClaudeLimits(data: unknown, now = Date.now()): Quota[] {
@@ -244,7 +252,10 @@ export async function discoverNativeLimits(config: Config, provider: 'claude' | 
       }
     }
     return [];
-  } finally { await rm(home, { recursive: true, force: true }); }
+  } finally {
+    if (provider === 'claude') await keepRefreshedClaudeLogin(home, credential_home);
+    await rm(home, { recursive: true, force: true });
+  }
 }
 
 /** The installed CLI version, so cheat-sheet notes can tell when they were written for an older CLI. */
