@@ -44,7 +44,7 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 CMD ["node", "dist/src/cli.js", "spawner"]
 
 FROM node:24.24.0-trixie-slim AS provider-build
-RUN npm install -g @anthropic-ai/claude-code@2.1.337 @openai/codex@0.174.0 @qoder-ai/qodercli@1.2.1 @moonshot-ai/kimi-code@2.9.0
+RUN npm install -g @anthropic-ai/claude-code@2.1.354 @openai/codex@0.174.0 @qoder-ai/qodercli@1.2.1 @moonshot-ai/kimi-code@2.9.0
 
 FROM base AS orchestrator
 COPY --from=build /app/quotient-session /usr/local/bin/quotient-session
