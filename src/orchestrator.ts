@@ -479,6 +479,8 @@ export class Orchestrator {
       if (evaluation.mode === 'delegated') t.budget.max_delegations = 1;
     }
     this.turns.set(chatId, t);
+    // Refresh login checks in the background so the routing catalog can leave out logged-out CLIs.
+    for (const provider of Object.keys(this.providers) as Model['provider'][]) void this.loggedIn(provider);
     const idle = this.idleTimers.get(chatId); if (idle) clearTimeout(idle); this.idleTimers.delete(chatId);
     if (this.runtimes.has(chatId)) t.sandboxes.add(chatId);
     const timer = setTimeout(() => {
@@ -719,8 +721,11 @@ export class Orchestrator {
     return !family || model.model.toLowerCase().includes(family);
   }
   private blockingQuotas(model: Model) {
+    // A free model spends no credits, so only a provider's own rate-limit refusal can block it.
+    const free = this.creditMultiplier(model) === 0;
     return this.store.quotas().filter(q => {
       if (!this.quotaApplies(model, q.window)) return false;
+      if (free && q.source === 'native_usage') return false;
       if (model.provider === 'qoder' && q.source === 'native_usage' && q.window !== qoderAccountWindow) return false;
       return q.subscription === (model.account ? `${model.provider}/${model.account}` : model.provider) && (q.limited || (q.percent !== null && q.percent >= this.config.quota.switch_percent));
     });
@@ -1054,7 +1059,12 @@ export class Orchestrator {
   /** The model catalog a model sees. Only an orchestrator routing a normal turn gets approved cheat-sheet data. */
   private catalogForPrompt(t: Turn, role: 'orchestrator' | 'worker') {
     const blocked = this.cheatSheet.blocked();
-    const models = this.config.models.filter(candidate => this.providers[candidate.provider] && !blocked.has(modelKeyString(modelKeyOf(candidate))));
+    const models = this.config.models.filter(candidate => this.providers[candidate.provider] && !blocked.has(modelKeyString(modelKeyOf(candidate))) &&
+      this.loginStatus.get(candidate.provider)?.loggedIn !== false)
+      .map(model => {
+        const rate = this.creditMultiplier(model);
+        return rate === undefined ? model : { ...model, credit_multiplier: rate, ...(rate === 0 ? { free: true } : {}) };
+      });
     if (role !== 'orchestrator' || !t.orchestratorMode || t.research || t.operation) return models;
     const context = this.cheatSheet.promptContext(models.map(modelKeyOf), t.chat.workspace_kind === 'project' ? t.chat.workspace : null);
     return models.map(model => {
@@ -1087,7 +1097,7 @@ export class Orchestrator {
     const keys = new Map<string, ModelKey>();
     const blocked = this.cheatSheet.blocked();
     for (const model of this.config.models) {
-      if (!this.providers[model.provider] || model.account) continue;
+      if (!this.providers[model.provider] || model.account || this.loginStatus.get(model.provider)?.loggedIn === false) continue;
       const key = modelKeyOf(model);
       if (blocked.has(modelKeyString(key))) continue;
       const at = researched.get(modelKeyString(key));
@@ -1124,7 +1134,8 @@ export class Orchestrator {
     const login = new Map(await Promise.all(providers.filter(provider => this.providers[provider])
       .map(async provider => [provider, await this.loggedIn(provider)] as const)));
     const now = Date.now();
-    const models = [...cards.values()].map(({ key, models }) => {
+    // A provider whose CLI is signed out offers nothing to route to, so its cards stay hidden until sign-in.
+    const models = [...cards.values()].filter(({ key }) => login.get(key.provider as Model['provider']) !== false).map(({ key, models }) => {
       const id = modelKeyString(key);
       const own = (entry: ModelKey) => entry.provider === key.provider && entry.model === key.model;
       const primary = models.find(model => !model.account) ?? models[0];
@@ -1286,6 +1297,7 @@ export class Orchestrator {
   /** Starts a model-research Orchestrator run in the background. It only proposes; the operator approves. */
   async startResearch(): Promise<{ started: boolean; models: number; chatId?: string }> {
     if (this.researchRunning) throw new HttpError(409, 'Model research is already running');
+    await Promise.all((Object.keys(this.providers) as Model['provider'][]).map(provider => this.loggedIn(provider)));
     const due = this.researchTargets();
     const dueGuides = this.prompting.dueProviders(this.guideProviders());
     const nothingDue = !due.length && !dueGuides.length;
@@ -1294,8 +1306,9 @@ export class Orchestrator {
     if (!targets.length && !guideProviders.length) return { started: false, models: 0 };
     const coordinator = this.model(this.orchestratorModel);
     this.routeAllowed(coordinator);
-    const researchers = Object.entries(this.providers).filter(([, adapter]) => adapter.capabilities.webSearch).map(([provider]) => provider);
-    if (!researchers.length) throw new HttpError(409, 'No configured CLI can search the web');
+    const researchers = Object.entries(this.providers).filter(([provider, adapter]) => adapter.capabilities.webSearch &&
+      this.loginStatus.get(provider as Model['provider'])?.loggedIn !== false).map(([provider]) => provider);
+    if (!researchers.length) throw new HttpError(409, 'No signed-in CLI can search the web');
     const chat = await this.createChat(undefined, orchestratorSelection);
     const run: ResearchRun = { id: randomUUID(), chatId: chat.id, startedAt: Date.now(), status: 'running', models: targets };
     this.researchRunning = run;

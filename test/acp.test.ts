@@ -467,3 +467,14 @@ test('fork setup keeps credentials out of settings and the actual ACP CLI speaks
   assert.ok(JSON.parse((await lines.next()).value!).result.sessionId);
   child.stdin.end(); await new Promise<void>(resolve => child.once('exit', code => { assert.equal(code, 0); resolve(); }));
 });
+
+test('free Qoder models stay routable when the credit pool is used up', async t => {
+  const f = await fixture(t, 'orchestrator', async () => [{ model: 'efficient', name: 'Efficient', creditMultiplier: 0 }, { model: 'auto', name: 'Auto', creditMultiplier: 0.3 }]);
+  await f.engine.registerNativeProvider('qoder');
+  f.store.quota({ subscription: 'qoder', window: 'account_credits', percent: 96, resetsAt: null, limited: false, source: 'native_usage' });
+  const blocking = (name: string) => (f.engine as any).blockingQuotas(f.engine.config.models.find(model => model.provider === 'qoder' && model.model === name)).length;
+  assert.equal(blocking('efficient'), 0);
+  assert.equal(blocking('auto'), 1);
+  f.store.quota({ subscription: 'qoder', window: 'unknown', percent: null, resetsAt: null, limited: true, source: 'cli_error' });
+  assert.equal(blocking('efficient'), 1);
+});

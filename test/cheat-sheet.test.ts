@@ -179,3 +179,12 @@ test('a failed research run keeps the reason', async t => {
   assert.notEqual(last.status, 'ok');
   assert.match(last.error ?? '', /researcher crashed/);
 });
+
+test('a signed-out provider shows no cards and is left out of research and routing', async t => {
+  const s = setup(t, async function* () { yield { type: 'done' }; });
+  (s.engine as any).providers.claude.auth = async () => ({ loggedIn: false, detail: 'signed out' });
+  const view = await s.engine.cheatSheetView();
+  assert.deepEqual(view.models, []);
+  assert.equal(view.research.dueModels, 0);
+  await assert.rejects(s.engine.startResearch(), /No signed-in CLI can search the web/);
+});
