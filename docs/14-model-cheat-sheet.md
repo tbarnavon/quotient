@@ -1,6 +1,6 @@
 # Model cheat sheet
 
-[← Open questions & decisions](13-open-questions.md) · [Index](../README.md)
+[← Open questions & decisions](13-open-questions.md) · [Index](../README.md) · [Prompting tab →](15-prompting.md)
 
 ---
 
@@ -136,4 +136,4 @@ Remove `strengths` and `capabilities` from the model schema in `src/config.ts`. 
 
 ---
 
-[← Open questions & decisions](13-open-questions.md) · [Index](../README.md)
+[← Open questions & decisions](13-open-questions.md) · [Index](../README.md) · [Prompting tab →](15-prompting.md)
