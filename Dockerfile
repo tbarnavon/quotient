@@ -22,8 +22,24 @@ COPY knowledge ./knowledge
 ARG QUOTIENT_CONFIG_SOURCE=quotient.example.yaml
 COPY ${QUOTIENT_CONFIG_SOURCE} ./quotient.yaml
 
+# Docker's static CLI build: Debian's docker-cli is compiled with an older Go whose standard library
+# misses the Go 1.26.12 / 1.27.5 security fixes. 29.10.2 is built with Go 1.27.5.
+FROM debian:trixie-slim AS docker-cli
+ARG TARGETARCH
+ARG DOCKER_CLI_VERSION=29.10.2
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
+    && case "$TARGETARCH" in \
+      amd64) arch=x86_64; sum=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9 ;; \
+      arm64) arch=aarch64; sum=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f ;; \
+      *) echo "Unsupported architecture $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/docker.tgz "https://download.docker.com/linux/static/stable/$arch/docker-$DOCKER_CLI_VERSION.tgz" \
+    && echo "$sum  /tmp/docker.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1 docker/docker \
+    && rm /tmp/docker.tgz && /usr/local/bin/docker --version
+
 FROM base AS spawner
-RUN apt-get update && apt-get install -y --no-install-recommends docker-cli && rm -rf /var/lib/apt/lists/*
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 CMD ["node", "dist/src/cli.js", "spawner"]
 
 FROM node:24.24.0-trixie-slim AS provider-build
