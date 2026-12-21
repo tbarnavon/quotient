@@ -115,7 +115,8 @@ export class AcpBridge {
       if (message.id !== undefined) this.send({ jsonrpc: '2.0', id: message.id, result });
     } catch (error) {
       if (message.id !== undefined) this.send({ jsonrpc: '2.0', id: message.id, error: {
-        code: error instanceof RpcError ? error.code : error instanceof z.ZodError ? -32602 : -32000,
+        // Not -32000: ACP reserves it for auth_required, and clients then hide this message behind "sign in".
+        code: error instanceof RpcError ? error.code : error instanceof z.ZodError ? -32602 : -32603,
         message: error instanceof z.ZodError ? 'Invalid method parameters' : error instanceof Error ? error.message : String(error),
         ...(error instanceof RpcError && error.data !== undefined ? { data: error.data } : {}),
       } });
@@ -305,7 +306,7 @@ export class AcpBridge {
       await Promise.all(permissionTasks);
       settle(terminal === 'ok' ? 'completed' : 'failed');
       if (terminal === 'cancelled') return { stopReason: 'cancelled' };
-      if (terminal !== 'ok') throw new RpcError(-32000, diagnostic || `Quotient turn: ${terminal}`, { quotient: { status: terminal, ...(terminal === 'quota_hit' && resetAt !== undefined ? { resetAt: new Date(resetAt).toISOString() } : {}) } });
+      if (terminal !== 'ok') throw new RpcError(-32603, diagnostic || `Quotient turn: ${terminal}`, { quotient: { status: terminal, ...(terminal === 'quota_hit' && resetAt !== undefined ? { resetAt: new Date(resetAt).toISOString() } : {}) } });
       const samples = [...mainUsage.values()];
       if (!samples.length || samples.some(sample => !sample.actual)) return { stopReason: 'end_turn' };
       const usage = samples.reduce((sum, sample) => ({ input: sum.input + sample.usage.input, output: sum.output + sample.usage.output, cacheRead: sum.cacheRead + sample.usage.cacheRead, cacheWrite: sum.cacheWrite + sample.usage.cacheWrite, estimated: false }), emptyUsage());
