@@ -456,3 +456,27 @@ test('explicit direct turns omit orchestrator summaries', async t => {
   await s.engine.turn(chat.id, 'hello', event => events.push(event));
   assert.equal(events.some(event => event.type === 'orchestrator_summary'), false);
 });
+
+test('GitHub reads run freely, GitHub changes ask first unless the chat has full access', async t => {
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    await s.engine.tool(r.mcpToken, 'github', { args: ['pr', 'list'], repo: 'a/b' });
+    await s.engine.tool(r.mcpToken, 'github', { args: ['pr', 'comment', '1', '--body=hi'], repo: 'a/b' });
+    await assert.rejects(s.engine.tool(r.mcpToken, 'github', { args: ['auth', 'token'] }), /not available/);
+    yield { type: 'done' };
+  });
+  const ran: string[] = [];
+  s.engine.github.run = async args => { ran.push(args.args.join(' ')); return { stdout: '', stderr: '', exitCode: 0, timedOut: false }; };
+  const asked: any[] = [];
+  const turn = () => s.engine.turn(s.chat.id, 'go', event => {
+    if (event.type !== 'approval_required') return;
+    asked.push(event.detail); setImmediate(() => s.engine.approve(s.chat.id, event.id as string, true));
+  });
+  for (const [mode, approvals] of [['supervised', 1], ['auto-edits', 1], ['full-access', 0]] as const) {
+    s.store.db.prepare('UPDATE chats SET runtime_mode=? WHERE id=?').run(mode, s.chat.id);
+    asked.length = ran.length = 0;
+    assert.equal(await turn(), 'ok');
+    assert.equal(asked.length, approvals, mode);
+    assert.deepEqual(ran, ['pr list', 'pr comment 1 --body=hi']);
+  }
+});

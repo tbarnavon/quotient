@@ -5,6 +5,8 @@ import { toolSchemas } from './orchestrator.js';
 
 const descriptions: Record<string, string> = {
   exec: 'Run a shell command inside the network-disabled chat sandbox. No host execution.',
+  github: 'Run the GitHub CLI outside the sandbox with the operator’s sign-in. args are the words after "gh", for example ["pr","list","--state=open"]. Set repo to owner/name; there is no checkout to infer it from. Long flags only. Pass long text through input with --body-file=- . Covers pr, issue, run, workflow, release, repo, label and search commands, and gh api for the rest. Changes to GitHub follow the chat’s permission mode.',
+  github_git: 'Clone, fetch from or push to a GitHub repository. The sandbox has no network, so git clone, fetch, pull and push do not work through exec; commit, merge and rebase there, then use this. clone fills an empty directory; fetch updates origin/* and tags without touching your branches; push sends one committed local branch. directory is relative to the workspace.',
   publish_artifact: 'Record an immutable downloadable copy of a generated file owned by this chat workspace. Maximum 16 MiB. Files outside the workspace and credential files are rejected.',
   get_usage: 'Read usage, quota windows, model catalog and current prompt budget.',
   read_sql: 'Query usage.db with read-only SELECTs over calls, conversations, quota_snapshots and non-content prompt columns. No mutations, attached databases, extensions, transcripts or approval details. Limited to 200 rows, 256 KiB and 2 seconds.',

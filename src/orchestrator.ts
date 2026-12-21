@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { checkGithubArgs, GitHub, githubGitSchema, githubSchema } from './github.js';
 import { realpath, mkdir, mkdtemp, chmod, chown, lstat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { z } from 'zod';
@@ -33,6 +34,8 @@ type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFi
 
 export const toolSchemas = {
   exec: z.object({ command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000) }).strict(),
+  github: githubSchema,
+  github_git: githubGitSchema,
   get_usage: z.object({}).strict(),
   read_sql: z.object({ sql: z.string().min(1).max(10000) }).strict(),
   publish_artifact: z.object({ path: z.string().min(1).max(4096) }).strict(),
@@ -55,8 +58,10 @@ export const toolSchemas = {
 };
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
-export const workerTools = ['exec', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
-export const directTools = ['exec', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
+export const workerTools = ['exec', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
+export const directTools = ['exec', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
+/** Evaluations repeat tasks, so they must not reach GitHub. */
+const evaluationTools = (names: string[]) => names.filter(name => name !== 'github' && name !== 'github_git');
 export const orchestratorTools = [...directTools, 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
 export class Orchestrator {
   private turns = new Map<string, Turn>();
@@ -72,6 +77,16 @@ export class Orchestrator {
     if (!this.runtimes.has(id)) return;
     const closing = this.sandbox.stop(id).then(() => { this.runtimes.delete(id); }).finally(() => { this.runtimeClosures.delete(id); });
     this.runtimeClosures.set(id, closing); await closing;
+  }
+  private async openRuntime(ctx: Context): Promise<string> {
+    const t = ctx.turn, runtimeId = ctx.worker?.snapshot.id ?? t.chat.id;
+    if (this.runtimes.has(runtimeId)) return runtimeId;
+    const checkpoint = ctx.worker?.checkpoint ?? t.run;
+    if (checkpoint) { checkpoint.sandboxUsed = true; this.saveRun(t, false); }
+    this.runtimes.set(runtimeId, ctx.uid); t.sandboxes.add(runtimeId);
+    try { await this.sandbox.create(runtimeId, t.chat.workspace, { chatId: t.chat.id, role: ctx.role, uid: ctx.uid }, ctx.signal); }
+    catch (error) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
+    return runtimeId;
   }
   private requestApproval(t: Turn, kind: Approval['kind'], detail: unknown, signal: AbortSignal, workerId?: string): Promise<void> {
     signal.throwIfAborted();
@@ -145,10 +160,11 @@ export class Orchestrator {
   }
   private async toolPermission(ctx: Context, operation: string, detail: unknown, writes: boolean): Promise<void> {
     const mode = ctx.turn.chat.runtime_mode ?? this.config.permissions.default_mode;
-    if (mode === 'full-access' || (mode === 'auto-edits' && operation !== 'exec') || (mode === 'supervised' && !writes)) return;
+    if (!writes || mode === 'full-access' || (mode === 'auto-edits' && !['exec', 'github', 'git push'].includes(operation))) return;
     await this.requestApproval(ctx.turn, 'tool', { operation, detail, mode }, ctx.signal, ctx.worker?.snapshot.id);
     ctx.signal.throwIfAborted();
   }
+  github = new GitHub();
   readonly cheatSheet: ModelCheatSheet;
   readonly prompting: PromptingGuides;
   readonly settings: UserSettingsStore;
@@ -798,6 +814,10 @@ export class Orchestrator {
   }
   hasContext(token: string): boolean { return this.contexts.has(token); }
   private allowedTools(ctx: Context): string[] {
+    const names = this.roleTools(ctx);
+    return ctx.turn.evaluation ? evaluationTools(names) : names;
+  }
+  private roleTools(ctx: Context): string[] {
     if (ctx.turn.operation) return [];
     if (ctx.turn.research) return ctx.role === 'worker' ? researchWorkerTools : researchOrchestratorTools;
     if (ctx.role === 'worker') return workerTools;
@@ -1040,15 +1060,40 @@ export class Orchestrator {
         ctx.worker!.controller.abort(new Error(args.report));
         return { recorded: true };
       }
-      await this.toolPermission(ctx, 'exec', { command: args.command }, true);
-      const runtimeId = ctx.worker?.snapshot.id ?? t.chat.id;
-      if (!this.runtimes.has(runtimeId)) {
-        const checkpoint = ctx.worker?.checkpoint ?? t.run;
-        if (checkpoint) { checkpoint.sandboxUsed = true; this.saveRun(t, false); }
-        this.runtimes.set(runtimeId, ctx.uid); t.sandboxes.add(runtimeId);
-        try { await this.sandbox.create(runtimeId, t.chat.workspace, { chatId: t.chat.id, role: ctx.role, uid: ctx.uid }, ctx.signal); }
-        catch (error) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
+      if (name === 'github') {
+        const { writes } = checkGithubArgs(args.args);
+        await this.toolPermission(ctx, 'github', { command: ['gh', ...args.args].join(' '), ...(args.repo ? { repo: args.repo } : {}), ...(args.input === undefined ? {} : { input: args.input }) }, writes);
+        if (writes) this.markEffect(ctx, 'github');
+        let completed = false;
+        try {
+          const result = await this.github.run(githubSchema.parse(args), ctx.signal);
+          completed = result.exitCode === 0 && !result.timedOut;
+          return result;
+        } finally {
+          if (writes) this.markEffect(ctx, undefined, !completed);
+          if (ctx.worker) this.progress(t, ctx.worker, 'github');
+        }
       }
+      if (name === 'github_git') {
+        await this.toolPermission(ctx, `git ${args.action}`, { repo: args.repo, directory: args.directory, ...(args.branch ? { branch: args.branch } : {}), ...(args.force ? { force: true } : {}) }, true);
+        const runtimeId = await this.openRuntime(ctx);
+        this.markEffect(ctx, `git ${args.action}`);
+        let completed = false;
+        try {
+          const result = await this.github.git(githubGitSchema.parse(args), t.chat.workspace, async (command, timeout) => {
+            const output = await this.sandbox.exec(runtimeId, command, timeout, ctx.signal);
+            if (output.timedOut) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); }
+            return output;
+          }, ctx.signal);
+          completed = true;
+          return result;
+        } finally {
+          this.markEffect(ctx, undefined, !completed);
+          if (ctx.worker) this.progress(t, ctx.worker, 'github_git');
+        }
+      }
+      await this.toolPermission(ctx, 'exec', { command: args.command }, true);
+      const runtimeId = await this.openRuntime(ctx);
       const command = args.command;
       this.markEffect(ctx, 'exec');
       let result: Awaited<ReturnType<Sandbox['exec']>>;

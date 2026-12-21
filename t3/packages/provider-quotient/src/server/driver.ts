@@ -14,6 +14,8 @@ import {
   PromptGuideHistoryEntry,
   PromptingError,
   PromptingView,
+  QuotientGitHubView,
+  type QuotientGitHubAction,
   QuotientSettingsError,
   QuotientSettingsView,
   type QuotientSettingsChange,
@@ -143,6 +145,9 @@ const isPromptingError = Schema.is(PromptingError);
 const decodeQuotientSettings = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientSettingsView),
 );
+const decodeQuotientGitHub = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientGitHubView));
+const settingsBody = (request: HttpClientRequest.HttpClientRequest, value: unknown) =>
+  HttpClientRequest.bodyJson(request, value);
 const isQuotientSettingsError = Schema.is(QuotientSettingsError);
 
 /** The core's refusal reason, when it is a sentence rather than a validation dump. */
@@ -982,20 +987,14 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       updateFailure,
     );
   const settingsRequest = Effect.fn("QuotientDriver.settingsRequest")(function* (
-    change: QuotientSettingsChange | null,
+    build: (url: string) => ReturnType<typeof settingsBody>,
     fallback: string,
   ) {
     const connection = yield* Effect.tryPromise({
       try: () => readConnection(config),
       catch: () => new QuotientSettingsError({ detail: "Invalid private connection" }),
     });
-    const url = `${connection.url}/settings/values`;
-    const request =
-      change === null
-        ? HttpClientRequest.get(url)
-        : change.action === "reset"
-          ? HttpClientRequest.delete(url)
-          : yield* HttpClientRequest.put(url).pipe(HttpClientRequest.bodyJson(change.values));
+    const request = yield* build(connection.url);
     const response = yield* HttpClient.execute(
       request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`)),
     );
@@ -1003,11 +1002,16 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     if (response.status < 200 || response.status >= 300) {
       return yield* new QuotientSettingsError({ detail: coreErrorDetail(body, fallback) });
     }
-    return yield* decodeQuotientSettings(body);
+    return body;
   });
-  const settingsCall = (change: QuotientSettingsChange | null, fallback: string) =>
-    settingsRequest(change, fallback).pipe(
-      Effect.timeout("8 seconds"),
+  const settingsCall = <A>(
+    build: Parameters<typeof settingsRequest>[0],
+    decode: (body: string) => Effect.Effect<A, Schema.SchemaError>,
+    fallback: string,
+  ) =>
+    settingsRequest(build, fallback).pipe(
+      Effect.flatMap(decode),
+      Effect.timeout("20 seconds"),
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
@@ -1015,9 +1019,33 @@ const create = Effect.fn("QuotientDriver.create")(function* (
         isQuotientSettingsError(cause) ? cause : new QuotientSettingsError({ detail: fallback }),
       ),
     );
-  const readQuotientSettings = () => settingsCall(null, "Could not read the Quotient settings.");
+  const readQuotientSettings = () =>
+    settingsCall(
+      (url) => Effect.succeed(HttpClientRequest.get(`${url}/settings/values`)),
+      decodeQuotientSettings,
+      "Could not read the Quotient settings.",
+    );
   const updateQuotientSettings = (change: QuotientSettingsChange) =>
-    settingsCall(change, "Quotient could not save these settings.");
+    settingsCall(
+      (url) =>
+        change.action === "reset"
+          ? Effect.succeed(HttpClientRequest.delete(`${url}/settings/values`))
+          : settingsBody(HttpClientRequest.put(`${url}/settings/values`), change.values),
+      decodeQuotientSettings,
+      "Quotient could not save these settings.",
+    );
+  const readQuotientGitHub = () =>
+    settingsCall(
+      (url) => Effect.succeed(HttpClientRequest.get(`${url}/settings/github`)),
+      decodeQuotientGitHub,
+      "Could not read the GitHub sign-in.",
+    );
+  const updateQuotientGitHub = (action: QuotientGitHubAction) =>
+    settingsCall(
+      (url) => settingsBody(HttpClientRequest.post(`${url}/settings/github`), { action }),
+      decodeQuotientGitHub,
+      "Quotient could not change the GitHub sign-in.",
+    );
   const generate = Effect.fn("QuotientDriver.generate")(
     function* (
       input: { cwd: string; modelSelection: ModelSelection },
@@ -1192,6 +1220,8 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           updatePrompting,
           readQuotientSettings,
           updateQuotientSettings,
+          readQuotientGitHub,
+          updateQuotientGitHub,
         }
       : {}),
     snapshot: {

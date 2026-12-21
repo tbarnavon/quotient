@@ -25,7 +25,7 @@ export async function workspace(path: string, roots: string[]): Promise<string> 
   throw new HttpError(403, 'Workspace is outside configured roots');
 }
 export async function protectWorkspace(path: string, config: Config, stateDirectory = config.data_dir): Promise<void> {
-  for (const configured of [config.data_dir, stateDirectory, config.sessions.home_root, config.sessions.credential_home, config.knowledge_dir, ...config.accounts.map(a => a.credential_home)]) {
+  for (const configured of [config.data_dir, stateDirectory, config.sessions.home_root, config.sessions.credential_home, config.knowledge_dir, ...(process.env.GH_CONFIG_DIR ? [process.env.GH_CONFIG_DIR] : []), ...config.accounts.map(a => a.credential_home)]) {
     let parent = resolve(configured), suffix: string[] = [], base: string;
     for (;;) {
       try { base = join(await realpath(parent), ...suffix); break; }

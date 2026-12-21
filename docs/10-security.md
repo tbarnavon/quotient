@@ -8,8 +8,9 @@
 |---|---|
 | Executed code steals CLI credentials | Credentials only in orchestrator; sandboxes have none |
 | Prompt-injected agent reads credentials via file tools | Per-session Unix user, path deny rules |
+| Agent steals or misuses the GitHub sign-in | `gh` and authenticated git run in the core, never in a sandbox. Agents pass arguments to an allowlist that refuses local files, other hosts and token output; git never runs inside the agent-writable checkout. Changes to GitHub follow the chat's permission mode, and evaluations cannot reach GitHub |
 | LLM controls Docker | No socket in orchestrator; spawner exposes whitelisted actions only (images, CPU/RAM limits, no privileged) |
-| Sandboxes reach each other | Isolated networks; internet only |
+| Sandboxes reach each other | No sandbox network |
 | Poisoned instruction updates | Updater proposes diffs, human approves |
 | Agent leaks data through web tools (search queries, fetched URLs) | Accepted risk: CLI web tools are enabled because research and current docs need them. They run outside the sandbox. Don't put secrets in prompts; research findings and orchestrator notes stay pending until approved |
 | Poisoned research findings | Every finding needs an https source, stays pending until approved, and only approved data reaches prompts |

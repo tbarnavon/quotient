@@ -47,6 +47,20 @@ export const QuotientSettingsChange = Schema.Union([
 ]);
 export type QuotientSettingsChange = typeof QuotientSettingsChange.Type;
 
+/** The GitHub CLI sign-in the Quotient core and this server share. */
+export const QuotientGitHubView = Schema.Struct({
+  installed: Schema.Boolean,
+  account: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  signIn: Schema.NullOr(
+    Schema.Struct({ userCode: Schema.String, url: Schema.String, expiresAt: Schema.String }),
+  ),
+});
+export type QuotientGitHubView = typeof QuotientGitHubView.Type;
+
+export const QuotientGitHubAction = Schema.Literals(["sign-in", "cancel", "sign-out"]);
+export type QuotientGitHubAction = typeof QuotientGitHubAction.Type;
+
 export class QuotientSettingsError extends Schema.TaggedError<QuotientSettingsError>()(
   "QuotientSettingsError",
   { detail: Schema.String },

@@ -2404,6 +2404,23 @@
     " s’arrêteront. L’historique des fils est conservé."
   ],
   "505a2a9deaa8fa0e": "Se déconnecter",
+  "f3884f4e29e50718": "Se connecter avec GitHub",
+  "531d851c81d352e6": [
+    "Saisissez le code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur GitHub pour terminer la connexion."
+  ],
+  "fde86341c4e11d25": [
+    "Connecté en tant que ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "06d3ece653f15dc6": "Documentation",
   "667cfc8bcb7590ba": "Ouvrir la page de connexion",
   "19c9f7874920b6af": "Réponse du terminal",
@@ -11535,6 +11552,10 @@
   "29ae57a173db626e": "Aucune version plus récente n’est encore disponible.",
   "4e75e24839ff0af8": ["Retirer ", ["name"], " du projet"],
   "37e80263a4e725ab": "Retirer",
+  "0438e13b334d9ae7": "GitHub",
+  "5f1ea4fbbe5f70f9": "Les agents utilisent cette connexion via Quotient et ne voient jamais le jeton. Les modifications sur GitHub suivent les permissions de chaque conversation.",
+  "59a007550850b72a": "La CLI GitHub n’est pas installée sur le serveur Quotient.",
+  "93a4ce7796d71621": "Copier le code et ouvrir GitHub",
   "126cbf095a74fc95": "Orchestrateur",
   "3431fc4d21ff2eb7": "Chargement des réglages Quotient…",
   "e16842ee7c640b4b": "Demander avant chaque action",

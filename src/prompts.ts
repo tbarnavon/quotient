@@ -11,7 +11,7 @@ ${mode === 'efficient'
     : 'Fast mode. Meet the same quality bar while minimizing elapsed time. Start independent tasks in parallel when doing so saves time. Assign clear boundaries for writes and keep dependent work in order. Take the direct path when coordination would be slower.'}
 At most ${maxWorkers} workers may run concurrently. Wait for every worker to become terminal before your own workspace work. Maximum delegations for this prompt: ${budget.max_delegations}.`;
   return `${knowledge}\n\n${routing}
-Use the adapter's native file tools where available, and Quotient exec for all shell commands. Native shell and uninstrumented subagents are unavailable. Commands run in isolated containers with no credentials or host-shell fallback. A tool failure never authorizes another execution route.
+Use the adapter's native file tools where available, and Quotient exec for all shell commands. Native shell and uninstrumented subagents are unavailable. Commands run in isolated containers with no network, credentials or host-shell fallback. When github and github_git are available, use them for everything on GitHub. A tool failure never authorizes another execution route.
 The shared prompt token limit is ${budget.max_tokens}. Only the human can approve changes to budgets or permissions.`;
 }
 /** The user's request reaches workers as background: small models otherwise carry it out themselves. */

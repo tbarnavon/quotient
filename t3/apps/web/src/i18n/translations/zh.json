@@ -17223,6 +17223,28 @@
   "db1e3734340dd332": "无法保存 pull request 路由权限",
   "e91d7f236678f00d": [["environment"], " 的 PR 路由"],
   "ae4761ddc038b102": "此处信任的机器可借助彼此的版本控制访问权限读取 PR 数据。需要在两台机器上都启用。“读取并操作”可能使用比权限所属机器更广的权限。此设置仅适用于当前设备。",
+  "59a007550850b72a": "The GitHub CLI is not installed on the Quotient server.",
+  "d258efcf50eb6865": "Lets Quotient work with your repositories, pull requests, issues and CI runs.",
+  "0438e13b334d9ae7": "GitHub",
+  "5f1ea4fbbe5f70f9": "Agents use this sign-in through Quotient and never see the token. Changes on GitHub follow each chat's permissions.",
+  "19130e40b85bb7a5": "GitHub account",
+  "a5e701dc6a47e466": [
+    "Enter code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "on GitHub to finish signing in."
+  ],
+  "fde86341c4e11d25": [
+    "Signed in as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "126cbf095a74fc95": "Orchestrator",
   "3431fc4d21ff2eb7": "Loading the Quotient settings…",
   "e16842ee7c640b4b": "Ask before every action",
@@ -18739,6 +18761,7 @@
     }
   ],
   "a9d6996c73500a5c": "复制验证码并打开 GitHub",
+  "438699a7e0ef251b": "Sign in with GitHub",
   "31afa371004d5c12": [
     "正在等待批准 · 代码将于 ",
     {

@@ -18468,6 +18468,28 @@
   "db1e3734340dd332": "No se pudo guardar el permiso de enrutamiento de pull requests",
   "e91d7f236678f00d": ["Enrutamiento de pull requests de ", ["environment"]],
   "ae4761ddc038b102": "Las máquinas en las que confías aquí pueden leer datos de PR a través del acceso al control de versiones de las otras. Activa ambas máquinas. Leer y actuar puede usar permisos más amplios que los de la máquina propietaria. Solo se aplica a este dispositivo.",
+  "59a007550850b72a": "The GitHub CLI is not installed on the Quotient server.",
+  "d258efcf50eb6865": "Lets Quotient work with your repositories, pull requests, issues and CI runs.",
+  "0438e13b334d9ae7": "GitHub",
+  "5f1ea4fbbe5f70f9": "Agents use this sign-in through Quotient and never see the token. Changes on GitHub follow each chat's permissions.",
+  "19130e40b85bb7a5": "GitHub account",
+  "a5e701dc6a47e466": [
+    "Enter code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "on GitHub to finish signing in."
+  ],
+  "fde86341c4e11d25": [
+    "Signed in as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "126cbf095a74fc95": "Orchestrator",
   "3431fc4d21ff2eb7": "Loading the Quotient settings…",
   "e16842ee7c640b4b": "Ask before every action",
@@ -20022,6 +20044,7 @@
     }
   ],
   "a9d6996c73500a5c": "Copiar código y abrir GitHub",
+  "438699a7e0ef251b": "Sign in with GitHub",
   "31afa371004d5c12": [
     "Esperando aprobación · el código caduca a las ",
     {

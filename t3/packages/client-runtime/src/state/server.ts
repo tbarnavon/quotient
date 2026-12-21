@@ -1488,6 +1488,11 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverGetQuotientSettings,
     staleTimeMs: 15_000,
   });
+  const quotientGitHub = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:quotient-github",
+    tag: WS_METHODS.serverGetQuotientGitHub,
+    staleTimeMs: 0,
+  });
   const promptGuideVersions = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:prompt-guide-versions",
     tag: WS_METHODS.serverGetPromptGuideVersions,
@@ -1927,6 +1932,17 @@ export function createServerEnvironmentAtoms<R, E>(
         Effect.sync(() =>
           registry.refresh(
             quotientSettings({ environmentId, input: { instanceId: input.instanceId } }),
+          ),
+        ),
+    }),
+    quotientGitHub,
+    updateQuotientGitHub: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-quotient-github",
+      tag: WS_METHODS.serverUpdateQuotientGitHub,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(
+            quotientGitHub({ environmentId, input: { instanceId: input.instanceId } }),
           ),
         ),
     }),

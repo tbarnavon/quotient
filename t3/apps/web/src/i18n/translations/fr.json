@@ -18564,6 +18564,28 @@
   "db1e3734340dd332": "Impossible d’enregistrer l’autorisation de routage des pull requests",
   "e91d7f236678f00d": ["Routage des pull requests de ", ["environment"]],
   "ae4761ddc038b102": "Les machines auxquelles vous faites confiance ici peuvent lire les données des PR via l’accès à la gestion de versions des unes et des autres. Activez les deux machines. Lire et agir peut utiliser des autorisations plus larges que celles de la machine qui les possède. Ne s’applique qu’à cet appareil.",
+  "59a007550850b72a": "La CLI GitHub n’est pas installée sur le serveur Quotient.",
+  "d258efcf50eb6865": "Permet à Quotient de travailler avec vos dépôts, pull requests, issues et exécutions CI.",
+  "0438e13b334d9ae7": "GitHub",
+  "5f1ea4fbbe5f70f9": "Les agents utilisent cette connexion via Quotient et ne voient jamais le jeton. Les modifications sur GitHub suivent les permissions de chaque conversation.",
+  "19130e40b85bb7a5": "Compte GitHub",
+  "a5e701dc6a47e466": [
+    "Saisissez le code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "sur GitHub pour terminer la connexion."
+  ],
+  "fde86341c4e11d25": [
+    "Connecté en tant que ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "126cbf095a74fc95": "Orchestrateur",
   "3431fc4d21ff2eb7": "Chargement des réglages Quotient…",
   "e16842ee7c640b4b": "Demander avant chaque action",
@@ -20126,6 +20148,7 @@
     }
   ],
   "a9d6996c73500a5c": "Copier le code et ouvrir GitHub",
+  "438699a7e0ef251b": "Se connecter avec GitHub",
   "31afa371004d5c12": [
     "En attente d’approbation · le code expire à ",
     {

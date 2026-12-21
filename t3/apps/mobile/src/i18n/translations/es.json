@@ -2385,6 +2385,23 @@
     ". Se conserva el historial de los hilos."
   ],
   "505a2a9deaa8fa0e": "Cerrar sesión",
+  "f3884f4e29e50718": "Sign in with GitHub",
+  "531d851c81d352e6": [
+    "Enter code ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " on GitHub to finish signing in."
+  ],
+  "fde86341c4e11d25": [
+    "Signed in as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "06d3ece653f15dc6": "Documentación",
   "667cfc8bcb7590ba": "Abrir la página de inicio de sesión",
   "19c9f7874920b6af": "Respuesta de la terminal",
@@ -11475,6 +11492,10 @@
   "29ae57a173db626e": "Aún no hay ninguna versión más reciente.",
   "4e75e24839ff0af8": ["Quitar ", ["name"], " del proyecto"],
   "37e80263a4e725ab": "Quitar",
+  "0438e13b334d9ae7": "GitHub",
+  "5f1ea4fbbe5f70f9": "Agents use this sign-in through Quotient and never see the token. Changes on GitHub follow each chat's permissions.",
+  "59a007550850b72a": "The GitHub CLI is not installed on the Quotient server.",
+  "93a4ce7796d71621": "Copy code & open GitHub",
   "126cbf095a74fc95": "Orchestrator",
   "3431fc4d21ff2eb7": "Loading the Quotient settings…",
   "e16842ee7c640b4b": "Ask before every action",

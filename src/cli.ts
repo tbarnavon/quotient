@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { GitHubAuth } from './github.js';
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { loadConfig, secret } from './config.js';
@@ -99,7 +100,8 @@ async function main(): Promise<void> {
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
     const engine = new Orchestrator(config, store, providers(config, sessions, usageLookup), new SpawnerClient(config.spawner.url, secret('QUOTIENT_SPAWNER_TOKEN')), `${url}/tools`);
     const nativeAuth = new NativeAuth(config, (provider, fresh) => engine.loggedIn(provider, fresh));
-    const server = apiServer(engine, token, usageLookup, nativeAuth);
+    const githubAuth = new GitHubAuth();
+    const server = apiServer(engine, token, usageLookup, nativeAuth, githubAuth);
     await listen(server, config.server.port, config.server.host);
     usageLookup.startQoderRefresh();
     engine.startNativeModelRefresh();
@@ -107,7 +109,7 @@ async function main(): Promise<void> {
     let closing = false;
     const shutdown = async () => {
       if (closing) return; closing = true;
-      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close()]); server.closeAllConnections(); store.close();
+      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close()]); server.closeAllConnections(); store.close();
     };
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
     return;

@@ -463,6 +463,8 @@ import {
   PromptingView,
 } from "./prompting.ts";
 import {
+  QuotientGitHubAction,
+  QuotientGitHubView,
   QuotientSettingsChange,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -730,6 +732,8 @@ export const WS_METHODS = {
   serverUpdatePrompting: "server.updatePrompting",
   serverGetQuotientSettings: "server.getQuotientSettings",
   serverUpdateQuotientSettings: "server.updateQuotientSettings",
+  serverGetQuotientGitHub: "server.getQuotientGitHub",
+  serverUpdateQuotientGitHub: "server.updateQuotientGitHub",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1421,6 +1425,17 @@ const WsServerGetQuotientSettingsRpc = Rpc.make(WS_METHODS.serverGetQuotientSett
 const WsServerUpdateQuotientSettingsRpc = Rpc.make(WS_METHODS.serverUpdateQuotientSettings, {
   payload: Schema.Struct({ instanceId: ProviderInstanceId, change: QuotientSettingsChange }),
   success: QuotientSettingsView,
+  error: QuotientSettingsRpcError,
+});
+
+const WsServerGetQuotientGitHubRpc = Rpc.make(WS_METHODS.serverGetQuotientGitHub, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId }),
+  success: QuotientGitHubView,
+  error: QuotientSettingsRpcError,
+});
+const WsServerUpdateQuotientGitHubRpc = Rpc.make(WS_METHODS.serverUpdateQuotientGitHub, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, action: QuotientGitHubAction }),
+  success: QuotientGitHubView,
   error: QuotientSettingsRpcError,
 });
 
@@ -2968,6 +2983,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdatePromptingRpc,
   WsServerGetQuotientSettingsRpc,
   WsServerUpdateQuotientSettingsRpc,
+  WsServerGetQuotientGitHubRpc,
+  WsServerUpdateQuotientGitHubRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

@@ -13,8 +13,9 @@ import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestra
 import { usageDashboard, usageDayMs } from './usage-dashboard.js';
 import { executionProvider } from './config.js';
 import { NativeAuth, nativeAuthRequest } from './native-auth.js';
+import { githubAuthAction, type GitHubAuth } from './github.js';
 
-export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, nativeAuth?: NativeAuth): Server {
+export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, nativeAuth?: NativeAuth, githubAuth?: GitHubAuth): Server {
   const server = createServer(async (req, res) => {
     try {
       const providerTools = /^\/(codex|qoder|kimi)-tools$/.exec(req.url ?? '');
@@ -126,6 +127,11 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         if (req.method === 'GET') return json(res, 200, engine.settings.view());
         if (req.method === 'PUT') return json(res, 200, engine.settings.update(await body(req)));
         if (req.method === 'DELETE') return json(res, 200, engine.settings.reset());
+      }
+      if (req.url === '/settings/github' && githubAuth) {
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'GET') return json(res, 200, await githubAuth.view());
+        if (req.method === 'POST') return json(res, 200, await githubAuth.handle(githubAuthAction.parse(await body(req))));
       }
       if (req.method === 'PATCH' && req.url === '/settings/orchestrator') {
         const { model } = z.object({ model: z.string().min(1) }).strict().parse(await body(req));

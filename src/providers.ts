@@ -98,7 +98,7 @@ export function claudeArgs(r: RunRequest): string[] {
     '--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--tools', `${files},${web}`, '--disallowedTools', 'Bash,PowerShell,Agent,Task,Skill',
     '--strict-mcp-config', '--mcp-config', mcp, '--allowedTools', `${files},${web},mcp__quotient__*`,
-    '--setting-sources', '', '--settings', JSON.stringify({ hooks: { PreToolUse: [hook('before')], PostToolUse: [hook('after')], PostToolUseFailure: [hook('after')] }, permissions: { deny: ['Read(//sessions/**)', 'Read(//home/**)', 'Read(//data/**)', 'Read(**/.credentials.json)', 'Write(**/.credentials.json)', 'Edit(**/.credentials.json)'] } }),
+    '--setting-sources', '', '--settings', JSON.stringify({ hooks: { PreToolUse: [hook('before')], PostToolUse: [hook('after')], PostToolUseFailure: [hook('after')] }, permissions: { deny: ['Read(//sessions/**)', 'Read(//home/**)', 'Read(//data/**)', 'Read(//github/**)', 'Read(**/.credentials.json)', 'Write(**/.credentials.json)', 'Edit(**/.credentials.json)'] } }),
     '--disable-slash-commands', '--no-chrome', '--system-prompt-snapshot', 'off', '--append-system-prompt', r.instructions,
     ...(r.sessionId ? ['--resume', r.sessionId] : [])];
 }

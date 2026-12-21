@@ -1,0 +1,307 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { access, mkdtemp, open, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { isAbsolute, join, relative } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { HttpError } from './http.js';
+import { capture, killGroup } from './process.js';
+import type { CommandResult } from './spawner.js';
+
+const repoName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/, 'Use owner/name');
+const branchName = z.string().max(200).regex(/^(?![-/.])(?!.*(?:\.\.|\/\/|\/\.|@\{|\.lock(?:\/|$)))[A-Za-z0-9_./@+#=-]+(?<![/.])$/, 'Unsupported branch name');
+const directoryName = z.string().max(1000).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\x00-\x1f\x7f]+$/u, 'Use a path inside the workspace');
+
+export const githubSchema = z.object({
+  args: z.array(z.string().max(65536)).min(1).max(100),
+  repo: repoName.optional(),
+  input: z.string().max(262144).optional(),
+  timeout_ms: z.number().int().min(1000).max(300000).default(60000),
+}).strict();
+export const githubGitSchema = z.object({
+  action: z.enum(['clone', 'fetch', 'push']),
+  repo: repoName,
+  directory: directoryName.default('.'),
+  branch: branchName.optional(),
+  force: z.boolean().default(false),
+}).strict();
+
+const readCommands = new Set([
+  'pr list', 'pr view', 'pr diff', 'pr checks', 'issue list', 'issue view', 'run list', 'run view', 'workflow list', 'workflow view',
+  'release list', 'release view', 'repo view', 'repo list', 'label list',
+  'search issues', 'search prs', 'search code', 'search repos', 'search commits',
+]);
+const writeCommands = new Set([
+  'pr create', 'pr edit', 'pr comment', 'pr review', 'pr merge', 'pr close', 'pr reopen', 'pr ready',
+  'issue create', 'issue edit', 'issue comment', 'issue close', 'issue reopen',
+  'run rerun', 'run cancel', 'workflow run', 'release create', 'repo create',
+]);
+// gh runs beside the credentials, so nothing that reads or writes local files, opens another host or prints
+// request headers may pass. Checked against gh 2.108.0; recheck when the pinned version changes.
+const refusedFlags = new Set(['attach', 'recover', 'editor', 'web', 'hostname', 'source', 'clone', 'push', 'remote', 'verbose', 'header']);
+const stdinFlags = new Set(['body-file', 'notes-file', 'input']);
+
+/** Rejects unsupported gh calls. Returns whether the call can change anything on GitHub. */
+export function checkGithubArgs(args: readonly string[]): { writes: boolean } {
+  const refuse = (message: string): never => { throw new HttpError(400, message); };
+  const api = args[0] === 'api';
+  const command = api ? 'api' : args.slice(0, 2).join(' ');
+  if (!api && !readCommands.has(command) && !writeCommands.has(command)) {
+    refuse(`gh ${command} is not available. Use gh api, or one of: ${[...readCommands, ...writeCommands].join(', ')}`);
+  }
+  const rest = args.slice(api ? 1 : 2);
+  let writes = !api && writeCommands.has(command);
+  for (const [index, arg] of rest.entries()) {
+    // Every argument is checked, including flag values, so a value can never hide a flag.
+    if (/^-[^-\s]/.test(arg)) refuse(`Use long flags (--name or --name=value) instead of ${arg.slice(0, 20)}`);
+    if (api && /^[a-z][a-z0-9+.-]*:\/\//i.test(arg) && !arg.startsWith('https://api.github.com/')) refuse('gh api only reaches api.github.com');
+    if (api && arg === 'graphql') writes = true;
+    if (!arg.startsWith('--')) continue;
+    const equals = arg.indexOf('=');
+    const flag = arg.slice(2, equals < 0 ? undefined : equals);
+    const value = equals < 0 ? rest[index + 1] : arg.slice(equals + 1);
+    if (refusedFlags.has(flag) && !(flag === 'verbose' && command === 'run view')) refuse(`--${flag} is not available here`);
+    if (flag === 'template' && command.endsWith(' create')) refuse('--template reads a local file; pass the text with --body');
+    if (stdinFlags.has(flag) && value !== '-') refuse(`--${flag} only accepts "-"; pass the text in input`);
+    if (flag === 'field' && /^[^=]*=@/.test(value ?? '')) refuse('--field cannot read files');
+    if (api && (['field', 'raw-field', 'input'].includes(flag)) && !rest.some((entry, i) => entry === '--method=GET' || (entry === '--method' && rest[i + 1] === 'GET'))) writes = true;
+    if (api && flag === 'method' && !['GET', 'HEAD'].includes(value ?? '')) writes = true;
+  }
+  if (command === 'repo create' && (!rest.includes('--private') || rest.some(arg => /^--(?:public|internal|private=)/.test(arg)))) refuse('New repositories must be created with --private');
+  // Anything after the tag that is not a flag would be uploaded from the core's disk.
+  if (command === 'release create' && (!rest[0] || rest[0].startsWith('-') || rest.slice(1).some(arg => !/^--[a-z]/.test(arg)))) {
+    refuse('Use release create <tag> followed by --flag=value arguments only; uploading files is not available');
+  }
+  return { writes };
+}
+
+function githubEnv(home: string): NodeJS.ProcessEnv {
+  return {
+    PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', GH_CONFIG_DIR: process.env.GH_CONFIG_DIR ?? join(homedir(), '.config/gh'),
+    GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_SPINNER_DISABLED: '1', GH_PAGER: 'cat', NO_COLOR: '1', DO_NOT_TRACK: '1',
+  };
+}
+
+export const githubAuthAction = z.object({ action: z.enum(['sign-in', 'cancel', 'sign-out']) }).strict();
+export type GitHubAccount = {
+  installed: boolean; account: string | null; error: string | null;
+  signIn: { userCode: string; url: string; expiresAt: string } | null;
+};
+const authStatus = z.object({ hosts: z.record(z.string(), z.array(z.object({ state: z.string(), login: z.string().optional() }))) });
+const signInFor = 15 * 60_000;
+
+/** Signs the core's GitHub CLI in with a device code, so the operator needs no terminal. */
+export class GitHubAuth {
+  private flow?: { child: ChildProcess; prompt: GitHubAccount['signIn']; ready: Promise<void>; done: Promise<void>; cancelled: boolean };
+  private failure: string | null = null;
+  private known?: { at: number; value: Pick<GitHubAccount, 'installed' | 'account' | 'error'> };
+
+  async view(): Promise<GitHubAccount> {
+    if (this.flow) return { installed: true, account: null, error: null, signIn: this.flow.prompt };
+    if (!this.known || Date.now() - this.known.at > 30_000) this.known = { at: Date.now(), value: await this.status() };
+    return { ...this.known.value, error: this.failure ?? this.known.value.error, signIn: null };
+  }
+  async handle({ action }: z.infer<typeof githubAuthAction>): Promise<GitHubAccount> {
+    if (action === 'sign-in') {
+      this.flow ??= this.start();
+      await this.flow.ready;
+    } else if (action === 'cancel') await this.cancel();
+    else {
+      await this.cancel();
+      const { account } = await this.status();
+      if (account) await capture('gh', ['auth', 'logout', '--hostname', 'github.com', '--user', account], 10000, githubEnv(tmpdir()))
+        .catch(() => { throw new HttpError(500, 'The GitHub CLI could not sign out.'); });
+      this.failure = null; this.known = undefined;
+    }
+    return await this.view();
+  }
+  async close(): Promise<void> { await this.cancel(); }
+
+  private async cancel(): Promise<void> {
+    if (!this.flow) return;
+    this.flow.cancelled = true;
+    killGroup(this.flow.child.pid, 'SIGKILL');
+    await this.flow.done;
+  }
+  private start(): NonNullable<GitHubAuth['flow']> {
+    this.failure = null;
+    // workflow lets pushes include files under .github/workflows, which GitHub refuses otherwise.
+    const child = spawn('gh', ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web', '--skip-ssh-key', '--scopes', 'workflow'],
+      { cwd: tmpdir(), detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...githubEnv(tmpdir()), BROWSER: 'true' } });
+    let output = '', missing = false, markReady!: () => void;
+    const ready = new Promise<void>(resolve => { markReady = resolve; });
+    const timer = setTimeout(() => killGroup(child.pid, 'SIGKILL'), signInFor);
+    const read = (chunk: string) => {
+      output = (output + chunk).slice(-8192);
+      const userCode = /one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})\b/.exec(output)?.[1];
+      if (!userCode || flow.prompt) return;
+      flow.prompt = { userCode, url: 'https://github.com/login/device', expiresAt: new Date(Date.now() + signInFor).toISOString() };
+      markReady();
+    };
+    child.stdout.setEncoding('utf8').on('data', read); child.stderr.setEncoding('utf8').on('data', read);
+    child.on('error', error => { missing = (error as NodeJS.ErrnoException).code === 'ENOENT'; });
+    const done = new Promise<void>(resolve => child.on('close', code => {
+      clearTimeout(timer);
+      if (code !== 0 && !flow.cancelled) this.failure = missing ? 'The GitHub CLI is not installed on the Quotient core.' : 'GitHub sign-in did not finish. Start again for a new code.';
+      this.flow = undefined; this.known = undefined;
+      markReady(); resolve();
+    }));
+    const flow: NonNullable<GitHubAuth['flow']> = { child, prompt: null, ready, done, cancelled: false };
+    return flow;
+  }
+  private async status(): Promise<Pick<GitHubAccount, 'installed' | 'account' | 'error'>> {
+    try {
+      const { hosts } = authStatus.parse(JSON.parse(await githubStatus()));
+      const entry = hosts['github.com']?.[0];
+      return { installed: true, account: entry?.login || null, error: entry?.login && entry.state === 'error' ? 'GitHub no longer accepts this sign-in. Sign in again.' : null };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { installed: false, account: null, error: null };
+      return { installed: true, account: null, error: 'Could not read the GitHub sign-in.' };
+    }
+  }
+}
+function githubStatus(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('gh', ['auth', 'status', '--hostname', 'github.com', '--active', '--json', 'hosts'], { timeout: 10000, env: githubEnv(tmpdir()) },
+      (error, stdout) => { if (stdout.trim().startsWith('{')) resolve(stdout); else reject(error ?? new Error('No status')); });
+  });
+}
+
+export type SandboxRun = (command: string, timeout: number) => Promise<CommandResult>;
+type Output = { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean };
+const notSignedIn = 'GitHub is not signed in. Ask the user to sign in under Settings → Providers → Quotient → GitHub, then retry.';
+const maxOutput = 128 * 1024;
+const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+const redact = (text: string) => text.replace(/\b(?:gh[a-z]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[REDACTED]');
+/** Keeps both ends: listings start with what matters, CI logs end with it. */
+function clip(text: string): string {
+  return text.length <= maxOutput ? text : `${text.slice(0, maxOutput / 4)}\n[… output shortened …]\n${text.slice(-maxOutput * 3 / 4)}`;
+}
+function inside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/** Runs the GitHub CLI and authenticated git transfers in the core. The credential never reaches a model or a sandbox. */
+export class GitHub {
+  constructor(private options: { remote?: (repo: string) => string; protocol?: string } = {}) {}
+
+  async run(args: z.infer<typeof githubSchema>, signal: AbortSignal): Promise<Output> {
+    checkGithubArgs(args.args);
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-github-'));
+    try {
+      const result = await this.spawn('gh', args.args, home, signal, args.timeout_ms, { input: args.input, env: args.repo ? { GH_REPO: args.repo } : {} });
+      if (result.exitCode === 4 || /gh auth login/.test(result.stderr)) throw new HttpError(401, notSignedIn);
+      return { ...result, stdout: clip(result.stdout), stderr: clip(result.stderr) };
+    } finally { await rm(home, { recursive: true, force: true }); }
+  }
+
+  /**
+   * The checkout is written by untrusted code, so git never runs in it with the credential: its config and hooks
+   * could run commands. A clean repository here borrows only its object store, and the sandbox applies the results.
+   */
+  async git(args: z.infer<typeof githubGitSchema>, workspace: string, sandbox: SandboxRun, signal: AbortSignal): Promise<unknown> {
+    if (args.action === 'push' && !args.branch) throw new HttpError(400, 'Name the branch to push');
+    const directory = quote(args.directory === '.' ? '.' : `./${args.directory}`);
+    const local = async (script: string, timeout = 120000): Promise<string> => {
+      const result = await sandbox(`set -e; git() { command git -c safe.directory='*' "$@"; }; cd -- ${directory}; ${script}`, timeout);
+      if (result.exitCode !== 0 || result.timedOut) throw new HttpError(400, `git in the workspace ${result.timedOut ? 'timed out' : 'failed'}: ${result.stderr.trim().slice(-2000)}`);
+      return result.stdout.trim();
+    };
+    const url = this.options.remote?.(args.repo) ?? `https://github.com/${args.repo}.git`;
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-github-'));
+    const transfer = join(workspace, `.quotient-${randomUUID()}`);
+    const git = async (gitArgs: string[], options: { input?: string; output?: string } = {}): Promise<string> => {
+      const result = await this.spawn('git', [
+        '-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential', '-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0',
+        '-c', 'protocol.allow=never', '-c', `protocol.${this.options.protocol ?? 'https'}.allow=always`, '--git-dir', join(home, 'repo'), ...gitArgs,
+      ], home, signal, 300000, options);
+      if (result.exitCode === 0 && !result.timedOut) return result.stdout.trim();
+      if (/could not read Username|Authentication failed/.test(result.stderr)) throw new HttpError(401, notSignedIn);
+      throw new HttpError(400, `git ${gitArgs[0]} ${result.timedOut ? 'timed out' : 'failed'}: ${`${result.stderr}\n${result.stdout}`.trim().slice(-2000)}`);
+    };
+    try {
+      if (args.action === 'clone') {
+        await sandboxOk(sandbox, `mkdir -p -- ${directory} && test -z "$(ls -A -- ${directory})"`, 'The clone directory must be empty');
+        await local(`git init --quiet; git remote add origin ${quote(url)}`);
+      }
+      const [shallow, objectPath] = (await local('git rev-parse --is-shallow-repository; realpath "$(git rev-parse --git-path objects)"')).split('\n');
+      if (shallow !== 'false') throw new HttpError(400, 'Shallow clones are not supported; clone the repository again with this tool');
+      const objects = await realpath(objectPath ?? '');
+      if (!inside(workspace, objects) || /["\n]/.test(objects)) throw new HttpError(400, 'The repository keeps its objects outside this workspace');
+      if (await access(join(objects, 'info/alternates')).then(() => true, () => false)) throw new HttpError(400, 'Repositories that borrow objects from another one are not supported');
+      await git(['init', '--quiet', '--bare']);
+      await writeFile(join(home, 'repo/objects/info/alternates'), `${objects}\n`);
+
+      if (args.action === 'push') {
+        const branch = args.branch!;
+        const commit = await local(`git rev-parse --verify --quiet ${quote(`refs/heads/${branch}^{commit}`)} || { echo ${quote(`No local branch ${branch}`)} >&2; exit 1; }`);
+        if (!/^[a-f0-9]{40}$/.test(commit)) throw new HttpError(400, 'Unexpected commit ID');
+        const report = await git(['push', '--porcelain', ...(args.force ? ['--force'] : []), url, `${commit}:refs/heads/${branch}`]);
+        await local(`git update-ref ${quote(`refs/remotes/origin/${branch}`)} ${commit}`).catch(() => undefined);
+        return { pushed: true, repo: args.repo, branch, commit, up_to_date: report.split('\n').some(line => line.startsWith('=')) };
+      }
+
+      const known = (await local("git for-each-ref --sort=-committerdate --count=200 --format='%(objectname)' refs/remotes refs/heads")).split('\n').filter(id => /^[a-f0-9]{40}$/.test(id));
+      const present = known.length === 0 ? [] : (await git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], { input: `${known.join('\n')}\n` }))
+        .split('\n').filter(line => line.endsWith(' commit')).map(line => line.slice(0, 40));
+      // Refs named here tell GitHub what the checkout already has.
+      if (present.length) await git(['update-ref', '--stdin'], { input: [...new Set(present)].map((id, index) => `create refs/have/${index} ${id}\n`).join('') });
+      await git(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', url,
+        ...(args.branch ? [`+refs/heads/${args.branch}:refs/new/remotes/origin/${args.branch}`] : ['+refs/heads/*:refs/new/remotes/origin/*', '+refs/tags/*:refs/new/tags/*'])]);
+      const refs = (await git(['for-each-ref', '--format=%(objectname) %(refname)', 'refs/new'])).split('\n').filter(Boolean).map(line => {
+        const [id, name] = line.split(' '); return { id: id!, name: name!.replace('refs/new/', 'refs/') };
+      });
+      if (refs.length) {
+        await git(['pack-objects', '--quiet', '--revs', '--stdout'], { output: `${transfer}.pack`, input: [...refs.map(ref => ref.id), ...present.map(id => `^${id}`)].join('\n') + '\n' });
+        // Existing local tags win, as with git fetch.
+        await writeNew(`${transfer}.refs`, refs.map(ref => `${ref.name.startsWith('refs/tags/') ? 'tag' : 'update'} ${ref.name} ${ref.id}\n`).join(''));
+        await local(`git index-pack --stdin < ${quote(`${transfer}.pack`)} >/dev/null
+git for-each-ref --format='%(refname)' refs/tags > "$HOME/tags"
+awk 'FILENAME==ARGV[1] { have[$1]=1; next } $1=="update" || !($2 in have) { print "update", $2, $3 }' "$HOME/tags" ${quote(`${transfer}.refs`)} | git update-ref --stdin`);
+      }
+      const branches = refs.filter(ref => ref.name.startsWith('refs/remotes/')).map(ref => ref.name.slice('refs/remotes/origin/'.length));
+      if (args.action === 'fetch') return { fetched: true, repo: args.repo, remote_branches: branches.slice(0, 100).map(branch => `origin/${branch}`) };
+      const head = args.branch ?? /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(await git(['ls-remote', '--symref', url, 'HEAD']))?.[1];
+      if (head && branches.includes(head)) await local(`git checkout --quiet -B ${quote(head)} --track ${quote(`origin/${head}`)}`);
+      return { cloned: true, repo: args.repo, directory: args.directory, branch: head ?? null };
+    } finally {
+      await Promise.all([rm(home, { recursive: true, force: true }), ...['pack', 'refs'].map(name => unlink(`${transfer}.${name}`).catch(() => undefined))]);
+    }
+  }
+
+  private async spawn(command: string, args: string[], home: string, signal: AbortSignal, timeout: number, options: { input?: string | undefined; output?: string; env?: NodeJS.ProcessEnv } = {}): Promise<Output> {
+    signal.throwIfAborted();
+    const file = options.output ? await open(options.output, 'wx', 0o644) : undefined;
+    try {
+      // gh's --jq can print any environment variable, so the credential stays in gh's own config directory.
+      const child = spawn(command, args, { cwd: home, detached: true, stdio: ['pipe', file?.fd ?? 'pipe', 'pipe'], env: {
+        ...githubEnv(home), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', ...options.env,
+      } });
+      let stdout = '', stderr = '', timedOut = false;
+      const append = (previous: string, chunk: string) => { const next = previous + chunk; return next.length > 8 * 1024 * 1024 ? next.slice(-4 * 1024 * 1024) : next; };
+      child.stdout?.setEncoding('utf8').on('data', chunk => { stdout = append(stdout, chunk); });
+      child.stderr!.setEncoding('utf8').on('data', chunk => { stderr = append(stderr, chunk); });
+      child.stdin!.on('error', () => {}); child.stdin!.end(options.input ?? '');
+      const stop = () => killGroup(child.pid, 'SIGKILL');
+      const timer = setTimeout(() => { timedOut = true; stop(); }, timeout);
+      signal.addEventListener('abort', stop, { once: true });
+      try {
+        const exitCode = await new Promise<number | null>((resolve, reject) => {
+          child.on('error', error => reject((error as NodeJS.ErrnoException).code === 'ENOENT' ? new HttpError(503, `${command} is not installed on the Quotient core`) : error));
+          child.on('close', resolve);
+        });
+        signal.throwIfAborted();
+        return { stdout: redact(stdout), stderr: redact(stderr), exitCode, timedOut };
+      } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+    } finally { await file?.close(); }
+  }
+}
+async function writeNew(path: string, text: string): Promise<void> {
+  const file = await open(path, 'wx', 0o644);
+  try { await file.writeFile(text); } finally { await file.close(); }
+}
+async function sandboxOk(sandbox: SandboxRun, command: string, message: string): Promise<void> {
+  const result = await sandbox(command, 30000);
+  if (result.exitCode !== 0 || result.timedOut) throw new HttpError(400, message);
+}

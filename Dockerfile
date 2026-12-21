@@ -39,6 +39,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && tar -xzf /tmp/docker.tgz -C /usr/local/bin --strip-components=1 docker/docker \
     && rm /tmp/docker.tgz && /usr/local/bin/docker --version
 
+FROM debian:trixie-slim AS github-cli
+ARG TARGETARCH
+# src/github.ts refuses flags by name; recheck its lists when changing this version.
+ARG GITHUB_CLI_VERSION=2.108.0
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
+    && case "$TARGETARCH" in \
+      amd64) sum=09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e ;; \
+      arm64) sum=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 ;; \
+      *) echo "Unsupported architecture $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL -o /tmp/gh.tgz "https://github.com/cli/cli/releases/download/v$GITHUB_CLI_VERSION/gh_${GITHUB_CLI_VERSION}_linux_$TARGETARCH.tar.gz" \
+    && echo "$sum  /tmp/gh.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/gh.tgz -C /usr/local/bin --strip-components=2 "gh_${GITHUB_CLI_VERSION}_linux_$TARGETARCH/bin/gh" \
+    && rm /tmp/gh.tgz && /usr/local/bin/gh --version
+
 FROM base AS spawner
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 CMD ["node", "dist/src/cli.js", "spawner"]
@@ -48,20 +63,21 @@ RUN npm install -g @anthropic-ai/claude-code@2.1.354 @openai/codex@0.174.0 @qode
 
 FROM base AS orchestrator
 COPY --from=build /app/quotient-session /usr/local/bin/quotient-session
+COPY --from=github-cli /usr/local/bin/gh /usr/local/bin/gh
 COPY --from=provider-build /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
 COPY --from=provider-build /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
 COPY --from=provider-build /usr/local/lib/node_modules/@qoder-ai /usr/local/lib/node_modules/@qoder-ai
 COPY --from=provider-build /usr/local/lib/node_modules/@moonshot-ai /usr/local/lib/node_modules/@moonshot-ai
-RUN apt-get update && apt-get install -y --no-install-recommends bsdutils && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends bsdutils git && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home --shell /bin/bash node \
     && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude \
     && ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
     && ln -s /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qoder-npm-dispatcher.cjs /usr/local/bin/qoder \
     && ln -s /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qodercli.js /usr/local/bin/qodercli \
     && ln -s /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs /usr/local/bin/kimi \
-    && mkdir -p /data/quotient /projects /scratch /sessions && chmod 0711 /sessions && chmod 0755 /usr/local/bin/quotient-session
+    && mkdir -p /data/quotient /projects /scratch /sessions && chmod 0711 /sessions && install -d -m 0700 /github && chmod 0755 /usr/local/bin/quotient-session
 RUN codex_binary="$(find /usr/local/lib/node_modules/@openai/codex/node_modules -path '*/vendor/*/bin/codex' -type f -print -quit)" && test -x "$codex_binary" && ln -s "$codex_binary" /usr/local/bin/quotient-codex
-ENV HOME=/home/node QUOTIENT_BUNDLED_ADAPTERS=1
+ENV HOME=/home/node QUOTIENT_BUNDLED_ADAPTERS=1 GH_CONFIG_DIR=/github
 CMD ["node", "dist/src/cli.js", "serve"]
 
 FROM node:26.15.1-trixie-slim AS fork-build
@@ -81,8 +97,10 @@ RUN pnpm --dir t3 --filter quotient-t3 --prod deploy --legacy --ignore-scripts /
 FROM runtime AS client
 WORKDIR /app
 # "~" in the project picker must be a folder that persists and that the core and sandboxes also mount.
-ENV NODE_ENV=production QUOTIENT_CONFIG=/app/quotient.yaml HOME=/projects
-RUN apt-get update && apt-get install -y --no-install-recommends git libatomic1 && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=production QUOTIENT_CONFIG=/app/quotient.yaml HOME=/projects GH_CONFIG_DIR=/github
+COPY --from=github-cli /usr/local/bin/gh /usr/local/bin/gh
+RUN apt-get update && apt-get install -y --no-install-recommends git libatomic1 && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0700 /github && git config --system credential.https://github.com.helper '!/usr/local/bin/gh auth git-credential'
 COPY --from=fork-build /usr/local/bin/node /usr/local/bin/node
 RUN node --version
 COPY --from=build /app/node_modules ./node_modules

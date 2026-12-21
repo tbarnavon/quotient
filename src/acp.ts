@@ -99,7 +99,7 @@ export class AcpBridge {
       description: m.orchestrator_modes ? 'Let Quotient choose models for the task' : `Official ${m.provider} subscription${m.account ? ` (${m.account})` : ''} through Quotient`,
     }));
     const strategies = this.catalog!.models.find(m => m.id === model)?.orchestrator_modes;
-    const availableModes = [{ id: 'supervised', name: 'Supervised', description: 'Ask before sandbox commands and file changes' }, { id: 'auto-edits', name: 'Auto-edits', description: 'Allow workspace edits; ask before sandbox commands' }, { id: 'full-access', name: 'Full access', description: 'Allow operations inside the restricted workspace and sandbox' }];
+    const availableModes = [{ id: 'supervised', name: 'Supervised', description: 'Ask before sandbox commands, file changes and GitHub changes' }, { id: 'auto-edits', name: 'Auto-edits', description: 'Allow workspace edits; ask before sandbox commands and GitHub changes' }, { id: 'full-access', name: 'Full access', description: 'Allow operations inside the restricted workspace and sandbox, and GitHub changes' }];
     return { models: { currentModelId: model, availableModels }, modes: { currentModeId: mode, availableModes }, configOptions: [
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: availableModels.map(m => ({ value: m.modelId, name: m.name })) },
       { id: 'runtime-mode', name: 'Permissions', category: 'mode', type: 'select', currentValue: mode, options: availableModes.map(m => ({ value: m.id, name: m.name })) },
