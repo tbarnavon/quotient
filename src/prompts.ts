@@ -14,6 +14,10 @@ At most ${maxWorkers} workers may run concurrently. Wait for every worker to bec
 Use the adapter's native file tools where available, and Quotient exec for all shell commands. Native shell and uninstrumented subagents are unavailable. Commands run in isolated containers with no credentials or host-shell fallback. A tool failure never authorizes another execution route.
 The shared prompt token limit is ${budget.max_tokens}. Only the human can approve changes to budgets or permissions.`;
 }
+/** The user's request reaches workers as background: small models otherwise carry it out themselves. */
+export function originalForWorker(original: string): string {
+  return `ORIGINAL USER PROMPT (background only; it was sent to the orchestrator, not to you. Do not carry it out, delegate it or contact other models. Do only YOUR TASK above, in its intent):\n${original}`;
+}
 export function brief(original: string, task: string, context: string): string {
-  return `ORIGINAL USER PROMPT (preserve intent):\n${original}\n\nWORKER TASK:\n${task}\n\nCONTEXT / RELEVANT FILES / EXPECTED OUTPUT:\n${context}\n\nFirst inspect without editing. Stop and call escalate if the brief contradicts the files, requires an uncovered decision, or is clearly too small for the real scope. Stop after the same failure three times with different approaches. Stopping is a valid result. Report what you checked, what you tried, what would unblock you, and the state of changed files. Otherwise complete and test. Use report_progress at milestones.`;
+  return `YOUR TASK:\n${task}\n\nCONTEXT / RELEVANT FILES / EXPECTED OUTPUT:\n${context}\n\n${originalForWorker(original)}\n\nFirst inspect without editing. Stop and call escalate if the brief contradicts the files, requires an uncovered decision, or is clearly too small for the real scope. Stop after the same failure three times with different approaches. Stopping is a valid result. Report what you checked, what you tried, what would unblock you, and the state of changed files. Otherwise complete and test. Use report_progress at milestones.`;
 }

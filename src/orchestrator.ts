@@ -6,7 +6,7 @@ import { modelSchema, type Config, type Model } from './config.js';
 import { cliVersion, nativeModelId } from './model-discovery.js';
 import { cheatSheetAction, cheatSheetLimits, ModelCheatSheet, modelKeyOf, modelKeyString, noteKinds, proposedItem, type CheatSheetAction, type ModelKey, type PromptCheatSheet, type ResearchRun } from './cheat-sheet.js';
 import { HttpError } from './http.js';
-import { brief, instructions } from './prompts.js';
+import { brief, originalForWorker, instructions } from './prompts.js';
 import { sessionIdentity } from './sessions.js';
 import { readUsageSql } from './analytics-query.js';
 import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, proposedGuideChange, guideTarget, targetOf, lineDiff, instructionNames, type GuideTarget, type GuideRow } from './prompting.js';
@@ -757,7 +757,7 @@ export class Orchestrator {
         const message = w.queue.shift()!;
         w.snapshot.status = 'running'; this.progress(t, w); this.saveWorker(t, w);
         this.emit(t, { type: 'worker_message_delivered', workerId: w.snapshot.id, messageId: message.id, kind: message.kind });
-        await this.call(t, model, `${message.kind === 'question' ? 'Answer this question about your work' : 'Redirect your remaining work'}:\n${message.text}\n\nORIGINAL USER PROMPT (preserve intent):\n${t.original}`, 'worker', signal, w);
+        await this.call(t, model, `${message.kind === 'question' ? 'Answer this question about your work' : 'Redirect your remaining work'}:\n${message.text}\n\n${originalForWorker(t.original)}`, 'worker', signal, w);
       }
     })().catch(error => { if (!w.snapshot.status.startsWith('escalated')) w.snapshot.status = signal.aborted ? 'cancelled' : 'error'; w.error = String(error); })
       .finally(async () => {

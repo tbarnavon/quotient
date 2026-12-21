@@ -104,7 +104,7 @@ test('delegation is serial, scoped, waits without worker tokens and preserves or
   let s: ReturnType<typeof setup>; const gate = deferred(), workerReady = deferred(); let workerToken = '';
   s = setup(t, async function* (r) {
     if (r.role === 'worker') {
-      workerToken = r.mcpToken; assert.match(r.prompt, /ORIGINAL USER PROMPT.*\noriginal request/);
+      workerToken = r.mcpToken; assert.match(r.prompt, /^YOUR TASK:[\s\S]*ORIGINAL USER PROMPT \(background only[^\n]*\noriginal request/);
       workerReady.resolve();
       await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'bad', context: '' }), /unavailable/);
       await s.engine.tool(r.mcpToken, 'report_progress', { step: 'testing', done: 'edited', next: 'verify' });
