@@ -71,12 +71,19 @@ export class AcpBridge {
     const response = await fetch(`${this.url.replace(/\/$/, '')}${path}`, {
       method, headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
       ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: signal ?? AbortSignal.timeout(15000), redirect: 'error',
+    }).catch((error: unknown) => {
+      if ((error as Error).name === 'AbortError') throw error;
+      throw new Error(`Cannot reach the Quotient core at ${this.url}; check that it is running`, { cause: error });
     });
     let text = '';
     if (response.body) for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
       text += chunk; if (Buffer.byteLength(text) > maxBytes) throw new Error('API response exceeded its size limit');
     }
-    if (!response.ok) throw new HttpError(response.status, text);
+    if (!response.ok) {
+      let detail = text;
+      try { const body = JSON.parse(text) as { error?: unknown }; if (typeof body.error === 'string') detail = body.error; } catch { /* plain text body */ }
+      throw new HttpError(response.status, detail);
+    }
     return JSON.parse(text) as T;
   }
   private session(id: string): Chat { const chat = this.sessions.get(id); if (!chat) throw new RpcError(-32602, 'Session is not loaded'); return chat; }

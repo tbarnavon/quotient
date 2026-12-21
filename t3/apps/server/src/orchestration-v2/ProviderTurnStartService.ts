@@ -416,16 +416,17 @@ const RESUME_PROMPT = "Continue where you left off.";
 const START_GAVE_UP_MESSAGE =
   "Quotient could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
+// Session wrappers only name the session; the innermost cause says what went wrong.
 const startFailureMessage = (error: Error): string => {
-  const nestedCause = "cause" in error ? error.cause : undefined;
-  return (
-    knownProviderFailureMessage(error) ??
-    (nestedCause instanceof Error
-      ? nestedCause.message
-      : typeof nestedCause === "string"
-        ? nestedCause
-        : error.message)
-  );
+  let message = error.message;
+  let cause: unknown = "cause" in error ? error.cause : undefined;
+  for (let depth = 0; depth < 8 && cause !== undefined; depth += 1) {
+    if (typeof cause === "string") return cause;
+    if (!(cause instanceof Error)) break;
+    message = cause.message || message;
+    cause = "cause" in cause ? cause.cause : undefined;
+  }
+  return knownProviderFailureMessage(error) ?? message;
 };
 
 export interface ProviderTurnStartServiceV2Shape {
