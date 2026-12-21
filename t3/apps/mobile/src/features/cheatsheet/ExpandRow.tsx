@@ -28,6 +28,7 @@ export function ExpandRow({
   tags = [],
   muted = false,
   divider = false,
+  trailing,
   children,
 }: {
   readonly title: string;
@@ -36,47 +37,52 @@ export function ExpandRow({
   readonly tags?: ReadonlyArray<Tag>;
   readonly muted?: boolean;
   readonly divider?: boolean;
+  /** A control beside the row that does not open it. */
+  readonly trailing?: ReactNode;
   readonly children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <View className={divider ? "border-t border-border-subtle" : undefined}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        className="flex-row items-start gap-3 px-4 py-3"
-        onPress={() => setOpen(!open)}
-      >
-        <View className="pt-1">
-          <SymbolView
-            name={open ? "chevron.down" : "chevron.right"}
-            size={12}
-            tintColorClassName="accent-chevron"
-          />
-        </View>
-        <View className="min-w-0 flex-1 gap-0.5">
-          <Text className={muted ? "text-foreground-muted" : "font-t3-medium text-foreground"}>
-            {title}
-          </Text>
-          {subtitle ? (
-            <Text textRole="footnote" className="font-mono text-foreground-muted">
-              {subtitle}
+      <View className="flex-row items-center pe-4">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          className="min-w-0 flex-1 flex-row items-start gap-3 py-3 ps-4 pe-2"
+          onPress={() => setOpen(!open)}
+        >
+          <View className="pt-1">
+            <SymbolView
+              name={open ? "chevron.down" : "chevron.right"}
+              size={12}
+              tintColorClassName="accent-chevron"
+            />
+          </View>
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className={muted ? "text-foreground-muted" : "font-t3-medium text-foreground"}>
+              {title}
             </Text>
-          ) : null}
-          {meta ? (
-            <Text textRole="footnote" className="text-foreground-muted">
-              {meta}
-            </Text>
-          ) : null}
-          {tags.length > 0 ? (
-            <View className="mt-1 flex-row flex-wrap gap-1.5">
-              {tags.map((tag) => (
-                <TagPill key={tag.label} tag={tag} />
-              ))}
-            </View>
-          ) : null}
-        </View>
-      </Pressable>
+            {subtitle ? (
+              <Text textRole="footnote" className="font-mono text-foreground-muted">
+                {subtitle}
+              </Text>
+            ) : null}
+            {meta ? (
+              <Text textRole="footnote" className="text-foreground-muted">
+                {meta}
+              </Text>
+            ) : null}
+            {tags.length > 0 ? (
+              <View className="mt-1 flex-row flex-wrap gap-1.5">
+                {tags.map((tag) => (
+                  <TagPill key={tag.label} tag={tag} />
+                ))}
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+        {trailing}
+      </View>
       {open ? <View className="gap-5 px-4 pb-5">{children}</View> : null}
     </View>
   );

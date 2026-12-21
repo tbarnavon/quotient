@@ -52,7 +52,7 @@ export const cheatSheetAction = z.discriminatedUnion('action', [
   z.object({ action: z.literal('item.update'), id: z.uuid(), text: itemText.optional(), label: z.enum(itemLabels).optional(), sourceUrl: sourceUrl.nullable().optional(), status: z.enum(reviewStatuses).optional() }).strict(),
   z.object({ action: z.literal('item.delete'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('copy'), from: modelKey, to: modelKey }).strict(),
-  z.object({ action: z.literal('research.start') }).strict(),
+  z.object({ action: z.literal('research.start'), model: modelKey.optional() }).strict(),
   z.object({ action: z.literal('model.block'), ...modelKey.shape, blocked: z.boolean() }).strict(),
 ]);
 export type CheatSheetAction = z.infer<typeof cheatSheetAction>;

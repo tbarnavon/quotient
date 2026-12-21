@@ -496,6 +496,7 @@ function ModelRow({
   const weaknesses = approved.filter((item) => item.kind === "weakness").length;
   const notes = card.notes.filter((note) => note.status === "approved" && visibleNote(note)).length;
   const pending = pendingOf(card);
+  const [starting, setStarting] = useState(false);
   const summary = [
     costLabel(card, gt),
     card.contextTokens ? gt`${{ tokens: compact.format(card.contextTokens.value) }} context` : null,
@@ -510,6 +511,28 @@ function ModelRow({
       title={card.name}
       subtitle={`${card.provider} · ${card.model}`}
       meta={summary.join(" · ")}
+      trailing={
+        canWrite ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={sheet.research.running || starting || sheet.research.blockedReason !== null}
+            title={
+              sheet.research.blockedReason ??
+              gt`Research only this model now, even if it was researched recently.`
+            }
+            onClick={() => {
+              setStarting(true);
+              void apply({
+                action: "research.start",
+                model: { provider: card.provider, model: card.model },
+              }).finally(() => setStarting(false));
+            }}
+          >
+            {starting ? <T>Researching…</T> : <T>Research</T>}
+          </Button>
+        ) : null
+      }
       badges={
         <>
           {pending > 0 ? <Badge variant="info">{gt`${{ count: pending }} to review`}</Badge> : null}

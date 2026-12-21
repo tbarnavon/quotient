@@ -1302,21 +1302,27 @@ export class Orchestrator {
       case 'item.update': sheet.updateItem(action.id, action); return { ok: true };
       case 'item.delete': sheet.deleteItem(action.id); return { ok: true };
       case 'copy': return sheet.copy(action.from, action.to);
-      case 'research.start': return await this.startResearch();
+      case 'research.start': return await this.startResearch(action.model);
       case 'model.block': sheet.setBlocked({ provider: action.provider, model: action.model }, action.blocked); return { ok: true };
     }
   }
 
   /** Starts a model-research Orchestrator run in the background. It only proposes; the operator approves. */
-  async startResearch(): Promise<{ started: boolean; models: number; chatId?: string }> {
+  async startResearch(only?: ModelKey): Promise<{ started: boolean; models: number; chatId?: string }> {
     if (this.researchRunning) throw new HttpError(409, 'Model research is already running');
     await Promise.all((Object.keys(this.providers) as Model['provider'][]).map(provider => this.loggedIn(provider)));
-    const due = this.researchTargets();
-    const dueGuides = this.prompting.dueProviders(this.guideProviders());
-    // Models and guides researched in the last week are skipped, even when the button is pressed.
-    if (!due.length && !dueGuides.length) throw new HttpError(409, `Every model and guide was researched in the last ${cheatSheetLimits.researchDueMs / 86_400_000} days`);
-    const targets = due.slice(0, 12);
-    const guideProviders = dueGuides;
+    let targets: ModelKey[], guideProviders: string[];
+    if (only) {
+      // A model the operator picks is researched again even if it was researched recently; guides wait for a full run.
+      if (!this.config.models.some(entry => !entry.account && entry.provider === only.provider && entry.model === only.model)) throw new HttpError(404, 'Unknown model');
+      targets = [only]; guideProviders = [];
+    } else {
+      const due = this.researchTargets();
+      const dueGuides = this.prompting.dueProviders(this.guideProviders());
+      // Models and guides researched in the last week are skipped.
+      if (!due.length && !dueGuides.length) throw new HttpError(409, `Every model and guide was researched in the last ${cheatSheetLimits.researchDueMs / 86_400_000} days`);
+      targets = due.slice(0, 12); guideProviders = dueGuides;
+    }
     const coordinator = this.model(this.orchestratorModel);
     this.routeAllowed(coordinator);
     const researchers = Object.entries(this.providers).filter(([provider, adapter]) => adapter.capabilities.webSearch &&

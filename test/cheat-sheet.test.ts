@@ -210,4 +210,11 @@ test('research skips recently researched models, even after a run that failed pa
   s.engine.cheatSheet.markResearched(view.models.map(model => ({ provider: model.provider, model: model.model })) as Parameters<typeof s.engine.cheatSheet.markResearched>[0]);
   s.engine.prompting.markResearched(s.engine.promptingView().providers.map(entry => entry.provider));
   await assert.rejects(s.engine.startResearch(), /researched in the last 7 days/);
+
+  const opus = view.models.find(model => model.model === 'opus')!;
+  const single = await s.engine.applyCheatSheetAction({ action: 'research.start', model: { provider: opus.provider, model: opus.model } }) as { started: boolean; models: number };
+  assert.deepEqual([single.started, single.models], [true, 1]);
+  assert.deepEqual(s.engine.cheatSheet.lastResearch()?.models, [{ provider: opus.provider, model: opus.model }]);
+  while (s.engine.cheatSheet.lastResearch()?.status === 'running') await new Promise(resolve => setImmediate(resolve));
+  await assert.rejects(s.engine.applyCheatSheetAction({ action: 'research.start', model: { provider: opus.provider, model: 'missing' } }), /Unknown model/);
 });

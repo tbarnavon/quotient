@@ -195,7 +195,11 @@ export const ModelCheatSheetAction = Schema.Union([
     from: ModelCheatSheetModelKey,
     to: ModelCheatSheetModelKey,
   }),
-  Schema.Struct({ action: Schema.Literal("research.start") }),
+  Schema.Struct({
+    action: Schema.Literal("research.start"),
+    /** Researches just this model now, even if it was researched recently. */
+    model: Schema.optional(ModelCheatSheetModelKey),
+  }),
   Schema.Struct({
     action: Schema.Literal("model.block"),
     ...ModelCheatSheetModelKey.fields,
