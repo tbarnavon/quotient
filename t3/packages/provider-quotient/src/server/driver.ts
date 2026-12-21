@@ -7,6 +7,9 @@ import {
   ProviderDriverKind,
   ProviderSetupError,
   QuotientUsageDashboard,
+  ModelCheatSheet,
+  ModelCheatSheetError,
+  type ModelCheatSheetAction,
   type QuotientUsageWindow,
   TextGenerationError,
   UsageReadError,
@@ -116,6 +119,19 @@ const decodeUsageDashboard = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientUsageDashboard),
 );
 const isUsageReadError = Schema.is(UsageReadError);
+const decodeCheatSheet = Schema.decodeUnknownEffect(Schema.fromJsonString(ModelCheatSheet));
+const decodeCoreError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
+);
+const isModelCheatSheetError = Schema.is(ModelCheatSheetError);
+
+/** The core's refusal reason, when it is a sentence rather than a validation dump. */
+function coreErrorDetail(body: string, fallback: string) {
+  const detail = Option.getOrUndefined(decodeCoreError(body))?.error.trim();
+  return detail && !detail.startsWith("[") && !detail.startsWith("{")
+    ? detail.slice(0, 300)
+    : fallback;
+}
 
 function dashboardRange(window: QuotientUsageWindow) {
   const midnight = (day: string, offsetDays: number) =>
@@ -819,6 +835,63 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           }),
     ),
   );
+  const cheatSheetRequest = Effect.fn("QuotientDriver.cheatSheetRequest")(function* (
+    change: ModelCheatSheetAction | null,
+  ) {
+    const connection = yield* Effect.tryPromise({
+      try: () => readConnection(config),
+      catch: () => new ModelCheatSheetError({ detail: "Invalid private connection" }),
+    });
+    const request =
+      change === null
+        ? HttpClientRequest.get(`${connection.url}/cheatsheet`)
+        : yield* HttpClientRequest.post(`${connection.url}/cheatsheet/actions`).pipe(
+            HttpClientRequest.bodyJson(change),
+          );
+    const response = yield* HttpClient.execute(
+      request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`)),
+    );
+    const body = yield* response.text;
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new ModelCheatSheetError({
+        detail: coreErrorDetail(
+          body,
+          change === null
+            ? "Could not read the model cheat sheet."
+            : "Quotient could not apply this change.",
+        ),
+      });
+    }
+    return body;
+  });
+  const readModelCheatSheet = Effect.fn("QuotientDriver.readModelCheatSheet")(
+    function* () {
+      return yield* cheatSheetRequest(null).pipe(Effect.flatMap(decodeCheatSheet));
+    },
+    Effect.timeout("8 seconds"),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.mapError((cause) =>
+      isModelCheatSheetError(cause)
+        ? cause
+        : new ModelCheatSheetError({ detail: "Could not read the model cheat sheet." }),
+    ),
+  );
+  const updateModelCheatSheet = Effect.fn("QuotientDriver.updateModelCheatSheet")(
+    function* (change: ModelCheatSheetAction) {
+      yield* cheatSheetRequest(change);
+    },
+    Effect.timeout("15 seconds"),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.mapError((cause) =>
+      isModelCheatSheetError(cause)
+        ? cause
+        : new ModelCheatSheetError({ detail: "Quotient could not apply this change." }),
+    ),
+  );
   const generate = Effect.fn("QuotientDriver.generate")(
     function* (
       input: { cwd: string; modelSelection: ModelSelection },
@@ -981,7 +1054,14 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     orchestrationAdapter,
     textGeneration,
     ...(auth ? { auth } : {}),
-    ...(enabled && !native ? { setOrchestratorModel, readQuotientUsageDashboard } : {}),
+    ...(enabled && !native
+      ? {
+          setOrchestratorModel,
+          readQuotientUsageDashboard,
+          readModelCheatSheet,
+          updateModelCheatSheet,
+        }
+      : {}),
     snapshot: {
       resolveMaintenance: () =>
         Effect.succeed({ provider: driver, packageName: null, update: null }),

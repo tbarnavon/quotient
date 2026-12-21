@@ -5,7 +5,7 @@ import { parse, stringify } from 'smol-toml';
 import { z } from 'zod';
 
 export type NodeProvider = 'qoder' | 'kimi';
-const packages = {
+export const providerPackages = {
   qoder: { name: '@qoder-ai/qodercli', version: '1.2.1', entry: 'bundle/qodercli.js' },
   kimi: { name: '@moonshot-ai/kimi-code', version: '2.9.0', entry: 'dist/main.mjs' },
 };
@@ -23,7 +23,7 @@ async function readFileBounded(path: string): Promise<string> {
 }
 
 export async function nodeProviderEntry(provider: NodeProvider, command: string): Promise<{ root: string; entry: string }> {
-  const entry = await realpath(command), root = dirname(dirname(entry)), expected = packages[provider];
+  const entry = await realpath(command), root = dirname(dirname(entry)), expected = providerPackages[provider];
   if (relative(root, entry) !== expected.entry) throw new Error(`Configure the official ${expected.name} entry`);
   const manifestPath = join(root, 'package.json');
   for (const path of [root, dirname(entry), entry, manifestPath]) {
@@ -77,7 +77,12 @@ export async function kimiSessionConfig(home: string, model?: string) {
     credential: `.kimi-code/credentials/${provider.oauth.key.slice('oauth/'.length)}.json`,
     contents: stringify({ default_model: selected, telemetry: false,
       providers: { 'managed:kimi-code': provider }, models,
-      tools: { enabled: ['mcp__quotient__*'] },
+      // Same services `kimi login` writes, derived from the validated subscription provider.
+      services: {
+        moonshot_search: { base_url: `${provider.base_url}/search`, api_key: '', oauth: provider.oauth },
+        moonshot_fetch: { base_url: `${provider.base_url}/fetch`, api_key: '', oauth: provider.oauth },
+      },
+      tools: { enabled: ['mcp__quotient__*', 'WebSearch', 'FetchURL'] },
     }),
   };
 }

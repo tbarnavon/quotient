@@ -16,7 +16,7 @@ function setup(t: any, run: (r: RunRequest) => AsyncIterable<ProviderEvent>, bud
   const store = new Store(join(root, 'state')); const config = configSchema.parse({ workspace_roots: [dir], budget, orchestrator, permissions: { default_mode: 'full-access', approval_timeout_ms: 1000 } });
   const calls: string[] = [];
   const sandbox: Sandbox = { create: async () => { calls.push('create'); }, exec: async (_id, command) => { calls.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; }, stop: async () => { calls.push('stop'); } };
-  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false }, run, auth: async () => ({ loggedIn: true, detail: 'test' }) };
+  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }, run, auth: async () => ({ loggedIn: true, detail: 'test' }) };
   const engine = new Orchestrator(config, store, { claude: provider }, sandboxOverride ?? sandbox, 'http://localhost/tools');
   t.after(async () => { await engine.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
   return { engine, store, calls, chat: store.createChat(dir, orchestratorSelection) };
@@ -65,7 +65,7 @@ test('a reopened store preserves completed work and reconciles interrupted write
     stop: async id => { cleaned.push(id); },
   };
   const provider: Provider = {
-    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false },
+    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
     auth: async () => ({ loggedIn: true, detail: 'test' }),
     run: async function* (request) {
       assert.deepEqual(cleaned, ['unfinished']);

@@ -1,3 +1,4 @@
+import { useModelCheatSheetTarget } from "../cheatsheet/modelCheatSheetTarget";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -105,6 +106,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
+  modelCheatSheet: "book",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
@@ -245,6 +247,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const cheatSheetAvailable = useModelCheatSheetTarget() !== null;
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -397,6 +400,17 @@ export function CommandPalette(props: {
         searchTerms: ["limits", "accounts", "quota"],
         run: () => openSettings(navigation, "SettingsUsage"),
       },
+      ...(cheatSheetAvailable
+        ? [
+            {
+              key: "modelCheatSheet",
+              kind: "action" as const,
+              title: gt`Model cheat sheet`,
+              searchTerms: ["models", "notes", "strengths", "weaknesses", "research"],
+              run: () => openSettings(navigation, "SettingsModelCheatSheet"),
+            },
+          ]
+        : []),
       {
         key: "archive",
         kind: "action",
@@ -600,6 +614,7 @@ export function CommandPalette(props: {
     threads,
     triageEnvironmentId,
     gt,
+    cheatSheetAvailable,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

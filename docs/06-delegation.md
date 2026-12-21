@@ -64,6 +64,14 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 - Read the summary + diff, not the full transcript (transcript available if needed).
 - Deep review only when stakes justify it (security, architecture, sensitive code).
 
+## Learning from workers
+
+When a worker fails, escalates or surprises it, the orchestrator may record a short note about that model with `record_model_note` (global or for this project). Workers cannot. Notes wait for approval on the [model cheat sheet](14-model-cheat-sheet.md) before they reach any prompt.
+
+## Research runs
+
+**Research now** on the cheat sheet starts an untracked orchestrator turn in a scratch chat. It may only start workers on CLIs with web search, and those workers can only `propose_model_profile`, `report_progress` and `escalate`. Findings need an https source and arrive pending. The run cannot raise its budget; it stops when the budget runs out.
+
 ---
 
 [← Routing policy](05-routing.md) · [Index](../README.md) · [Prompt rewriting →](07-prompt-rewriting.md)

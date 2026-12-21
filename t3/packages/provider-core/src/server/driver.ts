@@ -9,6 +9,9 @@ import type {
   ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
   ProviderRuntimeModeLimit,
+  ModelCheatSheet,
+  ModelCheatSheetAction,
+  ModelCheatSheetError,
   QuotientUsageDashboard,
   QuotientUsageWindow,
   ServerProvider,
@@ -72,6 +75,10 @@ export interface ProviderInstance {
   readonly readQuotientUsageDashboard?: (
     window: QuotientUsageWindow,
   ) => Effect.Effect<QuotientUsageDashboard, UsageReadError>;
+  readonly readModelCheatSheet?: () => Effect.Effect<ModelCheatSheet, ModelCheatSheetError>;
+  readonly updateModelCheatSheet?: (
+    change: ModelCheatSheetAction,
+  ) => Effect.Effect<void, ModelCheatSheetError>;
   readonly invalidateCaches?: Effect.Effect<void>;
   /** Stops idle processes T3 keeps running from the binary an update is about to replace. */
   readonly beforeUpdate?: Effect.Effect<void>;

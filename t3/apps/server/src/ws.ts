@@ -3,6 +3,7 @@ import {
   GitCommandError,
   OrchestrationDispatchCommandError,
   UsageReadError,
+  ModelCheatSheetError,
 } from "@t3tools/contracts";
 import * as PrivateAndroidPush from "./notifications/PrivateAndroidPush.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
@@ -1228,6 +1229,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverRefreshProviders,
   WS_METHODS.serverSetOrchestratorModel,
   WS_METHODS.serverGetQuotientUsageDashboard,
+  WS_METHODS.serverGetModelCheatSheet,
+  WS_METHODS.serverUpdateModelCheatSheet,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2505,6 +2508,27 @@ export const layerServerConfigWsRpc = (options: {
             });
           }
           return yield* instance.readQuotientUsageDashboard(window);
+        }),
+        [WS_METHODS.serverGetModelCheatSheet]: Effect.fnUntraced(function* ({ instanceId }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readModelCheatSheet) {
+            return yield* new ModelCheatSheetError({
+              detail: "This provider does not expose a model cheat sheet.",
+            });
+          }
+          return yield* instance.readModelCheatSheet();
+        }),
+        [WS_METHODS.serverUpdateModelCheatSheet]: Effect.fnUntraced(function* ({
+          instanceId,
+          change,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.updateModelCheatSheet) {
+            return yield* new ModelCheatSheetError({
+              detail: "This provider does not expose a model cheat sheet.",
+            });
+          }
+          yield* instance.updateModelCheatSheet(change);
         }),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */

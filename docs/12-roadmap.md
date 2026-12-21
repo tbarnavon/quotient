@@ -15,6 +15,7 @@
 | **5 — Multi-CLI** | Adapter layer proven on Claude, then Codex as soon as I have ChatGPT; Gemini/Qoder only if I subscribe |
 | **6 — Eval & tune** | Eval set, quota weights, thresholds, weekly updater with approval |
 | **7 — Dashboard** | Optional usage page, visible in the desktop and phone apps |
+| **8 — Model cheat sheet** | Per-model card with adapter capabilities, researched strengths, approved notes, measured results ([plan](14-model-cheat-sheet.md)) |
 
 ---
 

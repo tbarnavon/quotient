@@ -21,7 +21,7 @@ const sessionUpdate = z.object({ sessionId: z.string(), update: z.object({
 }) });
 
 export class KimiProvider implements Provider {
-  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false };
+  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true };
   constructor(private entry: string, private sessions: SessionRuntime | undefined, private home: (account?: string) => string,
     private quotaReset?: (launch: SessionLaunch, signal: AbortSignal) => Promise<number | undefined>) {}
   async auth(account?: string) { return await savedLogin(this.home, account, async home => (await kimiSessionConfig(home)).credential, 'Kimi'); }

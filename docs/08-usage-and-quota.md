@@ -44,7 +44,7 @@ The orchestrator's own usage is logged too (`cli = 'orchestrator'`).
 ## What it enables
 
 - **Breakdown:** tokens per subscription, task type, original prompt.
-- **Cost per task type:** average tokens per task per CLI → feeds `models.md`.
+- **Cost per task type:** average tokens per task per CLI → the *Measured* section of the [model cheat sheet](14-model-cheat-sheet.md).
 - **Quota matching:** correlate tokens with `quota_snapshots` → per-model weights ("1M Opus tokens ≈ N% of the window"). Approximate, but enough to **rank** options.
 - **Rate-limit history:** when each subscription blocked and after how much.
 

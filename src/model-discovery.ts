@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import type { Config, Model } from './config.js';
 import { hasCodexLogin } from './native-auth.js';
-import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
-import { lines } from './process.js';
+import { kimiSessionConfig, nodeProviderEntry, providerPackages } from './node-provider-sessions.js';
+import { capture, lines } from './process.js';
 import { sessionEnv } from './sessions.js';
 import type { Quota } from './types.js';
 
@@ -245,4 +245,13 @@ export async function discoverNativeLimits(config: Config, provider: 'claude' | 
     }
     return [];
   } finally { await rm(home, { recursive: true, force: true }); }
+}
+
+/** The installed CLI version, so cheat-sheet notes can tell when they were written for an older CLI. */
+export async function cliVersion(config: Config, provider: Model['provider']): Promise<string | undefined> {
+  if (provider === 'qoder' || provider === 'kimi') return providerPackages[provider].version;
+  const command = provider === 'claude' ? 'claude' : config.sessions.codex_binary;
+  if (!command) return undefined;
+  const output = await capture(command, ['--version'], 8_000, { PATH: process.env.PATH ?? '', NO_COLOR: '1' }).catch(() => '');
+  return /\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?/.exec(output)?.[0];
 }

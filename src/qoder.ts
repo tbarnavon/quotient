@@ -14,11 +14,11 @@ export function qoderArgs(r: RunRequest): string[] {
     '--strict-mcp-config', '--mcp-config', join(r.isolatedHome, 'quotient-mcp.json'),
     '--setting-sources', '', '--settings', JSON.stringify({ disableAllHooks: true, general: { enableAutoUpdate: false }, security: { folderTrust: { enabled: false } } }),
     '--system-prompt', r.instructions, '--model', r.model, '--input-format', 'stream-json', '--output-format', 'stream-json',
-    ...(r.sessionId ? ['--resume', r.sessionId] : []), '--tools', '', '--print'];
+    ...(r.sessionId ? ['--resume', r.sessionId] : []), '--tools', 'WebSearch', 'WebFetch', '--print'];
 }
 
 export class QoderProvider implements Provider {
-  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false };
+  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true };
   constructor(private entry: string, private sessions: SessionRuntime | undefined, private home: (account?: string) => string) {}
   async auth(account?: string) { return await savedLogin(this.home, account, '.qoder/.auth/user', 'Qoder'); }
 

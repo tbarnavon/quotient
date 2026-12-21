@@ -198,7 +198,9 @@ test('Codex cached input is not double counted and failure is terminal', () => {
 test('provider flags disable native shell, subagents, ambient settings and API keys', () => {
   const request = { model: 'opus', prompt: 'hello', instructions: 'safe', cwd: '/projects', sessionId: 'id', isolatedHome: '/sessions/200001', mcpUrl: 'http://localhost/tools', mcpToken: 'cap', role: 'worker' as const, signal: new AbortController().signal };
   const args = claudeArgs(request);
-  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Write,Edit,Glob,Grep,NotebookEdit');
+  assert.equal(args[args.indexOf('--tools') + 1], 'Read,Write,Edit,Glob,Grep,NotebookEdit,WebFetch,WebSearch');
+  assert.doesNotMatch(args[args.indexOf('--disallowedTools') + 1], /Web/);
+  assert.match(args[args.indexOf('--allowedTools') + 1], /WebFetch,WebSearch/);
   assert.ok(args.includes('--restricted')); assert.ok(args.includes('dontAsk'));
   assert.throws(() => claudeArgs({ ...request, isolatedHome: undefined }), /isolated/);
   assert.doesNotMatch(args[args.indexOf('--disallowedTools') + 1], /Read|Write|Edit/);
@@ -209,6 +211,7 @@ test('provider flags disable native shell, subagents, ambient settings and API k
   assert.deepEqual(codex.slice(0, 2), ['exec', 'resume']);
   assert.deepEqual(codex.slice(-2), [sessionId, '-']);
   assert.ok(codex.includes('features.shell_tool=false'));
+  assert.ok(codex.includes('web_search="live"'));
   assert.ok(codex.includes('mcp_servers.quotient.url="http://localhost/codex-tools"'));
   assert.ok(!codex.includes(request.mcpToken));
   assert.throws(() => codexArgs(request), /Invalid Codex session ID/);

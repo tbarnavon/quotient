@@ -34,7 +34,7 @@ test('Qoder streams a resumed session and retains quota diagnostics after a nonz
     import { readFileSync } from 'node:fs';
     const args = process.argv.slice(2);
     assert.ok(args.includes('--strict-mcp-config'));
-    assert.equal(args[args.indexOf('--tools') + 1], '');
+    assert.deepEqual(args.slice(args.indexOf('--tools') + 1, args.indexOf('--tools') + 3), ['WebSearch', 'WebFetch']);
     assert.equal(args[args.indexOf('--resume') + 1], 'prior-session');
     const input = JSON.parse(readFileSync(0, 'utf8'));
     assert.equal(input.message.content[0].text, 'continue');
@@ -181,7 +181,7 @@ test('Codex MCP HTTP exposes only the live turn’s scoped tools', async t => {
     orchestrator: { provider: 'codex', model: 'codex-main' }, models: [{ id: 'codex-main', provider: 'codex', model: 'fixture', relative_cost: 1 }] });
   let url = '', capability = '';
   const provider: Provider = {
-    capabilities: { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false },
+    capabilities: { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
     auth: async () => ({ loggedIn: true, detail: 'fixture' }),
     run: async function* (request) {
       capability = request.mcpToken;
@@ -213,7 +213,7 @@ test('Codex MCP HTTP exposes only the live turn’s scoped tools', async t => {
 test('HTTP client → scoped stdio MCP → engine → sandbox; auth and persistence', async t => {
   const root = dir(t), path = join(root, 'project'); await mkdir(path); const store = new Store(join(root, 'state'));
   let engine: Orchestrator, capability = '';
-  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false },
+  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
     auth: async () => ({ loggedIn: true, detail: 'test' }),
     run: async function* (r: RunRequest): AsyncGenerator<ProviderEvent> {
       capability = r.mcpToken;
@@ -265,7 +265,7 @@ test('auxiliary generation is authenticated, tool-free, accounted and fails clos
   let engine: Orchestrator, calls = 0, oversizedClosed = false, started!: () => void;
   const ready = new Promise<void>(resolve => { started = resolve; });
   const provider: Provider = {
-    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false },
+    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
     auth: async () => ({ loggedIn: true, detail: 'fixture' }),
     run: async function* (r): AsyncGenerator<ProviderEvent> {
       calls++;
@@ -321,7 +321,7 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
   let engine: Orchestrator, calls = 0, blocked = false, started!: () => void;
   const ready = new Promise<void>(resolve => { started = resolve; }), workspaces = new Set<string>(), cases = new Map<string, string>(), stops: string[] = [];
   const provider: Provider = {
-    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false },
+    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
     auth: async () => ({ loggedIn: true, detail: 'fixture' }),
     run: async function* (r) {
       calls++; workspaces.add(r.cwd); cases.set(r.cwd, /Evaluation case ([a-z-]+)/.exec(r.prompt)?.[1] ?? '');
@@ -383,7 +383,7 @@ test('artifacts are immutable, scoped, authenticated and sandboxed for preview',
   await assert.rejects(artifacts.upload(chat.id, 'valid.txt', 'not base64'), /base64/);
   const upload = await artifacts.upload(chat.id, 'valid.txt', Buffer.from('attachment').toString('base64'));
   assert.equal((await artifacts.read(upload.id)).data.toString(), 'attachment');
-  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false }, auth: async () => ({ loggedIn: true, detail: 'fixture' }), run: async function* () {} };
+  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }, auth: async () => ({ loggedIn: true, detail: 'fixture' }), run: async function* () {} };
   const engine = new Orchestrator(configSchema.parse({ workspace_roots: [project] }), store, { claude: provider }, { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} });
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
   t.after(async () => { await engine.close(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); });
@@ -523,7 +523,7 @@ test('Qoder control usage refreshes named accounts independently and drops obsol
 
 test('usage routes require API auth and reject unsupported providers before launching a CLI', async t => {
   const path = dir(t), store = new Store(path);
-  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false }, auth: async () => ({ loggedIn: true, detail: 'test' }), run: async function* () {} };
+  const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }, auth: async () => ({ loggedIn: true, detail: 'test' }), run: async function* () {} };
   const engine = new Orchestrator(configSchema.parse({ workspace_roots: [path], permissions: { default_mode: 'full-access' } }), store, { claude: provider }, { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} });
   const executable = nativeFixture(path, 'logged-out-qoder', 'console.log(JSON.stringify({logged_in:false,secret:"private-login"}));');
   const lookup = new UsageLookup(store, { qoder: executable, kimi: 'missing' });

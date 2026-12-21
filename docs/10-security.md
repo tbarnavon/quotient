@@ -11,6 +11,8 @@
 | LLM controls Docker | No socket in orchestrator; spawner exposes whitelisted actions only (images, CPU/RAM limits, no privileged) |
 | Sandboxes reach each other | Isolated networks; internet only |
 | Poisoned instruction updates | Updater proposes diffs, human approves |
+| Agent leaks data through web tools (search queries, fetched URLs) | Accepted risk: CLI web tools are enabled because research and current docs need them. They run outside the sandbox. Don't put secrets in prompts; research findings and orchestrator notes stay pending until approved |
+| Poisoned research findings | Every finding needs an https source, stays pending until approved, and only approved data reaches prompts |
 | Runaway loops burning quota | Per-prompt budget, ask above it |
 | Quota bursts from fan-out | Parallelism off by default; when on, capped by `max_workers` and still bound by the per-prompt budget |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |

@@ -20,6 +20,8 @@ const descriptions: Record<string, string> = {
   stop_worker: 'Cancel the worker; workspace changes remain.',
   report_progress: 'Record the current milestone, completed work and next step.',
   escalate: 'Stop and report a blocker, missing decision or underestimated scope.',
+  record_model_note: 'Propose a short note about a catalog model for the operator’s model cheat sheet: a repeated failure, a clear strength, a quirk or a cost surprise. Scope "project" limits it to this chat’s project. Notes stay pending until the operator approves them. At most three per prompt.',
+  propose_model_profile: 'Propose sourced findings about a model under research: strength, weakness, vision ("yes"/"no") or context_tokens (a number). Every finding needs an https source_url you read. Findings stay pending until the operator approves them.',
 };
 export function makeToolServer(names: readonly string[], call: (name: string, args: unknown) => Promise<unknown>): Server {
   const server = new Server({ name: 'quotient', version: '0.0.1' }, { capabilities: { tools: {} } });

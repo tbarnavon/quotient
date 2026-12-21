@@ -66,6 +66,7 @@ import {
   ArrowLeftIcon,
   BotIcon,
   BugIcon,
+  BookOpenCheckIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -93,6 +94,7 @@ import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
+import { useModelCheatSheetTarget } from "./cheatsheet/ModelCheatSheetPage";
 import {
   useDeferredValue,
   useEffect,
@@ -961,6 +963,7 @@ function OpenCommandPaletteDialog(props: {
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
+  const cheatSheetSupported = useModelCheatSheetTarget() !== null;
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -2104,6 +2107,28 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  if (cheatSheetSupported) {
+    actionItems.push({
+      kind: "action",
+      value: "action:cheatsheet",
+      searchTerms: [
+        "model",
+        "models",
+        "cheat sheet",
+        "notes",
+        "strengths",
+        "weaknesses",
+        "research",
+      ],
+      title: gt`Open model cheat sheet`,
+      icon: <BookOpenCheckIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "cheatSheet.open",
+      run: async () => {
+        await navigate({ to: "/cheatsheet" });
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title =

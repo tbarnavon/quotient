@@ -2,6 +2,7 @@ import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
+import IconBook from "@tabler/icons-react-native/IconBook";
 import IconAlarmFilled from "@tabler/icons-react-native/IconAlarmFilled";
 import IconAlignLeft from "@tabler/icons-react-native/IconAlignLeft";
 import IconAlertCircle from "@tabler/icons-react-native/IconAlertCircle";
@@ -195,6 +196,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "archivebox.fill": IconArchive,
   "bell.badge": IconBellRinging,
   "bolt.circle": IconBolt,
+  book: IconBook,
   "bolt.horizontal.circle": IconBolt,
   brain: IconBrain,
   "cable.connector": IconPlug,

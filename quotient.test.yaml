@@ -30,9 +30,7 @@ models:
     provider: claude
     model: sonnet
     relative_cost: 1
-    capabilities: [text, code]
   - id: kimi-main
     provider: kimi
     model: kimi-code/kimi-for-coding
     relative_cost: 1
-    capabilities: [text, code]

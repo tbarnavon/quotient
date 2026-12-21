@@ -77,6 +77,16 @@ export class Store {
       CREATE INDEX IF NOT EXISTS events_orchestrator_summary ON events(prompt_id)
         WHERE json_extract(payload,'$.type') = 'orchestrator_summary';
       PRAGMA user_version=11; COMMIT;`);
+    if (version < 12) this.db.exec(`BEGIN;
+      CREATE TABLE model_notes(id TEXT PRIMARY KEY,provider TEXT NOT NULL,model TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,
+        author TEXT NOT NULL,status TEXT NOT NULL,scope TEXT,source_chat TEXT,source_prompt TEXT,cli_version TEXT,
+        edited INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,reviewed_at INTEGER);
+      CREATE INDEX model_notes_model ON model_notes(provider,model,status);
+      CREATE TABLE model_profile_items(id TEXT PRIMARY KEY,provider TEXT NOT NULL,model TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,
+        source_url TEXT,label TEXT NOT NULL,author TEXT NOT NULL,status TEXT NOT NULL,source_prompt TEXT,created_at INTEGER NOT NULL,reviewed_at INTEGER);
+      CREATE INDEX model_profile_items_model ON model_profile_items(provider,model,status);
+      CREATE TABLE model_research(provider TEXT NOT NULL,model TEXT NOT NULL,researched_at INTEGER NOT NULL,PRIMARY KEY(provider,model));
+      PRAGMA user_version=12; COMMIT;`);
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {

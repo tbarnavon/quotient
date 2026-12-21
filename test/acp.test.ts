@@ -21,7 +21,7 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude', qoder?
   const config = configSchema.parse({ workspace_roots: [path] }); let engine: Orchestrator;
   const resetAt = Date.now() + 60_000;
   const provider: Provider = {
-    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false },
+    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
     auth: async () => ({ loggedIn: true, detail: 'fixture' }),
     run: async function* (r: RunRequest): AsyncGenerator<ProviderEvent> {
       yield { type: 'session', id: 'provider-session' };
@@ -267,7 +267,7 @@ test('ACP resumes a saved Orchestrator run with completed worker evidence and up
 
 test('ACP sessions, model selection and persistent history use the core API', async t => {
   const f = await fixture(t);
-  f.config.models.push({ id: 'unavailable-model', provider: 'codex', model: 'native', relative_cost: 1, capabilities: ['text'], strengths: [] });
+  f.config.models.push({ id: 'unavailable-model', provider: 'codex', model: 'native', relative_cost: 1 });
   const second = await f.call('session/new', { cwd: f.path, mcpServers: [] });
   assert.ok(!second.result.models.availableModels.some((model: { modelId: string }) => model.modelId === 'unavailable-model'));
   assert.equal((await f.call('session/set_model', { sessionId: f.id, modelId: 'unavailable-model' })).error.code, -32602);

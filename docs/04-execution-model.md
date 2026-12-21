@@ -10,7 +10,7 @@ The CLIs run in the orchestrator, but their **effects** happen in a per-conversa
 |---|---|
 | **Shell commands** | Native shell tool disabled (`--disallowedTools Bash`, `excludeTools`, …). Replaced by an MCP `exec(cmd)` tool → spawner → `docker exec conv-<id> bash -c "…"`. |
 | **File read/edit** | Native file tools kept (models are trained on them). The chat's workspace is mounted at the **same path** in the orchestrator and in the sandbox, so both see the same files. |
-| **Web fetch/search** | Runs in the orchestrator (not isolated — known limitation). |
+| **Web fetch/search** | Each CLI's own web tools are enabled for the orchestrator and workers (Claude `WebSearch`/`WebFetch`, Codex `web_search="live"`, Qoder `WebSearch`/`WebFetch`, Kimi `WebSearch`/`FetchURL`). They run on the CLI vendor's side or in the orchestrator, not in the sandbox: a known limitation, see [Security](10-security.md). |
 
 ```
 orchestrator

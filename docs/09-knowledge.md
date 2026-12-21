@@ -6,7 +6,7 @@
 
 ```
 knowledge/
-├── models.md            capabilities, context size, relative cost weight, quota window, strengths
+├── models.md            general model guidance (per-model facts live on the model cheat sheet)
 ├── guides/
 │   ├── anthropic.md     current prompting best practices
 │   ├── openai.md
@@ -18,6 +18,7 @@ knowledge/
     └── delegate.md      brief template + escalation block
 ```
 
+- Per-model strengths, weaknesses, vision, context size and notes are kept on the [model cheat sheet](14-model-cheat-sheet.md), filled by weekly web research and reviewed in the UI.
 - **`models.md` must reflect real CLI tests**, not marketing pages. Its current capability and cost guidance is provisional; no live model tests have been run. CLIs may expose less than web apps.
 - Cost calibration from **`usage.db`** remains required; current relative weights are configured estimates, not measured savings.
 - The **weekly non-model updater** fetches only configured official HTTPS sources and stores bounded source excerpts as reviewable diffs. It never runs a model or applies a proposal automatically.

@@ -16,9 +16,9 @@ Goal: support **many CLIs, better than T3 does**, with every provider behaving t
 | **Limits** | Detect rate-limit / quota-exhausted errors and report them in one standard form. |
 | **Auth** | Logged in or not, and which plan, so the orchestrator never routes to a dead subscription. |
 | **Tool control** | Disable native shell and native subagents, plug in the MCP `exec` tool. |
-| **Capabilities** | Declares what it can do (vision, image gen, context size, models), cross-checked against `models.md`. |
+| **Capabilities** | Declares what Quotient can send it (native files, web search, image/audio input). What the model itself is good at, its vision and context size live on the [model cheat sheet](14-model-cheat-sheet.md), not in the adapter or `quotient.yaml`. |
 
-Adding a provider = writing one adapter + a `models.md` entry, with no change to routing, usage or sandbox code.
+Adding a provider = writing one adapter (its models are discovered and get a cheat-sheet card), with no change to routing, usage or sandbox code.
 
 **Provider order (based on my subscriptions):**
 

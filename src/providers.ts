@@ -78,13 +78,14 @@ export function claudeArgs(r: RunRequest): string[] {
   const mcp = JSON.stringify({ mcpServers: { quotient: { command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role, ...(r.toolNames ? { QUOTIENT_MCP_TOOLS: r.toolNames.join(',') } : {}) } } } });
   if (!r.isolatedHome) throw new Error('Native file tools require an isolated CLI session');
   const files = 'Read,Write,Edit,Glob,Grep,NotebookEdit';
+  const web = 'WebFetch,WebSearch';
   const connection = Buffer.from(JSON.stringify({ url: new URL('/native-tools', r.mcpUrl).href, token: r.mcpToken })).toString('base64');
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const hook = (phase: string) => ({ matcher: 'Read|Write|Edit|Glob|Grep|NotebookEdit', hooks: [{ type: 'command', command: [process.execPath, fileURLToPath(new URL('./native-hook.js', import.meta.url)), connection, phase].map(quote).join(' '), timeout: 650 }] });
   return ['-p', '--output-format', 'stream-json', '--verbose', '--model', r.model,
     '--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
-    '--tools', files, '--disallowedTools', 'Bash,PowerShell,Agent,Task,WebFetch,WebSearch,Skill',
-    '--strict-mcp-config', '--mcp-config', mcp, '--allowedTools', `${files},mcp__quotient__*`,
+    '--tools', `${files},${web}`, '--disallowedTools', 'Bash,PowerShell,Agent,Task,Skill',
+    '--strict-mcp-config', '--mcp-config', mcp, '--allowedTools', `${files},${web},mcp__quotient__*`,
     '--setting-sources', '', '--settings', JSON.stringify({ hooks: { PreToolUse: [hook('before')], PostToolUse: [hook('after')], PostToolUseFailure: [hook('after')] }, permissions: { deny: ['Read(//sessions/**)', 'Read(//home/**)', 'Read(//data/**)', 'Read(**/.credentials.json)', 'Write(**/.credentials.json)', 'Edit(**/.credentials.json)'] } }),
     '--disable-slash-commands', '--no-chrome', '--system-prompt-snapshot', 'off', '--append-system-prompt', r.instructions,
     ...(r.sessionId ? ['--resume', r.sessionId] : [])];
@@ -96,7 +97,7 @@ export function codexArgs(r: RunRequest): string[] {
     'features.shell_tool=false', 'features.unified_exec=false', 'features.shell_snapshot=false',
     'features.multi_agent=false', 'features.multi_agent_v2=false', 'features.hooks=false',
     'features.apps=false', 'features.plugins=false', 'features.browser_use=false', 'features.goals=false',
-    'features.code_mode=false', 'features.request_permissions_tool=false', 'web_search="disabled"',
+    'features.code_mode=false', 'features.request_permissions_tool=false', 'web_search="live"',
     'approval_policy="never"', 'sandbox_mode="read-only"',
     'forced_login_method="chatgpt"', 'cli_auth_credentials_store="file"', 'check_for_update_on_startup=false',
     `mcp_servers.quotient.url=${JSON.stringify(new URL('/codex-tools', r.mcpUrl).href)}`,
@@ -106,7 +107,7 @@ export function codexArgs(r: RunRequest): string[] {
   return ['exec', ...(r.sessionId ? ['resume'] : []), '--ignore-user-config', '--ignore-rules', '--strict-config', '--json', '--skip-git-repo-check', '--model', r.model, ...configs.flatMap(c => ['-c', c]), ...(r.sessionId ? [r.sessionId] : []), '-'];
 }
 export class CliProvider implements Provider {
-  get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false }; }
+  get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }; }
   constructor(readonly name: 'claude' | 'codex', private command: string = name, private sessions?: SessionRuntime, private accounts: Config['accounts'] = [], private defaultHome?: string) {}
   async auth(accountId?: string): Promise<{ loggedIn: boolean; detail: string; account?: string; plan?: string }> {
     const account = accountId ? this.accounts.find(a => a.id === accountId && a.provider === this.name) : undefined;

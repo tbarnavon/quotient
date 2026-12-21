@@ -452,6 +452,7 @@ import {
   UsageSummary,
   UsageSummaryInput,
 } from "./usage.ts";
+import { ModelCheatSheet, ModelCheatSheetAction, ModelCheatSheetError } from "./modelCheatSheet.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -707,6 +708,8 @@ export const WS_METHODS = {
   serverPrivateAndroidPush: "server.privateAndroidPush",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetQuotientUsageDashboard: "server.getQuotientUsageDashboard",
+  serverGetModelCheatSheet: "server.getModelCheatSheet",
+  serverUpdateModelCheatSheet: "server.updateModelCheatSheet",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1356,6 +1359,18 @@ const WsServerGetQuotientUsageDashboardRpc = Rpc.make(WS_METHODS.serverGetQuotie
   payload: Schema.Struct({ instanceId: ProviderInstanceId, window: QuotientUsageWindow }),
   success: QuotientUsageDashboard,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetModelCheatSheetRpc = Rpc.make(WS_METHODS.serverGetModelCheatSheet, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId }),
+  success: ModelCheatSheet,
+  error: Schema.Union([EnvironmentAuthorizationError, ModelCheatSheetError]),
+});
+
+const WsServerUpdateModelCheatSheetRpc = Rpc.make(WS_METHODS.serverUpdateModelCheatSheet, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, change: ModelCheatSheetAction }),
+  success: Schema.Void,
+  error: Schema.Union([EnvironmentAuthorizationError, ModelCheatSheetError]),
 });
 
 const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
@@ -2888,6 +2903,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetQuotientUsageDashboardRpc,
+  WsServerGetModelCheatSheetRpc,
+  WsServerUpdateModelCheatSheetRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

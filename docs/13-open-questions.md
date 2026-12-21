@@ -1,6 +1,6 @@
 # Open questions & decisions
 
-[← Roadmap](12-roadmap.md) · [Index](../README.md)
+[← Roadmap](12-roadmap.md) · [Index](../README.md) · [Model cheat sheet →](14-model-cheat-sheet.md)
 
 ---
 
@@ -8,7 +8,7 @@
 - Default orchestrator on Claude Pro (Opus always vs. **Sonnet, escalating to Opus**): **decided by the eval set**, Opus until then.
   - *Checked 2026-12-18:* Opus 5.5 is included in Pro and is Claude Code's default model on Pro since v2.1.280 (`opus` alias, default effort `medium`). The 5-hour and weekly limits are shared between claude.ai and Claude Code. There is no official Opus/Sonnet quota ratio (docs only say Opus uses more), so measure it in usage.db. There is no automatic usage-based fallback from Opus to Sonnet; `--fallback-model` only applies when a model is overloaded. Sources: [model config](https://code.claude.com/docs/en/model-config), [Pro/Max usage](https://support.claude.com/en/articles/11145838-using-claude-code-with-your-pro-or-max-plan).
 - Host: any Linux machine with Docker (location doesn't matter). Size it for one orchestrator + a few light sandboxes.
-- Which capabilities are actually available in each CLI (image gen, vision)?
+- Which capabilities are actually available in each CLI (image gen, vision)? Tracked per model on the [model cheat sheet](14-model-cheat-sheet.md).
 - **Qoder/Kimi subscription lookup, checked 2026-12-18:** Qoder CLI 1.2.0's `status -o json` reports login but not quota; native `/usage` reports plan and add-on credits. Quotient reads that view through a bounded Linux PTY without submitting a model prompt. Native statusline credits were found in the CLI source but did not emit during testing, so that route is not used. Per-turn Qoder token accounting remains unimplemented.
   - Kimi Code 2.9.0's official `web --json --host 127.0.0.1 --port 0` emits an ephemeral local bearer token and exposes `/api/v1/oauth/usage`. Quotient reads that native endpoint, not cloud OAuth credentials. Kimi K3 uses account-level subscription windows; reported five-hour, weekly and monthly windows are preserved when present, not invented when absent.
   - `usage --provider qoder|kimi` performs authenticated, cached lookup and persists successful quota/credit observations. This adds neither model execution nor MCP tools; the broader repository-doc corrections remain in progress: native file isolation and per-conversation/capped worker execution are implemented, while Docker validation, the dedicated fork driver, source-level stripping and FCM remain pending.
@@ -30,4 +30,4 @@
 
 ---
 
-[← Roadmap](12-roadmap.md) · [Index](../README.md)
+[← Roadmap](12-roadmap.md) · [Index](../README.md) · [Model cheat sheet →](14-model-cheat-sheet.md)

@@ -1,3 +1,4 @@
+import { useModelCheatSheetTarget } from "../cheatsheet/modelCheatSheetTarget";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
@@ -235,6 +236,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
+  const cheatSheetAvailable = useModelCheatSheetTarget() !== null;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
     selectedProject?.members
@@ -277,6 +279,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        ...(cheatSheetAvailable
+          ? [page("SettingsModelCheatSheet", "book", gt`Model cheat sheet`)]
+          : []),
       ],
     },
     {

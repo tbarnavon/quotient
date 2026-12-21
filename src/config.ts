@@ -7,17 +7,22 @@ import { orchestratorSelection } from './types.js';
 
 const absolutePath = z.string().refine(isAbsolute, 'must be an absolute path');
 export const executionProvider = z.enum(['claude', 'codex', 'qoder', 'kimi']);
-export const modelSchema = z.object({
+const modelFields = z.object({
   id: z.string().regex(/^[a-zA-Z0-9._-]+$/),
   name: z.string().min(1).max(100).optional(),
   provider: executionProvider,
   account: z.string().regex(/^[a-zA-Z0-9._-]+$/).optional(),
   context_tokens: z.number().int().positive().optional(),
-  strengths: z.array(z.string().min(1).max(200)).default([]),
   model: z.string().min(1).max(100),
   relative_cost: z.number().positive(),
-  capabilities: z.array(z.enum(['text', 'code', 'vision'])).default(['text', 'code']),
 }).strict();
+// Strengths and capabilities now live in the model cheat sheet. Older saved catalogs and
+// configuration files still carry them, so drop them instead of rejecting the model.
+export const modelSchema = z.preprocess(value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const { strengths: _strengths, capabilities: _capabilities, ...rest } = value as Record<string, unknown>;
+  return rest;
+}, modelFields);
 export const configSchema = z.object({
   data_dir: absolutePath.default(resolve('.quotient')),
   knowledge_dir: absolutePath.default(resolve('knowledge')),
@@ -35,10 +40,10 @@ export const configSchema = z.object({
     parallelism: z.object({ enabled: z.boolean(), max_workers: z.number().int().min(1).max(10), native_subagents: z.boolean() }).strict()
       .default({ enabled: false, max_workers: 1, native_subagents: false }),
   }).strict().default(() => ({ model: 'claude-opus', parallelism: { enabled: false, max_workers: 1, native_subagents: false } })),
-  models: z.array(modelSchema).min(1).default((): z.infer<typeof modelSchema>[] => ([
-    { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 3, capabilities: ['text', 'code'], strengths: [] },
-    { id: 'claude-sonnet', provider: 'claude', model: 'sonnet', relative_cost: 1, capabilities: ['text', 'code'], strengths: [] },
-    { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.3, capabilities: ['text', 'code'], strengths: [] },
+  models: z.array(modelSchema).min(1).default((): z.infer<typeof modelFields>[] => ([
+    { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 3 },
+    { id: 'claude-sonnet', provider: 'claude', model: 'sonnet', relative_cost: 1 },
+    { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.3 },
   ])),
   accounts: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9._-]+$/), provider: executionProvider, credential_home: absolutePath }).strict()).default([]),
   workers: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(60000), max_messages: z.number().int().min(1).max(100).default(10) }).strict().default({ idle_timeout_ms: 60000, max_messages: 10 }),

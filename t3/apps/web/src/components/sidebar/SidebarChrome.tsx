@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  BookOpenCheckIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -45,6 +51,10 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  useModelCheatSheetPendingCount,
+  useModelCheatSheetTarget,
+} from "../cheatsheet/ModelCheatSheetPage";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -238,6 +248,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const cheatSheetSupported = useModelCheatSheetTarget() !== null;
+  const cheatSheetPending = useModelCheatSheetPendingCount();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -264,6 +276,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
     void navigate({ to: "/usage" });
+  };
+
+  const handleCheatSheetClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/cheatsheet" });
   };
 
   const handleBackClick = () => {
@@ -319,6 +336,27 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               icon={<ChartNoAxesColumnIcon />}
               label={gt`Usage`}
               onClick={handleUsageClick}
+            />
+          ) : null}
+          {cheatSheetSupported && !hiddenEntries.includes("cheatSheet") ? (
+            <SidebarUtilityItem
+              icon={
+                <>
+                  <BookOpenCheckIcon />
+                  {cheatSheetPending > 0 ? (
+                    <span
+                      aria-hidden
+                      className="absolute right-1 top-1 size-2 rounded-full bg-info ring-2 ring-sidebar"
+                    />
+                  ) : null}
+                </>
+              }
+              label={
+                cheatSheetPending > 0
+                  ? gt`Model cheat sheet (${{ count: cheatSheetPending }} to review)`
+                  : gt`Model cheat sheet`
+              }
+              onClick={handleCheatSheetClick}
             />
           ) : null}
         </>

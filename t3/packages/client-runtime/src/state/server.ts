@@ -1465,6 +1465,13 @@ export function createServerEnvironmentAtoms<R, E>(
   });
 
   // Read when an item's view opens: the live list holds only the newest runs of every subject.
+  const modelCheatSheet = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:model-cheat-sheet",
+    tag: WS_METHODS.serverGetModelCheatSheet,
+    staleTimeMs: 15_000,
+    // Keeps the pending badge and a running research state current while the page is open.
+    refreshIntervalMs: 60_000,
+  });
   const workflowRunsAbout = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:workflows:about",
     tag: WS_METHODS.workflowsAbout,
@@ -1851,6 +1858,21 @@ export function createServerEnvironmentAtoms<R, E>(
         mode: "singleFlight",
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
       },
+    }),
+    modelCheatSheet,
+    updateModelCheatSheet: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-model-cheat-sheet",
+      tag: WS_METHODS.serverUpdateModelCheatSheet,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(
+            modelCheatSheet({ environmentId, input: { instanceId: input.instanceId } }),
+          ),
+        ),
     }),
     quotientUsageDashboard: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:quotient-usage-dashboard",

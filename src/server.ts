@@ -104,6 +104,8 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         return json(res, 200, await engine.generate(data.workspace, data.model, data.prompt, data.operation, controller.signal));
       }
       if (req.method === 'GET' && req.url === '/models') return json(res, 200, engine.catalog());
+      if (req.method === 'GET' && req.url === '/cheatsheet') return json(res, 200, await engine.cheatSheetView());
+      if (req.method === 'POST' && req.url === '/cheatsheet/actions') return json(res, 200, await engine.applyCheatSheetAction(await body(req)));
       const login = /^\/settings\/native-auth\/([a-z]+)$/.exec(req.url ?? '');
       if (req.method === 'POST' && login && nativeAuth) {
         res.setHeader('Cache-Control', 'no-store');

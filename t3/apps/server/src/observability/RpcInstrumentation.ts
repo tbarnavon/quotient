@@ -118,6 +118,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverSignalProcess]: "server",
   [WS_METHODS.serverReportClientActivity]: "server",
   [WS_METHODS.serverSetOrchestratorModel]: "server",
+  [WS_METHODS.serverGetModelCheatSheet]: "server",
+  [WS_METHODS.serverUpdateModelCheatSheet]: "server",
   [WS_METHODS.serverPrivateAndroidPush]: "server",
   [WS_METHODS.workflowsSubscribe]: "workflows",
   [WS_METHODS.workflowsCounts]: "workflows",
