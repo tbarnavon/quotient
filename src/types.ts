@@ -8,6 +8,11 @@ export type OrchestratorMode = typeof orchestratorModes[number];
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; estimated: boolean };
 export const emptyUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, estimated: false });
 export const totalUsage = (u: Usage): number => u.input + u.output + u.cacheRead + u.cacheWrite;
+/**
+ * Tokens counted against a turn's budget. Every agent step re-reads the cached context, so a
+ * long tool loop piles up cache reads that cost a tenth of fresh input; they count at that rate.
+ */
+export const budgetUsage = (u: Usage): number => u.input + u.output + u.cacheWrite + Math.ceil(u.cacheRead / 10);
 export type Quota = { subscription: string; window: string; percent: number | null; resetsAt: number | null; limited: boolean; source: string };
 export type ProviderEvent =
   | { type: 'session'; id: string }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configSchema } from '../src/config.js';
 import { Store, QuotaNotes } from '../src/store.js';
-import { emptyUsage } from '../src/types.js';
+import { budgetUsage, emptyUsage } from '../src/types.js';
 import { sessionIdentity } from '../src/sessions.js';
 import { readUsageSql } from '../src/analytics-query.js';
 import { usageDashboard } from '../src/usage-dashboard.js';
@@ -278,4 +278,8 @@ test('Claude replies streamed one block per event keep every block and count usa
     .flatMap(event => { const kept = assistantBlock(event, seen); return kept ? claudeEvents(kept) : []; });
   assert.deepEqual(events.map(event => event.type), ['usage', 'text', 'tool']);
   assert.equal(events.filter(event => event.type === 'text').length, 1);
+});
+
+test('turn budgets count cache reads at a tenth, since every agent step re-reads the cached context', () => {
+  assert.equal(budgetUsage({ ...emptyUsage(), input: 1000, output: 500, cacheWrite: 200, cacheRead: 1_000_000 }), 101_700);
 });

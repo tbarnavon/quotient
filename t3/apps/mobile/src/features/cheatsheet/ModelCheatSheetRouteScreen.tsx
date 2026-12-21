@@ -227,7 +227,7 @@ function Research({
             : gt`The orchestrator picks a model with web search. Findings wait for your approval.`)}
       </Text>
       {!research.running && last?.error ? (
-        <Text textRole="footnote" className="text-danger">
+        <Text textRole="footnote" className="text-danger-foreground">
           {last.error}
         </Text>
       ) : null}

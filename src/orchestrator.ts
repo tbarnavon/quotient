@@ -17,7 +17,7 @@ import { qoderAccountWindow } from './usage-lookup.js';
 import { workspace, protectWorkspace, type Sandbox } from './spawner.js';
 import { Store, QuotaNotes, type Chat, type Approval, type RuntimeMode } from './store.js';
 import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orchestratorRunActivity, resumeOrchestratorRun, type OrchestratorRun, type RunWorker } from './orchestrator-run.js';
-import { emptyUsage, loginRejected, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
+import { budgetUsage, emptyUsage, loginRejected, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
 
 export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number };
 const qoderRefreshMs = 10 * 60_000;
@@ -25,6 +25,7 @@ const usesDiscoveredModels = (provider: Model['provider']) => provider === 'code
 export type WorkerStatus = { id: string; model: string; status: string; step: string; done: string; next: string; summary: string; tokens: number; startedAt: number; lastProgressAt: number; failures: number; recentTools: string[]; changedFiles: string[] };
 type WorkerMessage = { id: string; kind: 'question' | 'redirect'; text: string };
 type Worker = { model: Model; reason?: string; checkpoint?: RunWorker; snapshot: WorkerStatus; controller: AbortController; done: Promise<void>; error?: string; sessionId?: string; queue: WorkerMessage[]; messages: number; taskType: TaskType; budgetThreshold: number; idleTimer?: NodeJS.Timeout };
+const researchTokensPerItem = 60_000;
 type ResearchTurn = { targets: Map<string, ModelKey>; guideProviders: Set<string> };
 type Turn = { notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined> };
 type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
@@ -483,6 +484,8 @@ export class Orchestrator {
       if (evaluation.mode === 'standalone') t.budget.max_delegations = 0;
       if (evaluation.mode === 'delegated') t.budget.max_delegations = 1;
     }
+    // Research cannot ask for more budget, so it gets enough for every model and guide it covers.
+    if (research) t.budget.max_tokens = Math.max(t.budget.max_tokens, researchTokensPerItem * (research.targets.size + research.guideProviders.size));
     this.turns.set(chatId, t);
     // Refresh login checks in the background so the routing catalog can leave out logged-out CLIs.
     for (const provider of Object.keys(this.providers) as Model['provider'][]) void this.loggedIn(provider);
@@ -608,8 +611,8 @@ export class Orchestrator {
     let rejectedByProvider = false;
     const started = Date.now();
     usage = { ...emptyUsage(), input: Math.ceil((prompt.length + guidance.length) / 4), estimated: true };
-    this.account(t, totalUsage(usage));
-    if (worker) this.workerUsage(t, worker, totalUsage(usage));
+    this.account(t, budgetUsage(usage));
+    if (worker) this.workerUsage(t, worker, budgetUsage(usage));
     try {
       if (t.tokens >= t.budget.max_tokens) await this.budget(t, signal);
       for await (let event of provider.run({ model: model.model, prompt, instructions: guidance, cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId: role === 'orchestrator' ? t.chat.session_id ?? undefined : worker?.sessionId, mcpUrl: this.toolUrl, mcpToken: token, toolNames: this.allowedTools(context), role, signal })) {
@@ -632,11 +635,11 @@ export class Orchestrator {
         }
         if (event.type === 'usage') {
           if (!hasUsage) {
-            this.account(t, -totalUsage(usage));
-            if (worker) this.workerUsage(t, worker, -totalUsage(usage));
+            this.account(t, -budgetUsage(usage));
+            if (worker) this.workerUsage(t, worker, -budgetUsage(usage));
             usage = emptyUsage();
           }
-          const delta = totalUsage(event.usage);
+          const delta = budgetUsage(event.usage);
           usage = { input: usage.input + event.usage.input, output: usage.output + event.usage.output, cacheRead: usage.cacheRead + event.usage.cacheRead, cacheWrite: usage.cacheWrite + event.usage.cacheWrite, estimated: usage.estimated || event.usage.estimated };
           hasUsage = true; this.account(t, delta);
           if (worker) this.workerUsage(t, worker, delta);
