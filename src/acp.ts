@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Config } from './config.js';
 import { HttpError } from './http.js';
 import type { Chat } from './store.js';
-import { emptyUsage, totalUsage, orchestratorModes, orchestratorSelection, type Event, type OrchestratorSummary, type Usage } from './types.js';
+import { emptyUsage, loginRejected, totalUsage, orchestratorModes, orchestratorSelection, type Event, type OrchestratorSummary, type Usage } from './types.js';
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
 import type { orchestratorRunActivity } from './orchestrator-run.js';
 
@@ -115,7 +115,7 @@ export class AcpBridge {
       if (message.id !== undefined) this.send({ jsonrpc: '2.0', id: message.id, result });
     } catch (error) {
       if (message.id !== undefined) this.send({ jsonrpc: '2.0', id: message.id, error: {
-        // Not -32000: ACP reserves it for auth_required, and clients then hide this message behind "sign in".
+        // -32000 is ACP's auth_required, kept for refused logins; clients hide its message behind "sign in".
         code: error instanceof RpcError ? error.code : error instanceof z.ZodError ? -32602 : -32603,
         message: error instanceof z.ZodError ? 'Invalid method parameters' : error instanceof Error ? error.message : String(error),
         ...(error instanceof RpcError && error.data !== undefined ? { data: error.data } : {}),
@@ -306,6 +306,8 @@ export class AcpBridge {
       await Promise.all(permissionTasks);
       settle(terminal === 'ok' ? 'completed' : 'failed');
       if (terminal === 'cancelled') return { stopReason: 'cancelled' };
+      // ACP's auth_required: T3 shows its sign-in guidance for exactly this case.
+      if (terminal === 'error' && loginRejected.test(diagnostic)) throw new RpcError(-32000, diagnostic);
       if (terminal !== 'ok') throw new RpcError(-32603, diagnostic || `Quotient turn: ${terminal}`, { quotient: { status: terminal, ...(terminal === 'quota_hit' && resetAt !== undefined ? { resetAt: new Date(resetAt).toISOString() } : {}) } });
       const samples = [...mainUsage.values()];
       if (!samples.length || samples.some(sample => !sample.actual)) return { stopReason: 'end_turn' };

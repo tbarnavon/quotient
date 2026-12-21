@@ -48,3 +48,6 @@ export type OrchestratorSummary = {
   decision?: string;
   quotas: Quota[];
 };
+
+/** Provider error text that means the CLI refused its saved login. */
+export const loginRejected = /not (?:logged|signed) in|log ?in again|sign ?in again|please (?:run )?\/?log ?in|invalid[_ ]grant|unauthori[sz]ed|\b401\b|(?:oauth|access|refresh) token (?:has )?(?:expired|was revoked|is invalid)|authentication (?:failed|required|error)/i;

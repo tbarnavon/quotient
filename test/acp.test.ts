@@ -58,6 +58,7 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude', qoder?
         await engine.nativeTool(r.mcpToken, { phase: 'after', id: 'write', name: 'Write', path: 'new.txt' });
       }
       if (r.prompt.trim() === 'fail') { yield { type: 'error', message: 'quota exceeded', rateLimited: true }; }
+      else if (r.prompt.trim().endsWith('expired login')) { yield { type: 'error', message: 'OAuth token has expired. Please run /login' }; }
       else if (r.prompt.trim().endsWith('timed quota')) {
         yield { type: 'quota', quota: { subscription: 'claude', window: 'five_hour', percent: 100, resetsAt: resetAt, limited: true, source: 'cli' } };
         yield { type: 'error', message: 'provider request rejected' };
@@ -403,6 +404,9 @@ test('provider failures and absent top-level terminal events are ACP errors', as
   const f = await fixture(t);
   const failed = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'fail' }] });
   assert.match(failed.error.message, /quota/); assert.equal(failed.error.data.quotient.status, 'quota_hit');
+  assert.equal(failed.error.code, -32603);
+  const expired = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'expired login' }] });
+  assert.equal(expired.error?.code, -32000, JSON.stringify(expired).slice(0, 600)); assert.match(expired.error.message, /expired/);
   const server = createServer((req, res) => { res.end(req.url === '/models' ? JSON.stringify({ defaultModel: 'claude-opus', models: [{ id: 'claude-opus', provider: 'claude', can_orchestrate: true }] }) : req.url === '/chats' ? JSON.stringify({ id: f.id, model: 'claude-opus', workspace: f.path }) : JSON.stringify({ type: 'done', role: 'worker' }) + '\n'); });
   await listen(server, 0, '127.0.0.1'); t.after(() => { server.closeAllConnections(); server.close(); });
   const messages: any[] = []; const bridge = new AcpBridge(f.config, `http://127.0.0.1:${(server.address() as { port: number }).port}`, token, m => messages.push(m));

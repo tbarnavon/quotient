@@ -16,7 +16,7 @@ import { qoderAccountWindow } from './usage-lookup.js';
 import { workspace, protectWorkspace, type Sandbox } from './spawner.js';
 import { Store, QuotaNotes, type Chat, type Approval, type RuntimeMode } from './store.js';
 import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orchestratorRunActivity, resumeOrchestratorRun, type OrchestratorRun, type RunWorker } from './orchestrator-run.js';
-import { emptyUsage, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
+import { emptyUsage, loginRejected, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
 
 export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number };
 const qoderRefreshMs = 10 * 60_000;
@@ -51,7 +51,6 @@ export const toolSchemas = {
   propose_prompt_guide: proposedGuide,
   propose_prompt_guide_change: proposedGuideChange,
 };
-const loginRejected = /not (?:logged|signed) in|log ?in again|sign ?in again|please (?:run )?\/?log ?in|invalid[_ ]grant|unauthori[sz]ed|\b401\b|(?:oauth|access|refresh) token (?:has )?(?:expired|was revoked|is invalid)|authentication (?:failed|required|error)/i;
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
 export const workerTools = ['exec', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
