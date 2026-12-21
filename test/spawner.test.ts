@@ -89,24 +89,25 @@ test('spawner accepts only whitelisted operations and rejects concurrent exec', 
   await assert.rejects(spawner.action({ action: 'exec', id, command: 'pwd' }), /Unknown sandbox/);
 });
 
-test('spawner reserves per-chat worker slots during creation and keeps other chats independent', async t => {
-  const dir = await root(t), chat = randomUUID(); const ids = [randomUUID(), randomUUID(), randomUUID()];
+test('spawner reserves per-chat worker slots up to its ceiling during creation and keeps other chats independent', async t => {
+  const dir = await root(t), chat = randomUUID(); const ids = Array.from({ length: 11 }, () => randomUUID());
   let unblock!: () => void; const gate = new Promise<void>(resolve => { unblock = resolve; });
   let started!: () => void; const ready = new Promise<void>(resolve => { started = resolve; });
-  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir], orchestrator: { parallelism: { enabled: true, max_workers: 2, native_subagents: false } } }), async args => {
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => {
     if (args[0] === 'run' && args.some(arg => arg.startsWith(`quotient-${ids[0]}-`))) { started(); await gate; }
     return ok;
   });
-  const first = spawner.action({ action: 'create', uid: 200001, id: ids[0], chat_id: chat, role: 'worker', workspace: dir });
+  const create = (index: number) => spawner.action({ action: 'create', uid: 200001 + index, id: ids[index], chat_id: chat, role: 'worker', workspace: dir });
+  const first = create(0);
   await ready;
-  await spawner.action({ action: 'create', uid: 200002, id: ids[1], chat_id: chat, role: 'worker', workspace: dir });
-  await assert.rejects(spawner.action({ action: 'create', uid: 200003, id: ids[2], chat_id: chat, role: 'worker', workspace: dir }), /sandbox limit/);
+  for (let index = 1; index < 10; index++) await create(index);
+  await assert.rejects(create(10), /sandbox limit/);
   const otherChat = { action: 'create', uid: 200001, id: randomUUID(), chat_id: randomUUID(), role: 'worker', workspace: dir };
   await assert.rejects(spawner.action(otherChat), /UID belongs to another conversation/);
-  await spawner.action({ ...otherChat, uid: 200004 });
+  await spawner.action({ ...otherChat, uid: 200100 });
   unblock(); await first;
   await spawner.action({ action: 'stop', id: ids[0] });
-  await spawner.action({ action: 'create', uid: 200003, id: ids[2], chat_id: chat, role: 'worker', workspace: dir });
+  await create(10);
   await spawner.close();
 });
 

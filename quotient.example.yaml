@@ -1,39 +1,18 @@
+# Deployment wiring only. Budgets, quota thresholds, workers, parallelism, permissions and timeouts
+# are set in the app under Settings → Quotient; keys for them here only give the starting values.
 data_dir: /data/quotient
 knowledge_dir: /app/knowledge
 scratch_root: /scratch
-runtime:
-  idle_timeout_ms: 300000
-permissions:
-  default_mode: supervised
-  approval_timeout_ms: 60000
-workers:
-  idle_timeout_ms: 60000
-  max_messages: 10
 accounts: []
 workspace_roots:
   - /projects
 server:
   host: 0.0.0.0
   port: 4317
-orchestrator:
-  parallelism:
-    # Fast is available when enabled is true and max_workers is at least 2.
-    enabled: false
-    max_workers: 1
-    native_subagents: false
 sessions:
   launcher: /usr/local/bin/quotient-session
   home_root: /sessions
   credential_home: /home/node
-budget:
-  max_tokens: 100000
-  max_delegations: 3
-  timeout_ms: 600000
-  max_tool_calls: 100
-quota:
-  step_percent: 5
-  switch_percent: 90
-  budget_thresholds: [50, 80]
 spawner:
   url: http://spawner:4318/
   host: 0.0.0.0

@@ -117,7 +117,8 @@ export class DockerSpawner {
           await this.remove(r.id);
         }
         if ([...this.containers.values()].some(container => container.uid === r.uid)) throw new HttpError(409, 'Sandbox UID belongs to another conversation');
-        const limit = r.role === 'worker' && this.config.orchestrator.parallelism.enabled ? this.config.orchestrator.parallelism.max_workers : 1;
+        // The core enforces the operator's worker limit from Settings; this is only the hard ceiling.
+        const limit = r.role === 'worker' ? 10 : 1;
         if ([...this.containers.values()].filter(c => c.chatId === r.chat_id && c.role === r.role).length >= limit) throw new HttpError(409, 'Per-chat sandbox limit reached');
         const container = { path, chatId: r.chat_id, role: r.role, uid: r.uid, ready: false };
         this.containers.set(r.id, container);

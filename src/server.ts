@@ -121,6 +121,12 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         await engine.registerNativeProvider(provider, model, provider === 'qoder' ? 100 : 2_500);
         return json(res, 200, engine.catalog());
       }
+      if (req.url === '/settings/values') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'GET') return json(res, 200, engine.settings.view());
+        if (req.method === 'PUT') return json(res, 200, engine.settings.update(await body(req)));
+        if (req.method === 'DELETE') return json(res, 200, engine.settings.reset());
+      }
       if (req.method === 'PATCH' && req.url === '/settings/orchestrator') {
         const { model } = z.object({ model: z.string().min(1) }).strict().parse(await body(req));
         engine.setOrchestratorModel(model);

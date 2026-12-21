@@ -319,7 +319,7 @@ export class QuotaNotes {
   private pending = new Map<string, Quota>();
   private budgetSeen?: { prompt: string; threshold: number };
   private budgetPending = '';
-  constructor(private step: number) {}
+  constructor(readonly step: number) {}
   update(q: Quota): void {
     const key = `${q.subscription}:${q.window}`;
     const previous = this.seen.get(key);

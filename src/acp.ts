@@ -18,7 +18,10 @@ const envelope = z.object({ jsonrpc: z.literal('2.0'), id: z.union([z.string(), 
 const catalogSchema = z.object({ defaultModel: z.string(), models: z.array(z.object({
   id: z.string(), name: z.string().optional(), provider: z.string(), account: z.string().optional(), can_orchestrate: z.boolean(),
   orchestrator_modes: z.array(z.enum(orchestratorModes)).optional(),
-})).max(257) });
+})).max(257), settings: z.object({
+  default_mode: z.enum(['supervised', 'auto-edits', 'full-access']),
+  approval_timeout_ms: z.number().int().positive(), turn_timeout_ms: z.number().int().positive(),
+}).optional() });
 export const acpScope = z.enum(['orchestrator', 'claude', 'codex', 'qoder', 'kimi']);
 
 export class AcpBridge {
@@ -34,7 +37,7 @@ export class AcpBridge {
     const response = await new Promise<unknown>(resolve => {
       const finish = (value: unknown) => { if (!this.responses.delete(id)) return; this.permissionIds.delete(String(event.id)); clearTimeout(timer); signal.removeEventListener('abort', abort); resolve(value); };
       const abort = () => finish(undefined);
-      const timer = setTimeout(abort, this.config.permissions.approval_timeout_ms);
+      const timer = setTimeout(abort, this.catalog?.settings?.approval_timeout_ms ?? this.config.permissions.approval_timeout_ms);
       this.responses.set(id, finish); this.permissionIds.set(String(event.id), id); signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) { abort(); return; }
       this.send({ jsonrpc: '2.0', id, method: 'session/request_permission', params: {
@@ -83,7 +86,7 @@ export class AcpBridge {
       (!this.scope || (this.scope === 'orchestrator' ? model.id === orchestratorSelection : model.provider === this.scope)));
   }
   private modelState(chat: Chat): Wire {
-    const model = chat.model, mode = chat.runtime_mode ?? this.config.permissions.default_mode;
+    const model = chat.model, mode = chat.runtime_mode ?? this.catalog?.settings?.default_mode ?? this.config.permissions.default_mode;
     const availableModels = this.availableModels().map(m => ({
       modelId: m.id, name: m.name ?? (m.account ? `${m.id} (${m.account})` : m.id),
       description: m.orchestrator_modes ? 'Let Quotient choose models for the task' : `Official ${m.provider} subscription${m.account ? ` (${m.account})` : ''} through Quotient`,
@@ -244,7 +247,7 @@ export class AcpBridge {
     try {
       const response = await fetch(`${this.url.replace(/\/$/, '')}/chats/${id}/turns`, {
         method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resume }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(this.config.budget.timeout_ms + 30000)]), redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout((this.catalog?.settings?.turn_timeout_ms ?? this.config.budget.timeout_ms) + 30000)]), redirect: 'error',
       });
       if (!response.ok) {
         let detail = '';

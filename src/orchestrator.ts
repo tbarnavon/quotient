@@ -7,6 +7,7 @@ import { cliVersion, nativeModelId } from './model-discovery.js';
 import { cheatSheetAction, cheatSheetLimits, ModelCheatSheet, modelKeyOf, modelKeyString, noteKinds, proposedItem, type CheatSheetAction, type ModelKey, type PromptCheatSheet, type ResearchRun } from './cheat-sheet.js';
 import { HttpError } from './http.js';
 import { brief, originalForWorker, instructions } from './prompts.js';
+import { UserSettingsStore } from './settings.js';
 import { sessionIdentity } from './sessions.js';
 import { readUsageSql } from './analytics-query.js';
 import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, proposedGuideChange, guideTarget, targetOf, lineDiff, instructionNames, type GuideTarget, type GuideRow } from './prompting.js';
@@ -149,7 +150,9 @@ export class Orchestrator {
   }
   readonly cheatSheet: ModelCheatSheet;
   readonly prompting: PromptingGuides;
+  readonly settings: UserSettingsStore;
   constructor(readonly config: Config, readonly store: Store, private providers: Record<string, Provider>, private sandbox: Sandbox, public toolUrl = '') {
+    this.settings = new UserSettingsStore(store, config);
     this.cheatSheet = new ModelCheatSheet(store);
     this.prompting = new PromptingGuides(store, config.knowledge_dir);
     const research = this.cheatSheet.lastResearch();
@@ -397,7 +400,9 @@ export class Orchestrator {
     const pendingNativeModels = [...this.discovered].flatMap(([provider, probe]) => probe.pending ? [provider] : []);
     return { defaultModel: orchestratorSelection, orchestratorModel, pendingNativeModels,
       models: [{ id: orchestratorSelection, name: 'Orchestrator', provider: 'quotient', can_orchestrate: models.some(m => m.id === orchestratorModel && m.can_orchestrate), orchestrator_modes: this.fastAvailable ? ['efficient', 'fast'] : ['efficient'] }, ...models],
-      quotas: this.store.quotas(), runtimeModes: ['supervised', 'auto-edits', 'full-access'] };
+      quotas: this.store.quotas(), runtimeModes: ['supervised', 'auto-edits', 'full-access'],
+      // The ACP bridge runs in the client container; it follows these instead of its own copy of the file.
+      settings: { default_mode: this.config.permissions.default_mode, approval_timeout_ms: this.config.permissions.approval_timeout_ms, turn_timeout_ms: this.config.budget.timeout_ms } };
   }
   async createChat(path?: string, modelId = orchestratorSelection, mode?: OrchestratorMode): Promise<Chat> {
     if (mode) this.checkOrchestratorMode(modelId, mode);
@@ -513,7 +518,7 @@ export class Orchestrator {
       }
       if (operation) this.store.recordTask(t.id, t.taskType, `Auxiliary ${operation}`);
       let notes = this.notes.get(chatId);
-      if (!notes) { notes = new QuotaNotes(this.config.quota.step_percent); this.notes.set(chatId, notes); }
+      if (!notes || notes.step !== this.config.quota.step_percent) { notes = new QuotaNotes(this.config.quota.step_percent); this.notes.set(chatId, notes); }
       for (const q of this.store.quotas()) notes.update(q);
       const note = notes.take();
       if (note) this.emit(t, { type: 'quota_note', text: note });
