@@ -96,7 +96,9 @@ export function readBridgeConnection(path: string): z.infer<typeof bridgeConnect
 export function forkEnvironment(home: string): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (/^(QUOTIENT_TOKEN|QUOTIENT_SPAWNER_TOKEN|T3CODE_|VITE_|EXPO_PUBLIC_|OTEL_)/.test(key)) delete env[key];
-  return { ...env, T3CODE_HOME: home, T3CODE_TELEMETRY_ENABLED: 'false', DO_NOT_TRACK: '1' };
+  // The fork starts in the workspace root, which holds projects and is not one itself. Web mode would
+  // otherwise add that folder as a project, with an empty thread, on startup.
+  return { ...env, T3CODE_HOME: home, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: '0', DO_NOT_TRACK: '1' };
 }
 export async function launchFork(home: string, args: string[], development: boolean, workspace: string): Promise<void> {
   const node = join(projectRoot, '.quotient/toolchain/node_modules/node/bin/node');

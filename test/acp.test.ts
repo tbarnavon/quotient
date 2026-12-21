@@ -12,7 +12,7 @@ import { configSchema } from '../src/config.js';
 import { apiServer, listen } from '../src/server.js';
 import { Store } from '../src/store.js';
 import { Orchestrator } from '../src/orchestrator.js';
-import { configureFork, readBridgeConnection } from '../src/t3.js';
+import { configureFork, forkEnvironment, readBridgeConnection } from '../src/t3.js';
 import { orchestratorSelection, type Provider, type RunRequest, type ProviderEvent } from '../src/types.js';
 
 const token = 'not-a-real-secret-for-acp-tests-123456789';
@@ -431,6 +431,10 @@ test('fork configuration refuses symlinks and the live installation without over
   unlinkSync(join(home, 'userdata/settings.json')); symlinkSync(target, join(home, 'userdata/settings.json'));
   assert.throws(() => configureFork(config, configPath, 'http://127.0.0.1:12345', token, home));
   assert.equal(readFileSync(target, 'utf8'), 'untouched');
+});
+
+test('fork startup does not add the workspace root as a project', () => {
+  assert.equal(forkEnvironment('/fork-state').T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD, '0');
 });
 
 test('fork setup keeps credentials out of settings and the actual ACP CLI speaks clean NDJSON', async t => {
