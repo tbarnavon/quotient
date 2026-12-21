@@ -103,6 +103,8 @@ export async function launchFork(home: string, args: string[], development: bool
   const executable = existsSync(node) ? node : process.execPath;
   const entry = join(projectRoot, 't3', development ? 'scripts/dev-runner.ts' : 'apps/server/dist/bin.mjs');
   if (!existsSync(entry)) throw new Error('Build the fork first with npm run fork:build');
+  // Agents run as other users in the same group; without this they could not edit projects T3 creates.
+  if (process.getuid?.() === 0) process.umask(0o002);
   const child = spawn(executable, [entry, ...(development ? ['dev', '--home-dir', home, '--no-seed'] : ['--base-dir', home]), ...args.filter(arg => !development || arg !== '--no-browser')], {
     cwd: development ? join(projectRoot, 't3') : workspace, stdio: 'inherit', env: {
       ...forkEnvironment(home), PATH: `${dirname(executable)}:${process.env.PATH ?? ''}`,

@@ -6,7 +6,7 @@ COPY tsconfig.json ./
 COPY src ./src
 COPY native ./native
 COPY scripts ./scripts
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev && cc -O2 -Wall -Wextra -Werror native/session.c -o /app/quotient-session
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev && cc -O2 -Wall -Wextra -Werror native/session.c -o /app/quotient-session && cc -O2 -Wall -Wextra -Werror native/git.c -o /app/quotient-git
 RUN npm run build && npm prune --omit=dev --ignore-scripts
 
 FROM debian:trixie-slim AS runtime
@@ -99,8 +99,10 @@ WORKDIR /app
 # "~" in the project picker must be a folder that persists and that the core and sandboxes also mount.
 ENV NODE_ENV=production QUOTIENT_CONFIG=/app/quotient.yaml HOME=/projects GH_CONFIG_DIR=/github
 COPY --from=github-cli /usr/local/bin/gh /usr/local/bin/gh
+# Shadows /usr/bin/git for T3, so repositories agents can write to cannot run commands here.
+COPY --from=build /app/quotient-git /usr/local/bin/git
 RUN apt-get update && apt-get install -y --no-install-recommends git libatomic1 && rm -rf /var/lib/apt/lists/* \
-    && install -d -m 0700 /github && git config --system credential.https://github.com.helper '!/usr/local/bin/gh auth git-credential'
+    && install -d -m 0700 /github && git config --system credential.https://github.com.helper '!/usr/local/bin/gh auth git-credential' && ln -s git /usr/local/bin/quotient-askpass
 COPY --from=fork-build /usr/local/bin/node /usr/local/bin/node
 RUN node --version
 COPY --from=build /app/node_modules ./node_modules
