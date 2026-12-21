@@ -263,7 +263,10 @@ export function quotientUsageLimits(
   if (!data.quotas) return undefined;
   const windows: ServerProviderUsageWindow[] = [];
   for (const quota of data.quotas) {
-    if (quota.percent === null) continue;
+    // A window past its reset has refilled. Claude reports no new 5-hour window until the next
+    // message opens one, so showing it as unused keeps it from vanishing in between.
+    const refilled = quota.source === "expired";
+    if (quota.percent === null && !refilled) continue;
     const modelIds = data.models
       .filter(
         (model) =>
@@ -281,9 +284,9 @@ export function quotientUsageLimits(
       id: `${quota.subscription}/${quota.window}`,
       kind,
       label: account ? `${label} · ${account}` : label,
-      usedPercent: quota.percent,
+      usedPercent: refilled ? 0 : (quota.percent ?? 0),
       modelIds,
-      ...(quota.resetsAt !== null
+      ...(quota.resetsAt !== null && !refilled
         ? { resetsAt: DateTime.formatIso(DateTime.makeUnsafe(quota.resetsAt)) }
         : {}),
     });

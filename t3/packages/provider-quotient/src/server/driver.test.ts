@@ -611,7 +611,7 @@ it.effect("normalizes writing output through retained git and title conventions"
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 
-it("attributes observed quota windows to configured account models without inventing unknown percentages", () => {
+it("attributes observed quota windows to configured account models, shows refilled windows and hides unknown percentages", () => {
   const limits = quotientUsageLimits(
     {
       defaultModel: model.id,
@@ -621,6 +621,7 @@ it("attributes observed quota windows to configured account models without inven
         { ...quota, window: "five_hour" },
         { ...quota, window: "seven_day_opus" },
         { ...quota, window: "unknown", percent: null, limited: true },
+        { ...quota, window: "session", percent: null, resetsAt: 1, source: "expired" },
       ],
     },
     "2026-01-01T00:00:00.000Z",
@@ -645,6 +646,13 @@ it("attributes observed quota windows to configured account models without inven
       kind: "weekly",
       label: "Weekly Opus limit · primary",
       usedPercent: 42,
+      modelIds: ["fixture-model"],
+    },
+    {
+      id: "fixture/primary/session",
+      kind: "session",
+      label: "Session limit · primary",
+      usedPercent: 0,
       modelIds: ["fixture-model"],
     },
   ]);
