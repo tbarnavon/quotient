@@ -25,7 +25,7 @@ const usesDiscoveredModels = (provider: Model['provider']) => provider === 'code
 export type WorkerStatus = { id: string; model: string; status: string; step: string; done: string; next: string; summary: string; tokens: number; startedAt: number; lastProgressAt: number; failures: number; recentTools: string[]; changedFiles: string[] };
 type WorkerMessage = { id: string; kind: 'question' | 'redirect'; text: string };
 type Worker = { model: Model; reason?: string; checkpoint?: RunWorker; snapshot: WorkerStatus; controller: AbortController; done: Promise<void>; error?: string; sessionId?: string; queue: WorkerMessage[]; messages: number; taskType: TaskType; budgetThreshold: number; idleTimer?: NodeJS.Timeout };
-const researchTokensPerItem = 60_000;
+const researchPerItem = { tokens: 60_000, toolCalls: 15, ms: 5 * 60_000 };
 type ResearchTurn = { targets: Map<string, ModelKey>; guideProviders: Set<string> };
 type Turn = { notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined> };
 type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
@@ -484,8 +484,15 @@ export class Orchestrator {
       if (evaluation.mode === 'standalone') t.budget.max_delegations = 0;
       if (evaluation.mode === 'delegated') t.budget.max_delegations = 1;
     }
-    // Research cannot ask for more budget, so it gets enough for every model and guide it covers.
-    if (research) t.budget.max_tokens = Math.max(t.budget.max_tokens, researchTokensPerItem * (research.targets.size + research.guideProviders.size));
+    // Research cannot ask for more budget, so every limit grows with the models and guides it covers:
+    // a worker, its tool calls, its tokens and its time for each one.
+    if (research) {
+      const items = research.targets.size + research.guideProviders.size;
+      t.budget.max_tokens = Math.max(t.budget.max_tokens, researchPerItem.tokens * items);
+      t.budget.max_delegations = Math.max(t.budget.max_delegations, Math.min(100, items));
+      t.budget.max_tool_calls = Math.max(t.budget.max_tool_calls, researchPerItem.toolCalls * items);
+      t.budget.timeout_ms = Math.max(t.budget.timeout_ms, researchPerItem.ms * items);
+    }
     this.turns.set(chatId, t);
     // Refresh login checks in the background so the routing catalog can leave out logged-out CLIs.
     for (const provider of Object.keys(this.providers) as Model['provider'][]) void this.loggedIn(provider);
@@ -494,7 +501,7 @@ export class Orchestrator {
     const timer = setTimeout(() => {
       if (t.status !== 'quota_hit') t.status = 'timed_out';
       controller.abort(new Error('Prompt timeout exceeded'));
-    }, this.config.budget.timeout_ms);
+    }, t.budget.timeout_ms);
     try {
       await this.runtimeClosures.get(chatId);
       const canonical = await workspace(chat.workspace, [...this.config.workspace_roots, this.config.scratch_root]);

@@ -218,3 +218,22 @@ test('research skips recently researched models, even after a run that failed pa
   while (s.engine.cheatSheet.lastResearch()?.status === 'running') await new Promise(resolve => setImmediate(resolve));
   await assert.rejects(s.engine.applyCheatSheetAction({ action: 'research.start', model: { provider: opus.provider, model: 'missing' } }), /Unknown model/);
 });
+
+test('a research run can hand each model to its own worker, past the chat turn delegation limit', async t => {
+  let s: ReturnType<typeof setup>;
+  const started: string[] = [];
+  s = setup(t, async function* (r) {
+    if (r.role === 'orchestrator' && r.prompt.includes('Research what these models')) {
+      for (let index = 0; index < 4; index++) {
+        const worker = await s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: `Research model ${index}`, context: '', task_type: 'research' }) as { id: string };
+        started.push(worker.id);
+        await s.engine.tool(r.mcpToken, 'wait_worker', { id: worker.id, timeout_ms: 5000 });
+      }
+    }
+    yield { type: 'done' };
+  });
+  await s.engine.startResearch();
+  while (s.engine.cheatSheet.lastResearch()?.status === 'running') await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started.length, 4);
+  assert.equal(s.engine.cheatSheet.lastResearch()?.status, 'ok');
+});
