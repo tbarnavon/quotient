@@ -157,7 +157,12 @@ export class PromptingGuides {
     const file = target.kind === 'provider' ? providerGuideFiles[target.provider] : target.kind === 'instructions' ? instructionFiles[target.name] : undefined;
     return file ? readKnowledgeFile(this.knowledgeDir, file)?.trim() : undefined;
   }
-  boundaries(): string { return readKnowledgeFile(this.knowledgeDir, 'orchestrator/boundaries.md')?.trim() ?? ''; }
+  boundaries(): string {
+    const text = readKnowledgeFile(this.knowledgeDir, 'orchestrator/boundaries.md')?.trim();
+    // The safety rules ship with the image; a stale knowledge volume or mount can hide them.
+    if (!text) throw new Error(`${this.knowledgeDir}/orchestrator/boundaries.md is missing; models are not started without their safety rules`);
+    return text;
+  }
   models(): string { return readKnowledgeFile(this.knowledgeDir, 'models.md')?.trim() ?? ''; }
 
   row(id: string): GuideRow {

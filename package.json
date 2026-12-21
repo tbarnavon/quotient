@@ -11,7 +11,7 @@
     "quotient": "dist/src/cli.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/dist-package.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test dist/test/*.test.js",
     "start": "node dist/src/cli.js",

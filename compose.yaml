@@ -22,7 +22,6 @@ services:
       - projects:/projects
       - scratch:/scratch
       - data:/data
-      - knowledge:/app/knowledge
       - claude-home:/home/node
       - sessions:/sessions
     healthcheck:
@@ -71,7 +70,6 @@ volumes:
   projects:
   scratch:
   data:
-  knowledge:
   claude-home:
   sessions:
   fork-state:
