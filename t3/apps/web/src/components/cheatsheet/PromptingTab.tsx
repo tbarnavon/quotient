@@ -26,21 +26,13 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { DetailBlock, ExpandRow, TabIntro } from "./ExpandRow";
 
 type Target = { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
 type Apply = (change: PromptingAction) => Promise<boolean>;
 const ANY = "__any__";
 
-export function PromptingTab({
-  target,
-  onResearch,
-  researchRunning,
-}: {
-  readonly target: Target;
-  readonly onResearch: () => Promise<void>;
-  readonly researchRunning: boolean;
-}) {
-  const gt = useGT();
+function usePrompting(target: Target) {
   const { data, error, isPending } = useEnvironmentQuery(
     serverEnvironment.prompting({
       environmentId: target.environmentId,
@@ -57,201 +49,208 @@ export function PromptingTab({
     });
     return result._tag === "Success";
   };
-  if (data === null) {
-    return (
-      <p className="py-12 text-center text-muted-foreground text-sm">
-        {error ?? (isPending ? gt`Loading the prompting guides…` : null)}
-      </p>
-    );
-  }
+  return { data, error, isPending, canWrite, apply };
+}
+
+function Loading({
+  error,
+  isPending,
+}: {
+  readonly error: string | null;
+  readonly isPending: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <p className="py-12 text-center text-muted-foreground text-sm">
+      {error ?? (isPending ? gt`Loading the prompting guides…` : null)}
+    </p>
+  );
+}
+
+/** Guide changes waiting for approval, shown on the Review tab. */
+export function GuideProposals({ target }: { readonly target: Target }) {
+  const { data, canWrite, apply } = usePrompting(target);
+  if (data === null || data.pending.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-2">
+      <TabIntro title={<T>Prompting guide changes</T>}>
+        <T>
+          Proposed by research or by the orchestrator. Nothing reaches a model until you approve it.
+        </T>
+      </TabIntro>
+      <ul className="flex flex-col gap-3">
+        {data.pending.map((proposal) => (
+          <li key={proposal.id}>
+            <ProposalCard proposal={proposal} canWrite={canWrite} apply={apply} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function guideMeta(guide: PromptGuideVersion | null, gt: ReturnType<typeof useGT>, empty: string) {
+  return guide
+    ? gt`Version ${{ version: guide.version }} · ${{ chars: guide.text.length.toLocaleString() }} characters`
+    : empty;
+}
+
+export function GuidesTab({ target }: { readonly target: Target }) {
+  const gt = useGT();
+  const { data, error, isPending, canWrite, apply } = usePrompting(target);
+  if (data === null) return <Loading error={error} isPending={isPending} />;
+  const pendingFor = (matches: (proposal: PromptGuideProposal) => boolean) =>
+    data.pending.filter(matches).length;
   return (
     <div className="flex flex-col gap-8 py-6">
-      <ResearchHint
-        view={data}
-        canWrite={canWrite}
-        running={researchRunning || data.research.running}
-        onResearch={onResearch}
-      />
-      {data.pending.length > 0 ? (
-        <section className="flex flex-col gap-2">
-          <h2 className="font-medium text-sm">
-            <T>Waiting for your review</T>
-          </h2>
-          <p className="text-muted-foreground text-xs">
-            <T>
-              Proposals from research and from the orchestrator. Nothing reaches a model until you
-              approve it, and chats never wait for you.
-            </T>
-          </p>
-          <ul className="flex flex-col gap-3">
-            {data.pending.map((proposal) => (
-              <li key={proposal.id}>
-                <ProposalCard proposal={proposal} canWrite={canWrite} apply={apply} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
       <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-0.5">
-          <h2 className="font-medium text-sm">
-            <T>Model guides</T>
-          </h2>
-          <p className="text-muted-foreground text-xs">
-            {gt`The orchestrator follows these when it writes a brief for a worker. A worker also gets its own guide. Up to ${{ chars: data.limits.promptChars.toLocaleString() }} characters of guides reach the orchestrator; model additions are cut first.`}
-          </p>
-        </div>
-        {data.providers.map((provider) => (
-          <section key={provider.provider} className="flex flex-col gap-3 rounded-lg border p-4">
-            <header className="flex flex-wrap items-center gap-2">
-              <h3 className="font-medium font-mono text-sm">{provider.provider}</h3>
-              {provider.offered ? null : (
-                <Badge variant="warning">
-                  <T>Not currently offered</T>
-                </Badge>
-              )}
-              {provider.researchDue ? (
-                <Badge variant="info">
-                  <T>Research due</T>
-                </Badge>
-              ) : null}
-            </header>
-            <GuideEditor
-              target={{ kind: "provider", provider: provider.provider }}
-              guide={provider.guide}
-              hasDefault={provider.hasDefault}
-              removable
-              limit={data.limits.providerChars}
-              stats={provider.stats}
-              minRuns={data.limits.minRuns}
-              canWrite={canWrite}
-              apply={apply}
-              environment={target}
-            />
-            {provider.models.length > 0 ? (
-              <ul className="flex flex-col gap-2 border-t pt-3">
-                {provider.models.map((model) => (
-                  <li key={model.model} className="flex flex-col gap-1">
-                    <span className="flex flex-wrap items-center gap-2 text-sm">
-                      <span>{model.name}</span>
-                      <span className="font-mono text-muted-foreground text-xs">{model.model}</span>
-                      {model.offered ? null : (
-                        <Badge variant="warning" size="sm">
-                          <T>Not currently offered</T>
-                        </Badge>
-                      )}
-                    </span>
-                    <GuideEditor
-                      target={{ kind: "model", provider: provider.provider, model: model.model }}
-                      guide={model.addition}
-                      hasDefault={false}
-                      removable
-                      limit={data.limits.modelChars}
-                      stats={model.stats}
-                      minRuns={data.limits.minRuns}
-                      canWrite={canWrite}
-                      apply={apply}
-                      environment={target}
-                      emptyLabel={gt`No addition for this model.`}
-                      addLabel={gt`Add addition`}
-                    />
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </section>
-        ))}
+        <TabIntro title={<T>Model guides</T>}>
+          {gt`How to write a task for each CLI's models. The orchestrator follows them when it briefs a worker, and the worker gets its own. Up to ${{ chars: data.limits.promptChars.toLocaleString() }} characters reach the orchestrator; model additions are cut first.`}
+        </TabIntro>
+        <ul className="flex flex-col divide-y rounded-lg border">
+          {data.providers.map((provider) => {
+            const pending = pendingFor(
+              (proposal) =>
+                proposal.target.kind !== "instructions" &&
+                proposal.target.provider === provider.provider,
+            );
+            const additions = provider.models.filter((model) => model.addition !== null).length;
+            return (
+              <ExpandRow
+                key={provider.provider}
+                title={provider.provider}
+                meta={`${guideMeta(provider.guide, gt, gt`No guide yet`)}${
+                  additions > 0 ? ` · ${gt`${{ count: additions }} model additions`}` : ""
+                }`}
+                badges={
+                  <>
+                    {pending > 0 ? (
+                      <Badge variant="info">{gt`${{ count: pending }} to review`}</Badge>
+                    ) : null}
+                    {provider.researchDue ? (
+                      <Badge variant="outline">
+                        <T>Research due</T>
+                      </Badge>
+                    ) : null}
+                    {provider.offered ? null : (
+                      <Badge variant="warning">
+                        <T>Not currently offered</T>
+                      </Badge>
+                    )}
+                  </>
+                }
+              >
+                <GuideEditor
+                  target={{ kind: "provider", provider: provider.provider }}
+                  guide={provider.guide}
+                  hasDefault={provider.hasDefault}
+                  removable
+                  limit={data.limits.providerChars}
+                  stats={provider.stats}
+                  minRuns={data.limits.minRuns}
+                  canWrite={canWrite}
+                  apply={apply}
+                  environment={target}
+                />
+                {provider.models.length > 0 ? (
+                  <DetailBlock
+                    title={<T>Model additions</T>}
+                    hint={<T>Extra advice for one model, sent after the provider guide.</T>}
+                  >
+                    <ul className="flex flex-col divide-y rounded-md border">
+                      {provider.models.map((model) => (
+                        <ExpandRow
+                          key={model.model}
+                          title={model.name}
+                          subtitle={model.model}
+                          meta={guideMeta(model.addition, gt, gt`No addition`)}
+                          muted={model.addition === null}
+                          badges={
+                            model.offered ? null : (
+                              <Badge variant="warning" size="sm">
+                                <T>Not currently offered</T>
+                              </Badge>
+                            )
+                          }
+                        >
+                          <GuideEditor
+                            target={{
+                              kind: "model",
+                              provider: provider.provider,
+                              model: model.model,
+                            }}
+                            guide={model.addition}
+                            hasDefault={false}
+                            removable
+                            limit={data.limits.modelChars}
+                            stats={model.stats}
+                            minRuns={data.limits.minRuns}
+                            canWrite={canWrite}
+                            apply={apply}
+                            environment={target}
+                            emptyLabel={gt`No addition for this model.`}
+                            addLabel={gt`Write an addition`}
+                          />
+                        </ExpandRow>
+                      ))}
+                    </ul>
+                  </DetailBlock>
+                ) : null}
+              </ExpandRow>
+            );
+          })}
+        </ul>
       </section>
 
       <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-0.5">
-          <h2 className="font-medium text-sm">
-            <T>Orchestrator instructions</T>
-          </h2>
-          <p className="text-muted-foreground text-xs">
-            <T>Only you can change these. Research and the orchestrator cannot propose edits.</T>
-          </p>
-        </div>
-        {data.instructions.map((entry) => (
-          <section key={entry.name} className="flex flex-col gap-2 rounded-lg border p-4">
-            <h3 className="font-medium text-sm">{instructionLabel(entry.name, gt)}</h3>
-            <GuideEditor
-              target={{ kind: "instructions", name: entry.name }}
-              guide={entry.guide}
-              hasDefault={entry.hasDefault}
-              removable={false}
-              limit={data.limits.instructionChars}
-              stats={entry.stats}
-              minRuns={data.limits.minRuns}
-              canWrite={canWrite}
-              apply={apply}
-              environment={target}
-            />
-          </section>
-        ))}
-        <section className="flex flex-col gap-2 rounded-lg border border-dashed p-4">
-          <h3 className="font-medium text-sm">
-            <T>Fixed boundaries</T>
-          </h3>
-          <p className="text-muted-foreground text-xs">
-            <T>
-              Always sent after the guides. They come with the server installation and cannot be
-              edited here.
-            </T>
-          </p>
-          <GuideText text={data.boundaries} />
-        </section>
+        <TabIntro title={<T>Orchestrator instructions</T>}>
+          <T>
+            How the orchestrator rewrites tasks, picks models and delegates. Only you can change
+            these.
+          </T>
+        </TabIntro>
+        <ul className="flex flex-col divide-y rounded-lg border">
+          {data.instructions.map((entry) => (
+            <ExpandRow
+              key={entry.name}
+              title={instructionLabel(entry.name, gt)}
+              meta={guideMeta(entry.guide, gt, gt`Not set`)}
+            >
+              <GuideEditor
+                target={{ kind: "instructions", name: entry.name }}
+                guide={entry.guide}
+                hasDefault={entry.hasDefault}
+                removable={false}
+                limit={data.limits.instructionChars}
+                stats={entry.stats}
+                minRuns={data.limits.minRuns}
+                canWrite={canWrite}
+                apply={apply}
+                environment={target}
+              />
+            </ExpandRow>
+          ))}
+          <ExpandRow
+            title={<T>Fixed boundaries</T>}
+            meta={
+              <T>Always sent after the guides. Part of the server installation, not editable.</T>
+            }
+          >
+            <GuideText text={data.boundaries} />
+          </ExpandRow>
+        </ul>
       </section>
-
-      <BriefHistory target={target} view={data} />
     </div>
   );
 }
 
-function ResearchHint({
-  view,
-  canWrite,
-  running,
-  onResearch,
-}: {
-  readonly view: PromptingView;
-  readonly canWrite: boolean;
-  readonly running: boolean;
-  readonly onResearch: () => Promise<void>;
-}) {
-  const gt = useGT();
-  const [starting, setStarting] = useState(false);
-  const due = view.research.dueGuides;
+export function BriefsTab({ target }: { readonly target: Target }) {
+  const { data, error, isPending } = usePrompting(target);
+  if (data === null) return <Loading error={error} isPending={isPending} />;
   return (
-    <section className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-sm">
-        <span className="font-medium">
-          {running
-            ? gt`Research is running`
-            : due > 0
-              ? gt`Research due for ${{ due }} provider guides`
-              : gt`Guide research is up to date`}
-        </span>
-        <span className="text-muted-foreground text-xs">
-          <T>
-            Research now also checks each provider's official prompting documentation and proposes
-            guide changes for your review.
-          </T>
-        </span>
-      </div>
-      <Button
-        size="sm"
-        variant={due > 0 ? "default" : "outline"}
-        disabled={!canWrite || running || starting}
-        onClick={() => {
-          setStarting(true);
-          void onResearch().finally(() => setStarting(false));
-        }}
-      >
-        <T>Research now</T>
-      </Button>
-    </section>
+    <div className="py-6">
+      <BriefHistory target={target} view={data} />
+    </div>
   );
 }
 

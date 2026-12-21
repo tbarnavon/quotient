@@ -12,8 +12,8 @@ import type {
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
-import { useState } from "react";
+import { ExternalLinkIcon, PlusIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../../state/environments";
@@ -30,10 +30,13 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { PromptingTab } from "./PromptingTab";
+import { DetailBlock, ExpandRow, TabIntro } from "./ExpandRow";
+import { BriefsTab, GuideProposals, GuidesTab } from "./PromptingTab";
 
 type Target = { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
 type Apply = (change: ModelCheatSheetAction) => Promise<boolean>;
+export type CheatSheetTab = "review" | "models" | "guides" | "briefs";
+const TABS: ReadonlyArray<CheatSheetTab> = ["review", "models", "guides", "briefs"];
 const ALL_PROJECTS = "__all__";
 const GLOBAL_SCOPE = "__global__";
 
@@ -57,7 +60,7 @@ export function useModelCheatSheetTarget(): Target | null {
   return null;
 }
 
-/** Everything waiting for review or research on both tabs, for the sidebar badge. */
+/** Everything waiting for review or research, for the sidebar badge. */
 export function useModelCheatSheetPendingCount(): number {
   const target = useModelCheatSheetTarget();
   const { data } = useEnvironmentQuery(
@@ -76,6 +79,15 @@ export function useModelCheatSheetPendingCount(): number {
     : 0;
 }
 
+const compact = new Intl.NumberFormat(undefined, { notation: "compact" });
+
+function pendingOf(card: ModelCheatSheetCard) {
+  return (
+    card.items.filter((item) => item.status === "pending").length +
+    card.notes.filter((note) => note.status === "pending").length
+  );
+}
+
 export function ModelCheatSheetPage() {
   const gt = useGT();
   const target = useModelCheatSheetTarget();
@@ -90,15 +102,15 @@ export function ModelCheatSheetPage() {
   const command = serverEnvironment.updateModelCheatSheet;
   const canWrite = useAtomValue(command.permissionAtom(target?.environmentId ?? null));
   const run = useAtomCommand(command);
-  const [project, setProject] = useState(ALL_PROJECTS);
-  const tab = useSearch({ from: "/_chat/cheatsheet" }).tab ?? "models";
+  const reviewCount = data ? data.pendingCount + data.prompting.pendingCount : 0;
+  const requested = useSearch({ from: "/_chat/cheatsheet" }).tab;
+  // The opening tab is picked once, so clearing the last review item does not switch tabs.
+  const [opening, setOpening] = useState<CheatSheetTab | null>(null);
+  if (opening === null && data) setOpening(reviewCount > 0 ? "review" : "models");
+  const tab: CheatSheetTab = requested ?? opening ?? "models";
   const navigate = useNavigate();
-  const setTab = (next: "models" | "prompting") =>
-    void navigate({
-      to: "/cheatsheet",
-      search: next === "prompting" ? { tab: next } : {},
-      replace: true,
-    });
+  const setTab = (next: CheatSheetTab) =>
+    void navigate({ to: "/cheatsheet", search: { tab: next }, replace: true });
   const apply: Apply = async (change) => {
     if (target === null) return false;
     const result = await run({
@@ -107,11 +119,17 @@ export function ModelCheatSheetPage() {
     });
     return result._tag === "Success";
   };
+  const labels: Record<CheatSheetTab, string> = {
+    review: reviewCount > 0 ? gt`Review (${{ count: reviewCount }})` : gt`Review`,
+    models: gt`Models`,
+    guides: gt`Guides`,
+    briefs: gt`Briefs`,
+  };
 
   return (
     <AppRouteModal label={gt`Model cheat sheet`}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex min-h-12 shrink-0 items-center gap-2 border-b ps-5 pe-2">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b ps-5 pe-2 py-1.5">
           <h1 className="min-w-0 flex-1 truncate font-medium text-sm">
             <T>Model cheat sheet</T>
           </h1>
@@ -121,23 +139,18 @@ export function ModelCheatSheetPage() {
               variant="segmented"
               value={[tab]}
               onValueChange={(value) => {
-                const next = value[0];
-                if (next === "models" || next === "prompting") setTab(next);
+                const next = TABS.find((entry) => entry === value[0]);
+                if (next) setTab(next);
               }}
             >
-              <Toggle value="models">
-                <T>Models</T>
-              </Toggle>
-              <Toggle value="prompting">
-                {data && data.prompting.pendingCount + data.prompting.dueGuides > 0
-                  ? gt`Prompting (${{ count: data.prompting.pendingCount + data.prompting.dueGuides }})`
-                  : gt`Prompting`}
-              </Toggle>
+              {TABS.map((entry) => (
+                <Toggle key={entry} value={entry}>
+                  {labels[entry]}
+                </Toggle>
+              ))}
             </ToggleGroup>
           ) : null}
-          {data && tab === "models" ? (
-            <ProjectFilter projects={data.projects} value={project} onChange={setProject} />
-          ) : null}
+          {data ? <ResearchButton sheet={data} canWrite={canWrite} apply={apply} /> : null}
           <AppRouteModalClose />
         </header>
         <ScrollArea className="min-h-0 flex-1" observeContent>
@@ -146,25 +159,280 @@ export function ModelCheatSheetPage() {
               <p className="py-12 text-center text-muted-foreground text-sm">
                 <T>Connect a Quotient server to see its model cheat sheet.</T>
               </p>
-            ) : tab === "prompting" ? (
-              <PromptingTab
-                target={target}
-                researchRunning={data?.research.running ?? false}
-                onResearch={async () => {
-                  await apply({ action: "research.start" });
-                }}
-              />
+            ) : tab === "guides" ? (
+              <GuidesTab target={target} />
+            ) : tab === "briefs" ? (
+              <BriefsTab target={target} />
             ) : data === null ? (
               <p className="py-12 text-center text-muted-foreground text-sm">
                 {error ?? (isPending ? gt`Loading the cheat sheet…` : null)}
               </p>
+            ) : tab === "review" ? (
+              <ReviewTab sheet={data} target={target} canWrite={canWrite} apply={apply} />
             ) : (
-              <CheatSheetBody sheet={data} project={project} canWrite={canWrite} apply={apply} />
+              <ModelsTab sheet={data} canWrite={canWrite} apply={apply} />
             )}
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
     </AppRouteModal>
+  );
+}
+
+function ResearchButton({
+  sheet,
+  canWrite,
+  apply,
+}: {
+  readonly sheet: ModelCheatSheet;
+  readonly canWrite: boolean;
+  readonly apply: Apply;
+}) {
+  const gt = useGT();
+  const [starting, setStarting] = useState(false);
+  const { research } = sheet;
+  const due = research.dueModels + sheet.prompting.dueGuides;
+  const running = research.running || starting;
+  return (
+    <Button
+      size="sm"
+      variant={due > 0 && !running ? "default" : "outline"}
+      disabled={!canWrite || running || research.blockedReason !== null}
+      title={
+        research.blockedReason ??
+        gt`Look up models and prompting guides online. Findings wait for your review.`
+      }
+      onClick={() => {
+        setStarting(true);
+        void apply({ action: "research.start" }).finally(() => setStarting(false));
+      }}
+    >
+      {running ? <T>Researching…</T> : <T>Research</T>}
+    </Button>
+  );
+}
+
+function ResearchStatus({ sheet }: { readonly sheet: ModelCheatSheet }) {
+  const gt = useGT();
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const { research } = sheet;
+  const due = research.dueModels;
+  const dueGuides = sheet.prompting.dueGuides;
+  const last = research.lastRun;
+  const failed = !research.running && last !== null && last.status !== "ok";
+  return (
+    <section className="flex flex-col gap-1 rounded-lg border p-3 text-sm">
+      <span className="font-medium">
+        {research.running
+          ? gt`Research is running. Findings will appear here.`
+          : due > 0 && dueGuides > 0
+            ? gt`${{ due }} models and ${{ guides: dueGuides }} guides are due for research`
+            : due > 0
+              ? gt`${{ due }} models are due for research`
+              : dueGuides > 0
+                ? gt`${{ guides: dueGuides }} guides are due for research`
+                : gt`Research is up to date`}
+      </span>
+      <span className="text-muted-foreground text-xs">
+        {research.blockedReason ??
+          (last
+            ? failed
+              ? gt`The last run (${{ when: formatDateTimeTimestamp(new Date(last.startedAt).toISOString(), timestampFormat) }}) did not finish:`
+              : gt`Last run ${{ when: formatDateTimeTimestamp(new Date(last.startedAt).toISOString(), timestampFormat) }}.`
+            : gt`Research looks models and prompting guides up online. A run covers up to 12 models.`)}
+      </span>
+      {failed && last?.error ? (
+        <span className="break-words text-destructive-foreground text-xs">{last.error}</span>
+      ) : null}
+    </section>
+  );
+}
+
+function ReviewTab({
+  sheet,
+  target,
+  canWrite,
+  apply,
+}: {
+  readonly sheet: ModelCheatSheet;
+  readonly target: Target;
+  readonly canWrite: boolean;
+  readonly apply: Apply;
+}) {
+  const groups = sheet.models
+    .filter((card) => !card.blocked)
+    .map((card) => ({
+      card,
+      items: card.items.filter((item) => item.status === "pending"),
+      notes: card.notes.filter((note) => note.status === "pending"),
+    }))
+    .filter((group) => group.items.length + group.notes.length > 0);
+  const empty = groups.length === 0 && sheet.prompting.pendingCount === 0;
+  return (
+    <div className="flex flex-col gap-8 py-6">
+      <ResearchStatus sheet={sheet} />
+      {empty ? (
+        <p className="py-6 text-center text-muted-foreground text-sm">
+          <T>
+            Nothing waiting for you. Research and the orchestrator put what they learn here for your
+            approval.
+          </T>
+        </p>
+      ) : null}
+      {groups.length > 0 ? (
+        <section className="flex flex-col gap-3">
+          <TabIntro title={<T>Model findings and notes</T>}>
+            <T>
+              Approve what the orchestrator should rely on when it picks a model. Nothing is used
+              until you approve it.
+            </T>
+          </TabIntro>
+          {groups.map(({ card, items, notes }) => (
+            <article key={`${card.provider}/${card.model}`} className="rounded-lg border">
+              <header className="flex flex-wrap items-baseline gap-2 border-b px-3 py-2">
+                <span className="font-medium text-sm">{card.name}</span>
+                <span className="font-mono text-muted-foreground text-xs">
+                  {card.provider} · {card.model}
+                </span>
+              </header>
+              <ul className="flex flex-col divide-y">
+                {items.map((item) => (
+                  <li key={item.id} className="px-3 py-2">
+                    <ItemRow item={item} canWrite={canWrite} apply={apply} />
+                  </li>
+                ))}
+                {notes.map((note) => (
+                  <li key={note.id} className="px-3 py-2">
+                    <NoteRow
+                      note={note}
+                      projects={sheet.projects}
+                      canWrite={canWrite}
+                      apply={apply}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </section>
+      ) : null}
+      <GuideProposals target={target} />
+    </div>
+  );
+}
+
+type ModelFilter = "all" | "due" | "review";
+
+function ModelsTab({
+  sheet,
+  canWrite,
+  apply,
+}: {
+  readonly sheet: ModelCheatSheet;
+  readonly canWrite: boolean;
+  readonly apply: Apply;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ModelFilter>("all");
+  const [project, setProject] = useState(ALL_PROJECTS);
+  const needle = query.trim().toLowerCase();
+  const matches = (card: ModelCheatSheetCard) =>
+    needle === "" || `${card.name} ${card.provider} ${card.model}`.toLowerCase().includes(needle);
+  const active = sheet.models.filter((card) => !card.blocked && matches(card));
+  const shown = active.filter((card) =>
+    filter === "due" ? card.researchDue : filter === "review" ? pendingOf(card) > 0 : true,
+  );
+  const blocked = sheet.models.filter((card) => card.blocked && matches(card));
+  const visibleNote = (note: ModelNote) =>
+    project === ALL_PROJECTS || note.scope === null || note.scope === project;
+  const filters: Record<ModelFilter, string> = {
+    all: gt`All (${{ count: active.length }})`,
+    due: gt`Research due (${{ count: active.filter((card) => card.researchDue).length }})`,
+    review: gt`To review (${{ count: active.filter((card) => pendingOf(card) > 0).length }})`,
+  };
+  return (
+    <div className="flex flex-col gap-4 py-6">
+      <TabIntro title={<T>Models the orchestrator can use</T>}>
+        <T>
+          What Quotient knows about each model: what it can do, what it is good at, and notes you or
+          the orchestrator wrote. Open a model to edit it or block it.
+        </T>
+      </TabIntro>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          size="sm"
+          className="min-w-48 flex-1 sm:max-w-72"
+          type="search"
+          aria-label={gt`Search models`}
+          placeholder={gt`Search models`}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <ToggleGroup
+          aria-label={gt`Show`}
+          variant="segmented"
+          value={[filter]}
+          onValueChange={(value) => {
+            const next = (["all", "due", "review"] as const).find((entry) => entry === value[0]);
+            if (next) setFilter(next);
+          }}
+        >
+          {(Object.keys(filters) as ModelFilter[]).map((entry) => (
+            <Toggle key={entry} value={entry}>
+              {filters[entry]}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+        {sheet.projects.length > 0 ? (
+          <ProjectFilter projects={sheet.projects} value={project} onChange={setProject} />
+        ) : null}
+      </div>
+      {shown.length === 0 ? (
+        <p className="py-6 text-center text-muted-foreground text-sm">
+          <T>No models match.</T>
+        </p>
+      ) : (
+        <ul className="flex flex-col divide-y rounded-lg border">
+          {shown.map((card) => (
+            <ModelRow
+              key={`${card.provider}/${card.model}`}
+              card={card}
+              sheet={sheet}
+              visibleNote={visibleNote}
+              canWrite={canWrite}
+              apply={apply}
+            />
+          ))}
+        </ul>
+      )}
+      {blocked.length > 0 ? (
+        <ul className="flex flex-col divide-y rounded-lg border">
+          <ExpandRow
+            title={gt`Blocked (${{ count: blocked.length }})`}
+            meta={<T>The orchestrator never starts workers on these.</T>}
+            muted
+          >
+            <ul className="flex flex-col divide-y rounded-md border">
+              {blocked.map((card) => (
+                <li
+                  key={`${card.provider}/${card.model}`}
+                  className="flex items-center gap-2 px-3 py-2"
+                >
+                  <span className="min-w-0 flex-1 text-muted-foreground text-sm">
+                    {card.name}{" "}
+                    <span className="font-mono text-xs">
+                      {card.provider} · {card.model}
+                    </span>
+                  </span>
+                  {canWrite ? <BlockButton card={card} apply={apply} /> : null}
+                </li>
+              ))}
+            </ul>
+          </ExpandRow>
+        </ul>
+      ) : null}
+    </div>
   );
 }
 
@@ -178,12 +446,14 @@ function ProjectFilter({
   readonly onChange: (value: string) => void;
 }) {
   const gt = useGT();
-  const label = gt`Project`;
+  const label = gt`Notes for project`;
   const active = projects.find((project) => project.path === value);
   return (
     <Select value={value} onValueChange={(next) => next && onChange(next)}>
       <SelectTrigger aria-label={label} size="sm" className="w-auto max-w-56">
-        <SelectValue>{active?.name ?? gt`All projects`}</SelectValue>
+        <SelectValue>
+          {active ? gt`Notes for ${{ name: active.name }}` : gt`Notes for all projects`}
+        </SelectValue>
       </SelectTrigger>
       <SelectPopup>
         <SelectItem value={ALL_PROJECTS}>{gt`All projects`}</SelectItem>
@@ -197,127 +467,76 @@ function ProjectFilter({
   );
 }
 
-function CheatSheetBody({
-  sheet,
-  project,
-  canWrite,
-  apply,
-}: {
-  readonly sheet: ModelCheatSheet;
-  readonly project: string;
-  readonly canWrite: boolean;
-  readonly apply: Apply;
-}) {
-  const visibleNote = (note: ModelNote) =>
-    project === ALL_PROJECTS || note.scope === null || note.scope === project;
-  const pending = sheet.models.flatMap((card) =>
-    card.blocked
-      ? []
-      : [
-          ...card.items
-            .filter((item) => item.status === "pending")
-            .map((item) => ({ card, item, note: null })),
-          ...card.notes
-            .filter((note) => note.status === "pending" && visibleNote(note))
-            .map((note) => ({ card, item: null, note })),
-        ],
-  );
-  return (
-    <div className="flex flex-col gap-6 py-6">
-      <ResearchPanel sheet={sheet} canWrite={canWrite} apply={apply} />
-      {pending.length > 0 ? (
-        <section className="flex flex-col gap-2">
-          <h2 className="font-medium text-sm">
-            <T>Waiting for your review</T>
-          </h2>
-          <ul className="flex flex-col divide-y rounded-lg border">
-            {pending.map(({ card, item, note }) => (
-              <li key={item?.id ?? note?.id} className="flex flex-col gap-1 p-3">
-                <span className="text-muted-foreground text-xs">{card.name}</span>
-                {item ? (
-                  <ItemRow item={item} canWrite={canWrite} apply={apply} />
-                ) : note ? (
-                  <NoteRow
-                    note={note}
-                    projects={sheet.projects}
-                    canWrite={canWrite}
-                    apply={apply}
-                  />
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      {sheet.models.map((card) => (
-        <ModelCard
-          key={`${card.provider}/${card.model}`}
-          card={card}
-          sheet={sheet}
-          visibleNote={visibleNote}
-          canWrite={canWrite}
-          apply={apply}
-        />
-      ))}
-    </div>
-  );
+function costLabel(card: ModelCheatSheetCard, gt: ReturnType<typeof useGT>) {
+  if (card.cost.creditMultiplier === 0) return gt`Free`;
+  if (card.cost.creditMultiplier !== null)
+    return gt`${{ rate: card.cost.creditMultiplier }}× credits`;
+  if (card.cost.relativeCost !== null) return gt`Relative cost ${{ cost: card.cost.relativeCost }}`;
+  return null;
 }
 
-function ResearchPanel({
+function ModelRow({
+  card,
   sheet,
+  visibleNote,
   canWrite,
   apply,
 }: {
+  readonly card: ModelCheatSheetCard;
   readonly sheet: ModelCheatSheet;
+  readonly visibleNote: (note: ModelNote) => boolean;
   readonly canWrite: boolean;
   readonly apply: Apply;
 }) {
   const gt = useGT();
-  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const [starting, setStarting] = useState(false);
-  const { research } = sheet;
-  const due = research.dueModels;
-  const dueGuides = sheet.prompting.dueGuides;
-  const last = research.lastRun;
-  const start = async () => {
-    setStarting(true);
-    try {
-      await apply({ action: "research.start" });
-    } finally {
-      setStarting(false);
-    }
-  };
+  const approved = card.items.filter((item) => item.status === "approved");
+  const strengths = approved.filter((item) => item.kind === "strength").length;
+  const weaknesses = approved.filter((item) => item.kind === "weakness").length;
+  const notes = card.notes.filter((note) => note.status === "approved" && visibleNote(note)).length;
+  const pending = pendingOf(card);
+  const summary = [
+    costLabel(card, gt),
+    card.contextTokens ? gt`${{ tokens: compact.format(card.contextTokens.value) }} context` : null,
+    card.vision?.value ? gt`reads images` : null,
+    strengths > 0 ? gt`${{ count: strengths }} strengths` : null,
+    weaknesses > 0 ? gt`${{ count: weaknesses }} weaknesses` : null,
+    notes > 0 ? gt`${{ count: notes }} notes` : null,
+    strengths + weaknesses + notes === 0 ? gt`nothing known yet` : null,
+  ].filter((entry) => entry !== null);
   return (
-    <section className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-sm">
-        <span className="font-medium">
-          {research.running
-            ? gt`Model research is running`
-            : due > 0
-              ? gt`Research due for ${{ due }} models`
-              : dueGuides > 0
-                ? gt`Research due for ${{ due: dueGuides }} provider guides`
-                : gt`Model research is up to date`}
-        </span>
-        <span className="text-muted-foreground text-xs">
-          {research.blockedReason ??
-            (last
-              ? gt`Last run ${{ when: formatDateTimeTimestamp(new Date(last.startedAt).toISOString(), timestampFormat) }}: ${{ status: last.status }}`
-              : gt`The orchestrator picks a model with web search. Findings wait for your approval.`)}
-        </span>
-        {!research.running && last?.error ? (
-          <span className="break-words text-destructive text-xs">{last.error}</span>
-        ) : null}
-      </div>
-      <Button
-        size="sm"
-        variant={due + dueGuides > 0 ? "default" : "outline"}
-        disabled={!canWrite || research.running || starting || research.blockedReason !== null}
-        onClick={() => void start()}
-      >
-        <T>Research now</T>
-      </Button>
-    </section>
+    <ExpandRow
+      title={card.name}
+      subtitle={`${card.provider} · ${card.model}`}
+      meta={summary.join(" · ")}
+      badges={
+        <>
+          {pending > 0 ? <Badge variant="info">{gt`${{ count: pending }} to review`}</Badge> : null}
+          {card.loggedIn === false ? (
+            <Badge variant="warning">
+              <T>Signed out</T>
+            </Badge>
+          ) : null}
+          {card.offered ? null : (
+            <Badge variant="warning">
+              <T>Not offered</T>
+            </Badge>
+          )}
+          {card.researchDue ? (
+            <Badge variant="outline">
+              <T>Research due</T>
+            </Badge>
+          ) : null}
+        </>
+      }
+    >
+      <ModelDetail
+        card={card}
+        sheet={sheet}
+        visibleNote={visibleNote}
+        canWrite={canWrite}
+        apply={apply}
+      />
+    </ExpandRow>
   );
 }
 
@@ -328,17 +547,10 @@ function BlockButton({
   readonly card: ModelCheatSheetCard;
   readonly apply: Apply;
 }) {
-  const gt = useGT();
   return (
     <Button
       size="xs"
-      variant={card.blocked ? "outline" : "ghost-muted"}
-      className="ms-auto"
-      title={
-        card.blocked
-          ? gt`Let the orchestrator start workers on this model again`
-          : gt`Stop the orchestrator from starting workers on this model`
-      }
+      variant={card.blocked ? "outline" : "ghost-destructive"}
       onClick={() =>
         void apply({
           action: "model.block",
@@ -348,12 +560,21 @@ function BlockButton({
         })
       }
     >
-      {card.blocked ? <T>Unblock</T> : <T>Block</T>}
+      {card.blocked ? <T>Unblock</T> : <T>Block for the orchestrator</T>}
     </Button>
   );
 }
 
-function ModelCard({
+function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className="text-muted-foreground text-xs">{label}</dt>
+      <dd className="flex flex-wrap items-center gap-1 text-sm">{children}</dd>
+    </div>
+  );
+}
+
+function ModelDetail({
   card,
   sheet,
   visibleNote,
@@ -368,6 +589,7 @@ function ModelCard({
 }) {
   const gt = useGT();
   const [showDismissed, setShowDismissed] = useState(false);
+  const [adding, setAdding] = useState<"item" | "note" | null>(null);
   const shownItems = card.items.filter(
     (item) =>
       item.status === "approved" && item.kind !== "vision" && item.kind !== "context_tokens",
@@ -379,117 +601,65 @@ function ModelCard({
   ];
   const yes = gt`Yes`;
   const no = gt`No`;
-  if (card.blocked) {
-    return (
-      <section className="flex flex-wrap items-center gap-2 rounded-lg border p-4">
-        <h2 className="font-medium text-muted-foreground">{card.name}</h2>
-        {canWrite ? <BlockButton card={card} apply={apply} /> : null}
-      </section>
-    );
-  }
+  const cost = costLabel(card, gt);
+  const addButton = (kind: "item" | "note") =>
+    canWrite ? (
+      <Button
+        size="xs"
+        variant="ghost-muted"
+        onClick={() => setAdding(adding === kind ? null : kind)}
+      >
+        <PlusIcon />
+        <T>Add</T>
+      </Button>
+    ) : null;
   return (
-    <section className="flex flex-col gap-4 rounded-lg border p-4">
-      <header className="flex flex-wrap items-center gap-2">
-        <h2 className="font-medium">{card.name}</h2>
-        <span className="font-mono text-muted-foreground text-xs">
-          {card.provider} · {card.model}
-        </span>
-        {card.offered ? null : (
-          <Badge variant="warning">
-            <T>Not currently offered</T>
-          </Badge>
-        )}
-        {card.loggedIn === false ? (
-          <Badge variant="warning">
-            <T>Not logged in</T>
-          </Badge>
-        ) : null}
-        {card.researchDue ? (
-          <Badge variant="info">
-            <T>Research due</T>
-          </Badge>
-        ) : null}
-        {card.cliVersion ? (
-          <Badge variant="outline">{gt`CLI ${{ version: card.cliVersion }}`}</Badge>
-        ) : null}
-        {canWrite ? <BlockButton card={card} apply={apply} /> : null}
-      </header>
-
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">
-          <T>Quotient can send it</T>
-        </dt>
-        <dd className="flex flex-wrap gap-1">
-          {card.adapter ? (
-            <>
-              {card.canOrchestrate ? <Chip label={gt`Can orchestrate`} /> : null}
-              <Chip label={card.adapter.nativeFiles ? gt`Native file tools` : gt`Files via MCP`} />
-              {card.adapter.webSearch ? <Chip label={gt`Web search`} /> : null}
-              <Chip
-                label={card.adapter.image ? gt`Images` : gt`No images`}
-                muted={!card.adapter.image}
-              />
-              {card.adapter.audio ? <Chip label={gt`Audio`} /> : null}
-              <Source kind="adapter" />
-            </>
-          ) : (
-            <span className="text-muted-foreground">
-              <T>Unknown: this CLI is not configured</T>
-            </span>
-          )}
-        </dd>
-        <dt className="text-muted-foreground">
-          <T>Reads images</T>
-        </dt>
-        <dd>
+    <>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+        <Fact label={gt`Can orchestrate`}>{card.canOrchestrate ? yes : no}</Fact>
+        <Fact label={gt`Works on files`}>
+          {card.adapter
+            ? card.adapter.nativeFiles
+              ? gt`With its own tools`
+              : gt`Through Quotient`
+            : gt`Unknown`}
+        </Fact>
+        <Fact label={gt`Web search`}>
+          {card.adapter ? (card.adapter.webSearch ? yes : no) : gt`Unknown`}
+        </Fact>
+        <Fact label={gt`Reads images`}>
           {card.vision ? (
             <>
               {card.vision.value ? yes : no} <Source kind={card.vision.source} />
             </>
           ) : (
-            <Unknown />
+            gt`Unknown`
           )}
-        </dd>
-        <dt className="text-muted-foreground">
-          <T>Context size</T>
-        </dt>
-        <dd>
+        </Fact>
+        <Fact label={gt`Context size`}>
           {card.contextTokens ? (
             <>
               {gt`${{ tokens: card.contextTokens.value.toLocaleString() }} tokens`}{" "}
               <Source kind={card.contextTokens.source} />
             </>
           ) : (
-            <Unknown />
+            gt`Unknown`
           )}
-        </dd>
-        <dt className="text-muted-foreground">
-          <T>Cost</T>
-        </dt>
-        <dd className="flex flex-wrap items-center gap-1">
-          {card.cost.creditMultiplier !== null ? (
-            <>
-              {gt`${{ rate: card.cost.creditMultiplier }}× credits`} <Source kind="provider" />
-            </>
-          ) : card.cost.relativeCost !== null ? (
-            <>
-              {gt`Relative cost ${{ cost: card.cost.relativeCost }}`} <Source kind="estimate" />
-            </>
-          ) : (
-            <Unknown />
-          )}
-        </dd>
+        </Fact>
+        <Fact label={gt`Cost`}>{cost ?? gt`Unknown`}</Fact>
+        <Fact label={gt`CLI version`}>{card.cliVersion ?? gt`Unknown`}</Fact>
+        <Fact label={gt`Signed in`}>
+          {card.loggedIn === null ? gt`Unknown` : card.loggedIn ? yes : no}
+        </Fact>
       </dl>
 
-      <div className="flex flex-col gap-2">
-        <h3 className="font-medium text-sm">
-          <T>Strengths and weaknesses</T>
-        </h3>
-        {shownItems.length === 0 ? (
+      <DetailBlock title={<T>Strengths and weaknesses</T>} action={addButton("item")}>
+        {shownItems.length === 0 && adding !== "item" ? (
           <p className="text-muted-foreground text-sm">
-            <T>Nothing approved yet.</T>
+            <T>None approved yet. Research proposes them, or add your own.</T>
           </p>
-        ) : (
+        ) : null}
+        {shownItems.length > 0 ? (
           <ul className="flex flex-col gap-1">
             {shownItems.map((item) => (
               <li key={item.id}>
@@ -497,19 +667,23 @@ function ModelCard({
               </li>
             ))}
           </ul>
-        )}
-        {canWrite ? <AddItemForm card={card} apply={apply} /> : null}
-      </div>
+        ) : null}
+        {adding === "item" ? (
+          <AddItemForm card={card} apply={apply} onDone={() => setAdding(null)} />
+        ) : null}
+      </DetailBlock>
 
-      <div className="flex flex-col gap-2">
-        <h3 className="font-medium text-sm">
-          <T>Notes</T>
-        </h3>
-        {shownNotes.length === 0 ? (
+      <DetailBlock
+        title={<T>Notes for the orchestrator</T>}
+        hint={<T>Read every time the orchestrator considers this model.</T>}
+        action={addButton("note")}
+      >
+        {shownNotes.length === 0 && adding !== "note" ? (
           <p className="text-muted-foreground text-sm">
-            <T>No approved notes.</T>
+            <T>No notes.</T>
           </p>
-        ) : (
+        ) : null}
+        {shownNotes.length > 0 ? (
           <ul className="flex flex-col gap-1">
             {shownNotes.map((note) => (
               <li key={note.id}>
@@ -517,22 +691,29 @@ function ModelCard({
               </li>
             ))}
           </ul>
-        )}
-        {canWrite ? <AddNoteForm card={card} projects={sheet.projects} apply={apply} /> : null}
-      </div>
+        ) : null}
+        {adding === "note" ? (
+          <AddNoteForm
+            card={card}
+            projects={sheet.projects}
+            apply={apply}
+            onDone={() => setAdding(null)}
+          />
+        ) : null}
+      </DetailBlock>
 
       <MeasuredTable card={card} />
       <RoutingHistory card={card} />
 
-      <footer className="flex flex-wrap items-center gap-2">
+      <footer className="flex flex-wrap items-center gap-2 border-t pt-3">
+        {canWrite ? <BlockButton card={card} apply={apply} /> : null}
+        {canWrite ? <CopyFrom card={card} sheet={sheet} apply={apply} /> : null}
+        <span className="flex-1" />
         {dismissed.length > 0 ? (
           <Button size="xs" variant="ghost-muted" onClick={() => setShowDismissed(!showDismissed)}>
-            {showDismissed
-              ? gt`Hide dismissed`
-              : gt`Show dismissed (${{ count: dismissed.length }})`}
+            {showDismissed ? gt`Hide removed` : gt`Show removed (${{ count: dismissed.length }})`}
           </Button>
         ) : null}
-        {canWrite ? <CopyFrom card={card} sheet={sheet} apply={apply} /> : null}
       </footer>
       {showDismissed ? (
         <ul className="flex flex-col gap-1 opacity-80">
@@ -547,19 +728,7 @@ function ModelCard({
           ))}
         </ul>
       ) : null}
-    </section>
-  );
-}
-
-function Chip({ label, muted }: { readonly label: string; readonly muted?: boolean }) {
-  return <Badge variant={muted ? "secondary" : "outline"}>{label}</Badge>;
-}
-
-function Unknown() {
-  return (
-    <span className="text-muted-foreground">
-      <T>Unknown</T>
-    </span>
+    </>
   );
 }
 
@@ -586,9 +755,7 @@ function Source({ kind }: { readonly kind: SourceKind }) {
     discovery: gt({ context: "source of a value: model discovery" })`discovery`,
   };
   return (
-    <Badge variant="secondary" size="sm">
-      {labels[kind]}
-    </Badge>
+    <span className="text-muted-foreground text-xs">{gt`from ${{ source: labels[kind] }}`}</span>
   );
 }
 
@@ -606,25 +773,42 @@ function ReviewActions({
   readonly onDelete: () => void;
 }) {
   if (!canWrite) return null;
-  return (
-    <span className="flex shrink-0 gap-1">
-      {status !== "approved" ? (
-        <Button size="xs" variant="outline" onClick={() => onStatus("approved")}>
-          {status === "dismissed" ? <T>Restore</T> : <T>Approve</T>}
+  if (status === "pending") {
+    return (
+      <span className="flex shrink-0 gap-1">
+        <Button size="xs" onClick={() => onStatus("approved")}>
+          <T>Approve</T>
         </Button>
-      ) : null}
-      <Button size="xs" variant="ghost-muted" onClick={onEdit}>
-        <T>Edit</T>
-      </Button>
-      {status !== "dismissed" ? (
+        <Button size="xs" variant="ghost-muted" onClick={onEdit}>
+          <T>Edit</T>
+        </Button>
         <Button size="xs" variant="ghost-muted" onClick={() => onStatus("dismissed")}>
           <T>Dismiss</T>
         </Button>
-      ) : (
+      </span>
+    );
+  }
+  if (status === "dismissed") {
+    return (
+      <span className="flex shrink-0 gap-1">
+        <Button size="xs" variant="outline" onClick={() => onStatus("approved")}>
+          <T>Restore</T>
+        </Button>
         <Button size="xs" variant="ghost-destructive" onClick={onDelete}>
           <T>Delete</T>
         </Button>
-      )}
+      </span>
+    );
+  }
+  // Approved rows keep their actions out of the way until hovered or focused.
+  return (
+    <span className="flex shrink-0 gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+      <Button size="xs" variant="ghost-muted" onClick={onEdit}>
+        <T>Edit</T>
+      </Button>
+      <Button size="xs" variant="ghost-destructive" onClick={() => onStatus("dismissed")}>
+        <T>Remove</T>
+      </Button>
     </span>
   );
 }
@@ -680,39 +864,43 @@ function ItemRow({
     );
   }
   return (
-    <div className="flex items-start gap-2 text-sm">
-      <Badge variant={item.kind === "weakness" ? "warning" : "outline"}>
+    <div className="group flex items-start gap-2 text-sm">
+      <Badge
+        variant={
+          item.kind === "weakness" ? "warning" : item.kind === "strength" ? "success" : "outline"
+        }
+      >
         {itemKindLabel(item.kind, gt)}
       </Badge>
-      <span className="min-w-0 flex-1 break-words">
-        {item.kind === "context_tokens"
-          ? gt`${{ tokens: Number(item.text).toLocaleString() }} tokens`
-          : item.kind === "vision"
-            ? item.text === "yes"
-              ? gt`Yes`
-              : gt`No`
-            : item.text}{" "}
-        {item.sourceUrl ? (
-          <a
-            href={item.sourceUrl}
-            target="_blank"
-            rel="noreferrer noopener"
-            className="inline-flex items-center gap-0.5 text-muted-foreground text-xs underline-offset-2 hover:underline"
-          >
-            {safeHost(item.sourceUrl)}
-            <ExternalLinkIcon className="size-3" />
-          </a>
-        ) : null}{" "}
-        <Source kind={item.author} />{" "}
-        {item.label === "evaluated" ? (
-          <Badge variant="success" size="sm">
-            <T>evaluated</T>
-          </Badge>
-        ) : (
-          <Badge variant="secondary" size="sm">
-            <T>provisional</T>
-          </Badge>
-        )}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="break-words">
+          {item.kind === "context_tokens"
+            ? gt`${{ tokens: Number(item.text).toLocaleString() }} tokens`
+            : item.kind === "vision"
+              ? item.text === "yes"
+                ? gt`Yes`
+                : gt`No`
+              : item.text}
+        </span>
+        <span className="flex flex-wrap items-center gap-x-2">
+          <Source kind={item.author} />
+          {item.sourceUrl ? (
+            <a
+              href={item.sourceUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="inline-flex items-center gap-0.5 text-muted-foreground text-xs underline-offset-2 hover:underline"
+            >
+              {safeHost(item.sourceUrl)}
+              <ExternalLinkIcon className="size-3" />
+            </a>
+          ) : null}
+          {item.label === "evaluated" ? (
+            <span className="text-success-foreground text-xs">
+              <T>checked against real runs</T>
+            </span>
+          ) : null}
+        </span>
       </span>
       <ReviewActions
         status={item.status}
@@ -756,29 +944,34 @@ function NoteRow({
     );
   }
   return (
-    <div className="flex items-start gap-2 text-sm">
+    <div className="group flex items-start gap-2 text-sm">
       <Badge variant={note.kind === "failure" ? "warning" : "outline"}>
         {noteKindLabel(note.kind, gt)}
       </Badge>
-      <span className="min-w-0 flex-1 break-words">
-        {note.text} <Source kind={note.author} />{" "}
-        {note.scope === null ? null : (
-          <Badge variant={note.scopeMissing ? "warning" : "secondary"} size="sm">
-            {note.scopeMissing
-              ? gt`Unknown project`
-              : gt`Project: ${{ name: project?.name ?? note.scope }}`}
-          </Badge>
-        )}{" "}
-        {note.outdated ? (
-          <Badge variant="warning" size="sm">
-            {gt`Possibly outdated (CLI ${{ version: note.cliVersion ?? "" }})`}
-          </Badge>
-        ) : null}{" "}
-        {note.edited ? (
-          <span className="text-muted-foreground text-xs">
-            <T>edited</T>
-          </span>
-        ) : null}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="break-words">{note.text}</span>
+        <span className="flex flex-wrap items-center gap-x-2 text-xs">
+          <Source kind={note.author} />
+          {note.scope === null ? null : (
+            <span
+              className={note.scopeMissing ? "text-warning-foreground" : "text-muted-foreground"}
+            >
+              {note.scopeMissing
+                ? gt`for an unknown project`
+                : gt`for ${{ name: project?.name ?? note.scope }} only`}
+            </span>
+          )}
+          {note.outdated ? (
+            <span className="text-warning-foreground">
+              {gt`may be outdated (written for CLI ${{ version: note.cliVersion ?? "" }})`}
+            </span>
+          ) : null}
+          {note.edited ? (
+            <span className="text-muted-foreground">
+              <T>edited</T>
+            </span>
+          ) : null}
+        </span>
       </span>
       {canWrite && (note.scopeMissing || note.scope !== null) ? (
         <ScopeSelect
@@ -872,9 +1065,11 @@ function EditBox({
 function AddItemForm({
   card,
   apply,
+  onDone,
 }: {
   readonly card: ModelCheatSheetCard;
   readonly apply: Apply;
+  readonly onDone: () => void;
 }) {
   const gt = useGT();
   const [kind, setKind] = useState<ModelProfileItemKind>("strength");
@@ -897,13 +1092,10 @@ function AddItemForm({
       sourceUrl: url.trim() === "" ? null : url.trim(),
       label: "provisional",
     });
-    if (saved) {
-      setText("");
-      setUrl("");
-    }
+    if (saved) onDone();
   };
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed p-2">
       <Select value={kind} onValueChange={(next) => next && setKind(next as ModelProfileItemKind)}>
         <SelectTrigger aria-label={gt`Kind`} size="sm" className="w-auto">
           <SelectValue>{itemKindLabel(kind, gt)}</SelectValue>
@@ -936,6 +1128,9 @@ function AddItemForm({
       <Button size="xs" disabled={text.trim().length === 0} onClick={() => void save()}>
         <T>Add</T>
       </Button>
+      <Button size="xs" variant="ghost-muted" onClick={onDone}>
+        <T>Cancel</T>
+      </Button>
     </div>
   );
 }
@@ -944,10 +1139,12 @@ function AddNoteForm({
   card,
   projects,
   apply,
+  onDone,
 }: {
   readonly card: ModelCheatSheetCard;
   readonly projects: ModelCheatSheet["projects"];
   readonly apply: Apply;
+  readonly onDone: () => void;
 }) {
   const gt = useGT();
   const [kind, setKind] = useState<ModelNoteKind>("quirk");
@@ -963,10 +1160,10 @@ function AddNoteForm({
       text: text.trim(),
       scope,
     });
-    if (saved) setText("");
+    if (saved) onDone();
   };
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed p-2">
       <Select value={kind} onValueChange={(next) => next && setKind(next as ModelNoteKind)}>
         <SelectTrigger aria-label={gt`Kind`} size="sm" className="w-auto">
           <SelectValue>{noteKindLabel(kind, gt)}</SelectValue>
@@ -991,6 +1188,9 @@ function AddNoteForm({
       <ScopeSelect value={scope} projects={projects} onChange={setScope} />
       <Button size="xs" disabled={text.trim().length === 0} onClick={() => void save()}>
         <T>Add</T>
+      </Button>
+      <Button size="xs" variant="ghost-muted" onClick={onDone}>
+        <T>Cancel</T>
       </Button>
     </div>
   );
@@ -1044,10 +1244,10 @@ function MeasuredTable({ card }: { readonly card: ModelCheatSheetCard }) {
   const gt = useGT();
   const { measured } = card;
   return (
-    <div className="flex flex-col gap-2">
-      <h3 className="flex items-center gap-2 font-medium text-sm">
-        {gt`Measured, last ${{ days: measured.windowDays }} days`} <Source kind="measured" />
-      </h3>
+    <details className="flex flex-col gap-2 text-sm">
+      <summary className="cursor-pointer font-medium">
+        {gt`How it performed in the last ${{ days: measured.windowDays }} days`}
+      </summary>
       {measured.byTask.length === 0 ? (
         <p className="text-muted-foreground text-sm">
           <T>No runs yet.</T>
@@ -1103,7 +1303,7 @@ function MeasuredTable({ card }: { readonly card: ModelCheatSheetCard }) {
           {gt`Rate-limited ${{ count: measured.rateLimitHits }} times`}
         </p>
       ) : null}
-    </div>
+    </details>
   );
 }
 

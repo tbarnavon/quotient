@@ -13,7 +13,7 @@ import type {
   PromptingView,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -25,22 +25,14 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { DetailBlock, ExpandRow } from "./ExpandRow";
 
 type Target = { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
 type Apply = (change: PromptingAction) => Promise<boolean>;
 type Gt = ReturnType<typeof useGT>;
 type Outcome = NonNullable<DelegationBriefFilter["outcome"]>;
 
-export function PromptingSection({
-  target,
-  researchRunning,
-  onResearch,
-}: {
-  readonly target: Target;
-  readonly researchRunning: boolean;
-  readonly onResearch: () => Promise<unknown>;
-}) {
-  const gt = useGT();
+function usePrompting(target: Target) {
   const { data, error, isPending } = useEnvironmentQuery(
     serverEnvironment.prompting({
       environmentId: target.environmentId,
@@ -57,145 +49,167 @@ export function PromptingSection({
     });
     return result._tag === "Success";
   };
-  if (data === null) {
-    return (
-      <Text className="text-foreground-muted">
-        {error ?? (isPending ? gt`Loading the prompting guides…` : null)}
-      </Text>
-    );
-  }
+  return { data, error, isPending, canWrite, apply };
+}
+
+function Loading({
+  error,
+  isPending,
+}: {
+  readonly error: string | null;
+  readonly isPending: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <Text className="text-foreground-muted">
+      {error ?? (isPending ? gt`Loading the prompting guides…` : null)}
+    </Text>
+  );
+}
+
+/** Guide changes waiting for approval, shown on the Review tab. */
+export function GuideProposals({ target }: { readonly target: Target }) {
+  const gt = useGT();
+  const { data, canWrite, apply } = usePrompting(target);
+  if (data === null || data.pending.length === 0) return null;
+  return (
+    <SettingsSection
+      title={gt`Prompting guide changes`}
+      footer={gt`Proposed by research or by the orchestrator. Nothing reaches a model until you approve it.`}
+    >
+      <View className="gap-6 p-4">
+        {data.pending.map((proposal) => (
+          <Proposal key={proposal.id} proposal={proposal} canWrite={canWrite} apply={apply} />
+        ))}
+      </View>
+    </SettingsSection>
+  );
+}
+
+function guideMeta(guide: PromptGuideVersion | null, gt: Gt, empty: string) {
+  return guide
+    ? gt`Version ${{ version: guide.version }} · ${{ chars: guide.text.length.toLocaleString() }} characters`
+    : empty;
+}
+
+export function GuidesSection({ target }: { readonly target: Target }) {
+  const gt = useGT();
+  const { data, error, isPending, canWrite, apply } = usePrompting(target);
+  if (data === null) return <Loading error={error} isPending={isPending} />;
   return (
     <>
-      <Research
-        view={data}
-        canWrite={canWrite}
-        running={researchRunning || data.research.running}
-        onResearch={onResearch}
-      />
-      {data.pending.length > 0 ? (
-        <SettingsSection title={gt`Waiting for your review`}>
-          <View className="gap-6 p-4">
-            {data.pending.map((proposal) => (
-              <Proposal key={proposal.id} proposal={proposal} canWrite={canWrite} apply={apply} />
-            ))}
-          </View>
-        </SettingsSection>
-      ) : null}
-      {data.providers.map((provider) => (
-        <SettingsSection key={provider.provider} title={provider.provider}>
-          <View className="gap-4 p-4">
-            {provider.offered ? null : <Muted>{gt`Not currently offered`}</Muted>}
-            {provider.researchDue ? <Muted>{gt`Research due`}</Muted> : null}
-            <Guide
-              target={{ kind: "provider", provider: provider.provider }}
-              guide={provider.guide}
-              hasDefault={provider.hasDefault}
-              removable
-              limit={data.limits.providerChars}
-              stats={provider.stats}
-              canWrite={canWrite}
-              apply={apply}
-              environment={target}
-            />
-            {provider.models.map((model) => (
-              <View key={model.model} className="gap-2 border-t border-border-subtle pt-3">
-                <Text className="font-t3-medium text-foreground">{model.name}</Text>
-                <Guide
-                  target={{ kind: "model", provider: provider.provider, model: model.model }}
-                  guide={model.addition}
-                  hasDefault={false}
-                  removable
-                  limit={data.limits.modelChars}
-                  stats={model.stats}
-                  canWrite={canWrite}
-                  apply={apply}
-                  environment={target}
-                  emptyLabel={gt`No addition for this model.`}
-                  addLabel={gt`Add addition`}
-                />
-              </View>
-            ))}
-          </View>
-        </SettingsSection>
-      ))}
-      <SettingsSection title={gt`Orchestrator instructions`}>
-        <View className="gap-5 p-4">
-          <Muted>
-            {gt`Only you can change these. Research and the orchestrator cannot propose edits.`}
-          </Muted>
-          {data.instructions.map((entry) => (
-            <View key={entry.name} className="gap-2">
-              <Text className="font-t3-medium text-foreground">
-                {instructionLabel(entry.name, gt)}
-              </Text>
+      <SettingsSection
+        title={gt`Model guides`}
+        footer={gt`How to write a task for each CLI's models. The orchestrator follows them when it briefs a worker, and the worker gets its own.`}
+      >
+        {data.providers.map((provider, index) => {
+          const pending = data.pending.filter(
+            (proposal) =>
+              proposal.target.kind !== "instructions" &&
+              proposal.target.provider === provider.provider,
+          ).length;
+          return (
+            <ExpandRow
+              key={provider.provider}
+              divider={index > 0}
+              title={provider.provider}
+              meta={guideMeta(provider.guide, gt, gt`No guide yet`)}
+              tags={[
+                ...(pending > 0
+                  ? [{ label: gt`${{ count: pending }} to review`, tone: "info" as const }]
+                  : []),
+                ...(provider.researchDue ? [{ label: gt`Research due` }] : []),
+                ...(provider.offered
+                  ? []
+                  : [{ label: gt`Not currently offered`, tone: "warning" as const }]),
+              ]}
+            >
               <Guide
-                target={{ kind: "instructions", name: entry.name }}
-                guide={entry.guide}
-                hasDefault={entry.hasDefault}
-                removable={false}
-                limit={data.limits.instructionChars}
-                stats={entry.stats}
+                target={{ kind: "provider", provider: provider.provider }}
+                guide={provider.guide}
+                hasDefault={provider.hasDefault}
+                removable
+                limit={data.limits.providerChars}
+                stats={provider.stats}
                 canWrite={canWrite}
                 apply={apply}
                 environment={target}
               />
-            </View>
-          ))}
-          <View className="gap-2 border-t border-border-subtle pt-3">
-            <Text className="font-t3-medium text-foreground">
-              <T>Fixed boundaries</T>
-            </Text>
-            <Muted>
-              {gt`Always sent after the guides. They come with the server installation and cannot be edited here.`}
-            </Muted>
-            <Block text={data.boundaries} />
-          </View>
-        </View>
+              {provider.models.length > 0 ? (
+                <DetailBlock
+                  title={gt`Model additions`}
+                  hint={gt`Extra advice for one model, sent after the provider guide.`}
+                >
+                  {provider.models.map((model, modelIndex) => (
+                    <ExpandRow
+                      key={model.model}
+                      divider={modelIndex > 0}
+                      title={model.name}
+                      subtitle={model.model}
+                      meta={guideMeta(model.addition, gt, gt`No addition`)}
+                      muted={model.addition === null}
+                    >
+                      <Guide
+                        target={{ kind: "model", provider: provider.provider, model: model.model }}
+                        guide={model.addition}
+                        hasDefault={false}
+                        removable
+                        limit={data.limits.modelChars}
+                        stats={model.stats}
+                        canWrite={canWrite}
+                        apply={apply}
+                        environment={target}
+                        emptyLabel={gt`No addition for this model.`}
+                        addLabel={gt`Write an addition`}
+                      />
+                    </ExpandRow>
+                  ))}
+                </DetailBlock>
+              ) : null}
+            </ExpandRow>
+          );
+        })}
       </SettingsSection>
-      <Briefs target={target} view={data} />
+      <SettingsSection
+        title={gt`Orchestrator instructions`}
+        footer={gt`How the orchestrator rewrites tasks, picks models and delegates. Only you can change these.`}
+      >
+        {data.instructions.map((entry, index) => (
+          <ExpandRow
+            key={entry.name}
+            divider={index > 0}
+            title={instructionLabel(entry.name, gt)}
+            meta={guideMeta(entry.guide, gt, gt`Not set`)}
+          >
+            <Guide
+              target={{ kind: "instructions", name: entry.name }}
+              guide={entry.guide}
+              hasDefault={entry.hasDefault}
+              removable={false}
+              limit={data.limits.instructionChars}
+              stats={entry.stats}
+              canWrite={canWrite}
+              apply={apply}
+              environment={target}
+            />
+          </ExpandRow>
+        ))}
+        <ExpandRow
+          divider
+          title={gt`Fixed boundaries`}
+          meta={gt`Always sent after the guides. Part of the server installation, not editable.`}
+        >
+          <Block text={data.boundaries} />
+        </ExpandRow>
+      </SettingsSection>
     </>
   );
 }
 
-function Research({
-  view,
-  canWrite,
-  running,
-  onResearch,
-}: {
-  readonly view: PromptingView;
-  readonly canWrite: boolean;
-  readonly running: boolean;
-  readonly onResearch: () => Promise<unknown>;
-}) {
-  const gt = useGT();
-  const [starting, setStarting] = useState(false);
-  const due = view.research.dueGuides;
-  return (
-    <View className="gap-2">
-      <Text className="font-t3-medium text-foreground">
-        {running
-          ? gt`Research is running`
-          : due > 0
-            ? gt`Research due for ${{ due }} provider guides`
-            : gt`Guide research is up to date`}
-      </Text>
-      <Muted>
-        {gt`Research now also checks each provider's official prompting documentation and proposes guide changes for your review.`}
-      </Muted>
-      <Button
-        size="compact"
-        tone={due > 0 ? "primary" : "secondary"}
-        label={gt`Research now`}
-        loading={starting}
-        disabled={!canWrite || running}
-        onPress={() => {
-          setStarting(true);
-          void onResearch().finally(() => setStarting(false));
-        }}
-      />
-    </View>
-  );
+export function BriefsSection({ target }: { readonly target: Target }) {
+  const { data, error, isPending } = usePrompting(target);
+  if (data === null) return <Loading error={error} isPending={isPending} />;
+  return <Briefs target={target} view={data} />;
 }
 
 function Muted({ children }: { readonly children: string }) {

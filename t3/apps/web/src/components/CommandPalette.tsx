@@ -2135,7 +2135,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Open prompting guides`,
       icon: <BookOpenCheckIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({ to: "/cheatsheet", search: { tab: "prompting" } });
+        await navigate({ to: "/cheatsheet", search: { tab: "guides" } });
       },
     });
   }

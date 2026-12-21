@@ -415,7 +415,7 @@ export function CommandPalette(props: {
               kind: "action" as const,
               title: gt`Prompting guides`,
               searchTerms: ["prompt", "guides", "rewrite", "briefs", "delegation"],
-              run: () => openSettings(navigation, "SettingsModelCheatSheet", { tab: "prompting" }),
+              run: () => openSettings(navigation, "SettingsModelCheatSheet", { tab: "guides" }),
             },
           ]
         : []),

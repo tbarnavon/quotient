@@ -25,15 +25,26 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { DetailBlock, ExpandRow, type Tag } from "./ExpandRow";
 import { useModelCheatSheetTarget } from "./modelCheatSheetTarget";
-import { PromptingSection } from "./PromptingSection";
+import { BriefsSection, GuideProposals, GuidesSection } from "./PromptingSection";
 
 type Apply = (change: ModelCheatSheetAction) => Promise<boolean>;
 type Gt = ReturnType<typeof useGT>;
+type Tab = "review" | "models" | "guides" | "briefs";
+
+const compact = new Intl.NumberFormat(undefined, { notation: "compact" });
+
+function pendingOf(card: ModelCheatSheetCard) {
+  return (
+    card.items.filter((item) => item.status === "pending").length +
+    card.notes.filter((note) => note.status === "pending").length
+  );
+}
 
 export function ModelCheatSheetRouteScreen({
   route,
-}: StaticScreenProps<{ readonly tab?: "prompting" } | undefined>) {
+}: StaticScreenProps<{ readonly tab?: Tab | "prompting" } | undefined>) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const target = useModelCheatSheetTarget();
@@ -48,9 +59,12 @@ export function ModelCheatSheetRouteScreen({
   const command = serverEnvironment.updateModelCheatSheet;
   const canWrite = useAtomValue(command.permissionAtom(target?.environmentId ?? null));
   const run = useAtomCommand(command);
-  const [project, setProject] = useState<string | null>(null);
-  const [tab, setTab] = useState<"models" | "prompting">(route.params?.tab ?? "models");
-  const promptingCount = data ? data.prompting.pendingCount + data.prompting.dueGuides : 0;
+  const requested = route.params?.tab === "prompting" ? "guides" : route.params?.tab;
+  const [chosen, setChosen] = useState<Tab | null>(requested ?? null);
+  const reviewCount = data ? data.pendingCount + data.prompting.pendingCount : 0;
+  // The opening tab is picked once, so clearing the last review item does not switch tabs.
+  if (chosen === null && data) setChosen(reviewCount > 0 ? "review" : "models");
+  const tab: Tab = chosen ?? "models";
   const apply: Apply = async (change) => {
     if (target === null) return false;
     const result = await run({
@@ -72,15 +86,16 @@ export function ModelCheatSheetRouteScreen({
         {target === null ? null : (
           <SegmentedControl
             options={[
-              { value: "models", label: gt`Models` },
               {
-                value: "prompting",
-                label:
-                  promptingCount > 0 ? gt`Prompting (${{ count: promptingCount }})` : gt`Prompting`,
+                value: "review",
+                label: reviewCount > 0 ? gt`Review (${{ count: reviewCount }})` : gt`Review`,
               },
+              { value: "models", label: gt`Models` },
+              { value: "guides", label: gt`Guides` },
+              { value: "briefs", label: gt`Briefs` },
             ]}
             selected={tab}
-            onSelect={setTab}
+            onSelect={setChosen}
             role="tab"
           />
         )}
@@ -88,109 +103,25 @@ export function ModelCheatSheetRouteScreen({
           <Text className="text-foreground-muted">
             <T>Connect a Quotient server to see its model cheat sheet.</T>
           </Text>
-        ) : tab === "prompting" ? (
-          <PromptingSection
-            target={target}
-            researchRunning={data?.research.running ?? false}
-            onResearch={() => apply({ action: "research.start" })}
-          />
+        ) : tab === "guides" ? (
+          <GuidesSection target={target} />
+        ) : tab === "briefs" ? (
+          <BriefsSection target={target} />
         ) : data === null ? (
           <Text className="text-foreground-muted">
             {error ?? (isPending ? gt`Loading the cheat sheet…` : null)}
           </Text>
+        ) : tab === "review" ? (
+          <>
+            <Research sheet={data} canWrite={canWrite} apply={apply} />
+            <ReviewList sheet={data} canWrite={canWrite} apply={apply} />
+            <GuideProposals target={target} />
+          </>
         ) : (
-          <Body
-            sheet={data}
-            project={project}
-            onProject={setProject}
-            canWrite={canWrite}
-            apply={apply}
-          />
+          <Models sheet={data} canWrite={canWrite} apply={apply} />
         )}
       </ScrollView>
     </SettingsScreen>
-  );
-}
-
-function Body({
-  sheet,
-  project,
-  onProject,
-  canWrite,
-  apply,
-}: {
-  readonly sheet: ModelCheatSheet;
-  readonly project: string | null;
-  readonly onProject: (project: string | null) => void;
-  readonly canWrite: boolean;
-  readonly apply: Apply;
-}) {
-  const gt = useGT();
-  const visibleNote = (note: ModelNote) =>
-    project === null || note.scope === null || note.scope === project;
-  const pending = sheet.models.flatMap((card) =>
-    card.blocked
-      ? []
-      : [
-          ...card.items
-            .filter((item) => item.status === "pending")
-            .map((item) => ({ card, entry: { item } as const })),
-          ...card.notes
-            .filter((note) => note.status === "pending" && visibleNote(note))
-            .map((note) => ({ card, entry: { note } as const })),
-        ],
-  );
-  return (
-    <>
-      {sheet.projects.length > 0 ? (
-        <View className="flex-row flex-wrap gap-2">
-          <Chip
-            size="small"
-            label={gt`All projects`}
-            selected={project === null}
-            onPress={() => onProject(null)}
-          />
-          {sheet.projects.map((entry) => (
-            <Chip
-              key={entry.path}
-              size="small"
-              label={entry.missing ? gt`${{ name: entry.name }} (missing)` : entry.name}
-              selected={project === entry.path}
-              onPress={() => onProject(entry.path)}
-            />
-          ))}
-        </View>
-      ) : null}
-      <Research sheet={sheet} canWrite={canWrite} apply={apply} />
-      {pending.length > 0 ? (
-        <SettingsSection title={gt`Waiting for your review`}>
-          <View className="gap-4 p-4">
-            {pending.map(({ card, entry }) => (
-              <View key={"item" in entry ? entry.item.id : entry.note.id} className="gap-1">
-                <Text textRole="footnote" className="text-foreground-muted">
-                  {card.name}
-                </Text>
-                {"item" in entry ? (
-                  <ItemRow item={entry.item} canWrite={canWrite} apply={apply} />
-                ) : (
-                  <NoteRow note={entry.note} sheet={sheet} canWrite={canWrite} apply={apply} />
-                )}
-              </View>
-            ))}
-          </View>
-        </SettingsSection>
-      ) : null}
-      {sheet.models.map((card) => (
-        <ModelCard
-          key={`${card.provider}/${card.model}`}
-          card={card}
-          sheet={sheet}
-          visibleNote={visibleNote}
-          canWrite={canWrite}
-          apply={apply}
-        />
-      ))}
-    </>
   );
 }
 
@@ -209,24 +140,29 @@ function Research({
   const due = research.dueModels;
   const dueGuides = sheet.prompting.dueGuides;
   const last = research.lastRun;
+  const failed = !research.running && last !== null && last.status !== "ok";
   return (
     <View className="gap-2">
       <Text className="font-t3-medium text-foreground">
         {research.running
-          ? gt`Model research is running`
-          : due > 0
-            ? gt`Research due for ${{ due }} models`
-            : dueGuides > 0
-              ? gt`Research due for ${{ due: dueGuides }} provider guides`
-              : gt`Model research is up to date`}
+          ? gt`Research is running. Findings will appear here.`
+          : due > 0 && dueGuides > 0
+            ? gt`${{ due }} models and ${{ guides: dueGuides }} guides are due for research`
+            : due > 0
+              ? gt`${{ due }} models are due for research`
+              : dueGuides > 0
+                ? gt`${{ guides: dueGuides }} guides are due for research`
+                : gt`Research is up to date`}
       </Text>
       <Text textRole="footnote" className="text-foreground-muted">
         {research.blockedReason ??
           (last
-            ? gt`Last run ${{ when: new Date(last.startedAt).toLocaleString() }}: ${{ status: last.status }}`
-            : gt`The orchestrator picks a model with web search. Findings wait for your approval.`)}
+            ? failed
+              ? gt`The last run (${{ when: new Date(last.startedAt).toLocaleString() }}) did not finish:`
+              : gt`Last run ${{ when: new Date(last.startedAt).toLocaleString() }}.`
+            : gt`Research looks models and prompting guides up online. A run covers up to 12 models.`)}
       </Text>
-      {!research.running && last?.error ? (
+      {failed && last?.error ? (
         <Text textRole="footnote" className="text-danger-foreground">
           {last.error}
         </Text>
@@ -234,7 +170,7 @@ function Research({
       <Button
         size="compact"
         tone={due + dueGuides > 0 ? "primary" : "secondary"}
-        label={gt`Research now`}
+        label={research.running ? gt`Researching…` : gt`Research`}
         loading={starting}
         disabled={!canWrite || research.running || research.blockedReason !== null}
         onPress={() => {
@@ -243,6 +179,223 @@ function Research({
         }}
       />
     </View>
+  );
+}
+
+function ReviewList({
+  sheet,
+  canWrite,
+  apply,
+}: {
+  readonly sheet: ModelCheatSheet;
+  readonly canWrite: boolean;
+  readonly apply: Apply;
+}) {
+  const gt = useGT();
+  const groups = sheet.models
+    .filter((card) => !card.blocked)
+    .map((card) => ({
+      card,
+      items: card.items.filter((item) => item.status === "pending"),
+      notes: card.notes.filter((note) => note.status === "pending"),
+    }))
+    .filter((group) => group.items.length + group.notes.length > 0);
+  if (groups.length === 0) {
+    return sheet.prompting.pendingCount === 0 ? (
+      <Muted>
+        {gt`Nothing waiting for you. Research and the orchestrator put what they learn here for your approval.`}
+      </Muted>
+    ) : null;
+  }
+  return (
+    <>
+      {groups.map(({ card, items, notes }) => (
+        <SettingsSection key={`${card.provider}/${card.model}`} title={card.name}>
+          <View className="gap-5 p-4">
+            {items.map((item) => (
+              <ItemRow key={item.id} item={item} canWrite={canWrite} apply={apply} />
+            ))}
+            {notes.map((note) => (
+              <NoteRow key={note.id} note={note} sheet={sheet} canWrite={canWrite} apply={apply} />
+            ))}
+          </View>
+        </SettingsSection>
+      ))}
+    </>
+  );
+}
+
+type ModelFilter = "all" | "due" | "review";
+
+function Models({
+  sheet,
+  canWrite,
+  apply,
+}: {
+  readonly sheet: ModelCheatSheet;
+  readonly canWrite: boolean;
+  readonly apply: Apply;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ModelFilter>("all");
+  const [project, setProject] = useState<string | null>(null);
+  const needle = query.trim().toLowerCase();
+  const matches = (card: ModelCheatSheetCard) =>
+    needle === "" || `${card.name} ${card.provider} ${card.model}`.toLowerCase().includes(needle);
+  const active = sheet.models.filter((card) => !card.blocked && matches(card));
+  const shown = active.filter((card) =>
+    filter === "due" ? card.researchDue : filter === "review" ? pendingOf(card) > 0 : true,
+  );
+  const blocked = sheet.models.filter((card) => card.blocked && matches(card));
+  const visibleNote = (note: ModelNote) =>
+    project === null || note.scope === null || note.scope === project;
+  const filters: ReadonlyArray<{ readonly value: ModelFilter; readonly label: string }> = [
+    { value: "all", label: gt`All (${{ count: active.length }})` },
+    {
+      value: "due",
+      label: gt`Research due (${{ count: active.filter((card) => card.researchDue).length }})`,
+    },
+    {
+      value: "review",
+      label: gt`To review (${{ count: active.filter((card) => pendingOf(card) > 0).length }})`,
+    },
+  ];
+  return (
+    <>
+      <AppTextInput
+        accessibilityLabel={gt`Search models`}
+        placeholder={gt`Search models`}
+        autoCapitalize="none"
+        autoCorrect={false}
+        className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
+        value={query}
+        onChangeText={setQuery}
+      />
+      <View className="flex-row flex-wrap gap-2">
+        {filters.map((option) => (
+          <Chip
+            key={option.value}
+            size="small"
+            label={option.label}
+            selected={filter === option.value}
+            onPress={() => setFilter(option.value)}
+          />
+        ))}
+      </View>
+      {sheet.projects.length > 0 ? (
+        <View className="gap-2">
+          <Muted>{gt`Show notes for`}</Muted>
+          <ScopeChips sheet={sheet} value={project} onChange={setProject} />
+        </View>
+      ) : null}
+      <SettingsSection
+        title={gt`Models the orchestrator can use`}
+        footer={gt`Open a model to see what Quotient knows about it, add notes, or block it.`}
+      >
+        {shown.length === 0 ? (
+          <View className="p-4">
+            <Muted>{gt`No models match.`}</Muted>
+          </View>
+        ) : (
+          shown.map((card, index) => (
+            <ModelRow
+              key={`${card.provider}/${card.model}`}
+              card={card}
+              sheet={sheet}
+              divider={index > 0}
+              visibleNote={visibleNote}
+              canWrite={canWrite}
+              apply={apply}
+            />
+          ))
+        )}
+      </SettingsSection>
+      {blocked.length > 0 ? (
+        <SettingsSection
+          title={gt`Blocked (${{ count: blocked.length }})`}
+          footer={gt`The orchestrator never starts workers on these.`}
+        >
+          {blocked.map((card, index) => (
+            <View
+              key={`${card.provider}/${card.model}`}
+              className={`flex-row items-center gap-3 px-4 py-3 ${index > 0 ? "border-t border-border-subtle" : ""}`}
+            >
+              <View className="min-w-0 flex-1">
+                <Text className="text-foreground-muted">{card.name}</Text>
+                <Text textRole="footnote" className="font-mono text-foreground-muted">
+                  {`${card.provider} · ${card.model}`}
+                </Text>
+              </View>
+              {canWrite ? <BlockButton card={card} apply={apply} /> : null}
+            </View>
+          ))}
+        </SettingsSection>
+      ) : null}
+    </>
+  );
+}
+
+function costLabel(card: ModelCheatSheetCard, gt: Gt) {
+  if (card.cost.creditMultiplier === 0) return gt`Free`;
+  if (card.cost.creditMultiplier !== null)
+    return gt`${{ rate: card.cost.creditMultiplier }}× credits`;
+  if (card.cost.relativeCost !== null) return gt`Relative cost ${{ cost: card.cost.relativeCost }}`;
+  return null;
+}
+
+function ModelRow({
+  card,
+  sheet,
+  divider,
+  visibleNote,
+  canWrite,
+  apply,
+}: {
+  readonly card: ModelCheatSheetCard;
+  readonly sheet: ModelCheatSheet;
+  readonly divider: boolean;
+  readonly visibleNote: (note: ModelNote) => boolean;
+  readonly canWrite: boolean;
+  readonly apply: Apply;
+}) {
+  const gt = useGT();
+  const approved = card.items.filter((item) => item.status === "approved");
+  const strengths = approved.filter((item) => item.kind === "strength").length;
+  const weaknesses = approved.filter((item) => item.kind === "weakness").length;
+  const notes = card.notes.filter((note) => note.status === "approved" && visibleNote(note)).length;
+  const pending = pendingOf(card);
+  const summary = [
+    costLabel(card, gt),
+    card.contextTokens ? gt`${{ tokens: compact.format(card.contextTokens.value) }} context` : null,
+    card.vision?.value ? gt`reads images` : null,
+    strengths > 0 ? gt`${{ count: strengths }} strengths` : null,
+    weaknesses > 0 ? gt`${{ count: weaknesses }} weaknesses` : null,
+    notes > 0 ? gt`${{ count: notes }} notes` : null,
+    strengths + weaknesses + notes === 0 ? gt`nothing known yet` : null,
+  ].filter((entry) => entry !== null);
+  const tags: Tag[] = [
+    ...(pending > 0 ? [{ label: gt`${{ count: pending }} to review`, tone: "info" as const }] : []),
+    ...(card.loggedIn === false ? [{ label: gt`Signed out`, tone: "warning" as const }] : []),
+    ...(card.offered ? [] : [{ label: gt`Not offered`, tone: "warning" as const }]),
+    ...(card.researchDue ? [{ label: gt`Research due` }] : []),
+  ];
+  return (
+    <ExpandRow
+      title={card.name}
+      subtitle={`${card.provider} · ${card.model}`}
+      meta={summary.join(" · ")}
+      tags={tags}
+      divider={divider}
+    >
+      <ModelDetail
+        card={card}
+        sheet={sheet}
+        visibleNote={visibleNote}
+        canWrite={canWrite}
+        apply={apply}
+      />
+    </ExpandRow>
   );
 }
 
@@ -257,7 +410,7 @@ function BlockButton({
   return (
     <Button
       size="compact"
-      tone={card.blocked ? "secondary" : "text"}
+      tone={card.blocked ? "secondary" : "danger"}
       label={card.blocked ? gt`Unblock` : gt`Block for the orchestrator`}
       onPress={() =>
         void apply({
@@ -271,7 +424,7 @@ function BlockButton({
   );
 }
 
-function ModelCard({
+function ModelDetail({
   card,
   sheet,
   visibleNote,
@@ -286,6 +439,7 @@ function ModelCard({
 }) {
   const gt = useGT();
   const [showDismissed, setShowDismissed] = useState(false);
+  const [adding, setAdding] = useState<"item" | "note" | null>(null);
   const items = card.items.filter(
     (item) =>
       item.status === "approved" && item.kind !== "vision" && item.kind !== "context_tokens",
@@ -296,106 +450,103 @@ function ModelCard({
     (note) => note.status === "dismissed" && visibleNote(note),
   );
   const dismissedCount = dismissedItems.length + dismissedNotes.length;
-  const flags = [
-    card.offered ? null : gt`Not currently offered`,
-    card.loggedIn === false ? gt`Not logged in` : null,
-    card.researchDue ? gt`Research due` : null,
-    card.cliVersion ? gt`CLI ${{ version: card.cliVersion }}` : null,
-  ].filter((flag) => flag !== null);
-  const adapter = card.adapter
-    ? [
-        card.canOrchestrate ? gt`Can orchestrate` : null,
-        card.adapter.nativeFiles ? gt`Native file tools` : gt`Files via MCP`,
-        card.adapter.webSearch ? gt`Web search` : null,
-        card.adapter.image ? gt`Images` : gt`No images`,
-        card.adapter.audio ? gt`Audio` : null,
-      ]
-        .filter((entry) => entry !== null)
-        .join(" · ")
-    : gt`Unknown: this CLI is not configured`;
   const unknown = gt`Unknown`;
   const yes = gt`Yes`;
   const no = gt`No`;
-  if (card.blocked) {
-    return (
-      <SettingsSection title={`${card.name} · ${card.provider}`}>
-        {canWrite ? (
-          <View className="p-4">
-            <BlockButton card={card} apply={apply} />
-          </View>
-        ) : null}
-      </SettingsSection>
-    );
-  }
+  const addButton = (kind: "item" | "note") =>
+    canWrite ? (
+      <Chip
+        size="small"
+        icon="plus"
+        label={gt`Add`}
+        selected={adding === kind}
+        onPress={() => setAdding(adding === kind ? null : kind)}
+      />
+    ) : null;
   return (
-    <SettingsSection title={`${card.name} · ${card.provider}`}>
-      <View className="gap-4 p-4">
-        <Text textRole="footnote" className="font-mono text-foreground-muted">
-          {card.model}
-          {flags.length > 0 ? ` · ${flags.join(" · ")}` : ""}
-        </Text>
-        {canWrite ? <BlockButton card={card} apply={apply} /> : null}
-        <Fact label={gt`Quotient can send it`} value={adapter} />
+    <>
+      <View className="flex-row flex-wrap gap-x-6 gap-y-3">
+        <Fact label={gt`Can orchestrate`} value={card.canOrchestrate ? yes : no} />
+        <Fact
+          label={gt`Works on files`}
+          value={
+            card.adapter
+              ? card.adapter.nativeFiles
+                ? gt`With its own tools`
+                : gt`Through Quotient`
+              : unknown
+          }
+        />
+        <Fact
+          label={gt`Web search`}
+          value={card.adapter ? (card.adapter.webSearch ? yes : no) : unknown}
+        />
         <Fact
           label={gt`Reads images`}
-          value={card.vision ? `${card.vision.value ? yes : no} (${card.vision.source})` : unknown}
+          value={card.vision ? (card.vision.value ? yes : no) : unknown}
         />
         <Fact
           label={gt`Context size`}
           value={
             card.contextTokens
-              ? `${gt`${{ tokens: card.contextTokens.value.toLocaleString() }} tokens`} (${card.contextTokens.source})`
+              ? gt`${{ tokens: card.contextTokens.value.toLocaleString() }} tokens`
               : unknown
           }
         />
-        <Fact
-          label={gt`Cost`}
-          value={
-            card.cost.creditMultiplier !== null
-              ? gt`${{ rate: card.cost.creditMultiplier }}× credits`
-              : card.cost.relativeCost !== null
-                ? gt`Relative cost ${{ cost: card.cost.relativeCost }}`
-                : unknown
-          }
-        />
+        <Fact label={gt`Cost`} value={costLabel(card, gt) ?? unknown} />
+        <Fact label={gt`CLI version`} value={card.cliVersion ?? unknown} />
+      </View>
 
-        <Heading>{gt`Strengths and weaknesses`}</Heading>
-        {items.length === 0 ? <Muted>{gt`Nothing approved yet.`}</Muted> : null}
+      <DetailBlock title={gt`Strengths and weaknesses`} action={addButton("item")}>
+        {items.length === 0 && adding !== "item" ? (
+          <Muted>{gt`None approved yet. Research proposes them, or add your own.`}</Muted>
+        ) : null}
         {items.map((item) => (
           <ItemRow key={item.id} item={item} canWrite={canWrite} apply={apply} />
         ))}
-        {canWrite ? <AddItem card={card} apply={apply} /> : null}
+        {adding === "item" ? (
+          <AddItem card={card} apply={apply} onDone={() => setAdding(null)} />
+        ) : null}
+      </DetailBlock>
 
-        <Heading>{gt`Notes`}</Heading>
-        {notes.length === 0 ? <Muted>{gt`No approved notes.`}</Muted> : null}
+      <DetailBlock
+        title={gt`Notes for the orchestrator`}
+        hint={gt`Read every time the orchestrator considers this model.`}
+        action={addButton("note")}
+      >
+        {notes.length === 0 && adding !== "note" ? <Muted>{gt`No notes.`}</Muted> : null}
         {notes.map((note) => (
           <NoteRow key={note.id} note={note} sheet={sheet} canWrite={canWrite} apply={apply} />
         ))}
-        {canWrite ? <AddNote card={card} sheet={sheet} apply={apply} /> : null}
-
-        <Measured card={card} />
-        {card.routing.length > 0 ? (
-          <>
-            <Heading>{gt`Why the orchestrator picked it`}</Heading>
-            {card.routing.map((entry) => (
-              <Text
-                key={`${entry.promptId}:${entry.at}:${entry.reason}`}
-                textRole="footnote"
-                className="text-foreground"
-              >
-                {`${new Date(entry.at).toLocaleDateString()} · ${entry.status} · ${entry.reason}`}
-              </Text>
-            ))}
-          </>
+        {adding === "note" ? (
+          <AddNote card={card} sheet={sheet} apply={apply} onDone={() => setAdding(null)} />
         ) : null}
+      </DetailBlock>
 
+      <Measured card={card} />
+      {card.routing.length > 0 ? (
+        <DetailBlock title={gt`Why the orchestrator picked it`}>
+          {card.routing.map((entry) => (
+            <Text
+              key={`${entry.promptId}:${entry.at}:${entry.reason}`}
+              textRole="footnote"
+              className="text-foreground"
+            >
+              {`${new Date(entry.at).toLocaleDateString()} · ${entry.status} · ${entry.reason}`}
+            </Text>
+          ))}
+        </DetailBlock>
+      ) : null}
+
+      <View className="gap-2 border-t border-border-subtle pt-3">
+        {canWrite ? <BlockButton card={card} apply={apply} /> : null}
         {canWrite ? <CopyFrom card={card} sheet={sheet} apply={apply} /> : null}
         {dismissedCount > 0 ? (
           <Button
             size="compact"
             tone="text"
             label={
-              showDismissed ? gt`Hide dismissed` : gt`Show dismissed (${{ count: dismissedCount }})`
+              showDismissed ? gt`Hide removed` : gt`Show removed (${{ count: dismissedCount }})`
             }
             onPress={() => setShowDismissed(!showDismissed)}
           />
@@ -411,13 +562,13 @@ function ModelCard({
           </>
         ) : null}
       </View>
-    </SettingsSection>
+    </>
   );
 }
 
 function Fact({ label, value }: { readonly label: string; readonly value: string }) {
   return (
-    <View className="gap-0.5">
+    <View className="min-w-32 gap-0.5">
       <Text textRole="footnote" className="text-foreground-muted">
         {label}
       </Text>
@@ -481,18 +632,26 @@ function Review({
   if (!canWrite) return null;
   return (
     <View className="flex-row flex-wrap gap-2">
-      {status !== "approved" ? (
-        <Chip
-          size="small"
-          label={status === "dismissed" ? gt`Restore` : gt`Approve`}
+      {status === "pending" ? (
+        <Button
+          size="compact"
+          tone="primary"
+          label={gt`Approve`}
           onPress={() => onStatus("approved")}
         />
       ) : null}
+      {status === "dismissed" ? (
+        <Chip size="small" label={gt`Restore`} onPress={() => onStatus("approved")} />
+      ) : null}
       <Chip size="small" label={gt`Edit`} onPress={onEdit} />
-      {status !== "dismissed" ? (
-        <Chip size="small" label={gt`Dismiss`} onPress={() => onStatus("dismissed")} />
-      ) : (
+      {status === "dismissed" ? (
         <Chip size="small" label={gt`Delete`} onPress={onDelete} />
+      ) : (
+        <Chip
+          size="small"
+          label={status === "pending" ? gt`Dismiss` : gt`Remove`}
+          onPress={() => onStatus("dismissed")}
+        />
       )}
     </View>
   );
@@ -561,7 +720,6 @@ function ItemRow({
           ? gt`Yes`
           : gt`No`
         : item.text;
-  const label = item.label === "evaluated" ? gt`evaluated` : gt`provisional`;
   const sourceUrl = item.sourceUrl;
   return (
     <View className="gap-1">
@@ -570,7 +728,9 @@ function ItemRow({
         {value}
       </Text>
       <Text textRole="footnote" className="text-foreground-muted">
-        {`${item.author} · ${label}`}
+        {item.label === "evaluated"
+          ? gt`from ${{ source: item.author }} · checked against real runs`
+          : gt`from ${{ source: item.author }}`}
       </Text>
       {sourceUrl ? (
         <Text
@@ -618,13 +778,15 @@ function NoteRow({
   }
   const project = sheet.projects.find((candidate) => candidate.path === note.scope);
   const details = [
-    note.author,
+    gt`from ${{ source: note.author }}`,
     note.scope === null
       ? null
       : note.scopeMissing
         ? gt`Unknown project`
-        : gt`Project: ${{ name: project?.name ?? note.scope }}`,
-    note.outdated ? gt`Possibly outdated (CLI ${{ version: note.cliVersion ?? "" }})` : null,
+        : gt`for ${{ name: project?.name ?? note.scope }} only`,
+    note.outdated
+      ? gt`may be outdated (written for CLI ${{ version: note.cliVersion ?? "" }})`
+      : null,
     note.edited ? gt`edited` : null,
   ].filter((entry) => entry !== null);
   return (
@@ -702,7 +864,15 @@ function ScopeChips({
   );
 }
 
-function AddItem({ card, apply }: { readonly card: ModelCheatSheetCard; readonly apply: Apply }) {
+function AddItem({
+  card,
+  apply,
+  onDone,
+}: {
+  readonly card: ModelCheatSheetCard;
+  readonly apply: Apply;
+  readonly onDone: () => void;
+}) {
   const gt = useGT();
   const [kind, setKind] = useState<ModelProfileItemKind>("strength");
   const [text, setText] = useState("");
@@ -759,12 +929,11 @@ function AddItem({ card, apply }: { readonly card: ModelCheatSheetCard; readonly
             sourceUrl: url.trim() === "" ? null : url.trim(),
             label: "provisional",
           }).then((saved) => {
-            if (!saved) return;
-            setText("");
-            setUrl("");
+            if (saved) onDone();
           })
         }
       />
+      <Button size="compact" tone="text" label={gt`Cancel`} onPress={onDone} />
     </View>
   );
 }
@@ -773,10 +942,12 @@ function AddNote({
   card,
   sheet,
   apply,
+  onDone,
 }: {
   readonly card: ModelCheatSheetCard;
   readonly sheet: ModelCheatSheet;
   readonly apply: Apply;
+  readonly onDone: () => void;
 }) {
   const gt = useGT();
   const [kind, setKind] = useState<ModelNoteKind>("quirk");
@@ -821,10 +992,11 @@ function AddNote({
             text: text.trim(),
             scope,
           }).then((saved) => {
-            if (saved) setText("");
+            if (saved) onDone();
           })
         }
       />
+      <Button size="compact" tone="text" label={gt`Cancel`} onPress={onDone} />
     </View>
   );
 }
@@ -883,7 +1055,7 @@ function Measured({ card }: { readonly card: ModelCheatSheetCard }) {
   const { measured } = card;
   return (
     <>
-      <Heading>{gt`Measured, last ${{ days: measured.windowDays }} days`}</Heading>
+      <Heading>{gt`How it performed in the last ${{ days: measured.windowDays }} days`}</Heading>
       {measured.byTask.length === 0 ? <Muted>{gt`No runs yet.`}</Muted> : null}
       {measured.byTask.map((row) => (
         <Text key={row.taskType} textRole="footnote" className="text-foreground">
