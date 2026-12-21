@@ -87,3 +87,27 @@ printf '%s' '{"auth_mode":"chatgpt","tokens":{"access_token":"fixture","refresh_
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('a saved login the CLI no longer accepts asks for a new sign-in', { skip: process.platform !== 'linux' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'quotient-expired-login-'));
+  let accepted: boolean | null = false;
+  const checks: boolean[] = [];
+  const auth = new NativeAuth(configSchema.parse({ workspace_roots: [root], sessions: { credential_home: root } }),
+    async (_provider, fresh) => { checks.push(fresh); return accepted; });
+  try {
+    await mkdir(join(root, '.claude'));
+    await writeFile(join(root, '.claude/.credentials.json'), '{"claudeAiOauth":{}}', { mode: 0o600 });
+    const shared = await auth.handle('claude', { action: 'status', owner: '' });
+    assert.ok('signedIn' in shared && shared.signedIn === false);
+    const own = await auth.handle('claude', { action: 'status', owner: 'fixture' });
+    assert.equal(own.phase, 'failed');
+    assert.match(own.message ?? '', /stopped working\. Sign in again/);
+    accepted = null;
+    const unknown = await auth.handle('claude', { action: 'status', owner: '' });
+    assert.ok('signedIn' in unknown && unknown.signedIn === true);
+    assert.deepEqual(checks, [false, false, false]);
+  } finally {
+    await auth.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

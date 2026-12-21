@@ -109,7 +109,9 @@ function stop(child?: ChildProcessWithoutNullStreams) {
 export class NativeAuth {
   private readonly flows = new Map<Provider, Flow>();
 
-  constructor(private readonly config: Config) {}
+  /** verify asks the provider's own CLI whether it accepts the saved login; null when it cannot tell. */
+  constructor(private readonly config: Config, private readonly verify?: (provider: Provider, fresh: boolean) => Promise<boolean | null>) {}
+  private readonly signedInAt = new Map<Provider, number>();
 
   private available(provider: Provider) {
     const sessions = this.config.sessions;
@@ -118,13 +120,17 @@ export class NativeAuth {
     ));
   }
 
-  private async signedIn(provider: Provider) {
+  /** missing: no saved login; expired: a login file whose tokens the CLI no longer accepts. */
+  private async login(provider: Provider): Promise<'ok' | 'missing' | 'expired'> {
     try {
       const home = this.config.sessions.credential_home;
       const [credential] = await loginFiles(provider, home);
       const data = await privateLoginFile(home, credential!);
-      return provider !== 'codex' || hasCodexLogin(data);
-    } catch { return false; }
+      if (provider === 'codex' && !hasCodexLogin(data)) return 'missing';
+    } catch { return 'missing'; }
+    // A login file can outlive its tokens; only the CLI knows whether it still works.
+    const fresh = Date.now() - (this.signedInAt.get(provider) ?? 0) < 120_000;
+    return await this.verify?.(provider, fresh).catch(() => null) === false ? 'expired' : 'ok';
   }
 
   private state(flow?: Flow) {
@@ -140,9 +146,13 @@ export class NativeAuth {
     if (!this.available(provider)) throw new HttpError(404, 'Native provider sign-in is unavailable');
     const current = this.flows.get(provider);
     if (input.action === 'status') {
-      return input.owner
-        ? this.state(current?.owner === input.owner ? current : undefined)
-        : { ...this.state(), signedIn: await this.signedIn(provider) };
+      const flow = current?.owner === input.owner ? current : undefined;
+      if (flow && (active(flow) || flow.phase === 'failed')) return input.owner ? this.state(flow) : { ...this.state(flow), signedIn: false };
+      const login = await this.login(provider);
+      const expired = login === 'expired'
+        ? { ...this.state(flow), phase: 'failed', message: `The saved ${labels[provider]} login stopped working. Sign in again.` }
+        : undefined;
+      return input.owner ? expired ?? this.state(flow) : { ...(expired ?? this.state()), signedIn: login === 'ok' };
     }
     if (input.action === 'start') {
       if (current && active(current)) {
@@ -238,6 +248,7 @@ export class NativeAuth {
       flow.interaction = undefined;
       await this.publish(provider, home);
       flow.phase = 'succeeded';
+      this.signedInAt.set(provider, Date.now());
       flow.message = 'Signed in to ' + labels[provider] + '.';
     } catch (error) {
       flow.phase = flow.cancelled ? 'cancelled' : 'failed';

@@ -98,7 +98,7 @@ async function main(): Promise<void> {
     try { await sessions.check(); } catch (error) { console.error(`Native model execution unavailable: ${(error as Error).message}. Usage lookup remains available.`); }
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
     const engine = new Orchestrator(config, store, providers(config, sessions, usageLookup), new SpawnerClient(config.spawner.url, secret('QUOTIENT_SPAWNER_TOKEN')), `${url}/tools`);
-    const nativeAuth = new NativeAuth(config);
+    const nativeAuth = new NativeAuth(config, (provider, fresh) => engine.loggedIn(provider, fresh));
     const server = apiServer(engine, token, usageLookup, nativeAuth);
     await listen(server, config.server.port, config.server.host);
     usageLookup.startQoderRefresh();

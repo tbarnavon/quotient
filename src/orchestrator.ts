@@ -51,6 +51,7 @@ export const toolSchemas = {
   propose_prompt_guide: proposedGuide,
   propose_prompt_guide_change: proposedGuideChange,
 };
+const loginRejected = /not (?:logged|signed) in|log ?in again|sign ?in again|please (?:run )?\/?log ?in|invalid[_ ]grant|unauthori[sz]ed|\b401\b|(?:oauth|access|refresh) token (?:has )?(?:expired|was revoked|is invalid)|authentication (?:failed|required|error)/i;
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
 export const workerTools = ['exec', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
@@ -660,14 +661,17 @@ export class Orchestrator {
               t.run.status = status;
               this.saveRun(t);
             }
-          } else status = 'error';
+          } else {
+            status = 'error';
+            if (loginRejected.test(event.message)) this.rejectedLogins.add(model.provider);
+          }
           if (!worker && (t.status === 'ok' || (t.status === 'error' && status === 'quota_hit'))) t.status = status;
           if (worker) worker.error = event.message;
         }
         if (worker && (event.type === 'text' || event.type === 'tool')) this.progress(t, worker, event.type === 'tool' ? event.name : undefined);
         this.emit(t, { ...event, role, conversationId: id, ...(worker ? { workerId: worker.snapshot.id } : {}) });
       }
-      if (status === 'ok') signal.throwIfAborted();
+      if (status === 'ok') { this.rejectedLogins.delete(model.provider); signal.throwIfAborted(); }
       if (status !== 'ok' && worker) worker.snapshot.status = status;
     } catch (e) {
       if (status !== 'quota_hit') status = signal.aborted ? (worker?.snapshot.status.startsWith('escalated') ? 'escalated' : 'cancelled') : 'error';
@@ -1059,8 +1063,15 @@ export class Orchestrator {
       return cheatSheet ? { ...model, cheat_sheet: cheatSheet } : model;
     });
   }
+  /** Providers whose last run failed on its login, until a run succeeds or the operator signs in again. */
+  private readonly rejectedLogins = new Set<Model['provider']>();
   private readonly loginStatus = new Map<string, { loggedIn: boolean | null; expiresAt: number; refresh: Promise<void> }>();
-  private async loggedIn(provider: Model['provider']): Promise<boolean | null> {
+  /** Whether the provider's CLI accepts its saved login, cached for a minute; null when unknown. */
+  async loggedIn(provider: Model['provider'], fresh = false): Promise<boolean | null> {
+    if (!this.providers[provider]) return null;
+    if (fresh) { this.loginStatus.delete(provider); this.rejectedLogins.delete(provider); }
+    // Qoder and Kimi have no status command, so a run the provider refused for its login also counts.
+    if (this.rejectedLogins.has(provider)) return false;
     let entry = this.loginStatus.get(provider);
     if (!entry || entry.expiresAt <= Date.now()) {
       const next: { loggedIn: boolean | null; expiresAt: number; refresh: Promise<void> } = { loggedIn: entry?.loggedIn ?? null, expiresAt: Date.now() + 60_000, refresh: Promise.resolve() };
