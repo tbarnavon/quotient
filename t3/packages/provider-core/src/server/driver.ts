@@ -19,6 +19,9 @@ import type {
   PromptingAction,
   PromptingError,
   PromptingView,
+  QuotientSettingsChange,
+  QuotientSettingsError,
+  QuotientSettingsView,
   QuotientUsageDashboard,
   QuotientUsageWindow,
   ServerProvider,
@@ -94,6 +97,10 @@ export interface ProviderInstance {
     target: PromptGuideTarget,
   ) => Effect.Effect<ReadonlyArray<PromptGuideHistoryEntry>, PromptingError>;
   readonly updatePrompting?: (change: PromptingAction) => Effect.Effect<void, PromptingError>;
+  readonly readQuotientSettings?: () => Effect.Effect<QuotientSettingsView, QuotientSettingsError>;
+  readonly updateQuotientSettings?: (
+    change: QuotientSettingsChange,
+  ) => Effect.Effect<QuotientSettingsView, QuotientSettingsError>;
   readonly invalidateCaches?: Effect.Effect<void>;
   /** Stops idle processes T3 keeps running from the binary an update is about to replace. */
   readonly beforeUpdate?: Effect.Effect<void>;

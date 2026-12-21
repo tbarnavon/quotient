@@ -14,6 +14,9 @@ import {
   PromptGuideHistoryEntry,
   PromptingError,
   PromptingView,
+  QuotientSettingsError,
+  QuotientSettingsView,
+  type QuotientSettingsChange,
   type DelegationBriefFilter,
   type PromptGuideTarget,
   type PromptingAction,
@@ -137,6 +140,10 @@ const decodeGuideVersions = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(PromptGuideHistoryEntry)),
 );
 const isPromptingError = Schema.is(PromptingError);
+const decodeQuotientSettings = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(QuotientSettingsView),
+);
+const isQuotientSettingsError = Schema.is(QuotientSettingsError);
 
 /** The core's refusal reason, when it is a sentence rather than a validation dump. */
 function coreErrorDetail(body: string, fallback: string) {
@@ -974,6 +981,43 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       promptingRequest("/prompting/actions", change, updateFailure).pipe(Effect.asVoid),
       updateFailure,
     );
+  const settingsRequest = Effect.fn("QuotientDriver.settingsRequest")(function* (
+    change: QuotientSettingsChange | null,
+    fallback: string,
+  ) {
+    const connection = yield* Effect.tryPromise({
+      try: () => readConnection(config),
+      catch: () => new QuotientSettingsError({ detail: "Invalid private connection" }),
+    });
+    const url = `${connection.url}/settings/values`;
+    const request =
+      change === null
+        ? HttpClientRequest.get(url)
+        : change.action === "reset"
+          ? HttpClientRequest.delete(url)
+          : yield* HttpClientRequest.put(url).pipe(HttpClientRequest.bodyJson(change.values));
+    const response = yield* HttpClient.execute(
+      request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`)),
+    );
+    const body = yield* response.text;
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new QuotientSettingsError({ detail: coreErrorDetail(body, fallback) });
+    }
+    return yield* decodeQuotientSettings(body);
+  });
+  const settingsCall = (change: QuotientSettingsChange | null, fallback: string) =>
+    settingsRequest(change, fallback).pipe(
+      Effect.timeout("8 seconds"),
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.mapError((cause) =>
+        isQuotientSettingsError(cause) ? cause : new QuotientSettingsError({ detail: fallback }),
+      ),
+    );
+  const readQuotientSettings = () => settingsCall(null, "Could not read the Quotient settings.");
+  const updateQuotientSettings = (change: QuotientSettingsChange) =>
+    settingsCall(change, "Quotient could not save these settings.");
   const generate = Effect.fn("QuotientDriver.generate")(
     function* (
       input: { cwd: string; modelSelection: ModelSelection },
@@ -1146,6 +1190,8 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           readDelegationBriefs,
           readPromptGuideVersions,
           updatePrompting,
+          readQuotientSettings,
+          updateQuotientSettings,
         }
       : {}),
     snapshot: {

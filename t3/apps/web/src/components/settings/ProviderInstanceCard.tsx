@@ -72,6 +72,7 @@ import { quotientNativeClients } from "@t3tools/client-runtime/provider-clients"
 import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
+import { QuotientSettingsSection } from "./QuotientSettingsSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import {
@@ -1587,6 +1588,13 @@ export function ProviderInstanceCard({
           instanceId={instanceId}
           provider={liveProvider}
           projects={acpProjects}
+          readOnly={readOnly}
+        />
+      ) : null}
+      {environmentId !== undefined && liveProvider?.driver === "quotient" && enabled ? (
+        <QuotientSettingsSection
+          environmentId={environmentId}
+          instanceId={instanceId}
           readOnly={readOnly}
         />
       ) : null}

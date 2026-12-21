@@ -1483,6 +1483,11 @@ export function createServerEnvironmentAtoms<R, E>(
     staleTimeMs: 15_000,
     refreshIntervalMs: 60_000,
   });
+  const quotientSettings = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:quotient-settings",
+    tag: WS_METHODS.serverGetQuotientSettings,
+    staleTimeMs: 15_000,
+  });
   const promptGuideVersions = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:prompt-guide-versions",
     tag: WS_METHODS.serverGetPromptGuideVersions,
@@ -1909,6 +1914,21 @@ export function createServerEnvironmentAtoms<R, E>(
             modelCheatSheet({ environmentId, input: { instanceId: input.instanceId } }),
           );
         }),
+    }),
+    quotientSettings,
+    updateQuotientSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-quotient-settings",
+      tag: WS_METHODS.serverUpdateQuotientSettings,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(
+            quotientSettings({ environmentId, input: { instanceId: input.instanceId } }),
+          ),
+        ),
     }),
     quotientUsageDashboard: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:quotient-usage-dashboard",

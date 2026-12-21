@@ -70,6 +70,7 @@ export * from "./previewCapture.ts";
 export * from "./usage.ts";
 export * from "./modelCheatSheet.ts";
 export * from "./prompting.ts";
+export * from "./quotientSettings.ts";
 export * from "./scheduledTask.ts";
 export * from "./homeWidget.ts";
 export * from "./milestones.ts";

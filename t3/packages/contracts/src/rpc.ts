@@ -463,6 +463,11 @@ import {
   PromptingView,
 } from "./prompting.ts";
 import {
+  QuotientSettingsChange,
+  QuotientSettingsError,
+  QuotientSettingsView,
+} from "./quotientSettings.ts";
+import {
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -723,6 +728,8 @@ export const WS_METHODS = {
   serverGetDelegationBriefs: "server.getDelegationBriefs",
   serverGetPromptGuideVersions: "server.getPromptGuideVersions",
   serverUpdatePrompting: "server.updatePrompting",
+  serverGetQuotientSettings: "server.getQuotientSettings",
+  serverUpdateQuotientSettings: "server.updateQuotientSettings",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1400,6 +1407,21 @@ const WsServerUpdatePromptingRpc = Rpc.make(WS_METHODS.serverUpdatePrompting, {
   payload: Schema.Struct({ instanceId: ProviderInstanceId, change: PromptingAction }),
   success: Schema.Void,
   error: PromptingRpcError,
+});
+
+const QuotientSettingsRpcError = Schema.Union([
+  EnvironmentAuthorizationError,
+  QuotientSettingsError,
+]);
+const WsServerGetQuotientSettingsRpc = Rpc.make(WS_METHODS.serverGetQuotientSettings, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId }),
+  success: QuotientSettingsView,
+  error: QuotientSettingsRpcError,
+});
+const WsServerUpdateQuotientSettingsRpc = Rpc.make(WS_METHODS.serverUpdateQuotientSettings, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, change: QuotientSettingsChange }),
+  success: QuotientSettingsView,
+  error: QuotientSettingsRpcError,
 });
 
 const WsServerUpdateModelCheatSheetRpc = Rpc.make(WS_METHODS.serverUpdateModelCheatSheet, {
@@ -2944,6 +2966,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDelegationBriefsRpc,
   WsServerGetPromptGuideVersionsRpc,
   WsServerUpdatePromptingRpc,
+  WsServerGetQuotientSettingsRpc,
+  WsServerUpdateQuotientSettingsRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

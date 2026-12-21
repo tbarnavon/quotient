@@ -5,6 +5,7 @@ import {
   UsageReadError,
   ModelCheatSheetError,
   PromptingError,
+  QuotientSettingsError,
 } from "@t3tools/contracts";
 import * as PrivateAndroidPush from "./notifications/PrivateAndroidPush.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
@@ -1221,6 +1222,7 @@ const pickServerWsRpcGroup = <const Tags extends ReadonlyArray<ServerWsRpc["_tag
 };
 
 const noPrompting = "This provider does not expose prompting guides.";
+const noQuotientSettings = "This provider has no Quotient settings.";
 
 const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverGetConfig,
@@ -1238,6 +1240,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverGetDelegationBriefs,
   WS_METHODS.serverGetPromptGuideVersions,
   WS_METHODS.serverUpdatePrompting,
+  WS_METHODS.serverGetQuotientSettings,
+  WS_METHODS.serverUpdateQuotientSettings,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2570,6 +2574,23 @@ export const layerServerConfigWsRpc = (options: {
             return yield* new PromptingError({ detail: noPrompting });
           }
           yield* instance.updatePrompting(change);
+        }),
+        [WS_METHODS.serverGetQuotientSettings]: Effect.fnUntraced(function* ({ instanceId }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientSettings) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.readQuotientSettings();
+        }),
+        [WS_METHODS.serverUpdateQuotientSettings]: Effect.fnUntraced(function* ({
+          instanceId,
+          change,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.updateQuotientSettings) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.updateQuotientSettings(change);
         }),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */

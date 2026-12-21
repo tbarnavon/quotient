@@ -40,6 +40,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
+import { QuotientSettings } from "./QuotientSettings";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
@@ -74,6 +75,15 @@ export function SettingsProviderAccountsRouteScreen() {
                       key={provider.instanceId}
                       environment={environment}
                       provider={provider}
+                    />
+                  ))}
+                {providers
+                  .filter((provider) => provider.driver === "quotient" && provider.enabled)
+                  .map((provider) => (
+                    <QuotientSettings
+                      key={`settings:${provider.instanceId}`}
+                      environment={environment}
+                      instanceId={provider.instanceId}
                     />
                   ))}
                 {!permittedEnvironments.has(environment.environmentId) ? (
