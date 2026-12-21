@@ -146,7 +146,7 @@ export class AcpBridge {
       await this.refreshCatalog();
       const model = this.scope ? this.availableModels()[0]?.id : this.catalog!.defaultModel;
       if (!model) throw new RpcError(-32602, 'No model is configured for this provider');
-      const chat = await this.request<Chat>('/chats', 'POST', { workspace: data.cwd, model });
+      const chat = await this.request<Chat>('/chats', 'POST', { workspace: await realpath(data.cwd).catch(() => data.cwd), model });
       this.sessions.set(chat.id, chat);
       return { sessionId: chat.id, ...this.modelState(chat) };
     }

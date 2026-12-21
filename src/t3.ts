@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -39,12 +39,29 @@ function writeJson(path: string, value: unknown): void {
   try { writeFileSync(temporary, JSON.stringify(value, null, 2), { flag: 'wx', mode: 0o600 }); renameSync(temporary, path); }
   finally { try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } }
 }
+// T3 keeps "No project" threads in <home>/scratch, which only the client sees. When the core's
+// scratch root is mounted here too, point that folder at it so the core can open those threads.
+function shareScratch(home: string, scratchRoot: string): void {
+  try { if (!statSync(scratchRoot).isDirectory()) return; } catch { return; }
+  const local = join(home, 'scratch');
+  let stat;
+  try { stat = lstatSync(local); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  if (stat?.isSymbolicLink()) return;
+  if (stat?.isDirectory()) {
+    const entries = readdirSync(local);
+    if (entries.some(entry => existsSync(join(scratchRoot, entry)))) return;
+    for (const entry of entries) cpSync(join(local, entry), join(scratchRoot, entry), { recursive: true, preserveTimestamps: true });
+    rmSync(local, { recursive: true });
+  } else if (stat) return;
+  symlinkSync(scratchRoot, local, 'dir');
+}
 export function configureFork(config: Config, configPath: string, url: string, token: string, home = join(projectRoot, '.quotient/t3')): string {
   home = resolve(home);
   const live = join(homedir(), '.t3'), inside = (a: string, b: string) => { const path = relative(a, b); return path === '' || (!path.startsWith('..') && !isAbsolute(path)); };
   if (inside(live, home) || inside(home, live)) throw new Error('The live T3 installation cannot be used as fork state');
   privateDirectory(home);
   const state = join(home, 'userdata'); privateDirectory(state);
+  shareScratch(home, config.scratch_root);
   const connection = join(home, 'bridge.json');
   const settingsPath = join(state, 'settings.json');
   let previous: Record<string, unknown>;
