@@ -66,7 +66,7 @@ The model catalog in `instructions()` and the `get_usage` result include, per mo
 
 ## Blocking a model
 
-Each card has a **Block** button. A blocked model leaves the orchestrator's catalog and `get_usage`, `start_worker` refuses it, and research skips it. The card stays visible with a *Blocked* badge and an **Unblock** button. Blocking only limits what the orchestrator delegates to: you can still pick a blocked model directly in a chat, and it still coordinates if it is the selected orchestrator. The list is stored in `server_preferences` under `blocked_models`.
+Each card has a **Block** button. A blocked model leaves the orchestrator's catalog and `get_usage`, `start_worker` refuses it, and research skips it. A blocked card shrinks to the model name and an **Unblock** button, and its pending suggestions leave the review list and the badge. Blocking only limits what the orchestrator delegates to: you can still pick a blocked model directly in a chat, and it still coordinates if it is the selected orchestrator. The list is stored in `server_preferences` under `blocked_models`.
 
 ## Model research
 

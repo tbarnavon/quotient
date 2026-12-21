@@ -128,14 +128,18 @@ function Body({
   const gt = useGT();
   const visibleNote = (note: ModelNote) =>
     project === null || note.scope === null || note.scope === project;
-  const pending = sheet.models.flatMap((card) => [
-    ...card.items
-      .filter((item) => item.status === "pending")
-      .map((item) => ({ card, entry: { item } as const })),
-    ...card.notes
-      .filter((note) => note.status === "pending" && visibleNote(note))
-      .map((note) => ({ card, entry: { note } as const })),
-  ]);
+  const pending = sheet.models.flatMap((card) =>
+    card.blocked
+      ? []
+      : [
+          ...card.items
+            .filter((item) => item.status === "pending")
+            .map((item) => ({ card, entry: { item } as const })),
+          ...card.notes
+            .filter((note) => note.status === "pending" && visibleNote(note))
+            .map((note) => ({ card, entry: { note } as const })),
+        ],
+  );
   return (
     <>
       {sheet.projects.length > 0 ? (
@@ -242,6 +246,31 @@ function Research({
   );
 }
 
+function BlockButton({
+  card,
+  apply,
+}: {
+  readonly card: ModelCheatSheetCard;
+  readonly apply: Apply;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      size="compact"
+      tone={card.blocked ? "secondary" : "text"}
+      label={card.blocked ? gt`Unblock` : gt`Block for the orchestrator`}
+      onPress={() =>
+        void apply({
+          action: "model.block",
+          provider: card.provider,
+          model: card.model,
+          blocked: !card.blocked,
+        })
+      }
+    />
+  );
+}
+
 function ModelCard({
   card,
   sheet,
@@ -269,7 +298,6 @@ function ModelCard({
   const dismissedCount = dismissedItems.length + dismissedNotes.length;
   const flags = [
     card.offered ? null : gt`Not currently offered`,
-    card.blocked ? gt`Blocked` : null,
     card.loggedIn === false ? gt`Not logged in` : null,
     card.researchDue ? gt`Research due` : null,
     card.cliVersion ? gt`CLI ${{ version: card.cliVersion }}` : null,
@@ -288,6 +316,17 @@ function ModelCard({
   const unknown = gt`Unknown`;
   const yes = gt`Yes`;
   const no = gt`No`;
+  if (card.blocked) {
+    return (
+      <SettingsSection title={`${card.name} · ${card.provider}`}>
+        {canWrite ? (
+          <View className="p-4">
+            <BlockButton card={card} apply={apply} />
+          </View>
+        ) : null}
+      </SettingsSection>
+    );
+  }
   return (
     <SettingsSection title={`${card.name} · ${card.provider}`}>
       <View className="gap-4 p-4">
@@ -295,21 +334,7 @@ function ModelCard({
           {card.model}
           {flags.length > 0 ? ` · ${flags.join(" · ")}` : ""}
         </Text>
-        {canWrite ? (
-          <Button
-            size="compact"
-            tone={card.blocked ? "secondary" : "text"}
-            label={card.blocked ? gt`Unblock for the orchestrator` : gt`Block for the orchestrator`}
-            onPress={() =>
-              void apply({
-                action: "model.block",
-                provider: card.provider,
-                model: card.model,
-                blocked: !card.blocked,
-              })
-            }
-          />
-        ) : null}
+        {canWrite ? <BlockButton card={card} apply={apply} /> : null}
         <Fact label={gt`Quotient can send it`} value={adapter} />
         <Fact
           label={gt`Reads images`}

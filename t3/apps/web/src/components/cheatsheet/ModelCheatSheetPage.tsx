@@ -201,14 +201,18 @@ function CheatSheetBody({
 }) {
   const visibleNote = (note: ModelNote) =>
     project === ALL_PROJECTS || note.scope === null || note.scope === project;
-  const pending = sheet.models.flatMap((card) => [
-    ...card.items
-      .filter((item) => item.status === "pending")
-      .map((item) => ({ card, item, note: null })),
-    ...card.notes
-      .filter((note) => note.status === "pending" && visibleNote(note))
-      .map((note) => ({ card, item: null, note })),
-  ]);
+  const pending = sheet.models.flatMap((card) =>
+    card.blocked
+      ? []
+      : [
+          ...card.items
+            .filter((item) => item.status === "pending")
+            .map((item) => ({ card, item, note: null })),
+          ...card.notes
+            .filter((note) => note.status === "pending" && visibleNote(note))
+            .map((note) => ({ card, item: null, note })),
+        ],
+  );
   return (
     <div className="flex flex-col gap-6 py-6">
       <ResearchPanel sheet={sheet} canWrite={canWrite} apply={apply} />
@@ -308,6 +312,38 @@ function ResearchPanel({
   );
 }
 
+function BlockButton({
+  card,
+  apply,
+}: {
+  readonly card: ModelCheatSheetCard;
+  readonly apply: Apply;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      size="xs"
+      variant={card.blocked ? "outline" : "ghost-muted"}
+      className="ms-auto"
+      title={
+        card.blocked
+          ? gt`Let the orchestrator start workers on this model again`
+          : gt`Stop the orchestrator from starting workers on this model`
+      }
+      onClick={() =>
+        void apply({
+          action: "model.block",
+          provider: card.provider,
+          model: card.model,
+          blocked: !card.blocked,
+        })
+      }
+    >
+      {card.blocked ? <T>Unblock</T> : <T>Block</T>}
+    </Button>
+  );
+}
+
 function ModelCard({
   card,
   sheet,
@@ -334,6 +370,14 @@ function ModelCard({
   ];
   const yes = gt`Yes`;
   const no = gt`No`;
+  if (card.blocked) {
+    return (
+      <section className="flex flex-wrap items-center gap-2 rounded-lg border p-4">
+        <h2 className="font-medium text-muted-foreground">{card.name}</h2>
+        {canWrite ? <BlockButton card={card} apply={apply} /> : null}
+      </section>
+    );
+  }
   return (
     <section className="flex flex-col gap-4 rounded-lg border p-4">
       <header className="flex flex-wrap items-center gap-2">
@@ -346,11 +390,6 @@ function ModelCard({
             <T>Not currently offered</T>
           </Badge>
         )}
-        {card.blocked ? (
-          <Badge variant="error">
-            <T>Blocked</T>
-          </Badge>
-        ) : null}
         {card.loggedIn === false ? (
           <Badge variant="warning">
             <T>Not logged in</T>
@@ -364,28 +403,7 @@ function ModelCard({
         {card.cliVersion ? (
           <Badge variant="outline">{gt`CLI ${{ version: card.cliVersion }}`}</Badge>
         ) : null}
-        {canWrite ? (
-          <Button
-            size="xs"
-            variant={card.blocked ? "outline" : "ghost-muted"}
-            className="ms-auto"
-            title={
-              card.blocked
-                ? gt`Let the orchestrator start workers on this model again`
-                : gt`Stop the orchestrator from starting workers on this model`
-            }
-            onClick={() =>
-              void apply({
-                action: "model.block",
-                provider: card.provider,
-                model: card.model,
-                blocked: !card.blocked,
-              })
-            }
-          >
-            {card.blocked ? <T>Unblock</T> : <T>Block</T>}
-          </Button>
-        ) : null}
+        {canWrite ? <BlockButton card={card} apply={apply} /> : null}
       </header>
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

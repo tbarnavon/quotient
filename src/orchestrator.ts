@@ -1160,7 +1160,9 @@ export class Orchestrator {
     const orchestrator = this.config.models.find(model => model.id === this.orchestratorModel);
     const researchBlocked = orchestrator && this.blockingQuotas(orchestrator).length ? `${orchestrator.provider} is above the quota switch threshold or rate-limited` : null;
     return {
-      generatedAt: now, pendingCount: this.cheatSheet.pendingCount(), projects,
+      generatedAt: now, projects,
+      pendingCount: models.filter(model => !model.blocked)
+        .reduce((sum, model) => sum + [...model.items, ...model.notes].filter(entry => entry.status === 'pending').length, 0),
       prompting: { pendingCount: this.prompting.pendingCount(), dueGuides: this.prompting.dueProviders(this.guideProviders()).length },
       limits: { notesPerModel: cheatSheetLimits.notesPerModel, promptChars: cheatSheetLimits.promptChars, researchDueDays: cheatSheetLimits.researchDueMs / 86_400_000 },
       research: {

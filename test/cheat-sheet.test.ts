@@ -155,11 +155,15 @@ test('blocked models are hidden from routing, refused as workers and skipped by 
     }
     yield { type: 'done' };
   });
+  await s.engine.applyCheatSheetAction({ action: 'item.create', ...sonnet, kind: 'strength', text: 'Quick' });
+  s.engine.cheatSheet.updateItem((await s.engine.cheatSheetView()).models.find(model => model.model === 'sonnet')!.items[0]!.id, { status: 'pending' });
+  assert.equal((await s.engine.cheatSheetView()).pendingCount, 1);
   await s.engine.applyCheatSheetAction({ action: 'model.block', ...sonnet, blocked: true });
   let view = await s.engine.cheatSheetView();
   const card = () => view.models.find(model => model.model === 'sonnet')!;
   assert.equal(card().blocked, true);
   assert.equal(card().researchDue, false);
+  assert.equal(view.pendingCount, 0);
   assert.equal(await s.engine.turn(s.chat.id, 'do it', () => undefined), 'ok');
   await s.engine.applyCheatSheetAction({ action: 'model.block', ...sonnet, blocked: false });
   view = await s.engine.cheatSheetView();
