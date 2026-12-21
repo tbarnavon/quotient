@@ -229,7 +229,11 @@ export const QuotientCapabilities = {
     canReadThreadSnapshot: true,
     canRollbackThread: false,
   },
-  turns: { ...AcpProviderCapabilities.turns, supportsSteeringByInterruptRestart: false },
+  turns: {
+    ...AcpProviderCapabilities.turns,
+    supportsActiveSteering: true,
+    supportsSteeringByInterruptRestart: false,
+  },
   planning: {
     ...AcpProviderCapabilities.planning,
     emitsPlanUpdated: false,
@@ -312,6 +316,17 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
     capabilities: QuotientCapabilities,
     alwaysSetModel: true,
     supportsMcpTools: false,
+    // The core delivers it before the model's next tool call and refuses it once the turn is over;
+    // T3 then sends it as the next turn.
+    steering: {
+      send: (runtime, sessionId, text, images) =>
+        runtime
+          .request("_quotient/steer", {
+            sessionId,
+            prompt: [{ type: "text", text }, ...images],
+          })
+          .pipe(Effect.as(undefined)),
+    },
     promptMeta: ({ message, inlineContextLength, restartContinuationOfRunId }) =>
       restartContinuationOfRunId !== undefined ||
       message.text.slice(inlineContextLength ?? 0).trim() === "Continue where you left off."

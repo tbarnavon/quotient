@@ -10,7 +10,7 @@ import { sessionIdentity } from '../src/sessions.js';
 import { readUsageSql } from '../src/analytics-query.js';
 import { usageDashboard } from '../src/usage-dashboard.js';
 import { qoderUsage, kimiUsage, kimiReady } from '../src/usage-lookup.js';
-import { assistantBlock, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv } from '../src/providers.js';
+import { assistantBlock, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv, userMessage } from '../src/providers.js';
 
 function temp(t: any): string { const dir = mkdtempSync(join(tmpdir(), 'quotient-test-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -215,6 +215,12 @@ test('provider flags disable native shell, subagents, ambient settings and API k
   assert.ok(codex.includes('mcp_servers.quotient.url="http://localhost/codex-tools"'));
   assert.ok(!codex.includes(request.mcpToken));
   assert.throws(() => codexArgs(request), /Invalid Codex session ID/);
+  assert.deepEqual(codexArgs({ ...request, sessionId, imagePaths: ['/sessions/200001/tmp/a.png'] }).slice(0, 3), ['exec', 'resume', '--image=/sessions/200001/tmp/a.png']);
+  const image = { mimeType: 'image/png' as const, data: 'aGk=' }, withImage = claudeArgs({ ...request, images: [image] });
+  assert.ok(!args.includes('--input-format')); assert.equal(withImage[withImage.indexOf('--input-format') + 1], 'stream-json');
+  assert.deepEqual(JSON.parse(userMessage({ ...request, images: [image] })).message.content, [
+    { type: 'text', text: 'hello' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGk=' } },
+  ]);
   process.env.QUOTIENT_TOKEN = 'secret'; process.env.ANTHROPIC_API_KEY = 'secret';
   assert.equal(providerEnv().QUOTIENT_TOKEN, undefined); assert.equal(providerEnv().ANTHROPIC_API_KEY, undefined);
   delete process.env.QUOTIENT_TOKEN; delete process.env.ANTHROPIC_API_KEY;

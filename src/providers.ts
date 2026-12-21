@@ -86,6 +86,11 @@ export function providerEnv(): NodeJS.ProcessEnv {
   env.CLAUDE_CODE_DISABLE_CLAUDEAI_MCP_SERVERS = '1';
   return env;
 }
+/** One line of stream-json input, which Claude and Qoder need for images. */
+export function userMessage(r: RunRequest): string {
+  const images = (r.images ?? []).map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mimeType, data: image.data } }));
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: r.prompt }, ...images] } })}\n`;
+}
 export function claudeArgs(r: RunRequest): string[] {
   const mcp = JSON.stringify({ mcpServers: { quotient: { command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role, ...(r.toolNames ? { QUOTIENT_MCP_TOOLS: r.toolNames.join(',') } : {}) } } } });
   if (!r.isolatedHome) throw new Error('Native file tools require an isolated CLI session');
@@ -94,7 +99,7 @@ export function claudeArgs(r: RunRequest): string[] {
   const connection = Buffer.from(JSON.stringify({ url: new URL('/native-tools', r.mcpUrl).href, token: r.mcpToken })).toString('base64');
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const hook = (phase: string) => ({ matcher: 'Read|Write|Edit|Glob|Grep|NotebookEdit', hooks: [{ type: 'command', command: [process.execPath, fileURLToPath(new URL('./native-hook.js', import.meta.url)), connection, phase].map(quote).join(' '), timeout: 650 }] });
-  return ['-p', '--output-format', 'stream-json', '--verbose', '--model', r.model,
+  return ['-p', ...(r.images?.length ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--verbose', '--model', r.model,
     '--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--tools', `${files},${web}`, '--disallowedTools', 'Bash,PowerShell,Agent,Task,Skill',
     '--strict-mcp-config', '--mcp-config', mcp, '--allowedTools', `${files},${web},mcp__quotient__*`,
@@ -116,10 +121,10 @@ export function codexArgs(r: RunRequest): string[] {
     'mcp_servers.quotient.bearer_token_env_var="QUOTIENT_MCP_TOKEN"',
     'mcp_servers.quotient.required=true', 'mcp_servers.quotient.tool_timeout_sec=650',
   ];
-  return ['exec', ...(r.sessionId ? ['resume'] : []), '--ignore-user-config', '--ignore-rules', '--strict-config', '--json', '--skip-git-repo-check', '--model', r.model, ...configs.flatMap(c => ['-c', c]), ...(r.sessionId ? [r.sessionId] : []), '-'];
+  return ['exec', ...(r.sessionId ? ['resume'] : []), ...(r.imagePaths ?? []).map(path => `--image=${path}`), '--ignore-user-config', '--ignore-rules', '--strict-config', '--json', '--skip-git-repo-check', '--model', r.model, ...configs.flatMap(c => ['-c', c]), ...(r.sessionId ? [r.sessionId] : []), '-'];
 }
 export class CliProvider implements Provider {
-  get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }; }
+  get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true }; }
   constructor(readonly name: 'claude' | 'codex', private command: string = name, private sessions?: SessionRuntime, private accounts: Config['accounts'] = [], private defaultHome?: string) {}
   async auth(accountId?: string): Promise<{ loggedIn: boolean; detail: string; account?: string; plan?: string }> {
     const account = accountId ? this.accounts.find(a => a.id === accountId && a.provider === this.name) : undefined;
@@ -138,7 +143,7 @@ export class CliProvider implements Provider {
   }
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
     if (!this.sessions) { yield { type: 'error', message: 'Isolated CLI session runtime unavailable; no same-user fallback' }; return; }
-    const prompt = this.name === 'claude' ? r.prompt : `${r.instructions}\n\n${r.prompt}`;
+    const prompt = this.name === 'claude' ? (r.images?.length ? userMessage(r) : r.prompt) : `${r.instructions}\n\n${r.prompt}`;
     let done = false;
     let claudeResultFailed = false;
     let codexTurnFailed = false;

@@ -41,7 +41,7 @@ async function trustedExecutable(command: string): Promise<string> {
   } finally { await file.close(); }
 }
 
-async function writeSessionFile(path: string, value: string, uid: number): Promise<void> {
+async function writeSessionFile(path: string, value: string | Buffer, uid: number): Promise<void> {
   const temp = join(dirname(path), `.quotient-${randomUUID()}`);
   try {
     await writeFile(temp, value, { flag: 'wx', mode: 0o600 });
@@ -198,11 +198,18 @@ export class LinuxSessions implements SessionRuntime {
         headers: { Authorization: `Bearer ${r.mcpToken}` }, trust: true, timeout: 650000 } } };
       await writeSessionFile(join(home, 'quotient-mcp.json'), JSON.stringify(mcp), uid);
     }
+    const imagePaths: string[] = [];
+    if (codex) for (const image of r.images ?? []) {
+      const file = join(home, 'tmp', `quotient-image-${randomUUID()}.${image.mimeType.slice('image/'.length)}`);
+      imagePaths.push(file);
+      await writeSessionFile(file, Buffer.from(image.data, 'base64'), uid);
+    }
     const launcherArgs = [String(uid), String(this.config.spawner.gid), cwd, home];
-    const providerArgs = args({ ...r, cwd, isolatedHome: home });
+    const providerArgs = args({ ...r, cwd, isolatedHome: home, imagePaths });
     return { command: this.config.sessions.launcher, args: [...launcherArgs, ...(nodeCli
       ? ['--node-cli', executable, nodeCli.root, '--permission', '--allow-fs-read=*', `--allow-fs-write=${home}`, nodeCli.entry]
       : [codex ? '--single-executable' : '--', executable]), ...providerArgs], env, home, cwd, model: kimi?.model,
-      ...(claude ? { finish: () => syncClaudeLogin(home, credentialHome, uid) } : {}) };
+      ...(claude ? { finish: () => syncClaudeLogin(home, credentialHome, uid) } : {}),
+      ...(imagePaths.length ? { finish: async () => { for (const file of imagePaths) await unlink(file).catch(() => undefined); } } : {}) };
   }
 }

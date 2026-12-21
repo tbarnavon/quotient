@@ -355,6 +355,25 @@ test('worker output and role-specific done do not finish the parent ACP prompt',
   assert.ok(f.messages.findIndex(m => m.params?.update.content?.text === 'answer opus') < f.messages.indexOf(response));
 });
 
+test('ACP forwards attached images to the model and counts the ones it cannot send', async t => {
+  const f = await fixture(t), seen: unknown[] = [], turn = f.engine.turn.bind(f.engine);
+  f.engine.turn = async (...args) => { seen.push(args[9]); return await turn(...args); };
+  const image = { type: 'image', data: 'aGk=', mimeType: 'image/png' };
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'look' }, image, { ...image, mimeType: 'image/tiff' }, { ...image, data: 'a'.repeat(5_000_004) }] });
+  assert.equal(response.result.stopReason, 'end_turn');
+  assert.deepEqual(seen, [{ images: [{ mimeType: 'image/png', data: 'aGk=' }], omitted: 2 }]);
+});
+
+test('ACP steers the running turn and refuses once none is running', async t => {
+  const f = await fixture(t), steers: unknown[][] = [];
+  const params = { sessionId: f.id, prompt: [{ type: 'text', text: 'change of plan' }, { type: 'image', data: 'aGk=', mimeType: 'image/png' }] };
+  const refused = await f.call('_quotient/steer', params);
+  assert.equal(refused.error.code, -32600); assert.match(refused.error.message, /No running turn/);
+  f.engine.steer = (...args) => { steers.push(args); };
+  assert.deepEqual((await f.call('_quotient/steer', params)).result, {});
+  assert.deepEqual(steers, [[f.id, 'change of plan', { images: [{ mimeType: 'image/png', data: 'aGk=' }], omitted: 0 }]]);
+});
+
 test('ACP rejects unsupported attachments, methods, invalid envelopes and concurrent turns', async t => {
   const f = await fixture(t);
   assert.equal((await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'image', data: 'x', mimeType: 'image/png' }] })).error.code, -32602);

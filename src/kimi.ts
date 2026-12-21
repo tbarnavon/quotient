@@ -21,7 +21,7 @@ const sessionUpdate = z.object({ sessionId: z.string(), update: z.object({
 }) });
 
 export class KimiProvider implements Provider {
-  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true };
+  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true };
   constructor(private entry: string, private sessions: SessionRuntime | undefined, private home: (account?: string) => string,
     private quotaReset?: (launch: SessionLaunch, signal: AbortSignal) => Promise<number | undefined>) {}
   async auth(account?: string) { return await savedLogin(this.home, account, async home => (await kimiSessionConfig(home)).credential, 'Kimi'); }
@@ -36,7 +36,7 @@ export class KimiProvider implements Provider {
       const launch = await this.sessions.prepare({ ...r, provider: 'kimi' }, this.entry, () => ['acp']);
       const mcpServers = [{ name: 'quotient', type: 'http', url: new URL('/kimi-tools', r.mcpUrl).href,
         headers: [{ name: 'Authorization', value: `Bearer ${r.mcpToken}` }] }];
-      let phase = 1;
+      let phase = 1, acceptsImages = false;
       let limited: Extract<ProviderEvent, { type: 'error' }> | undefined;
       for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? launch.home, env: launch.env, signal: r.signal }, write => {
         send = write;
@@ -75,6 +75,7 @@ export class KimiProvider implements Provider {
         phase++;
         if (message.id === 1) {
           if (z.object({ protocolVersion: z.literal(1) }).safeParse(message.result).success === false) throw new Error('Unsupported Kimi ACP protocol');
+          acceptsImages = z.object({ agentCapabilities: z.object({ promptCapabilities: z.object({ image: z.literal(true) }) }) }).safeParse(message.result).success;
           request(2, id ? 'session/resume' : 'session/new', { cwd: launch.cwd ?? launch.home, mcpServers, ...(id ? { sessionId: id } : {}) });
         } else if (message.id === 2) {
           id ??= z.object({ sessionId: sessionIdSchema }).parse(message.result).sessionId;
@@ -83,8 +84,9 @@ export class KimiProvider implements Provider {
         } else if (message.id === 3) {
           request(4, 'session/set_mode', { sessionId: id, modeId: 'default' });
         } else if (message.id === 4) {
-          const text = `${r.instructions}\n\n${r.prompt}`;
-          request(5, 'session/prompt', { sessionId: id, prompt: [{ type: 'text', text }] });
+          const images = acceptsImages ? r.images ?? [] : [];
+          const text = `${r.instructions}\n\n${r.prompt}${r.images?.length && !acceptsImages ? '\n\n[Quotient: this Kimi version does not accept images, so none were delivered. Say so instead of guessing their content.]' : ''}`;
+          request(5, 'session/prompt', { sessionId: id, prompt: [{ type: 'text', text }, ...images.map(image => ({ type: 'image', ...image }))] });
         } else if (message.id === 5) {
           const { stopReason } = z.object({ stopReason: z.string() }).parse(message.result);
           if (stopReason !== 'end_turn') yield { type: 'error', message: `Kimi stopped with ${stopReason}` };

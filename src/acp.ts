@@ -4,10 +4,12 @@ import { z } from 'zod';
 import type { Config } from './config.js';
 import { HttpError } from './http.js';
 import type { Chat } from './store.js';
-import { emptyUsage, loginRejected, totalUsage, orchestratorModes, orchestratorSelection, type Event, type OrchestratorSummary, type Usage } from './types.js';
+import { emptyUsage, imageLimits, imageTypes, loginRejected, totalUsage, orchestratorModes, orchestratorSelection, type Event, type OrchestratorSummary, type PromptImage, type Usage } from './types.js';
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
 import type { orchestratorRunActivity } from './orchestrator-run.js';
 
+// T3 sends up to 80 MiB of images as base64 on one line; promptParts() keeps what fits imageLimits.
+const maxInputLine = 112 * 1024 * 1024;
 type Wire = Record<string, unknown>;
 type RunActivity = ReturnType<typeof orchestratorRunActivity>;
 type LoadedChat = Chat & { prompts: { id: string; original_text: string }[]; events: { event: Event }[]; runs?: RunActivity[] };
@@ -23,6 +25,23 @@ const catalogSchema = z.object({ defaultModel: z.string(), models: z.array(z.obj
   approval_timeout_ms: z.number().int().positive(), turn_timeout_ms: z.number().int().positive(),
 }).optional() });
 export const acpScope = z.enum(['orchestrator', 'claude', 'codex', 'qoder', 'kimi']);
+
+const promptBlocks = z.array(z.discriminatedUnion('type', [
+  z.object({ type: z.literal('text'), text: z.string() }), z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() }),
+])).min(1);
+/** A prompt's text and the images that fit the limits; `omitted` counts the rest. */
+function promptParts(blocks: z.infer<typeof promptBlocks>): { text: string; images: PromptImage[]; omitted: number } {
+  const text = blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n');
+  if (!text.trim() || text.length > 65536) throw new RpcError(-32602, 'Prompt must contain 1–65536 characters of text');
+  const attached = blocks.flatMap(block => block.type === 'image' ? [block] : []), images: PromptImage[] = [];
+  let size = 0;
+  for (const { data, mimeType } of attached) {
+    const type = imageTypes.find(value => value === mimeType);
+    if (!type || !data || data.length > imageLimits.each || size + data.length > imageLimits.total || images.length === imageLimits.count) continue;
+    size += data.length; images.push({ mimeType: type, data });
+  }
+  return { text, images, omitted: attached.length - images.length };
+}
 
 export class AcpBridge {
   private initialized = false;
@@ -138,7 +157,7 @@ export class AcpBridge {
       if (data.protocolVersion < 1) throw new RpcError(-32602, 'ACP v1 is required');
       await this.refreshCatalog();
       this.initialized = true;
-      return { protocolVersion: 1, agentInfo: { name: 'quotient', title: 'Quotient', version: '0.0.1' }, authMethods: [], agentCapabilities: { loadSession: true, promptCapabilities: { image: false, audio: false, embeddedContext: false }, mcpCapabilities: { http: false, sse: false } } };
+      return { protocolVersion: 1, agentInfo: { name: 'quotient', title: 'Quotient', version: '0.0.1' }, authMethods: [], agentCapabilities: { loadSession: true, promptCapabilities: { image: true, audio: false, embeddedContext: false }, mcpCapabilities: { http: false, sse: false } } };
     }
     if (!this.initialized) throw new RpcError(-32600, 'Initialize before opening sessions');
     if (method === 'session/new') {
@@ -226,22 +245,30 @@ export class AcpBridge {
       }
       return {};
     }
+    if (method === '_quotient/steer') {
+      const { sessionId } = sessionParams.parse(params); this.session(sessionId);
+      const { text, images, omitted } = promptParts(z.object({ prompt: promptBlocks }).parse(params).prompt);
+      await this.request(`/chats/${sessionId}/steer`, 'POST', { prompt: text, images, omitted_images: omitted }).catch((error: unknown) => {
+        // T3 sends a message refused with this code as the next turn; 404 is a core without steering.
+        throw error instanceof HttpError && [404, 409].includes(error.status) ? new RpcError(-32600, error.message) : error;
+      });
+      return {};
+    }
     if (method === 'session/prompt') {
       const { sessionId } = sessionParams.parse(params); this.session(sessionId);
       const data = z.object({
-        prompt: z.array(z.object({ type: z.literal('text'), text: z.string() })).min(1),
+        prompt: promptBlocks,
         _meta: z.object({ 'quotient/resumeRun': z.boolean().optional() }).optional(),
       }).parse(params);
-      const text = data.prompt.map(p => p.text).join('\n');
-      if (!text.trim() || text.length > 65536) throw new RpcError(-32602, 'Prompt must contain 1–65536 characters of text; attachments are not supported');
+      const { text, images, omitted } = promptParts(data.prompt);
       if (this.turns.has(sessionId)) throw new RpcError(-32602, 'One active prompt per session');
       const controller = new AbortController(); this.turns.set(sessionId, controller);
-      try { return await this.prompt(sessionId, text, controller.signal, data._meta?.['quotient/resumeRun']); }
+      try { return await this.prompt(sessionId, text, controller.signal, data._meta?.['quotient/resumeRun'], images, omitted); }
       finally { this.turns.delete(sessionId); }
     }
     throw new RpcError(-32601, `Method not supported: ${method}`);
   }
-  private async prompt(id: string, prompt: string, signal: AbortSignal, resume?: boolean): Promise<Wire> {
+  private async prompt(id: string, prompt: string, signal: AbortSignal, resume?: boolean, images: PromptImage[] = [], omitted = 0): Promise<Wire> {
     const workers = new Map<string, string>(), tools = new Map<string, string[]>();
     const runs = new Set<string>();
     const mainUsage = new Map<string, { usage: Usage; actual: boolean }>();
@@ -253,7 +280,7 @@ export class AcpBridge {
     const settle = (status: string) => { for (const worker of workers.keys()) toolUpdate(worker, status); for (const calls of tools.values()) for (const call of calls) toolUpdate(call, status); workers.clear(); tools.clear(); };
     try {
       const response = await fetch(`${this.url.replace(/\/$/, '')}/chats/${id}/turns`, {
-        method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resume }),
+        method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resume, ...(images.length ? { images } : {}), ...(omitted ? { omitted_images: omitted } : {}) }),
         signal: AbortSignal.any([signal, AbortSignal.timeout((this.catalog?.settings?.turn_timeout_ms ?? this.config.budget.timeout_ms) + 30000)]), redirect: 'error',
       });
       if (!response.ok) {
@@ -330,14 +357,14 @@ export class AcpBridge {
     }
   }
   async run(input: NodeJS.ReadableStream): Promise<void> {
-    input.setEncoding('utf8'); let buffer = '';
+    input.setEncoding('utf8'); let parts: string[] = [], size = 0;
     try {
-      for await (const chunk of input) {
-        buffer += chunk;
-        let index: number;
-        while ((index = buffer.indexOf('\n')) !== -1) {
-          const line = buffer.slice(0, index); buffer = buffer.slice(index + 1);
-          if (line.length > 1024 * 1024) throw new Error('ACP input exceeded 1 MiB');
+      for await (const data of input) {
+        const chunk = String(data);
+        let start = 0, index: number;
+        while ((index = chunk.indexOf('\n', start)) !== -1) {
+          const line = parts.join('') + chunk.slice(start, index); parts = []; size = 0; start = index + 1;
+          if (line.length > maxInputLine) throw new Error('ACP input exceeded 112 MiB');
           if (!line.trim()) continue;
           let raw: unknown;
           try { raw = JSON.parse(line); } catch { this.send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } }); continue; }
@@ -345,9 +372,10 @@ export class AcpBridge {
           const task = this.dispatch(raw); this.pending.add(task);
           void task.then(() => this.pending.delete(task), () => this.pending.delete(task));
         }
-        if (buffer.length > 1024 * 1024) throw new Error('ACP input exceeded 1 MiB');
+        parts.push(chunk.slice(start)); size += chunk.length - start;
+        if (size > maxInputLine) throw new Error('ACP input exceeded 112 MiB');
       }
-      if (buffer.trim()) throw new Error('Unterminated ACP input');
+      if (parts.join('').trim()) throw new Error('Unterminated ACP input');
     } finally { await this.close(); }
   }
   async close(): Promise<void> { for (const controller of this.turns.values()) controller.abort(); await Promise.all(this.pending); }

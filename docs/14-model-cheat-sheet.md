@@ -23,7 +23,7 @@ A page next to Usage, in the web and mobile clients, with one card per discovere
 
 Every value carries a source badge: *adapter*, *provider*, *estimate*, *measured*, *research*, *orchestrator*, *you* (me) or *unknown*.
 
-"Model can read images" and "Quotient can send it images" are shown separately. Today every adapter declares `image: false`.
+"Model can read images" and "Quotient can send it images" are shown separately. Every adapter sends images attached to a prompt, to the orchestrator and to workers, unless the model's approved vision entry is "no".
 
 ## Data
 

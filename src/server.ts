@@ -4,7 +4,7 @@ import type { Orchestrator } from './orchestrator.js';
 import { authorized, body, failure, HttpError, json } from './http.js';
 import type { UsageLookup } from './usage-lookup.js';
 import { readUsageSql } from './analytics-query.js';
-import { taskTypes, generationOperations, orchestratorModes } from './types.js';
+import { imageLimits, imageTypes, taskTypes, generationOperations, orchestratorModes } from './types.js';
 import { Artifacts, maxArtifactBytes } from './artifacts.js';
 import { evaluate } from './evaluation.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -15,6 +15,10 @@ import { executionProvider } from './config.js';
 import { NativeAuth, nativeAuthRequest } from './native-auth.js';
 import { githubAuthAction, type GitHubAuth } from './github.js';
 
+const attachedImages = {
+  images: z.array(z.object({ mimeType: z.enum(imageTypes), data: z.string().min(1).max(imageLimits.each).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict()).max(imageLimits.count).default([]),
+  omitted_images: z.number().int().min(0).default(0),
+};
 export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, nativeAuth?: NativeAuth, githubAuth?: GitHubAuth): Server {
   const server = createServer(async (req, res) => {
     try {
@@ -188,15 +192,22 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         engine.approve(approvals[1], approvals[2], decision.allowed);
         return json(res, 200, { recorded: true });
       }
-      const match = /^\/chats\/([a-f0-9-]{36})\/(turns|stop|events|close|runs)$/.exec(req.url ?? '');
+      const match = /^\/chats\/([a-f0-9-]{36})\/(turns|steer|stop|events|close|runs)$/.exec(req.url ?? '');
       if (match && req.method === 'GET' && ['events', 'runs'].includes(match[2])) {
         if (!engine.store.chat(match[1])) throw new HttpError(404, 'Unknown chat');
         return json(res, 200, match[2] === 'runs' ? engine.store.orchestratorRuns(match[1]) : engine.store.history(match[1]));
       }
       if (match && req.method === 'POST' && match[2] === 'close') { await engine.closeChatRuntime(match[1]); return json(res, 200, { closed: true }); }
       if (match && req.method === 'POST' && match[2] === 'stop') { engine.stop(match[1]); return json(res, 200, { stopping: true }); }
+      if (match && req.method === 'POST' && match[2] === 'steer') {
+        const data = z.object({ prompt: z.string().min(1).max(65536), ...attachedImages }).strict().parse(await body(req, imageLimits.total + 1024 * 1024));
+        engine.steer(match[1], data.prompt, { images: data.images, omitted: data.omitted_images });
+        return json(res, 202, { accepted: true });
+      }
       if (match && req.method === 'POST' && match[2] === 'turns') {
-        const data = z.object({ prompt: z.string().min(1).max(65536), task_type: z.enum(taskTypes).default('general'), resume: z.boolean().optional() }).strict().parse(await body(req));
+        const data = z.object({ prompt: z.string().min(1).max(65536), task_type: z.enum(taskTypes).default('general'), resume: z.boolean().optional(),
+          ...attachedImages,
+        }).strict().parse(await body(req, imageLimits.total + 1024 * 1024));
         const controller = new AbortController();
         res.on('close', () => { if (!res.writableEnded) controller.abort(new OrchestratorRunInterrupted('Client disconnected')); });
         await engine.turn(match[1], data.prompt, event => {
@@ -204,7 +215,7 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
           if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
           res.write(`${JSON.stringify(event)}\n`);
           if (res.writableLength > 1024 * 1024) { controller.abort(new OrchestratorRunInterrupted('Slow client')); res.destroy(); }
-        }, controller.signal, data.task_type, undefined, undefined, data.resume);
+        }, controller.signal, data.task_type, undefined, undefined, data.resume, undefined, { images: data.images, omitted: data.omitted_images });
         return res.end();
       }
       throw new HttpError(404, 'Not found');

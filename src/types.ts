@@ -23,10 +23,18 @@ export type ProviderEvent =
   | { type: 'quota'; quota: Quota }
   | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number }
   | { type: 'done' };
+export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+/** An image attached to a prompt; `data` is base64. */
+export type PromptImage = { mimeType: typeof imageTypes[number]; data: string };
+/** Base64 characters. Claude refuses larger images and requests, and one refused image would break the whole session. */
+export const imageLimits = { count: 20, each: 5_000_000, total: 20_000_000 } as const;
 export type RunRequest = {
   model: string; prompt: string; instructions: string; cwd: string; sessionId?: string; identity?: string;
   isolatedHome?: string; provider?: string; account?: string;
   toolNames?: readonly string[];
+  images?: readonly PromptImage[];
+  /** Where the session saved `images`, for CLIs that take files. */
+  imagePaths?: readonly string[];
   mcpUrl: string; mcpToken: string; role: 'orchestrator' | 'worker'; signal: AbortSignal;
 };
 export type ProviderCapabilities = { canOrchestrate: boolean; nativeFiles: boolean; nativeSubagents: boolean; compact: boolean; image: boolean; audio: boolean; embeddedContext: boolean; webSearch: boolean };

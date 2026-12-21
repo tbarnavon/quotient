@@ -722,6 +722,7 @@ export interface AcpAdapterFlavor {
    * Native steering: `send` queues a message into the running turn and returns the
    * agent's id for it, which `injectedSteerId` reads from the update that delivers it.
    * No id means the running turn reads the message once the agent accepts it.
+   * An agent that refuses it with -32600 (its turn is over) gets the message as the next turn.
    */
   readonly steering?: {
     readonly send: (
@@ -13885,6 +13886,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.nativeThreadId,
                 steerText,
                 images,
+              ).pipe(
+                Effect.catchIf(
+                  (error) => error._tag === "AcpRequestError" && error.code === -32600,
+                  () =>
+                    Effect.fail(
+                      new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                        driver,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                      }),
+                    ),
+                ),
               );
               let steerConfirmed = true;
               if (steerId !== undefined) {

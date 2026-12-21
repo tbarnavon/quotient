@@ -160,6 +160,7 @@ export class Store {
     this.db.prepare('INSERT INTO prompts(id,chat_id,ts,original_text,status,task_type) VALUES(?,?,?,?,?,?)').run(id, chat, Date.now(), text, 'running', taskType);
     return id;
   }
+  appendPrompt(id: string, text: string): void { this.db.prepare('UPDATE prompts SET original_text=original_text||? WHERE id=?').run(text, id); }
   recordTask(prompt: string, taskType: string, summary: string): void {
     this.db.prepare('UPDATE prompts SET task_type=?,rewritten_summary=? WHERE id=?').run(taskType, summary, prompt);
     this.db.prepare("UPDATE conversations SET task_type=? WHERE prompt_id=? AND role='orchestrator'").run(taskType, prompt);

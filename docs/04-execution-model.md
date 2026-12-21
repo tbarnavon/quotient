@@ -24,6 +24,8 @@ orchestrator
 
 Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); separate chats can always run in parallel.
 
+**Messages sent during a turn** reach the orchestrator before its next tool call, or as soon as it finishes answering. Quotient stops that model call and resumes the same session with the message; finished work is kept and workers keep running. If the turn is already over, T3 sends the message as the next turn.
+
 **Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes need no CLI (one general-purpose image), usage logging is centralised.
 
 **Caveats:**

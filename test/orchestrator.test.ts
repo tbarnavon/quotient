@@ -506,3 +506,63 @@ test('a sandbox lost to a spawner restart is recreated and the refused command r
   }, {}, {}, sandbox);
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });
+
+test('attached images reach models that read them, and others are told they did not', async t => {
+  const requests: RunRequest[] = [];
+  const s = setup(t, async function* (r) { requests.push(r); yield { type: 'done' }; });
+  const image = { mimeType: 'image/png' as const, data: 'aGk=' };
+  const turn = (omitted = 0) => s.engine.turn(s.chat.id, 'look', () => {}, undefined, 'general', undefined, undefined, false, undefined, { images: [image], omitted });
+  assert.equal(await turn(), 'ok');
+  assert.equal(requests[0]!.images, undefined); assert.match(requests[0]!.prompt, /cannot read images/);
+  (s.engine as any).providers.claude.capabilities.image = true;
+  assert.equal(await turn(1), 'ok');
+  assert.deepEqual(requests[1]!.images, [image]); assert.match(requests[1]!.prompt, /included in this message.*1 attached image\(s\) were not delivered/);
+  assert.equal(await s.engine.turn(s.chat.id, 'plain', () => {}), 'ok');
+  assert.equal(requests[2]!.images, undefined); assert.doesNotMatch(requests[2]!.prompt, /attached image/);
+});
+
+test('a message sent during a turn reaches the model before its next tool call, without losing work', async t => {
+  const requests: RunRequest[] = [], ran: string[] = [], outcomes: string[] = [];
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    requests.push(r); yield { type: 'session', id: 'native' };
+    if (requests.length === 1) {
+      await s.engine.tool(r.mcpToken, 'exec', { command: 'first' });
+      s.engine.steer(s.chat.id, 'use blue instead', { images: [], omitted: 1 });
+      await assert.rejects(s.engine.tool(r.mcpToken, 'exec', { command: 'second' }), /new message/);
+      s.engine.cancelContext(r.mcpToken);
+      r.signal.throwIfAborted();
+    }
+    if (requests.length === 2) { await s.engine.tool(r.mcpToken, 'exec', { command: 'third' }); s.engine.steer(s.chat.id, 'and thanks'); }
+    yield { type: 'text', text: `answer ${requests.length}` }; yield { type: 'done' };
+  });
+  const status = await s.engine.turn(s.chat.id, 'make it red', event => { if (event.type === 'text') outcomes.push(String(event.text)); });
+  assert.equal(status, 'ok');
+  ran.push(...s.calls.filter(call => ['first', 'second', 'third'].includes(call)));
+  assert.deepEqual(ran, ['first', 'third']); assert.deepEqual(outcomes, ['answer 2', 'answer 3']);
+  assert.deepEqual(requests.map(r => r.sessionId), [undefined, 'native', 'native']);
+  assert.match(requests[1]!.prompt, /use blue instead[^]*1 attached image/); assert.doesNotMatch(requests[1]!.prompt, /make it red/);
+  assert.match(requests[2]!.prompt, /and thanks/); assert.doesNotMatch(requests[2]!.prompt, /use blue/);
+  assert.equal(s.store.transcript(s.chat.id)[0]!.original_text, 'make it red\n\nuse blue instead\n\nand thanks');
+  assert.throws(() => s.engine.steer(s.chat.id, 'too late'), /No running turn/);
+});
+
+test('a message sent while waiting for a worker is delivered at once and the worker keeps running', async t => {
+  const finish = deferred(), waiting = deferred(); let coordinator = 0, id = '', workerStatus = '';
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    if (r.role === 'worker') { await finish.promise; r.signal.throwIfAborted(); yield { type: 'text', text: 'worker result' }; yield { type: 'done' }; return; }
+    yield { type: 'session', id: 'native' };
+    if (++coordinator === 1) {
+      id = (await s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'inspect', context: '' }) as { id: string }).id;
+      const wait = s.engine.tool(r.mcpToken, 'wait_worker', { id, timeout_ms: 30000 }); waiting.resolve();
+      await assert.rejects(wait, /new message/); r.signal.throwIfAborted();
+    }
+    assert.match(r.prompt, /still running[^]*hurry/); finish.resolve();
+    workerStatus = (await s.engine.tool(r.mcpToken, 'wait_worker', { id, timeout_ms: 5000 }) as { status: string }).status;
+    yield { type: 'done' };
+  });
+  const turn = s.engine.turn(s.chat.id, 'delegate', () => {});
+  await waiting.promise; s.engine.steer(s.chat.id, 'hurry');
+  assert.equal(await turn, 'ok'); assert.equal(workerStatus, 'ok');
+});

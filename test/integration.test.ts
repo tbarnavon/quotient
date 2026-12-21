@@ -66,7 +66,7 @@ test('Kimi resumes with fresh scoped MCP credentials and rejects native permissi
       const { id, method, params, result } = JSON.parse(line);
       if (id === 1) {
         assert.equal(method, 'initialize');
-        send({ id, result: { protocolVersion: 1 } });
+        send({ id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } });
       } else if (id === 2) {
         assert.equal(method, 'session/resume');
         assert.equal(params.sessionId, 'prior-session');
@@ -81,6 +81,7 @@ test('Kimi resumes with fresh scoped MCP credentials and rejects native permissi
         send({ id, result: {} });
       } else if (id === 5) {
         assert.equal(method, 'session/prompt');
+        assert.deepEqual(params.prompt[1], { type: 'image', mimeType: 'image/png', data: 'aGk=' });
         send({ id: 20, method: 'session/request_permission', params: { toolCall: { title: 'Shell' }, options: [{ optionId: 'once', kind: 'allow_once' }] } });
       } else if (id === 20) {
         assert.deepEqual(result, { outcome: { outcome: 'cancelled' } });
@@ -95,7 +96,7 @@ test('Kimi resumes with fresh scoped MCP credentials and rejects native permissi
   const provider = new KimiProvider(entry, runtime, () => cwd);
   const events: ProviderEvent[] = [];
   for await (const event of provider.run({
-    cwd, model: 'fixture', prompt: 'continue', instructions: 'fixture', sessionId: 'prior-session',
+    cwd, model: 'fixture', prompt: 'continue', images: [{ mimeType: 'image/png', data: 'aGk=' }], instructions: 'fixture', sessionId: 'prior-session',
     mcpUrl: 'http://127.0.0.1:4317/tools', mcpToken: 'scoped-fixture', role: 'orchestrator', signal: AbortSignal.timeout(3000),
   })) events.push(event);
   assert.deepEqual(events, [{ type: 'session', id: 'prior-session' }, { type: 'text', text: 'continued' }, { type: 'done' }]);

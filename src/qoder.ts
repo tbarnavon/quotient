@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { lines } from './process.js';
 import type { SessionRuntime } from './sessions.js';
 import { emptyUsage, type Provider, type ProviderEvent, type RunRequest } from './types.js';
-import { assistantBlock, claudeEvents, parseUsage } from './providers.js';
+import { assistantBlock, claudeEvents, parseUsage, userMessage } from './providers.js';
 import { savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
 
@@ -18,7 +18,7 @@ export function qoderArgs(r: RunRequest): string[] {
 }
 
 export class QoderProvider implements Provider {
-  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true };
+  readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true };
   constructor(private entry: string, private sessions: SessionRuntime | undefined, private home: (account?: string) => string) {}
   async auth(account?: string) { return await savedLogin(this.home, account, '.qoder/.auth/user', 'Qoder'); }
 
@@ -30,8 +30,7 @@ export class QoderProvider implements Provider {
     const messages = new Set<string>();
     try {
       const launch = await this.sessions.prepare({ ...r, provider: 'qoder' }, this.entry, qoderArgs);
-      const input = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: r.prompt }] } });
-      for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? r.cwd, env: launch.env, signal: r.signal }, `${input}\n`)) {
+      for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? r.cwd, env: launch.env, signal: r.signal }, userMessage(r))) {
         const event = assistantBlock(JSON.parse(line), messages);
         if (!event) continue;
         if (event.type === 'result' && event.usage && typeof event.usage.input_tokens === 'number') {
