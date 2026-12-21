@@ -239,10 +239,13 @@ export class NativeAuth {
       await this.publish(provider, home);
       flow.phase = 'succeeded';
       flow.message = 'Signed in to ' + labels[provider] + '.';
-    } catch {
+    } catch (error) {
       flow.phase = flow.cancelled ? 'cancelled' : 'failed';
+      // Publishing errors are Quotient's own file checks, so the reason is safe to show the operator.
+      const reason = error instanceof Error ? error.message : String(error);
+      if (flow.publishing) console.error(`${labels[provider]} sign-in could not be saved: ${reason}`);
       flow.message = flow.cancelled ? 'Sign-in cancelled.' : failure ?? (flow.publishing
-        ? `${labels[provider]} authorized the browser request, but Quotient could not save the login in the core server credential volume.`
+        ? `${labels[provider]} authorized the browser request, but Quotient could not save the login in the core server credential volume (${reason}).`
         : `Could not finish ${labels[provider]} sign-in. Start again and finish authorization in the browser.`);
     } finally {
       clearTimeout(timeout);
@@ -271,13 +274,17 @@ export class NativeAuth {
           });
           const stat = await lstat(directory);
           const managedByCore = stat.uid === process.getuid?.();
-          const ownedByOperator = provider === 'codex' && stat.uid === homeOwner && process.getuid?.() === 0;
-          if (!stat.isDirectory() || stat.mode & 0o022 || (!managedByCore && !ownedByOperator)) throw new Error('Unsafe login directory');
+          // A root core shares the credential home with its owner (the image's node user), whose own
+          // CLI runs may have created these directories first.
+          const ownedByOperator = stat.uid === homeOwner && process.getuid?.() === 0;
+          if (!stat.isDirectory()) throw new Error(`${relative(home, directory)} is not a directory`);
+          if (stat.mode & 0o022) throw new Error(`${relative(home, directory)} is writable by other users`);
+          if (!managedByCore && !ownedByOperator) throw new Error(`${relative(home, directory)} belongs to uid ${stat.uid}, not the credential home owner`);
         }
         const source = join(dirname(target), '.quotient-' + randomUUID());
         await writeFile(source, data, { mode: 0o600, flag: 'wx' });
         staged.push({ source, target });
-        if (provider === 'codex' && process.getuid?.() === 0) {
+        if (process.getuid?.() === 0) {
           const owner = await lstat(dirname(target));
           await chown(source, owner.uid, owner.gid);
         }
