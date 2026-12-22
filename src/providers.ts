@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import type { Config } from './config.js';
+import { cliToolMs } from './http.js';
 import type { SessionLaunch, SessionRuntime } from './sessions.js';
 import { capture, lines } from './process.js';
 import { providerLimit } from './provider-limits.js';
@@ -97,13 +98,13 @@ export function userMessage(r: RunRequest): string {
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: r.prompt }, ...images] } })}\n`;
 }
 export function claudeArgs(r: RunRequest): string[] {
-  const mcp = JSON.stringify({ mcpServers: { quotient: { command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role, ...(r.toolNames ? { QUOTIENT_MCP_TOOLS: r.toolNames.join(',') } : {}) } } } });
+  const mcp = JSON.stringify({ mcpServers: { quotient: { timeout: cliToolMs, command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role, ...(r.toolNames ? { QUOTIENT_MCP_TOOLS: r.toolNames.join(',') } : {}) } } } });
   if (!r.isolatedHome) throw new Error('Native file tools require an isolated CLI session');
   const files = 'Read,Write,Edit,Glob,Grep,NotebookEdit';
   const web = 'WebFetch,WebSearch';
   const connection = Buffer.from(JSON.stringify({ url: new URL('/native-tools', r.mcpUrl).href, token: r.mcpToken })).toString('base64');
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  const hook = (phase: string) => ({ matcher: 'Read|Write|Edit|Glob|Grep|NotebookEdit', hooks: [{ type: 'command', command: [process.execPath, fileURLToPath(new URL('./native-hook.js', import.meta.url)), connection, phase].map(quote).join(' '), timeout: 650 }] });
+  const hook = (phase: string) => ({ matcher: 'Read|Write|Edit|Glob|Grep|NotebookEdit', hooks: [{ type: 'command', command: [process.execPath, fileURLToPath(new URL('./native-hook.js', import.meta.url)), connection, phase].map(quote).join(' '), timeout: cliToolMs / 1000 }] });
   return ['-p', ...(r.images?.length ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--verbose', '--model', r.model,
     '--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--tools', `${files},${web}`, '--disallowedTools', 'Bash,PowerShell,Agent,Task,Skill',
@@ -124,7 +125,9 @@ export function codexArgs(r: RunRequest): string[] {
     'forced_login_method="chatgpt"', 'cli_auth_credentials_store="file"', 'check_for_update_on_startup=false',
     `mcp_servers.quotient.url=${JSON.stringify(new URL('/codex-tools', r.mcpUrl).href)}`,
     'mcp_servers.quotient.bearer_token_env_var="QUOTIENT_MCP_TOKEN"',
-    'mcp_servers.quotient.required=true', 'mcp_servers.quotient.tool_timeout_sec=650',
+    'mcp_servers.quotient.required=true', `mcp_servers.quotient.tool_timeout_sec=${cliToolMs / 1000}`,
+    // Codex refuses tools it would ask about when approvals are off. Quotient checks and asks for its own tools.
+    'mcp_servers.quotient.default_tools_approval_mode="approve"',
   ];
   return ['exec', ...(r.sessionId ? ['resume'] : []), ...(r.imagePaths ?? []).map(path => `--image=${path}`), '--ignore-user-config', '--ignore-rules', '--strict-config', '--json', '--skip-git-repo-check', '--model', r.model, ...configs.flatMap(c => ['-c', c]), ...(r.sessionId ? [r.sessionId] : []), '-'];
 }

@@ -1,6 +1,6 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { orchestratorTools, researchOrchestratorTools, researchWorkerTools, workerTools } from './orchestrator.js';
-import { post } from './http.js';
+import { postTool } from './http.js';
 import { makeToolServer } from './mcp-tools.js';
 
 export async function main(): Promise<void> {
@@ -13,7 +13,7 @@ export async function main(): Promise<void> {
   const requested = process.env.QUOTIENT_MCP_TOOLS;
   const names = requested === undefined ? allowed : allowed.filter(name => requested.split(',').includes(name));
   const server = makeToolServer(names, async (name, args) =>
-    await post(url, token, { name, arguments: args }, AbortSignal.timeout(650000)));
+    await postTool(url, token, { name, arguments: args }));
   await server.connect(new StdioServerTransport());
 }
 await main();

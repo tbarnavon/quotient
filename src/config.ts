@@ -41,9 +41,9 @@ export const configSchema = z.object({
       .default({ enabled: false, max_workers: 1, native_subagents: false }),
   }).strict().default(() => ({ model: 'claude-opus', parallelism: { enabled: false, max_workers: 1, native_subagents: false } })),
   models: z.array(modelSchema).min(1).default((): z.infer<typeof modelFields>[] => ([
-    { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 3 },
+    { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 2 },
     { id: 'claude-sonnet', provider: 'claude', model: 'sonnet', relative_cost: 1 },
-    { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.3 },
+    { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.1 },
   ])),
   accounts: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9._-]+$/), provider: executionProvider, credential_home: absolutePath }).strict()).default([]),
   workers: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(60000), max_messages: z.number().int().min(1).max(100).default(10) }).strict().default({ idle_timeout_ms: 60000, max_messages: 10 }),
@@ -55,8 +55,8 @@ export const configSchema = z.object({
     max_tokens: z.number().int().min(100).default(100000),
     max_delegations: z.number().int().min(0).max(10).default(3),
     timeout_ms: z.number().int().min(1000).max(3600000).default(600000),
-    max_tool_calls: z.number().int().min(1).max(1000).default(100),
-  }).strict().default({ max_tokens: 100000, max_delegations: 3, timeout_ms: 600000, max_tool_calls: 100 }),
+    max_tool_calls: z.number().int().min(1).max(1000).default(500),
+  }).strict().default({ max_tokens: 100000, max_delegations: 3, timeout_ms: 600000, max_tool_calls: 500 }),
   sessions: z.object({
     launcher: absolutePath.default('/usr/local/bin/quotient-session'),
     codex_binary: absolutePath.optional(),

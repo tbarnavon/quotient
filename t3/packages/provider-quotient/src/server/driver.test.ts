@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { QuotientSettings } from "../settings.ts";
 import {
+  extractQuotientWorker,
   makeQuotientFlavor,
   QuotientDriver,
   QuotientNativeDrivers,
@@ -711,6 +712,29 @@ it("attributes observed quota windows to configured account models, shows refill
       modelIds: ["fixture-model"],
     },
   ]);
+});
+
+it("reads a worker card and leaves ordinary tools alone", () => {
+  const card = {
+    title: "Port the arenas",
+    model: "Sonnet 5.6",
+    status: "running",
+    progress: "412k tokens · 23 steps · Run npm test",
+  };
+  expect(
+    extractQuotientWorker({
+      toolCallId: "worker-1",
+      data: { meta: { "quotient/worker": { ...card, prompt: "Port them" } } },
+    }),
+  ).toEqual({
+    ...card,
+    nativeTaskId: "worker-1",
+    childSessionId: "worker-1",
+    prompt: "Port them",
+    result: null,
+  });
+  expect(extractQuotientWorker({ toolCallId: "tool-1", data: { meta: {} } })).toBeUndefined();
+  expect(extractQuotientWorker({ toolCallId: "tool-2", data: {} })).toBeUndefined();
 });
 
 AdapterContract.suite(

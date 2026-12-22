@@ -184,20 +184,22 @@ test('quota gate rejects workers on the same exhausted subscription and budget c
   assert.equal(await limited.engine.turn(limited.chat.id, 'work', e => { if (e.type === 'approval_required') limited.engine.approve(limited.chat.id, String(e.id), false); }), 'budget_exhausted');
 });
 
+const deny = (s: ReturnType<typeof setup>) => (e: Event) => { if (e.type === 'approval_required') s.engine.approve(s.chat.id, String(e.id), false); };
+
 test('observed token limit aborts further model work and records tokens', async t => {
   const s = setup(t, async function* (r) {
     yield { type: 'usage', usage: { ...emptyUsage(), input: 11000 } };
     r.signal.throwIfAborted(); yield { type: 'text', text: 'must not appear' };
   }, { max_tokens: 10000 });
   const events: Event[] = [];
-  assert.equal(await s.engine.turn(s.chat.id, 'work', e => events.push(e)), 'budget_exhausted');
+  assert.equal(await s.engine.turn(s.chat.id, 'work', e => { events.push(e); deny(s)(e); }), 'budget_exhausted');
   assert.ok(!events.some(e => e.text === 'must not appear')); assert.equal(events.at(-1)?.tokens, 11000);
 });
 
 test('tool-call cap cancels runaway work and failed provider results are not success', async t => {
   let s: ReturnType<typeof setup>;
   s = setup(t, async function* (r) { await s.engine.tool(r.mcpToken, 'get_usage', {}); await s.engine.tool(r.mcpToken, 'get_usage', {}); yield { type: 'done' }; }, { max_tool_calls: 1 });
-  assert.equal(await s.engine.turn(s.chat.id, 'work', () => {}), 'budget_exhausted');
+  assert.equal(await s.engine.turn(s.chat.id, 'work', e => deny(s)(e)), 'budget_exhausted');
   const failure = setup(t, async function* () { yield { type: 'error', message: 'quota exhausted', rateLimited: true }; yield { type: 'done' }; });
   assert.equal(await failure.engine.turn(failure.chat.id, 'work', () => {}), 'quota_hit');
   assert.equal(failure.store.quotas()[0].limited, true);
@@ -217,7 +219,7 @@ test('native file gates reserve one operation, reject escapes and share the MCP 
     await assert.rejects(s.engine.tool(cap, 'get_usage', {}), /Tool-call budget/);
     yield { type: 'done' };
   }, { max_tool_calls: 1 });
-  assert.equal(await s.engine.turn(s.chat.id, 'work', () => {}), 'budget_exhausted');
+  assert.equal(await s.engine.turn(s.chat.id, 'work', e => deny(s)(e)), 'budget_exhausted');
   await assert.rejects(s.engine.nativeTool(cap, { phase: 'before', id: 'old', name: 'Read', path: '.' }), /Expired/);
 });
 
@@ -247,6 +249,41 @@ test('only a scoped human approval can increase the active prompt budget', async
   assert.equal(s.store.approval(id)?.status, 'approved');
   assert.equal(s.engine.config.budget.max_tokens, 10000);
   assert.throws(() => s.engine.approve(s.chat.id, id, true), /not found/);
+});
+
+test('a turn at its tool-call limit waits for the answer past the approval and silence timeouts', async t => {
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    for (let i = 0; i < 2; i++) await s.engine.tool(r.mcpToken, 'get_usage', {});
+    yield { type: 'done' };
+  }, { max_tool_calls: 1, timeout_ms: 1000 });
+  const run = async (allowed: boolean) => {
+    const events: Event[] = [];
+    const status = await s.engine.turn(s.chat.id, 'work', e => {
+      events.push(e);
+      if (e.type === 'approval_required') setTimeout(() => s.engine.approve(s.chat.id, String(e.id), allowed), 2500);
+    });
+    return { status, events };
+  };
+  const approved = await run(true);
+  assert.equal(approved.status, 'ok');
+  assert.match(JSON.stringify(approved.events.find(e => e.type === 'approval_required')!.detail), /used its 1 tool calls. Approve to allow 3/);
+  const denied = await run(false);
+  assert.equal(denied.status, 'budget_exhausted');
+  assert.match(String(denied.events.filter(e => e.type === 'error').at(-1)!.message), /limit of 1 tool calls, and the request for more was not approved.*Tool calls per turn/);
+});
+
+test('a budget request never goes past the most a turn can have', async t => {
+  const s = setup(t, async function* (r) {
+    yield { type: 'usage', usage: { ...emptyUsage(), input: 6_100_000 } }; r.signal.throwIfAborted();
+    yield { type: 'usage', usage: { ...emptyUsage(), input: 11_000_000 } }; r.signal.throwIfAborted();
+    yield { type: 'done' };
+  }, { max_tokens: 6_000_000 });
+  const events: Event[] = [];
+  assert.equal(await s.engine.turn(s.chat.id, 'work', e => { events.push(e); if (e.type === 'approval_required') s.engine.approve(s.chat.id, String(e.id), true); }), 'budget_exhausted');
+  const asked = events.filter(e => e.type === 'approval_required');
+  assert.equal(asked.length, 1); assert.equal((asked[0]!.detail as any).proposed.max_tokens, 10_000_000);
+  assert.match(String(events.filter(e => e.type === 'error').at(-1)!.message), /the most one turn can have/);
 });
 
 test('supervised writes and commands require approval, and cancellation settles requests', async t => {
@@ -655,6 +692,7 @@ test('short waits and repeated status checks cannot poll a running worker', asyn
     const { id } = await tool('start_worker', { model: 'claude-haiku', task: 'work', context: '' });
     s.engine.workerWaitMs = 400;
     assert.ok((await timed('get_worker_status', { id })).ms < 300, 'the first look is immediate');
+    s.engine.claudeWaitMs = 0;
     for (const [name, args] of [['get_worker_status', { id }], ['wait_worker', { id, timeout_ms: 100 }]] as const) {
       const wait = await timed(name, args); assert.equal(wait.status, 'running'); assert.ok(wait.ms >= 390, `${name} returned after ${wait.ms} ms`);
     }
@@ -663,4 +701,35 @@ test('short waits and repeated status checks cannot poll a running worker', asyn
     yield { type: 'done' };
   });
   assert.equal(await s.engine.turn(s.chat.id, 'delegate', () => {}), 'ok');
+});
+
+test('a Claude orchestrator is woken for a quiet worker, not for a busy one, and sees its full text only at the end', async t => {
+  const started = deferred(); let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    if (r.role === 'worker') {
+      for (let i = 0; i < 12; i++) { yield { type: 'text', text: 'x'.repeat(200) }; await new Promise(resolve => setTimeout(resolve, 100)); }
+      started.resolve(); await new Promise(resolve => setTimeout(resolve, 1500)); yield { type: 'text', text: 'report' }; yield { type: 'done' }; return;
+    }
+    s.engine.workerWaitMs = 400;
+    const { id } = await s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'work', context: '' }) as { id: string };
+    let busy = true; void started.promise.then(() => { busy = false; });
+    const quiet = await s.engine.tool(r.mcpToken, 'wait_worker', { id }) as { status: string; summary: string };
+    assert.equal(busy, false, 'woken while the worker was busy'); assert.equal(quiet.status, 'running'); assert.equal(quiet.summary.length, 500);
+    s.engine.workerWaitMs = 30_000;
+    const last = await s.engine.tool(r.mcpToken, 'wait_worker', { id }) as { status: string; summary: string };
+    assert.equal(last.status, 'ok'); assert.equal(last.summary.length, 2406);
+    yield { type: 'done' };
+  });
+  assert.equal(await s.engine.turn(s.chat.id, 'delegate', () => {}), 'ok');
+});
+
+test('stale Qoder rates leave the orchestrator instructions unchanged', async t => {
+  const seen: string[] = [];
+  const s = setup(t, async function* (r) { seen.push(r.instructions); yield { type: 'done' }; });
+  const engine = s.engine as any;
+  engine.providers.qoder = engine.providers.claude;
+  engine.config.models.push({ id: 'qoder-x', provider: 'qoder', model: 'x', relative_cost: 1 });
+  engine.qoderRates = new Map([['x', 0.5]]);
+  for (const observedAt of [Date.now(), 0]) { engine.qoderRatesObservedAt = observedAt; assert.equal(await s.engine.turn(s.chat.id, 'hi', () => {}), 'ok'); }
+  assert.match(seen[0]!, /"credit_multiplier":0.5/); assert.equal(seen[1], seen[0]);
 });

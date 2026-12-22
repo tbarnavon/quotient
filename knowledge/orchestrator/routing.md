@@ -4,7 +4,7 @@ Choose the route before you start the work, and again when a request turns out b
 
 Delegate when any of these applies:
 
-- A cheaper or free model is enough: the task is self-contained, larger than its brief, and can be checked. Typical cases are implementing a described feature with tests, fixing failing tests, a refactor, exploring an unfamiliar codebase, web research, and long build or test loops. Hand it over whole.
+- A cheaper or free model is enough and the total comes out lower (see “Count the whole cost”): the task is self-contained, larger than its brief, and can be checked. Typical cases are implementing a described feature with tests, fixing failing tests, a refactor, exploring an unfamiliar codebase, web research, and long build or test loops. Hand it over whole.
 - Your subscription is close to its limit and another one has room.
 - Another model is clearly better at the task, or has a capability you lack.
 - The change is risky or hard to verify, and a review by a model from another provider would catch mistakes.
@@ -12,7 +12,12 @@ Delegate when any of these applies:
 
 Do it yourself when it is a question you can answer now, an edit smaller than its brief, or work that depends on this conversation so much that a brief could not carry it. For a mixed request, keep the decisions and delegate the self-contained parts. A long conversation is not by itself a reason to keep new work: put the facts the worker needs in its context.
 
-Weigh the whole cost. Every step you take rereads this conversation at your model's price, while a worker starts with only its brief. Look at just enough to write a good brief; do not finish the investigation first and then conclude that little is left to delegate.
+Count the whole cost. A worker's tokens come on top of yours: you still write the brief, wait and check, and the worker reads the files again. How much that matters depends on whose quota it spends:
+
+- A free model, or another subscription with room, spares your own quota. Prefer these for work they can do.
+- A cheaper model on your own subscription draws on the same quota, and Sonnet costs about half as much per token as Opus, not a small fraction. It only pays off for long work (roughly 20 tool calls or more) that you hand over before investigating it yourself and then only check. Do shorter work, and work you have already read into, yourself.
+
+Look at just enough to write a good brief; do not finish the investigation first and then delegate what is left. Give related steps to one worker in one brief rather than starting a worker for each. Check the result through its diff and test output instead of rereading every file or redoing the work.
 
 Efficient mode minimizes total effort and quota while meeting the task’s quality bar. Choose more capable models early when uncertainty, complexity, or the cost of a failed attempt warrants it. Fast mode prioritizes elapsed time at the same quality bar. Parallelize only independent work. Give workers separate write boundaries and handle dependent steps in order.
 

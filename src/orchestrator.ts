@@ -4,9 +4,9 @@ import { realpath, mkdir, mkdtemp, chmod, chown, lstat } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { z } from 'zod';
 import { modelSchema, type Config, type Model } from './config.js';
-import { cliVersion, nativeModelId } from './model-discovery.js';
+import { claudeRelativeCost, cliVersion, nativeModelId } from './model-discovery.js';
 import { cheatSheetAction, cheatSheetLimits, ModelCheatSheet, modelKeyOf, modelKeyString, noteKinds, proposedItem, type CheatSheetAction, type ModelKey, type PromptCheatSheet, type ResearchRun } from './cheat-sheet.js';
-import { HttpError } from './http.js';
+import { budgetAnswerMs, HttpError } from './http.js';
 import { brief, originalForWorker, instructions } from './prompts.js';
 import { UserSettingsStore } from './settings.js';
 import { sessionIdentity } from './sessions.js';
@@ -33,6 +33,14 @@ type TurnImages = { images: readonly PromptImage[]; omitted: number };
 /** Ends the coordinator's current call, not the turn, so a message sent meanwhile can start the next one. */
 class SteerInterrupt extends Error { constructor() { super('The user sent a new message'); } }
 type ResearchTurn = { targets: Map<string, ModelKey>; guideProviders: Set<string> };
+const budgetKeys = ['max_tokens', 'max_tool_calls', 'max_delegations'] as const;
+type BudgetKey = typeof budgetKeys[number];
+const budgetCaps: Record<BudgetKey, number> = { max_tokens: 10_000_000, max_tool_calls: 10_000, max_delegations: 100 };
+const budgetNames: Record<BudgetKey, { label: string; unit: string; setting: string }> = {
+  max_tokens: { label: 'Prompt token', unit: 'tokens', setting: 'Tokens per turn' },
+  max_tool_calls: { label: 'Tool-call', unit: 'tool calls', setting: 'Tool calls per turn' },
+  max_delegations: { label: 'Delegation', unit: 'delegations', setting: 'Delegations per turn' },
+};
 type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined> };
 type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
 type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; native?: string; nativeWrite?: boolean; failures: Map<string, number> };
@@ -47,7 +55,7 @@ export const toolSchemas = {
   publish_artifact: z.object({ path: z.string().min(1).max(4096) }).strict(),
   record_task: z.object({ task_type: z.enum(taskTypes), summary: z.string().min(1).max(4000) }).strict(),
   request_budget: z.object({ max_tokens: z.number().int().min(100).max(10000000).optional(), max_tool_calls: z.number().int().min(1).max(10000).optional(), max_delegations: z.number().int().min(1).max(100).optional(), reason: z.string().min(1).max(2000) }).strict(),
-  start_worker: z.object({ model: z.string(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code') }).strict(),
+  start_worker: z.object({ model: z.string(), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code') }).strict(),
   pause_for_quota: z.object({ model: z.string(), reason: z.string().trim().min(1).max(500) }).strict(),
   record_quota_decision: z.object({ reason: z.string().trim().min(1).max(500) }).strict(),
   get_worker_status: z.object({ id: z.uuid() }).strict(),
@@ -78,8 +86,10 @@ function mergeImages(all: TurnImages[]): TurnImages {
   return { images, omitted: all.reduce((sum, item) => sum + item.omitted, 0) };
 }
 export class Orchestrator {
-  /** Under the 5 minutes after which HTTP clients drop a silent request and Claude's prompt cache expires. */
+  /** Under the 5 minutes after which HTTP clients drop a silent request. */
   workerWaitMs = 240_000;
+  /** Claude reaches the tools through Quotient's own client, which waits; its prompt cache lasts an hour. */
+  claudeWaitMs = 50 * 60_000;
   private turns = new Map<string, Turn>();
   private contexts = new Map<string, Context>();
   private notes = new Map<string, QuotaNotes>();
@@ -151,7 +161,7 @@ export class Orchestrator {
         if (allowed) resolve(); else reject(new Error(`Approval ${reason}`));
       };
       const abort = () => finish(false, 'cancelled');
-      const timer = setTimeout(() => finish(false, 'expired'), this.config.permissions.approval_timeout_ms);
+      const timer = setTimeout(() => finish(false, 'expired'), kind === 'budget' ? budgetAnswerMs : this.config.permissions.approval_timeout_ms);
       this.approvals.set(approval.id, { turn: t, finish });
       signal.addEventListener('abort', abort, { once: true });
       this.emit(t, { type: 'approval_required', id: approval.id, kind, detail });
@@ -169,13 +179,19 @@ export class Orchestrator {
   private async increaseBudget(t: Turn, requested: Partial<Config['budget']>, reason: string, signal: AbortSignal): Promise<void> {
     if (t.evaluation || t.research) throw new HttpError(403, `${t.research ? 'Model research' : 'Evaluation'} budgets cannot be increased`);
     const proposed = { ...t.budget, ...requested };
-    if (proposed.max_tokens > 10000000 || proposed.max_tool_calls > 10000 || proposed.max_delegations > 100) throw new HttpError(400, 'Requested budget exceeds supported limits');
+    if (budgetKeys.some(key => proposed[key] > budgetCaps[key])) throw new HttpError(400, 'Requested budget exceeds supported limits');
     if (proposed.max_tokens < t.budget.max_tokens || proposed.max_tool_calls < t.budget.max_tool_calls || proposed.max_delegations < t.budget.max_delegations) throw new HttpError(400, 'Budget increases cannot lower a limit');
     await this.requestApproval(t, 'budget', { current: t.budget, proposed, reason }, signal);
     signal.throwIfAborted();
-    for (const key of ['max_tokens', 'max_tool_calls', 'max_delegations'] as const) t.budget[key] = Math.max(t.budget[key], proposed[key]);
+    for (const key of budgetKeys) t.budget[key] = Math.max(t.budget[key], proposed[key]);
   }
-  private async budget(t: Turn, signal: AbortSignal, resource: 'max_tokens' | 'max_tool_calls' | 'max_delegations' = 'max_tokens'): Promise<void> {
+  private stopAtBudget(t: Turn, resource: BudgetKey, why: string): unknown {
+    const { label, unit, setting } = budgetNames[resource];
+    t.status = 'budget_exhausted';
+    t.controller.abort(new Error(`${label} budget exhausted: this turn reached its limit of ${t.budget[resource]} ${unit}, ${why}. Send "continue" to pick up where it left off, or raise "${setting}" in Settings → Quotient.`));
+    return t.controller.signal.reason;
+  }
+  private async budget(t: Turn, signal: AbortSignal, resource: BudgetKey = 'max_tokens'): Promise<void> {
     const used = resource === 'max_tokens' ? t.tokens : resource === 'max_tool_calls' ? t.tools : t.delegations;
     const exhausted = used >= t.budget[resource];
     if (!exhausted) return;
@@ -185,13 +201,19 @@ export class Orchestrator {
       throw t.controller.signal.reason;
     }
     if (!t.budgetApproval) {
-      const limit = Math.max(t.budget[resource] * 2, used + 1);
-      t.budgetApproval = this.increaseBudget(t, { [resource]: limit }, `${resource} exhausted`, t.controller.signal).finally(() => { t.budgetApproval = undefined; });
+      const cap = budgetCaps[resource];
+      if (used >= cap) throw this.stopAtBudget(t, resource, 'the most one turn can have');
+      const limit = Math.min(cap, Math.max(t.budget[resource] * 2, used + 1));
+      t.budgetApproval = this.increaseBudget(t, { [resource]: limit },
+        `This turn used its ${t.budget[resource]} ${budgetNames[resource].unit}. Approve to allow ${limit} and continue, or deny to stop the turn.`, t.controller.signal).finally(() => { t.budgetApproval = undefined; });
     }
     try { await t.budgetApproval; signal.throwIfAborted(); }
     catch (error) {
-      t.status = 'budget_exhausted'; t.controller.abort(new Error(`${resource === 'max_tokens' ? 'Prompt token' : resource === 'max_tool_calls' ? 'Tool-call' : 'Delegation'} budget exhausted`));
-      throw t.controller.signal.reason;
+      // Stopping the turn or this worker while it waits is not an answer about the budget.
+      if (t.controller.signal.aborted) throw t.controller.signal.reason;
+      if (signal.aborted) throw signal.reason;
+      throw this.stopAtBudget(t, resource, error instanceof Error && error.message === 'Approval expired'
+        ? `and nobody answered the request for more within ${budgetAnswerMs / 3_600_000} hours` : 'and the request for more was not approved');
     }
     const current = resource === 'max_tokens' ? t.tokens : resource === 'max_tool_calls' ? t.tools : t.delegations;
     if (current >= t.budget[resource]) await this.budget(t, signal, resource);
@@ -219,6 +241,8 @@ export class Orchestrator {
         this.unverifiedNativeModels.set(model.id, model);
         continue;
       }
+      // Saved models keep the estimate they were discovered with; use the current one.
+      if (model.provider === 'claude') model.relative_cost = claudeRelativeCost(model.model);
       if (!config.models.some(entry => entry.id === model.id)) config.models.push(model);
     }
     const savedRates = z.object({
@@ -431,9 +455,9 @@ export class Orchestrator {
     this.store.saveNativeModels([...stored.filter(entry => entry.id !== id), added]);
     this.config.models.push(added);
   }
-  private creditMultiplier(model: Model): number | undefined {
+  private creditMultiplier(model: Model, lastKnown = false): number | undefined {
     const ratesCurrent = Date.now() - this.qoderRatesObservedAt < qoderRefreshMs * 2;
-    return ratesCurrent && model.provider === 'qoder' && !model.account
+    return (ratesCurrent || lastKnown) && model.provider === 'qoder' && !model.account
       ? this.qoderRates.get(model.model.toLowerCase()) ?? this.qoderRates.get(model.name?.toLowerCase() ?? '')
       : undefined;
   }
@@ -560,6 +584,8 @@ export class Orchestrator {
     // Unattended runs have nobody to stop them, so the limit covers their whole duration.
     const unattended = Boolean(operation || evaluation || research);
     const timer = setTimeout(() => {
+      // Waiting for the user's answer is not silence.
+      if (!unattended && [...this.approvals.values()].some(approval => approval.turn === t)) { timer.refresh(); return; }
       t.silence = undefined;
       if (t.status !== 'quota_hit') t.status = 'timed_out';
       const limit = `${Math.round(t.budget.timeout_ms / 1000)} seconds`;
@@ -744,7 +770,8 @@ export class Orchestrator {
           usage = { input: usage.input + event.usage.input, output: usage.output + event.usage.output, cacheRead: usage.cacheRead + event.usage.cacheRead, cacheWrite: usage.cacheWrite + event.usage.cacheWrite, estimated: usage.estimated || event.usage.estimated };
           hasUsage = true; this.account(t, delta);
           if (worker) this.workerUsage(t, worker, delta);
-          this.emit(t, { type: 'usage_total', tokens: t.tokens, budget: t.budget, estimated: usage.estimated });
+          this.emit(t, { type: 'usage_total', tokens: t.tokens, budget: t.budget, estimated: usage.estimated,
+            ...(worker && !usage.estimated ? { workerId: worker.snapshot.id, worker_tokens: this.workerTokens(t, worker) + totalUsage(usage) } : {}) });
           if (t.tokens > t.budget.max_tokens) await this.budget(t, signal);
         }
         if (event.type === 'quota') {
@@ -849,6 +876,11 @@ export class Orchestrator {
   private routeAllowed(model: Model): void {
     if (this.blockingQuotas(model).length) throw new Error(`${model.provider} is above the quota switch threshold or rate-limited; choose another subscription or wait`);
   }
+  /** What the provider reported for a worker's finished calls, cache reads included and estimates left out. */
+  private workerTokens(t: Turn, w: Worker): number {
+    const usage = t.routeUsage.get(w.snapshot.id);
+    return usage ? usage.tokens - usage.estimatedTokens : 0;
+  }
   private workerUsage(t: Turn, w: Worker, delta: number): void {
     w.snapshot.tokens += delta;
     const share = t.budget.max_tokens / t.maxWorkers;
@@ -877,7 +909,7 @@ export class Orchestrator {
         if (!w.sessionId) throw new Error('Provider did not return a resumable worker session');
         const message = w.queue.shift()!;
         w.snapshot.status = 'running'; this.progress(t, w); this.saveWorker(t, w);
-        this.emit(t, { type: 'worker_message_delivered', workerId: w.snapshot.id, messageId: message.id, kind: message.kind });
+        this.emit(t, { type: 'worker_message_delivered', workerId: w.snapshot.id, messageId: message.id, kind: message.kind, text: message.text });
         await this.call(t, model, `${message.kind === 'question' ? 'Answer this question about your work' : 'Redirect your remaining work'}:\n${message.text}\n\n${originalForWorker(t.original)}`, 'worker', signal, w);
       }
     })().catch(error => { if (!w.snapshot.status.startsWith('escalated')) w.snapshot.status = signal.aborted ? 'cancelled' : 'error'; w.error = String(error); })
@@ -889,7 +921,7 @@ export class Orchestrator {
         if (w.snapshot.status === 'cancelled' && ['interrupted', 'quota_hit'].includes(t.status)) w.snapshot.status = 'interrupted';
         t.active.delete(w); this.saveWorker(t, w);
         if (!t.research) this.prompting.finishBrief(w.snapshot.id, w.snapshot.status, w.snapshot.failures, t.routeUsage.get(w.snapshot.id)?.tokens ?? 0);
-        this.emit(t, { type: 'worker_done', ...w.snapshot, error: w.error });
+        this.emit(t, { type: 'worker_done', ...w.snapshot, error: w.error, worker_tokens: this.workerTokens(t, w) });
       });
   }
   private worker(t: Turn, id: string): Worker {
@@ -919,7 +951,13 @@ export class Orchestrator {
   cancelContext(token: string): void {
     const ctx = this.contexts.get(token);
     // A CLI stopped on purpose drops its connection too.
-    if (ctx && !ctx.signal.aborted) (ctx.worker?.controller ?? ctx.turn.controller).abort(new Error('Tool client disconnected'));
+    if (!ctx || ctx.signal.aborted) return;
+    if (!ctx.worker && ctx.turn.budgetApproval) {
+      ctx.turn.status = 'budget_exhausted';
+      ctx.turn.controller.abort(new Error('Budget exhausted: this turn reached a limit, and the model’s CLI stopped waiting for your answer. Send "continue" to pick up where it left off, or raise the limits in Settings → Quotient.'));
+      return;
+    }
+    (ctx.worker?.controller ?? ctx.turn.controller).abort(new Error('Tool client disconnected'));
   }
   /** Saves a file attached to a message where the chat's tools can read it, and returns its path. */
   async attachFile(chatId: string, name: string, data: AsyncIterable<Uint8Array>): Promise<string> {
@@ -1138,7 +1176,7 @@ export class Orchestrator {
           });
         }
         this.driveWorker(t, w, model, brief(t.original, args.task, args.context));
-        this.emit(t, { type: 'worker_started', ...w.snapshot, brief: { task: args.task.slice(0, 16000), context: args.context.slice(0, 16000), ...(args.reason ? { reason: args.reason } : {}) } });
+        this.emit(t, { type: 'worker_started', ...w.snapshot, model_name: model.name ?? model.model, ...(args.title ? { title: args.title } : {}), brief: { task: args.task.slice(0, 16000), context: args.context.slice(0, 16000), ...(args.reason ? { reason: args.reason } : {}) } });
         return { ...w.snapshot };
       }
       if (name === 'ask_worker' || name === 'redirect_worker') {
@@ -1158,14 +1196,24 @@ export class Orchestrator {
         // Every check makes the model reread its conversation, so repeated status checks wait as well.
         const polling = name === 'get_worker_status' && w.checkedAt !== undefined && Date.now() - w.checkedAt < this.workerWaitMs;
         if (t.active.has(w) && (name === 'wait_worker' || polling)) {
+          const until = Date.now() + (ctx.provider === 'claude' ? this.claudeWaitMs : 0);
+          const waitingForUser = () => [...this.approvals.values()].some(approval => approval.turn === t);
+          const working = () => [...t.active].every(worker => Date.now() - worker.snapshot.lastProgressAt < this.workerWaitMs);
           let timer: NodeJS.Timeout | undefined;
-          try { await Promise.race([...[...t.active].map(worker => worker.done), new Promise<void>(resolve => { timer = setTimeout(resolve, this.workerWaitMs); t.onSteer = resolve; })]); }
-          finally { if (timer) clearTimeout(timer); t.onSteer = undefined; }
+          try {
+            await Promise.race([...[...t.active].map(worker => worker.done), new Promise<void>(resolve => {
+              // A worker that keeps working needs no look; one that went quiet does.
+              const look = () => { if (Date.now() < until && (working() || waitingForUser())) timer = setTimeout(look, this.workerWaitMs); else resolve(); };
+              timer = setTimeout(look, this.workerWaitMs); t.onSteer = resolve;
+            })]);
+          } finally { if (timer) clearTimeout(timer); t.onSteer = undefined; }
           if (t.active.has(w)) this.yieldToSteer(ctx);
         }
         w.checkedAt = Date.now();
         const others = [...t.workers.values()].filter(worker => worker !== w).map(worker => ({ id: worker.snapshot.id, status: worker.snapshot.status }));
-        return { ...w.snapshot, ...(others.length ? { other_workers: others } : {}), error: w.error, elapsed_ms: Date.now() - w.snapshot.startedAt, idle_ms: Date.now() - w.snapshot.lastProgressAt };
+        // The text so far would join the orchestrator's conversation again at every look; the full report comes at the end.
+        const running = t.active.has(w) ? { summary: w.snapshot.summary.slice(-500), recentTools: w.snapshot.recentTools.slice(-5) } : {};
+        return { ...w.snapshot, ...running, ...(others.length ? { other_workers: others } : {}), error: w.error, elapsed_ms: Date.now() - w.snapshot.startedAt, idle_ms: Date.now() - w.snapshot.lastProgressAt };
       }
       if (name === 'report_progress') {
         ctx.worker!.snapshot.step = args.step; ctx.worker!.snapshot.done = args.done; ctx.worker!.snapshot.next = args.next; this.progress(t, ctx.worker!);
@@ -1267,7 +1315,9 @@ export class Orchestrator {
     const models = this.config.models.filter(candidate => this.providers[candidate.provider] && !blocked.has(modelKeyString(modelKeyOf(candidate))) &&
       this.loginStatus.get(candidate.provider)?.loggedIn !== false)
       .map(model => {
-        const rate = this.creditMultiplier(model);
+        // The catalog is part of the system prompt, and any change to that makes the provider reprocess the whole
+        // conversation. Rates that vanish when stale and return on refresh would do so twice.
+        const rate = this.creditMultiplier(model, true);
         return rate === undefined ? model : { ...model, credit_multiplier: rate, ...(rate === 0 ? { free: true } : {}) };
       });
     if (role !== 'orchestrator' || !t.orchestratorMode || t.research || t.operation) return models;

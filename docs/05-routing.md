@@ -16,7 +16,7 @@ The orchestrator considers delegation when one of these applies (examples below 
 | 4 | **Second opinion** | Cross-family review of code or a plan |
 | 5 | **Explicit request** | "Ask Gemini to…" |
 
-These triggers reach the model through `knowledge/orchestrator/routing.md`; keep the two in step. Self-contained work a cheaper model can finish and the orchestrator can check goes to a worker by default, also in Efficient.
+These triggers reach the model through `knowledge/orchestrator/routing.md`; keep the two in step. Self-contained work goes to a worker when that lowers the total. A free model or another subscription spares the orchestrator's quota. A cheaper model on the same subscription does not: Sonnet costs about half of Opus per token, so it needs long work, handed over whole, to make up for the brief, the wait and the check.
 
 Efficient uses one worker at a time. Fast requires parallelism and at least two configured workers (see [Parallelism](01-goals-and-principles.md#parallelism-off-by-default)).
 

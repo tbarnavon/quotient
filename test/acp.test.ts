@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { AcpBridge } from '../src/acp.js';
+import { toolTitle, workerStats, workerTitle } from '../src/worker-view.js';
 import { configSchema } from '../src/config.js';
 import { apiServer, listen } from '../src/server.js';
 import { Store } from '../src/store.js';
@@ -396,6 +397,68 @@ test('tool rows show their own result, why they failed, or that the turn ended f
   assert.doesNotMatch(JSON.stringify(f.messages), /wait_worker/, 'waiting for a worker gets no row');
   assert.deepEqual(row('broken'), ['failed', 'HTTP 403 Forbidden']);
   assert.equal(row('unanswered')[0], 'failed'); assert.match(String(row('unanswered')[1]), /the turn ended first/);
+});
+
+test('tool calls, worker titles and totals read as plain words', () => {
+  assert.equal(toolTitle('mcp__quotient__exec', { command: 'npm test\necho done' }), 'Run npm test');
+  assert.equal(toolTitle('exec', { command: 'x'.repeat(200) }).length, 104);
+  assert.equal(toolTitle('Read', { file_path: 'src/arena.ts' }), 'Read src/arena.ts');
+  assert.equal(toolTitle('mcp__quotient__github', { args: ['pr', 'list'] }), 'Run gh pr list');
+  assert.equal(toolTitle('mcp__quotient__github_git', { action: 'push', repo: 'a/b' }), 'Git push a/b');
+  assert.equal(toolTitle('mcp__quotient__install_packages', { packages: ['jq', 'ffmpeg'] }), 'Install jq, ffmpeg');
+  assert.equal(toolTitle('mcp__quotient__report_progress', {}), 'Report progress');
+  assert.equal(toolTitle('exec', undefined), 'Run');
+  for (const name of ['slow', 'mcp__other__thing', 'constructor']) assert.equal(toolTitle(name, {}), name);
+  assert.equal(workerTitle(undefined, '## Port the arenas\nmore'), 'Port the arenas');
+  assert.equal(workerTitle('Given', 'task'), 'Given'); assert.equal(workerTitle(undefined, undefined), 'Worker');
+  assert.equal(workerStats({ tokens: 412_300, steps: 23 }), '412k tokens · 23 steps');
+  assert.equal(workerStats({ tokens: 999_600, steps: 1, files: 8 }), '1.0M tokens · 1 step · 8 files changed');
+  assert.equal(workerStats({ tokens: 0, steps: 2, files: 0 }), '2 steps');
+});
+
+test('a client with worker sessions gets one card per worker and its activity in its own session', async t => {
+  const f = await fixture(t), worker = '7b0e6f5e-0000-4000-8000-000000000001';
+  await f.call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } });
+  f.engine.turn = (async (...args: any[]) => {
+    const sink = args.find(arg => typeof arg === 'function') as (event: unknown) => void;
+    const start = (call: string) => sink({ type: 'tool', role: 'orchestrator', conversationId: 'c', name: 'mcp__quotient__start_worker', input: { title: 'Port the arenas' }, call });
+    start('refused'); sink({ type: 'tool_result', role: 'orchestrator', conversationId: 'c', call: 'refused', error: true, detail: 'rate-limited' });
+    start('ok');
+    sink({ type: 'worker_started', id: worker, model: 'claude-sonnet', model_name: 'Sonnet 5.6', title: 'Port the arenas', brief: { task: 'Port them', context: 'Three files' } });
+    sink({ type: 'tool_result', role: 'orchestrator', conversationId: 'c', call: 'ok', error: false });
+    sink({ type: 'text', role: 'worker', workerId: worker, text: 'Looking.' });
+    sink({ type: 'tool', role: 'worker', workerId: worker, name: 'mcp__quotient__exec', input: { command: 'npm test' }, call: 'x' });
+    sink({ type: 'tool_result', role: 'worker', workerId: worker, call: 'x', error: false });
+    sink({ type: 'usage_total', tokens: 9, workerId: worker, worker_tokens: 412_000 });
+    sink({ type: 'text', role: 'worker', workerId: worker, text: 'All ported.' });
+    sink({ type: 'worker_done', id: worker, status: 'ok', summary: 'Looking.All ported.', changedFiles: ['a', 'b'], worker_tokens: 500_000 });
+    sink({ type: 'worker_message_delivered', workerId: worker, kind: 'question', text: 'Which files?' });
+    sink({ type: 'text', role: 'worker', workerId: worker, text: 'a and b' });
+    sink({ type: 'worker_done', id: worker, status: 'cancelled', error: 'Worker stopped', changedFiles: [], worker_tokens: 600_000 });
+    sink({ type: 'done', status: 'ok' });
+  }) as any;
+  const from = f.messages.length;
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'go' }] });
+  assert.equal(response.result?.stopReason, 'end_turn', JSON.stringify(response));
+  const updates = f.messages.slice(from).filter(m => m.method === 'session/update').map(m => m.params);
+  const inSession = (id: string) => updates.filter(item => item.sessionId === id).map(item => item.update);
+  const cards = (id: string) => inSession(f.id).filter(update => update.toolCallId === id);
+  const [first, ...later] = cards(worker);
+  assert.equal(first.sessionUpdate, 'tool_call');
+  assert.deepEqual(first._meta['quotient/worker'], { title: 'Port the arenas', model: 'Sonnet 5.6', status: 'running', progress: '0 steps', prompt: 'Port them\n\nContext\nThree files' });
+  assert.equal(later.at(-1).status, 'completed');
+  assert.equal(later.at(-1)._meta['quotient/worker'].result, '500k tokens · 1 step · 2 files changed\n\nAll ported.');
+  const child = inSession(worker);
+  assert.deepEqual(child.filter(update => update.sessionUpdate === 'agent_message_chunk').map(update => [update.messageId, update.content.text]), [[`${worker}:0`, 'Looking.'], [`${worker}:1`, 'All ported.']]);
+  assert.deepEqual(child.filter(update => update.sessionUpdate !== 'agent_message_chunk').map(update => update.title ?? update.status), ['Run npm test', 'completed']);
+  const followUp = cards(`${worker}:2`);
+  assert.equal(followUp[0]._meta['quotient/worker'].title, 'Port the arenas · follow-up');
+  assert.equal(followUp[0]._meta['quotient/worker'].prompt, 'Which files?');
+  assert.equal(followUp.at(-1)._meta['quotient/worker'].status, 'cancelled');
+  assert.equal(inSession(`${worker}:2`)[0].content.text, 'a and b');
+  const starts = inSession(f.id).filter(update => update.title === 'Start worker Port the arenas');
+  assert.equal(starts.length, 1, 'only the refused start has a row');
+  assert.equal(inSession(f.id).find(update => update.toolCallId === starts[0].toolCallId && update.status === 'failed').rawOutput, 'rate-limited');
 });
 
 test('ACP forwards attached images to the model and counts the ones it cannot send', async t => {

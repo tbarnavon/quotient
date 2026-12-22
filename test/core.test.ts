@@ -10,6 +10,7 @@ import { sessionIdentity } from '../src/sessions.js';
 import { readUsageSql } from '../src/analytics-query.js';
 import { usageDashboard } from '../src/usage-dashboard.js';
 import { qoderUsage, kimiUsage, kimiReady } from '../src/usage-lookup.js';
+import { budgetAnswerMs, cliToolMs, toolCallMs } from '../src/http.js';
 import { assistantBlock, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv, userMessage } from '../src/providers.js';
 
 function temp(t: any): string { const dir = mkdtempSync(join(tmpdir(), 'quotient-test-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
@@ -215,6 +216,11 @@ test('provider flags disable native shell, subagents, ambient settings and API k
   assert.ok(codex.includes('features.shell_tool=false'));
   assert.ok(codex.includes('web_search="live"'));
   assert.ok(codex.includes('mcp_servers.quotient.url="http://localhost/codex-tools"'));
+  assert.ok(codex.includes('mcp_servers.quotient.default_tools_approval_mode="approve"'));
+  // A Claude hook that times out lets the tool run, so it must outlast the hook's own request.
+  assert.ok(cliToolMs > toolCallMs && toolCallMs > budgetAnswerMs);
+  const hooks = JSON.parse(args[args.indexOf('--settings') + 1]!).hooks;
+  assert.equal(hooks.PreToolUse[0].hooks[0].timeout, cliToolMs / 1000);
   assert.ok(!codex.includes(request.mcpToken));
   assert.throws(() => codexArgs(request), /Invalid Codex session ID/);
   assert.deepEqual(codexArgs({ ...request, sessionId, imagePaths: ['/sessions/200001/tmp/a.png'] }).slice(0, 3), ['exec', 'resume', '--image=/sessions/200001/tmp/a.png']);

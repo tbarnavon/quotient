@@ -1,5 +1,10 @@
 import { timingSafeEqual } from 'node:crypto';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { request, type IncomingMessage, type ServerResponse } from 'node:http';
+
+// A turn that reaches a limit waits for the user's answer. Each layer waits longer than the one it calls, so the core
+// always decides first. Claude runs a file tool unchecked when its hook times out, so the CLIs must be last.
+const hour = 3_600_000;
+export const budgetAnswerMs = 12 * hour, toolCallMs = 13 * hour, cliToolMs = 14 * hour;
 
 export class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }
 export function authorized(req: IncomingMessage, token: string): boolean {
@@ -38,4 +43,24 @@ export async function post<T>(url: string, token: string, value: unknown, signal
   }
   if (!response.ok) throw new HttpError(response.status, `Service ${response.status}: ${text.slice(0, 500)}`);
   return JSON.parse(text) as T;
+}
+/** Calls a tool endpoint, which may wait hours for the user. fetch gives up after 5 minutes without response headers. */
+export async function postTool(url: string, token: string, value: unknown): Promise<unknown> {
+  const data = JSON.stringify(value);
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    const req = request(url, { method: 'POST', agent: false, signal: AbortSignal.timeout(toolCallMs),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, resolve);
+    req.setSocketKeepAlive(true, 30_000);
+    req.on('error', reject);
+    req.end(data);
+  });
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const chunk of response as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > 2 * 1024 * 1024) throw new Error('Service response exceeds 2 MiB');
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString('utf8'), status = response.statusCode ?? 500;
+  if (status < 200 || status > 299) throw new HttpError(status, `Service ${status}: ${text.slice(0, 500)}`);
+  return JSON.parse(text);
 }

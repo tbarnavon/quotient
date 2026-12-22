@@ -31,6 +31,10 @@ export function qoderPricedModels(response: unknown): DiscoveredModel[] {
   });
 }
 
+/** API list prices of the current Claude family, relative to Sonnet (December 2026). */
+export function claudeRelativeCost(model: string): number {
+  return /(?:^|-)haiku(?:-|$)/.test(model) ? 0.1 : /(?:^|-)fable(?:-|$)/.test(model) ? 4 : /(?:^|-)opus(?:-|$)/.test(model) ? 2 : 1;
+}
 export function claudeModelChoices(response: unknown): DiscoveredModel[] {
   const values = z.object({ models: z.array(z.unknown()).max(256) }).safeParse(response);
   if (!values.success) return [];
@@ -41,8 +45,7 @@ export function claudeModelChoices(response: unknown): DiscoveredModel[] {
     const model = resolvedModel ?? value;
     const version = /^claude-[a-z]+-([0-9]+(?:-[0-9]+)?)(?:-|$)/.exec(model)?.[1]?.replaceAll('-', '.');
     const name = version && !displayName.includes(version) ? `${displayName} ${version}` : displayName;
-    const relative_cost = /(?:^|-)haiku(?:-|$)/.test(model) ? 0.3 : /(?:^|-)fable(?:-|$)/.test(model) ? 6 : /(?:^|-)opus(?:-|$)/.test(model) ? 3 : 1;
-    return [{ model, name, relative_cost }];
+    return [{ model, name, relative_cost: claudeRelativeCost(model) }];
   });
 }
 

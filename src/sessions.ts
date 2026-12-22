@@ -2,6 +2,7 @@ import { access, chmod, chown, copyFile, lstat, mkdir, open, realpath, readFile,
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Config } from './config.js';
+import { cliToolMs } from './http.js';
 import { capture } from './process.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { workspace, protectWorkspace } from './spawner.js';
@@ -205,7 +206,7 @@ export class LinuxSessions implements SessionRuntime {
     }
     if (provider === 'qoder') {
       const mcp = { mcpServers: { quotient: { type: 'http', url: new URL('/qoder-tools', r.mcpUrl).href,
-        headers: { Authorization: `Bearer ${r.mcpToken}` }, trust: true, timeout: 650000 } } };
+        headers: { Authorization: `Bearer ${r.mcpToken}` }, trust: true, timeout: cliToolMs } } };
       await writeSessionFile(join(home, 'quotient-mcp.json'), JSON.stringify(mcp), uid);
     }
     const imagePaths: string[] = [];

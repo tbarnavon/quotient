@@ -35,8 +35,10 @@ import {
   AcpProviderCapabilities,
   makeAcpAdapter,
   type AcpAdapterFlavor,
+  type AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -132,6 +134,18 @@ const Catalog = Schema.Struct({
 });
 
 const decodeConnection = Schema.decodeUnknownSync(Connection);
+const decodeWorkerCard = Schema.decodeUnknownOption(
+  Schema.Struct({
+    "quotient/worker": Schema.Struct({
+      title: Schema.String,
+      model: Schema.String,
+      status: Schema.Literals(["running", "completed", "failed", "cancelled"]),
+      progress: Schema.String,
+      prompt: Schema.optionalKey(Schema.String),
+      result: Schema.optionalKey(Schema.String),
+    }),
+  }),
+);
 const decodeCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(Catalog));
 const decodeOrchestratorModel = Schema.decodeUnknownEffect(Schema.Struct({ model: Schema.String }));
 const decodeUsageDashboard = Schema.decodeUnknownEffect(
@@ -317,12 +331,31 @@ export function quotientUsageLimits(
   return { checkedAt, windows };
 }
 
+/** The bridge describes each worker on its card and sends the worker's own activity to a session named by the card. */
+export function extractQuotientWorker(tool: AcpToolCallState): AcpAdapterSubagentUpdate | undefined {
+  const card = decodeWorkerCard(tool.data.meta);
+  if (Option.isNone(card)) return undefined;
+  const { title, model, status, progress, prompt, result } = card.value["quotient/worker"];
+  return {
+    nativeTaskId: tool.toolCallId,
+    childSessionId: tool.toolCallId,
+    prompt: prompt ?? "",
+    title,
+    model,
+    status,
+    progress,
+    result: result ?? null,
+  };
+}
+
 export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "makeRuntime"> {
   return {
     driver,
     capabilities: QuotientCapabilities,
     alwaysSetModel: true,
     supportsMcpTools: false,
+    clientCapabilitiesMeta: { "quotient/workerSessions": true },
+    extractSubagentUpdate: extractQuotientWorker,
     // The core delivers it before the model's next tool call and refuses it once the turn is over;
     // T3 then sends it as the next turn.
     steering: {

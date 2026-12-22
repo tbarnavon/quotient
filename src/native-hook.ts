@@ -1,4 +1,4 @@
-import { post } from './http.js';
+import { postTool } from './http.js';
 
 async function main(): Promise<void> {
   const [connection, phase] = process.argv.slice(2);
@@ -9,7 +9,7 @@ async function main(): Promise<void> {
     if (Buffer.byteLength(text) > 1024 * 1024) throw new Error('Hook input limit');
   }
   const input = JSON.parse(text);
-  await post(url, token, { phase, id: input.tool_use_id, name: input.tool_name, path: input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? input.tool_input?.path, failed: input.hook_event_name === 'PostToolUseFailure' }, AbortSignal.timeout(650000));
+  await postTool(url, token, { phase, id: input.tool_use_id, name: input.tool_name, path: input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? input.tool_input?.path, failed: input.hook_event_name === 'PostToolUseFailure' });
   process.stdout.write('{}\n');
 }
 main().catch(() => {

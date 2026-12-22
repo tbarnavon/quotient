@@ -1021,6 +1021,8 @@ export interface AcpAdapterSubagentUpdate {
     | "cancelled";
   readonly childSessionId: string | null;
   readonly result: string | null;
+  /** What the child is doing now, shown on its card while it runs. */
+  readonly progress?: string;
   readonly suppressNormalTool?: boolean;
   /** With `idle`: the child is alive and waits to be woken. */
   readonly parked?: boolean;
@@ -5660,6 +5662,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               model: update.model?.trim() || existing?.task.model || null,
               status: taskStatus,
               result: update.result ?? existing?.task.result ?? null,
+              ...(update.progress === undefined ? {} : { progress: update.progress }),
               completedAt: acpSubagentStatusIsTerminal(taskStatus) ? now : null,
               updatedAt: now,
             },
@@ -5889,6 +5892,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               providerInstanceId: context.input.modelSelection.instanceId,
               childThreadId,
               prompt: subagent.task.prompt,
+              ...(subagent.task.progress === undefined ? {} : { progress: subagent.task.progress }),
               result,
             },
           });

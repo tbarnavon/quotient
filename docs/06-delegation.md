@@ -51,11 +51,13 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 | **2. Worker progress notes** | The worker calls a `report_progress(step, done, next)` MCP tool at milestones (asked for in every brief). Shown in the snapshot. | A few tokens per milestone. |
 | **3. Ask the worker** | `ask_worker(id, question)` sends a message into its session, answered at its next turn boundary. | Real tokens + interrupts its flow. **Rare use only.** |
 
-**Waiting with check-ins.** Since the orchestrator waits for its worker (parallelism off), it uses `wait_worker(id)`: it returns when a worker finishes or escalates, when the user sends a message, or after 4 minutes with a status snapshot, so the orchestrator can keep waiting, redirect or stop. The server sets the length, because each check makes the orchestrator reread its conversation. Repeated `get_worker_status` calls on a running worker wait the same way.
+**Waiting with check-ins.** Since the orchestrator waits for its worker (parallelism off), it uses `wait_worker(id)`: it returns when a worker finishes or escalates, when the user sends a message, or when a worker has been quiet for 4 minutes, with a short status snapshot, so the orchestrator can keep waiting, redirect or stop. A Claude orchestrator is otherwise left alone for up to 50 minutes, inside its one-hour prompt cache; others look every 4 minutes, because their HTTP clients may drop a longer silent request. The server sets the length, because each check makes the orchestrator reread its conversation. Repeated `get_worker_status` calls on a running worker wait the same way.
 
 **Control actions:**
 - `redirect_worker(id, instruction)`: new instruction delivered at the next turn boundary.
 - `stop_worker(id)`: stop it; files stay as they are and the snapshot is kept for the report.
+
+**What the user sees.** In T3 each worker is one card with its title, model, tokens, steps and current action. Opening it shows the worker's own conversation: the brief, its tool calls and its text. The bridge does this only for a client that announces `quotient/workerSessions` in its ACP capabilities; others get the worker's rows in the main chat. A question to a finished worker opens a follow-up card. Codex reports tokens only at the end of a call and Qoder reports none, so those cards show steps until then.
 
 **Automatic alerts** (pushed like usage notes): no progress for N minutes, the same command failing repeatedly, or the worker's tokens passing its share of the budget. The orchestrator hears about a stuck worker without having to ask.
 
