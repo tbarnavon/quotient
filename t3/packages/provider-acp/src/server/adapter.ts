@@ -638,6 +638,8 @@ export interface AcpAdapterFlavor {
         ) => EffectAcpSchema.RequestPermissionResponse | undefined;
       }
     | undefined;
+  /** The agent drops the MCP servers T3 passes it, so instructions about T3's tools would name tools it lacks. */
+  readonly ignoresMcpServers?: boolean;
   /** Grok Auto asks only about classifier refusals; T3 policy must not auto-approve them. */
   readonly permissionDisposition?: (
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
@@ -12215,7 +12217,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
-            hasT3Mcp: mcpSession !== undefined,
+            hasT3Mcp: mcpSession !== undefined && flavor.ignoresMcpServers !== true,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -12266,8 +12268,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
             pullRequestLinking:
-              sessionSetup === null ||
-              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
+              flavor.ignoresMcpServers !== true &&
+              (sessionSetup === null ||
+                flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true),
           });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =

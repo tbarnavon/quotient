@@ -139,17 +139,22 @@ export class PromptingGuides {
   constructor(private store: Store, private knowledgeDir: string) { this.seed(); }
   private get db() { return this.store.db; }
 
-  /** Seeds version 1 from the files for targets that have never had a version. */
+  /**
+   * Seeds version 1 from the files for targets that have never had a version. A default nobody edited
+   * follows its file, so improved defaults reach existing installations; any other text is left alone.
+   */
   private seed(): void {
     const seeds: [GuideTarget, string][] = [
       ...Object.entries(providerGuideFiles).map(([provider, file]) => [{ kind: 'provider', provider } as GuideTarget, file] as [GuideTarget, string]),
       ...instructionNames.map(name => [{ kind: 'instructions', name } as GuideTarget, instructionFiles[name]] as [GuideTarget, string]),
     ];
     for (const [target, file] of seeds) {
-      if (this.db.prepare('SELECT 1 FROM prompt_guides WHERE target_kind=? AND target=? LIMIT 1').get(target.kind, targetKey(target))) continue;
-      const text = readKnowledgeFile(this.knowledgeDir, file);
-      if (text === undefined) continue;
-      this.insertActive(target, text.trim(), 'seed', {});
+      const known = this.db.prepare('SELECT 1 FROM prompt_guides WHERE target_kind=? AND target=? LIMIT 1').get(target.kind, targetKey(target));
+      const current = this.active(target);
+      if (known && current?.author !== 'seed') continue;
+      const text = readKnowledgeFile(this.knowledgeDir, file)?.trim();
+      if (!text || current?.text === text) continue;
+      this.insertActive(target, text, 'seed', known ? { reason: 'Updated default' } : {});
     }
   }
 

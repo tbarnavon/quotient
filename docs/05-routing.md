@@ -16,6 +16,8 @@ The orchestrator considers delegation when one of these applies (examples below 
 | 4 | **Second opinion** | Cross-family review of code or a plan |
 | 5 | **Explicit request** | "Ask Gemini to…" |
 
+These triggers reach the model through `knowledge/orchestrator/routing.md`; keep the two in step. Self-contained work a cheaper model can finish and the orchestrator can check goes to a worker by default, also in Efficient.
+
 Efficient uses one worker at a time. Fast requires parallelism and at least two configured workers (see [Parallelism](01-goals-and-principles.md#parallelism-off-by-default)).
 
 Do **not** delegate: short Q&A, tasks heavily dependent on conversation context, small edits where the brief would be longer than the work.

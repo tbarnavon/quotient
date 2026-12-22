@@ -348,6 +348,8 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
             : undefined,
     lockSessionModeToPolicy: true,
     permissionDisposition: () => "ask",
+    // The core gives models its own tools and rules for delegating.
+    ignoresMcpServers: true,
     reportsPerTurnPromptUsage: true,
     promptFailure: (cause) => {
       if (isRequestError(cause) && isFailureData(cause.data)) {

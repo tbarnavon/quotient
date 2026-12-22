@@ -49,7 +49,7 @@ Migration v13. Guides are keyed by provider and native model ID, like the cheat 
   - Columns: id, `target_kind` (`provider | model | instructions`), target (provider; provider + model; or `rewrite | delegate | routing`), version, text, author (`seed | user | research | orchestrator`), status (`pending | active | superseded | dismissed`).
   - Also: `base_version` (the version a proposal was written against), source URLs, evidence (chat, prompt, worker), CLI version, created and reviewed time.
   - Size caps: 8 KB for a provider guide, 2 KB for a model addition, 16 KB for an instruction file.
-- **Seed:** on first start, each `knowledge/guides/*.md` and editable `knowledge/orchestrator/*.md` becomes version 1 (`seed`). The files then serve only as the default behind **Reset to default**, which creates a new version.
+- **Seed:** on first start, each `knowledge/guides/*.md` and editable `knowledge/orchestrator/*.md` becomes version 1 (`seed`). The files then serve only as the default behind **Reset to default**, which creates a new version. A default nobody edited (author `seed`) moves to the new file text after an update, as a new version; edited, researched and cleared guides stay as they are.
 - Each target has at most one `active` version. Approving or saving supersedes the previous one. **Revert** creates a new version from an old text, so history is never rewritten.
 - `delegation_briefs`: worker ID, prompt ID, chat, project folder, provider, model, task, context, guide versions used, outcome, failed commands and tokens.
   - The guide versions used are the provider guide, the model addition and `rewrite`.

@@ -55,6 +55,21 @@ test('guides are seeded once from files, versioned, and reset to the file text',
   assert.throws(() => g.clear({ kind: 'instructions', name: 'routing' }), /not removed/);
 });
 
+test('an unedited default follows its file after an update; edited and cleared guides stay as they are', t => {
+  const { store, guides: g } = guides(t);
+  const routing = { kind: 'instructions' as const, name: 'routing' as const }, delegate = { kind: 'instructions' as const, name: 'delegate' as const };
+  const claude = { kind: 'provider' as const, provider: 'claude' as const };
+  const current = g.active(routing)!.text;
+  store.db.prepare("UPDATE prompt_guides SET text='old default' WHERE target IN ('routing','delegate')").run();
+  g.save(delegate, 'my own rules', 1); g.clear(claude);
+  const updated = new PromptingGuides(store, knowledge);
+  assert.equal(updated.active(routing)!.text, current); assert.equal(updated.active(routing)!.version, 2);
+  assert.equal(updated.versions(routing)[1]!.text, 'old default');
+  assert.equal(updated.active(delegate)!.text, 'my own rules'); assert.equal(updated.active(claude), undefined);
+  new PromptingGuides(store, knowledge);
+  assert.equal(g.active(routing)!.version, 2);
+});
+
 test('the orchestrator gets the guides of the models it can delegate to; pending text and caps hold; boundaries are fixed', t => {
   const { guides: g } = guides(t);
   const sonnet = { kind: 'model' as const, provider: 'claude' as const, model: 'sonnet' };
