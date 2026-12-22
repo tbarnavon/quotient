@@ -269,7 +269,7 @@ export class AcpBridge {
     throw new RpcError(-32601, `Method not supported: ${method}`);
   }
   private async prompt(id: string, prompt: string, signal: AbortSignal, resume?: boolean, images: PromptImage[] = [], omitted = 0): Promise<Wire> {
-    const workers = new Map<string, string>(), tools = new Map<string, { row: string; call: unknown }[]>();
+    const workers = new Map<string, string>(), tools = new Map<string, { row: string | undefined; call: unknown }[]>();
     const runs = new Set<string>();
     const mainUsage = new Map<string, { usage: Usage; actual: boolean }>();
     const permissionTasks = new Set<Promise<void>>();
@@ -279,7 +279,7 @@ export class AcpBridge {
     // The worker card's text is replaced on every update, so the brief is kept at its top.
     const briefs = new Map<string, string>();
     const workerUpdate = (worker: string, status: string, text: string) => toolUpdate(worker, status, `${briefs.get(worker) ?? ''}${text}`);
-    const settle = (status: string, reason?: string) => { for (const worker of workers.keys()) toolUpdate(worker, status); for (const calls of tools.values()) for (const { row } of calls) rowUpdate(row, status, reason); workers.clear(); tools.clear(); };
+    const settle = (status: string, reason?: string) => { for (const worker of workers.keys()) toolUpdate(worker, status); for (const calls of tools.values()) for (const { row } of calls) if (row) rowUpdate(row, status, reason); workers.clear(); tools.clear(); };
     const unfinished = 'Did not finish: the turn ended first. This is not an error from the tool.';
     try {
       const response = await fetch(`${this.url.replace(/\/$/, '')}/chats/${id}/turns`, {
@@ -324,13 +324,15 @@ export class AcpBridge {
         if (e.type === 'worker_done') { workerUpdate(String(e.id), e.status === 'ok' ? 'completed' : 'failed', String(e.summary ?? e.error ?? e.status)); workers.delete(String(e.id)); briefs.delete(String(e.id)); }
         const scope = String(e.workerId ?? e.conversationId ?? 'orchestrator');
         if (e.type === 'tool') {
-          const tool = randomUUID(); const calls = tools.get(scope) ?? []; calls.push({ row: tool, call: e.call }); tools.set(scope, calls);
-          this.update(id, { sessionUpdate: 'tool_call', toolCallId: tool, title: e.role === 'worker' ? `Worker: ${e.name}` : String(e.name), kind: 'other', status: 'in_progress', rawInput: e.input });
+          const calls = tools.get(scope) ?? []; tools.set(scope, calls);
+          // Waiting gets no row: the worker's own rows show progress. It stays listed so results still match.
+          const tool = /(?:^|__)wait_worker$/.test(String(e.name)) ? undefined : randomUUID(); calls.push({ row: tool, call: e.call });
+          if (tool) this.update(id, { sessionUpdate: 'tool_call', toolCallId: tool, title: e.role === 'worker' ? `Worker: ${e.name}` : String(e.name), kind: 'other', status: 'in_progress', rawInput: e.input });
         }
         if (e.type === 'tool_result') {
           const calls = tools.get(scope) ?? [], match = calls.findIndex(item => item.call !== undefined && item.call === e.call);
           const [tool] = calls.splice(Math.max(0, match), 1);
-          if (tool) rowUpdate(tool.row, e.error ? 'failed' : 'completed', typeof e.detail === 'string' ? e.detail : undefined);
+          if (tool?.row) rowUpdate(tool.row, e.error ? 'failed' : 'completed', typeof e.detail === 'string' ? e.detail : undefined);
         }
         if (e.type === 'error' && e.role !== 'worker') {
           diagnostic = String(e.message);

@@ -46,7 +46,8 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude', qoder?
         yield { type: 'done' }; return;
       }
       if (r.prompt.includes('parallel tools')) {
-        for (const call of ['slow', 'broken', 'unanswered']) yield { type: 'tool', name: call, input: {}, call };
+        for (const call of ['mcp__quotient__wait_worker', 'slow', 'broken', 'unanswered']) yield { type: 'tool', name: call, input: {}, call };
+        yield { type: 'tool_result', call: 'mcp__quotient__wait_worker', error: false };
         yield { type: 'tool_result', call: 'broken', error: true, detail: 'HTTP 403 Forbidden' };
         yield { type: 'tool_result', call: 'slow', error: false };
       }
@@ -392,6 +393,7 @@ test('tool rows show their own result, why they failed, or that the turn ended f
     return [last.status, last.rawOutput];
   };
   assert.deepEqual(row('slow'), ['completed', undefined]);
+  assert.doesNotMatch(JSON.stringify(f.messages), /wait_worker/, 'waiting for a worker gets no row');
   assert.deepEqual(row('broken'), ['failed', 'HTTP 403 Forbidden']);
   assert.equal(row('unanswered')[0], 'failed'); assert.match(String(row('unanswered')[1]), /the turn ended first/);
 });

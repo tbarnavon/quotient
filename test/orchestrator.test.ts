@@ -644,3 +644,23 @@ test('a message sent while waiting for a worker is delivered at once and the wor
   await waiting.promise; s.engine.steer(s.chat.id, 'hurry');
   assert.equal(await turn, 'ok'); assert.equal(workerStatus, 'ok');
 });
+
+test('short waits and repeated status checks cannot poll a running worker', async t => {
+  const release = [deferred(), deferred()]; let started = 0;
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    if (r.role === 'worker') { await release[started++]!.promise; yield { type: 'text', text: 'ok' }; yield { type: 'done' }; return; }
+    const tool = (name: string, args: unknown) => s.engine.tool(r.mcpToken, name, args) as Promise<{ id: string; status: string }>;
+    const timed = async (name: string, args: unknown) => { const from = performance.now(); const { status } = await tool(name, args); return { status, ms: performance.now() - from }; };
+    const { id } = await tool('start_worker', { model: 'claude-haiku', task: 'work', context: '' });
+    s.engine.workerWaitMs = 400;
+    assert.ok((await timed('get_worker_status', { id })).ms < 300, 'the first look is immediate');
+    for (const [name, args] of [['get_worker_status', { id }], ['wait_worker', { id, timeout_ms: 100 }]] as const) {
+      const wait = await timed(name, args); assert.equal(wait.status, 'running'); assert.ok(wait.ms >= 390, `${name} returned after ${wait.ms} ms`);
+    }
+    s.engine.workerWaitMs = 30_000; setTimeout(release[0]!.resolve, 50);
+    const last = await timed('wait_worker', { id }); assert.equal(last.status, 'ok'); assert.ok(last.ms < 5000);
+    yield { type: 'done' };
+  });
+  assert.equal(await s.engine.turn(s.chat.id, 'delegate', () => {}), 'ok');
+});

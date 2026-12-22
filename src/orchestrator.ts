@@ -25,7 +25,7 @@ const qoderRefreshMs = 10 * 60_000;
 const usesDiscoveredModels = (provider: Model['provider']) => provider === 'codex' || provider === 'qoder';
 export type WorkerStatus = { id: string; model: string; status: string; step: string; done: string; next: string; summary: string; tokens: number; startedAt: number; lastProgressAt: number; failures: number; recentTools: string[]; changedFiles: string[] };
 type WorkerMessage = { id: string; kind: 'question' | 'redirect'; text: string };
-type Worker = { model: Model; reason?: string; checkpoint?: RunWorker; snapshot: WorkerStatus; controller: AbortController; done: Promise<void>; error?: string; sessionId?: string; queue: WorkerMessage[]; messages: number; taskType: TaskType; budgetThreshold: number; idleTimer?: NodeJS.Timeout };
+type Worker = { model: Model; reason?: string; checkpoint?: RunWorker; snapshot: WorkerStatus; controller: AbortController; done: Promise<void>; checkedAt?: number; error?: string; sessionId?: string; queue: WorkerMessage[]; messages: number; taskType: TaskType; budgetThreshold: number; idleTimer?: NodeJS.Timeout };
 const researchPerItem = { tokens: 60_000, toolCalls: 15, ms: 5 * 60_000 };
 /** `omitted` counts attached images that were too large or of an unsupported type. */
 type TurnImages = { images: readonly PromptImage[]; omitted: number };
@@ -52,7 +52,8 @@ export const toolSchemas = {
   get_worker_status: z.object({ id: z.uuid() }).strict(),
   ask_worker: z.object({ id: z.uuid(), question: z.string().min(1).max(16000) }).strict(),
   redirect_worker: z.object({ id: z.uuid(), instruction: z.string().min(1).max(16000) }).strict(),
-  wait_worker: z.object({ id: z.uuid(), timeout_ms: z.number().int().min(100).max(60000).default(30000) }).strict(),
+  // The server decides how long to wait; a timeout_ms from an older session is ignored.
+  wait_worker: z.object({ id: z.uuid() }),
   stop_worker: z.object({ id: z.uuid() }).strict(),
   report_progress: z.object({ step: z.string().max(2000), done: z.string().max(4000), next: z.string().max(4000) }).strict(),
   escalate: z.object({ status: z.enum(['blocked', 'needs_decision', 'scope_too_large']), report: z.string().min(1).max(16000) }).strict(),
@@ -76,6 +77,8 @@ function mergeImages(all: TurnImages[]): TurnImages {
   return { images, omitted: all.reduce((sum, item) => sum + item.omitted, 0) };
 }
 export class Orchestrator {
+  /** Under the 5 minutes after which HTTP clients drop a silent request and Claude's prompt cache expires. */
+  workerWaitMs = 240_000;
   private turns = new Map<string, Turn>();
   private contexts = new Map<string, Context>();
   private notes = new Map<string, QuotaNotes>();
@@ -1142,13 +1145,17 @@ export class Orchestrator {
       if (['get_worker_status', 'wait_worker', 'stop_worker'].includes(name)) {
         const w = this.worker(t, args.id);
         if (name === 'stop_worker') { w.controller.abort(new Error('Worker stopped')); await w.done; }
-        if (name === 'wait_worker') {
+        // Every check makes the model reread its conversation, so repeated status checks wait as well.
+        const polling = name === 'get_worker_status' && w.checkedAt !== undefined && Date.now() - w.checkedAt < this.workerWaitMs;
+        if (t.active.has(w) && (name === 'wait_worker' || polling)) {
           let timer: NodeJS.Timeout | undefined;
-          try { await Promise.race([w.done, new Promise<void>(resolve => { timer = setTimeout(resolve, args.timeout_ms); t.onSteer = resolve; })]); }
+          try { await Promise.race([...[...t.active].map(worker => worker.done), new Promise<void>(resolve => { timer = setTimeout(resolve, this.workerWaitMs); t.onSteer = resolve; })]); }
           finally { if (timer) clearTimeout(timer); t.onSteer = undefined; }
           if (t.active.has(w)) this.yieldToSteer(ctx);
         }
-        return { ...w.snapshot, error: w.error, elapsed_ms: Date.now() - w.snapshot.startedAt, idle_ms: Date.now() - w.snapshot.lastProgressAt };
+        w.checkedAt = Date.now();
+        const others = [...t.workers.values()].filter(worker => worker !== w).map(worker => ({ id: worker.snapshot.id, status: worker.snapshot.status }));
+        return { ...w.snapshot, ...(others.length ? { other_workers: others } : {}), error: w.error, elapsed_ms: Date.now() - w.snapshot.startedAt, idle_ms: Date.now() - w.snapshot.lastProgressAt };
       }
       if (name === 'report_progress') {
         ctx.worker!.snapshot.step = args.step; ctx.worker!.snapshot.done = args.done; ctx.worker!.snapshot.next = args.next; this.progress(t, ctx.worker!);

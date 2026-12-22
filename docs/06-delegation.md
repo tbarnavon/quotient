@@ -51,7 +51,7 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 | **2. Worker progress notes** | The worker calls a `report_progress(step, done, next)` MCP tool at milestones (asked for in every brief). Shown in the snapshot. | A few tokens per milestone. |
 | **3. Ask the worker** | `ask_worker(id, question)` sends a message into its session, answered at its next turn boundary. | Real tokens + interrupts its flow. **Rare use only.** |
 
-**Waiting with check-ins.** Since the orchestrator waits for its worker (parallelism off), it uses `wait_worker(id, timeout)`: it returns when the worker finishes or escalates, or after the timeout with a status snapshot, so the orchestrator can keep waiting, redirect or stop.
+**Waiting with check-ins.** Since the orchestrator waits for its worker (parallelism off), it uses `wait_worker(id)`: it returns when a worker finishes or escalates, when the user sends a message, or after 4 minutes with a status snapshot, so the orchestrator can keep waiting, redirect or stop. The server sets the length, because each check makes the orchestrator reread its conversation. Repeated `get_worker_status` calls on a running worker wait the same way.
 
 **Control actions:**
 - `redirect_worker(id, instruction)`: new instruction delivered at the next turn boundary.
