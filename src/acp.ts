@@ -269,15 +269,18 @@ export class AcpBridge {
     throw new RpcError(-32601, `Method not supported: ${method}`);
   }
   private async prompt(id: string, prompt: string, signal: AbortSignal, resume?: boolean, images: PromptImage[] = [], omitted = 0): Promise<Wire> {
-    const workers = new Map<string, string>(), tools = new Map<string, string[]>();
+    const workers = new Map<string, string>(), tools = new Map<string, { row: string; call: unknown }[]>();
     const runs = new Set<string>();
     const mainUsage = new Map<string, { usage: Usage; actual: boolean }>();
     const permissionTasks = new Set<Promise<void>>();
     const toolUpdate = (toolCallId: string, status: string, text?: string) => this.update(id, { sessionUpdate: 'tool_call_update', toolCallId, status, ...(text ? { content: [{ type: 'content', content: { type: 'text', text } }] } : {}) });
+    // T3 shows an ordinary tool's rawOutput, not its content.
+    const rowUpdate = (toolCallId: string, status: string, reason?: string) => this.update(id, { sessionUpdate: 'tool_call_update', toolCallId, status, ...(reason ? { rawOutput: reason, content: [{ type: 'content', content: { type: 'text', text: reason } }] } : {}) });
     // The worker card's text is replaced on every update, so the brief is kept at its top.
     const briefs = new Map<string, string>();
     const workerUpdate = (worker: string, status: string, text: string) => toolUpdate(worker, status, `${briefs.get(worker) ?? ''}${text}`);
-    const settle = (status: string) => { for (const worker of workers.keys()) toolUpdate(worker, status); for (const calls of tools.values()) for (const call of calls) toolUpdate(call, status); workers.clear(); tools.clear(); };
+    const settle = (status: string, reason?: string) => { for (const worker of workers.keys()) toolUpdate(worker, status); for (const calls of tools.values()) for (const { row } of calls) rowUpdate(row, status, reason); workers.clear(); tools.clear(); };
+    const unfinished = 'Did not finish: the turn ended first. This is not an error from the tool.';
     try {
       const response = await fetch(`${this.url.replace(/\/$/, '')}/chats/${id}/turns`, {
         method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resume, ...(images.length ? { images } : {}), ...(omitted ? { omitted_images: omitted } : {}) }),
@@ -321,10 +324,14 @@ export class AcpBridge {
         if (e.type === 'worker_done') { workerUpdate(String(e.id), e.status === 'ok' ? 'completed' : 'failed', String(e.summary ?? e.error ?? e.status)); workers.delete(String(e.id)); briefs.delete(String(e.id)); }
         const scope = String(e.workerId ?? e.conversationId ?? 'orchestrator');
         if (e.type === 'tool') {
-          const tool = randomUUID(); const calls = tools.get(scope) ?? []; calls.push(tool); tools.set(scope, calls);
+          const tool = randomUUID(); const calls = tools.get(scope) ?? []; calls.push({ row: tool, call: e.call }); tools.set(scope, calls);
           this.update(id, { sessionUpdate: 'tool_call', toolCallId: tool, title: e.role === 'worker' ? `Worker: ${e.name}` : String(e.name), kind: 'other', status: 'in_progress', rawInput: e.input });
         }
-        if (e.type === 'tool_result') { const tool = tools.get(scope)?.shift(); if (tool) toolUpdate(tool, e.error ? 'failed' : 'completed'); }
+        if (e.type === 'tool_result') {
+          const calls = tools.get(scope) ?? [], match = calls.findIndex(item => item.call !== undefined && item.call === e.call);
+          const [tool] = calls.splice(Math.max(0, match), 1);
+          if (tool) rowUpdate(tool.row, e.error ? 'failed' : 'completed', typeof e.detail === 'string' ? e.detail : undefined);
+        }
         if (e.type === 'error' && e.role !== 'worker') {
           diagnostic = String(e.message);
           if (e.rateLimited && typeof e.resetAt === 'number' && e.resetAt > Date.now() && e.resetAt <= 8.64e15) resetAt = e.resetAt;
@@ -341,7 +348,7 @@ export class AcpBridge {
       if (buffer.trim()) event(JSON.parse(buffer));
       if (!terminal) throw new Error('Quotient ended without top-level prompt completion');
       await Promise.all(permissionTasks);
-      settle(terminal === 'ok' ? 'completed' : 'failed');
+      settle(terminal === 'ok' ? 'completed' : 'failed', terminal === 'ok' ? undefined : unfinished);
       if (terminal === 'cancelled') return { stopReason: 'cancelled' };
       // ACP's auth_required: T3 shows its sign-in guidance for exactly this case.
       if (terminal === 'error' && loginRejected.test(diagnostic)) throw new RpcError(-32000, diagnostic);
@@ -351,7 +358,7 @@ export class AcpBridge {
       const usage = samples.reduce((sum, sample) => ({ input: sum.input + sample.usage.input, output: sum.output + sample.usage.output, cacheRead: sum.cacheRead + sample.usage.cacheRead, cacheWrite: sum.cacheWrite + sample.usage.cacheWrite, estimated: false }), emptyUsage());
       return { stopReason: 'end_turn', usage: { totalTokens: totalUsage(usage), inputTokens: usage.input + usage.cacheRead + usage.cacheWrite, outputTokens: usage.output, cachedReadTokens: usage.cacheRead, cachedWriteTokens: usage.cacheWrite } };
     } catch (error) {
-      settle('failed');
+      settle('failed', unfinished);
       if (signal.aborted) return { stopReason: 'cancelled' };
       throw error;
     }

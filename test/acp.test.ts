@@ -45,6 +45,11 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude', qoder?
         await engine.tool(r.mcpToken, 'pause_for_quota', { model: 'claude-sonnet', reason: 'Wait for the validation model.' });
         yield { type: 'done' }; return;
       }
+      if (r.prompt.includes('parallel tools')) {
+        for (const call of ['slow', 'broken', 'unanswered']) yield { type: 'tool', name: call, input: {}, call };
+        yield { type: 'tool_result', call: 'broken', error: true, detail: 'HTTP 403 Forbidden' };
+        yield { type: 'tool_result', call: 'slow', error: false };
+      }
       if (r.prompt.includes('wait')) {
         yield { type: 'text', text: 'waiting' };
         await new Promise<void>(resolve => r.signal.addEventListener('abort', () => resolve(), { once: true })); r.signal.throwIfAborted();
@@ -353,6 +358,23 @@ test('worker output and role-specific done do not finish the parent ACP prompt',
   assert.ok(f.messages.some(m => m.params?.update.sessionUpdate === 'tool_call_update' && m.params.update.status === 'completed'));
   assert.ok(!f.messages.some(m => m.params?.update.sessionUpdate === 'agent_message_chunk' && m.params.update.content.text === 'worker result'));
   assert.ok(f.messages.findIndex(m => m.params?.update.content?.text === 'answer opus') < f.messages.indexOf(response));
+});
+
+test('tool rows show their own result, why they failed, or that the turn ended first', async t => {
+  const f = await fixture(t);
+  const running = f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'parallel tools then wait' }] });
+  while (!f.messages.some(m => m.params?.update?.content?.text === 'waiting')) await new Promise(resolve => setTimeout(resolve, 5));
+  await f.bridge.dispatch({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: f.id } });
+  assert.equal((await running).result.stopReason, 'cancelled');
+  const updates = f.messages.map(m => m.params?.update).filter(Boolean);
+  const row = (title: string) => {
+    const id = updates.find(update => update.sessionUpdate === 'tool_call' && update.title === title)!.toolCallId;
+    const last = updates.filter(update => update.sessionUpdate === 'tool_call_update' && update.toolCallId === id).at(-1)!;
+    return [last.status, last.rawOutput];
+  };
+  assert.deepEqual(row('slow'), ['completed', undefined]);
+  assert.deepEqual(row('broken'), ['failed', 'HTTP 403 Forbidden']);
+  assert.equal(row('unanswered')[0], 'failed'); assert.match(String(row('unanswered')[1]), /the turn ended first/);
 });
 
 test('ACP forwards attached images to the model and counts the ones it cannot send', async t => {

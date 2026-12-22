@@ -177,6 +177,8 @@ test('expired quota becomes unknown; thresholds are merged and reset-aware', t =
 });
 
 test('Claude events normalize tools, cached tokens and is_error despite success subtype', () => {
+  assert.deepEqual(claudeEvents({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: [{ type: 'text', text: 'HTTP 403' }] }, { type: 'tool_result', tool_use_id: 'b', content: 'page text' }] } }),
+    [{ type: 'tool_result', error: true, call: 'a', detail: 'HTTP 403' }, { type: 'tool_result', error: false, call: 'b' }]);
   const events = claudeEvents({ type: 'assistant', message: { content: [{ type: 'text', text: 'hi' }, { type: 'tool_use', name: 'exec', input: { command: 'pwd' } }], usage: { input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 50, cache_creation_input_tokens: 20 } } });
   assert.deepEqual(events.map(e => e.type), ['text', 'tool', 'usage']);
   const result = claudeEvents({ type: 'result', subtype: 'success', is_error: true, result: 'rate limit reached', usage: { input_tokens: 10, output_tokens: 4 } });

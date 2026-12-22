@@ -30,18 +30,23 @@ export function assistantBlock(event: Json, seen: Set<string>): Json | undefined
   if (!seen.has(id)) { seen.add(id); return event; }
   return { ...event, message: { ...event.message, usage: undefined } };
 }
+/** `call` pairs a result with its call, since parallel calls can finish in any order. `detail` says why it failed. */
+function toolResult(call: unknown, error: boolean, content?: unknown): ProviderEvent {
+  const text = (Array.isArray(content) ? content.map((part: Json) => typeof part?.text === 'string' ? part.text : '').join('\n') : typeof content === 'string' ? content : '').trim();
+  return { type: 'tool_result', error, ...(typeof call === 'string' ? { call } : {}), ...(error && text ? { detail: text.slice(0, 2000) } : {}) };
+}
 export function claudeEvents(e: Json): ProviderEvent[] {
   if (e.type === 'system' && e.subtype === 'init') return [{ type: 'session', id: e.session_id }];
   if (e.type === 'assistant') {
     const events: ProviderEvent[] = (e.message?.content ?? []).flatMap((b: Json): ProviderEvent[] => {
       if (b.type === 'text') return [{ type: 'text', text: b.text }];
-      if (b.type === 'tool_use') return [{ type: 'tool', name: b.name, input: b.input }];
+      if (b.type === 'tool_use') return [{ type: 'tool', name: b.name, input: b.input, ...(typeof b.id === 'string' ? { call: b.id } : {}) }];
       return [];
     });
     if (e.message?.usage) events.push({ type: 'usage', usage: parseUsage(e.message.usage) });
     return events;
   }
-  if (e.type === 'user') return (e.message?.content ?? []).filter((b: Json) => b.type === 'tool_result').map((b: Json) => ({ type: 'tool_result', error: Boolean(b.is_error) }));
+  if (e.type === 'user') return (e.message?.content ?? []).filter((b: Json) => b.type === 'tool_result').map((b: Json) => toolResult(b.tool_use_id, Boolean(b.is_error), b.content));
   if (e.type === 'rate_limit_event') {
     const q = e.rate_limit_info ?? {};
     const result: ProviderEvent[] = [{ type: 'quota', quota: quotaEvent(q.rateLimitType ?? 'unknown', q) }];
@@ -63,8 +68,8 @@ export function claudeEvents(e: Json): ProviderEvent[] {
 export function codexEvents(e: Json): ProviderEvent[] {
   if (e.type === 'thread.started') return [{ type: 'session', id: e.thread_id }];
   if (e.type === 'item.completed' && e.item?.type === 'agent_message') return [{ type: 'text', text: e.item.text }];
-  if (e.type === 'item.started' && e.item?.type === 'mcp_tool_call') return [{ type: 'tool', name: e.item.tool, input: e.item.arguments }];
-  if (e.type === 'item.completed' && e.item?.type === 'mcp_tool_call') return [{ type: 'tool_result', error: e.item.status === 'failed' || Boolean(e.item.error) }];
+  if (e.type === 'item.started' && e.item?.type === 'mcp_tool_call') return [{ type: 'tool', name: e.item.tool, input: e.item.arguments, ...(typeof e.item.id === 'string' ? { call: e.item.id } : {}) }];
+  if (e.type === 'item.completed' && e.item?.type === 'mcp_tool_call') return [toolResult(e.item.id, e.item.status === 'failed' || Boolean(e.item.error), e.item.error?.message)];
   if (e.type === 'turn.completed') {
     const usage: ProviderEvent[] = typeof e.usage?.input_tokens === 'number' && typeof e.usage?.output_tokens === 'number'
       ? [{ type: 'usage', usage: { ...emptyUsage(), input: Math.max(0, tokens(e.usage.input_tokens) - tokens(e.usage.cached_input_tokens)), cacheRead: tokens(e.usage.cached_input_tokens), output: tokens(e.usage.output_tokens) } }]

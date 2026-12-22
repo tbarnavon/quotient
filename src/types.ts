@@ -17,8 +17,8 @@ export type Quota = { subscription: string; window: string; percent: number | nu
 export type ProviderEvent =
   | { type: 'session'; id: string }
   | { type: 'text'; text: string }
-  | { type: 'tool'; name: string; input: unknown }
-  | { type: 'tool_result'; error: boolean }
+  | { type: 'tool'; name: string; input: unknown; call?: string }
+  | { type: 'tool_result'; error: boolean; call?: string; detail?: string }
   | { type: 'usage'; usage: Usage }
   | { type: 'quota'; quota: Quota }
   | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number }
