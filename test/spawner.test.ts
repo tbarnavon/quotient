@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, symlink, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, symlink, rm, writeFile } from 'node:fs/promises';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -299,6 +299,26 @@ int main(int argc, char **argv) {
   execFileSync('cc', ['-static', '-Wall', '-Wextra', '-Werror', source, '-o', executable]);
   const isolated = spawnSync(launcher, [String(process.getuid!()), String(process.getgid!()), neutral, home, '--single-executable', executable, join(home, 'state'), join(project, 'native.txt'), neutral], { encoding: 'utf8', env: sessionEnv(home) });
   assert.equal(isolated.status, 0, isolated.stderr); assert.match(isolated.stdout, /single-executable-ok/);
+  // A CLI may start its one named helper, which stays inside the same boundary, and nothing else.
+  const parentSource = join(dir, 'parent.c'), parent = join(dir, 'parent');
+  await writeFile(parentSource, `#include <errno.h>
+#include <stdio.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  if (argc != 6) return 10;
+  execl(argv[2], argv[2], (char *)0);
+  if (errno != EACCES) return 11;
+  execl(argv[1], argv[1], argv[3], argv[4], argv[5], (char *)0);
+  return errno == EACCES ? 12 : 13;
+}
+`);
+  execFileSync('cc', ['-static', '-Wall', '-Wextra', '-Werror', parentSource, '-o', parent]);
+  const other = join(dir, 'other'); await copyFile(executable, other);
+  const launch = (...mode: string[]) => spawnSync(launcher, [String(process.getuid!()), String(process.getgid!()), neutral, home, ...mode, executable, other, join(home, 'state'), join(project, 'native.txt'), neutral], { encoding: 'utf8', env: sessionEnv(home) });
+  const helped = launch('--with-helper', parent, executable);
+  assert.equal(helped.status, 0, helped.stderr); assert.match(helped.stdout, /single-executable-ok/);
+  assert.equal(launch('--single-executable', parent).status, 12);
+  assert.equal(launch('--with-helper', parent, 'relative').status, 125);
   const forbidden = spawnSync(launcher, ['0', '0', project, home, '--', '/usr/bin/true'], { encoding: 'utf8' });
   assert.equal(forbidden.status, 125);
 });

@@ -76,7 +76,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends bsdutils git &&
     && ln -s /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qodercli.js /usr/local/bin/qodercli \
     && ln -s /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs /usr/local/bin/kimi \
     && mkdir -p /data/quotient /projects /scratch /sessions && chmod 0711 /sessions && install -d -m 0700 /github && chmod 0755 /usr/local/bin/quotient-session
-RUN codex_binary="$(find /usr/local/lib/node_modules/@openai/codex/node_modules -path '*/vendor/*/bin/codex' -type f -print -quit)" && test -x "$codex_binary" && ln -s "$codex_binary" /usr/local/bin/quotient-codex
+RUN codex_binary="$(find /usr/local/lib/node_modules/@openai/codex/node_modules -path '*/vendor/*/bin/codex' -type f -print -quit)" && test -x "$codex_binary" && test -x "$(dirname "$codex_binary")/codex-code-mode-host" && ln -s "$codex_binary" /usr/local/bin/quotient-codex
 ENV HOME=/home/node QUOTIENT_BUNDLED_ADAPTERS=1 GH_CONFIG_DIR=/github
 CMD ["node", "dist/src/cli.js", "serve"]
 

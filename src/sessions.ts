@@ -41,6 +41,16 @@ async function trustedExecutable(command: string): Promise<string> {
   } finally { await file.close(); }
 }
 
+/** Newer Codex models run every tool through this program, which Codex starts from its own directory. */
+export async function codexHelper(executable: string): Promise<string | undefined> {
+  const helper = join(dirname(executable), 'codex-code-mode-host');
+  try { await access(helper); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
+  const trusted = await trustedExecutable(helper);
+  if (trusted !== helper) throw new Error('The Codex helper must not be a link');
+  return trusted;
+}
+
 async function writeSessionFile(path: string, value: string | Buffer, uid: number): Promise<void> {
   const temp = join(dirname(path), `.quotient-${randomUUID()}`);
   try {
@@ -204,11 +214,12 @@ export class LinuxSessions implements SessionRuntime {
       imagePaths.push(file);
       await writeSessionFile(file, Buffer.from(image.data, 'base64'), uid);
     }
+    const helper = codex ? await codexHelper(executable) : undefined;
     const launcherArgs = [String(uid), String(this.config.spawner.gid), cwd, home];
     const providerArgs = args({ ...r, cwd, isolatedHome: home, imagePaths });
     return { command: this.config.sessions.launcher, args: [...launcherArgs, ...(nodeCli
       ? ['--node-cli', executable, nodeCli.root, '--permission', '--allow-fs-read=*', `--allow-fs-write=${home}`, nodeCli.entry]
-      : [codex ? '--single-executable' : '--', executable]), ...providerArgs], env, home, cwd, model: kimi?.model,
+      : helper ? ['--with-helper', executable, helper] : [codex ? '--single-executable' : '--', executable]), ...providerArgs], env, home, cwd, model: kimi?.model,
       ...(claude ? { finish: () => syncClaudeLogin(home, credentialHome, uid) } : {}),
       ...(imagePaths.length ? { finish: async () => { for (const file of imagePaths) await unlink(file).catch(() => undefined); } } : {}) };
   }

@@ -52,8 +52,10 @@ int main(int argc, char **argv) {
   }
   if (argc < 7) fail("invalid invocation");
   int node_cli = !strcmp(argv[5], "--node-cli");
-  int single_executable = node_cli || !strcmp(argv[5], "--single-executable");
-  if ((!single_executable && strcmp(argv[5], "--")) || (node_cli && (argc < 9 || argv[7][0] != '/'))) fail("invalid invocation");
+  // One executable plus the single helper program it starts, passed as argv[7].
+  int with_helper = !strcmp(argv[5], "--with-helper");
+  int single_executable = node_cli || with_helper || !strcmp(argv[5], "--single-executable");
+  if ((!single_executable && strcmp(argv[5], "--")) || (node_cli && (argc < 9 || argv[7][0] != '/')) || (with_helper && (argc < 8 || argv[7][0] != '/'))) fail("invalid invocation");
   if (single_executable && argv[6][0] != '/') fail("absolute native executable required");
   unsigned uid = identity(argv[1]), gid = identity(argv[2]);
   if (geteuid() == 0) {
@@ -70,6 +72,7 @@ int main(int argc, char **argv) {
   allow(rules, argv[4], read | write, 0);
   if (single_executable) {
     allow(rules, argv[6], read | LANDLOCK_ACCESS_FS_EXECUTE, 0);
+    if (with_helper) allow(rules, argv[7], LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_EXECUTE, 0);
     allow(rules, "/usr/share/zoneinfo", read, 1);
     allow(rules, "/usr/share/ca-certificates", read, 1);
     if (node_cli) {
@@ -104,10 +107,10 @@ int main(int argc, char **argv) {
   if (chdir(argv[3])) fail("cannot enter session directory");
   if (syscall(SYS_close_range, 3U, ~0U, 0)) fail("cannot close inherited descriptors");
   umask(0002);
-  if (node_cli) {
+  if (node_cli || with_helper) {
     argv[7] = argv[6];
     execv(argv[6], &argv[7]);
-    fail("cannot launch isolated Node CLI");
+    fail("cannot launch isolated CLI");
   }
   execvp(argv[6], &argv[6]);
   fail("cannot launch official CLI");
