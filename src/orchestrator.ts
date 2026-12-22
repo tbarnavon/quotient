@@ -15,7 +15,7 @@ import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, propo
 import { Artifacts } from './artifacts.js';
 import { futureReset } from './provider-limits.js';
 import { qoderAccountWindow } from './usage-lookup.js';
-import { workspace, protectWorkspace, type Sandbox } from './spawner.js';
+import { packageList, workspace, protectWorkspace, type Sandbox } from './spawner.js';
 import { Store, QuotaNotes, type Chat, type Approval, type RuntimeMode } from './store.js';
 import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orchestratorRunActivity, resumeOrchestratorRun, type OrchestratorRun, type RunWorker } from './orchestrator-run.js';
 import { budgetUsage, emptyUsage, imageLimits, loginRejected, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type PromptImage, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
@@ -38,6 +38,7 @@ type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFi
 
 export const toolSchemas = {
   exec: z.object({ command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000) }).strict(),
+  install_packages: z.object({ packages: packageList, reason: z.string().trim().min(1).max(500) }).strict(),
   github: githubSchema,
   github_git: githubGitSchema,
   get_usage: z.object({}).strict(),
@@ -62,10 +63,10 @@ export const toolSchemas = {
 };
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
-export const workerTools = ['exec', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
-export const directTools = ['exec', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
-/** Evaluations repeat tasks, so they must not reach GitHub. */
-const evaluationTools = (names: string[]) => names.filter(name => name !== 'github' && name !== 'github_git');
+export const workerTools = ['exec', 'install_packages', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
+export const directTools = ['exec', 'install_packages', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
+/** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image. */
+const evaluationTools = (names: string[]) => names.filter(name => !['github', 'github_git', 'install_packages'].includes(name));
 export const orchestratorTools = [...directTools, 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
 /** Joins attachments, dropping the oldest images once a request would exceed the limits. */
 function mergeImages(all: TurnImages[]): TurnImages {
@@ -89,8 +90,11 @@ export class Orchestrator {
     const closing = this.sandbox.stop(id).then(() => { this.runtimes.delete(id); }).finally(() => { this.runtimeClosures.delete(id); });
     this.runtimeClosures.set(id, closing); await closing;
   }
+  /** Sandboxes that started before a package install. Each is replaced just before its next command, never during one. */
+  private staleRuntimes = new Set<string>();
   private async openRuntime(ctx: Context): Promise<string> {
     const t = ctx.turn, runtimeId = ctx.worker?.snapshot.id ?? t.chat.id;
+    if (this.staleRuntimes.has(runtimeId)) { await this.closeRuntime(runtimeId); this.staleRuntimes.delete(runtimeId); }
     if (this.runtimes.has(runtimeId)) return runtimeId;
     const checkpoint = ctx.worker?.checkpoint ?? t.run;
     if (checkpoint) { checkpoint.sandboxUsed = true; this.saveRun(t, false); }
@@ -1162,6 +1166,7 @@ export class Orchestrator {
           if (ctx.worker) this.progress(t, ctx.worker, 'github_git');
         }
       }
+      if (name === 'install_packages') return await this.installPackages(ctx, [...new Set<string>(args.packages)], args.reason);
       await this.toolPermission(ctx, 'exec', { command: args.command }, true);
       const runtimeId = await this.openRuntime(ctx);
       const command = args.command;
@@ -1190,6 +1195,26 @@ export class Orchestrator {
       if (ctx.worker) this.progress(t, ctx.worker, 'exec');
       return result;
     } finally { ctx.busy = false; }
+  }
+  /** Asks every time, even with full access: installs are the one sandbox operation with network access. */
+  private async installPackages(ctx: Context, packages: string[], reason: string): Promise<unknown> {
+    const t = ctx.turn, path = t.chat.workspace;
+    if (!this.sandbox.packages || !this.sandbox.install) throw new HttpError(503, 'Package installation is unavailable');
+    const state = await this.sandbox.packages(path, ctx.signal);
+    if (!packages.every(name => state.installed.includes(name))) {
+      // Repeating the call while an approved install runs only waits for its result.
+      const approved = state.pending?.length === packages.length && packages.every(name => state.pending!.includes(name));
+      if (!approved) {
+        await this.requestApproval(t, 'tool', { operation: 'install_packages', detail: { packages, reason, project: path } }, ctx.signal, ctx.worker?.snapshot.id);
+        ctx.signal.throwIfAborted();
+      }
+      const result = await this.sandbox.install(path, packages, ctx.signal);
+      if (ctx.worker) this.progress(t, ctx.worker, 'install_packages');
+      if (result.status === 'installing') return { ...result, next: 'Call install_packages again with the same packages to keep waiting. It will not ask for approval again.' };
+      if (result.status === 'failed') return result;
+    }
+    for (const id of t.sandboxes) this.staleRuntimes.add(id);
+    return { status: 'installed', packages, note: 'Available from the next exec, which starts a fresh sandbox: /tmp is empty and background processes are gone.' };
   }
   /** The model catalog a model sees. Only an orchestrator routing a normal turn gets approved cheat-sheet data. */
   private catalogForPrompt(t: Turn, role: 'orchestrator' | 'worker') {

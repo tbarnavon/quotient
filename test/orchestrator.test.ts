@@ -507,6 +507,41 @@ test('a sandbox lost to a spawner restart is recreated and the refused command r
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });
 
+test('package installs ask every time, even with full access, and the next command gets a fresh sandbox', async t => {
+  const installed: string[] = [], installs: string[][] = [], events: string[] = []; let result: any, pending: string[] | undefined;
+  const sandbox: Sandbox = {
+    create: async () => { events.push('create'); }, stop: async () => { events.push('stop'); },
+    exec: async (_id, command) => { events.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; },
+    packages: async () => ({ installed, ...(pending ? { pending } : {}) }),
+    install: async (_path, packages) => { installs.push(packages); if (result) return result; installed.push(...packages); return { status: 'installed', packages }; },
+  };
+  let allow = true; const asked: any[] = [];
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    const tool = (name: string, args: object) => s.engine.tool(r.mcpToken, name, args) as Promise<any>;
+    const install = (...packages: string[]) => tool('install_packages', { packages, reason: 'build the ROM' });
+    await tool('exec', { command: 'one' });
+    assert.equal((await install('cmake', 'cmake')).status, 'installed');
+    assert.deepEqual(events, ['create', 'one']);
+    await tool('exec', { command: 'two' }); await tool('exec', { command: 'three' });
+    assert.deepEqual(events, ['create', 'one', 'stop', 'create', 'two', 'three']);
+    assert.deepEqual(asked.map(detail => [detail.operation, detail.detail.packages, detail.detail.reason]), [['install_packages', ['cmake'], 'build the ROM']]);
+    assert.equal((await install('cmake')).status, 'installed'); assert.equal(asked.length, 1);
+    result = { status: 'installing' };
+    assert.equal((await install('sdcc')).status, 'installing'); assert.equal(asked.length, 2);
+    pending = ['sdcc']; result = { status: 'failed', error: 'E: broken' };
+    assert.deepEqual(await install('sdcc'), result); assert.equal(asked.length, 2);
+    pending = undefined; allow = false; const before = installs.length;
+    await assert.rejects(install('jq'), /denied/); assert.equal(installs.length, before);
+    await assert.rejects(install('sudo-'));
+    yield { type: 'done' };
+  }, {}, {}, sandbox);
+  assert.equal(await s.engine.turn(s.chat.id, 'go', event => {
+    if (event.type !== 'approval_required') return;
+    asked.push(event.detail); setImmediate(() => s.engine.approve(s.chat.id, event.id as string, allow));
+  }), 'ok');
+});
+
 test('attached images reach models that read them, and others are told they did not', async t => {
   const requests: RunRequest[] = [];
   const s = setup(t, async function* (r) { requests.push(r); yield { type: 'done' }; });

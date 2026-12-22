@@ -14,6 +14,7 @@ import { Store } from '../src/store.js';
 import { CliProvider } from '../src/providers.js';
 
 const ok: CommandResult = { stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false };
+const noImage: CommandResult = { ...ok, exitCode: 1, stderr: 'Error response from daemon: No such image: quotient-project' };
 async function root(t: any): Promise<string> { const dir = await mkdtemp(join(tmpdir(), 'quotient-sandbox-')); t.after(() => rm(dir, { recursive: true, force: true })); return dir; }
 
 test('workspace rejects sibling prefixes, symlink escapes, root and mount metacharacters', async t => {
@@ -32,7 +33,7 @@ test('workspace rejects sibling prefixes, symlink escapes, root and mount metach
 test('container policy is unprivileged, networkless, bounded and credential-free', () => {
   const config = configSchema.parse({ workspace_roots: ['/projects'] });
   const args = containerArgs(config, randomUUID(), '/projects/foo', 200001);
-  assert.ok(args.includes('--read-only')); assert.ok(args.includes('ALL')); assert.ok(args.includes('no-new-privileges'));
+  assert.ok(args.includes('--init')); assert.ok(args.includes('--read-only')); assert.ok(args.includes('ALL')); assert.ok(args.includes('no-new-privileges'));
   assert.equal(args[args.indexOf('--network') + 1], 'none');
   assert.equal(args[args.indexOf('--user') + 1], '200001:1000');
   assert.ok(!args.includes('--privileged'));
@@ -54,6 +55,7 @@ test('spawner uses Docker-assigned volume names and mounts only the selected dir
   ];
   const spawner = new DockerSpawner(config, async args => {
     calls.push(args);
+    if (args[0] === 'image') return noImage;
     return args[0] === 'inspect' ? { ...ok, stdout: JSON.stringify(mounts) } : ok;
   }, 'test', 'abcdef123456');
   const id = randomUUID();
@@ -74,6 +76,7 @@ test('spawner accepts only whitelisted operations and rejects concurrent exec', 
   const calls: string[][] = []; let release: (() => void) | undefined;
   const spawner = new DockerSpawner(config, async args => {
     calls.push(args);
+    if (args[0] === 'image') return noImage;
     if (args[0] === 'exec') await new Promise<void>(r => { release = r; });
     return ok;
   });
@@ -95,7 +98,7 @@ test('spawner reserves per-chat worker slots up to its ceiling during creation a
   let started!: () => void; const ready = new Promise<void>(resolve => { started = resolve; });
   const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => {
     if (args[0] === 'run' && args.some(arg => arg.startsWith(`quotient-${ids[0]}-`))) { started(); await gate; }
-    return ok;
+    return args[0] === 'image' ? noImage : ok;
   });
   const create = (index: number) => spawner.action({ action: 'create', uid: 200001 + index, id: ids[index], chat_id: chat, role: 'worker', workspace: dir });
   const first = create(0);
@@ -113,7 +116,7 @@ test('spawner reserves per-chat worker slots up to its ceiling during creation a
 
 test('Docker timeout removes the container rather than leaving background execution', async t => {
   const dir = await root(t); const calls: string[][] = [];
-  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => { calls.push(args); return args[0] === 'exec' ? { ...ok, timedOut: true, exitCode: null } : ok; });
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => { calls.push(args); return args[0] === 'image' ? noImage : args[0] === 'exec' ? { ...ok, timedOut: true, exitCode: null } : ok; });
   const id = randomUUID(); await spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir });
   await spawner.action({ action: 'exec', id, command: 'sleep 100', timeout_ms: 100 });
   const create = calls.find(args => args[0] === 'run')!;
@@ -141,6 +144,7 @@ test('a failed container cleanup cannot turn a failed create into a successful r
   let attempts = 0;
   const calls: string[] = [];
   const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async ([command]) => {
+    if (command === 'image') return noImage;
     calls.push(command);
     if (command === 'run' && ++attempts === 1) return { ...ok, exitCode: 125 };
     if (command === 'rm' && calls.length === 2) return { ...ok, exitCode: 1, stderr: 'daemon unavailable' };
@@ -151,6 +155,84 @@ test('a failed container cleanup cannot turn a failed create into a successful r
   await assert.rejects(spawner.action({ action: 'exec', id, command: 'pwd' }), /requires cleanup/);
   await spawner.action(request);
   assert.deepEqual(calls, ['run', 'rm', 'rm', 'run']);
+});
+
+test('packages install without workspace access and later sandboxes use the saved project image', async t => {
+  const dir = await root(t), project = join(dir, 'project'), other = join(dir, 'other'), scratch = join(dir, 'scratch');
+  for (const path of [project, other, join(scratch, 'a'), join(scratch, 'b')]) await mkdir(path, { recursive: true });
+  const config = configSchema.parse({ workspace_roots: [project, other], scratch_root: scratch });
+  const images = new Map([[config.spawner.image, { id: 'sha256:base1', labels: null as Record<string, string> | null }]]);
+  const calls: string[][] = []; let installExit = 0, gate: Promise<void> | undefined;
+  const spawner = new DockerSpawner(config, async args => {
+    calls.push(args);
+    if (args[0] === 'image' && args[1] === 'inspect') { const image = images.get(args.at(-1)!); return image ? { ...ok, stdout: JSON.stringify(image) } : noImage; }
+    if (args[0] === 'run' && args.includes('quotient-install')) { await gate; return { ...ok, exitCode: installExit, stderr: installExit ? 'E: Unable to locate package' : '' }; }
+    if (args[0] === 'commit') {
+      const labels = Object.fromEntries(args.filter(arg => arg.startsWith('LABEL ')).map(arg => /^LABEL ([^=]+)="(.*)"$/.exec(arg)!.slice(1)));
+      images.set(args.at(-1)!, { id: `sha256:project${calls.length}`, labels });
+    }
+    return ok;
+  }, 'test');
+  const install = (workspace: string, packages: string[], wait_ms = 1000) => spawner.action({ action: 'install', workspace, packages, wait_ms });
+  const packages = (workspace: string) => spawner.action({ action: 'packages', workspace });
+  const installs = () => calls.filter(args => args.includes('quotient-install'));
+  const tail = (args: string[]) => args.slice(args.indexOf('quotient-install') + 1);
+  const from = (args: string[]) => args[args.indexOf('bash') - 1];
+  for (const name of ['sudo-', '-o', 'a b', 'x;id', 'Foo', './x.deb']) await assert.rejects(install(project, [name]), name);
+  await assert.rejects(install('/', ['cmake']), /outside|Unsafe/);
+  assert.equal(calls.length, 0);
+
+  assert.deepEqual(await packages(project), { installed: [] });
+  assert.deepEqual(await install(project, ['g++', 'cmake']), { status: 'installed', packages: ['cmake', 'g++'] });
+  const args = installs()[0]!;
+  assert.equal(args[args.indexOf('--network') + 1], 'bridge');
+  for (const flag of ['--mount', '--volume', '-v', '--env', '--privileged']) assert.ok(!args.includes(flag), flag);
+  assert.ok(args.includes('no-new-privileges')); assert.equal(from(args), config.spawner.image);
+  assert.deepEqual(tail(args), ['cmake', 'g++']);
+  assert.ok(calls.find(call => call[0] === 'commit')!.includes('USER node'));
+  assert.deepEqual(calls.at(-1), ['rm', '-f', args[args.indexOf('--name') + 1]]);
+  assert.deepEqual(await packages(project), { installed: ['cmake', 'g++'] });
+  assert.deepEqual(await packages(other), { installed: [] });
+
+  const sandboxImage = async (workspace: string, uid: number) => {
+    const id = randomUUID(); await spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace, uid });
+    const run = calls.findLast(call => call[0] === 'run')!; assert.equal(run[run.indexOf('--network') + 1], 'none'); return run.at(-3)!;
+  };
+  const tag = await sandboxImage(project, 200001);
+  assert.match(tag, /^quotient-project:[a-f0-9]{40}$/);
+  assert.equal(await sandboxImage(other, 200002), config.spawner.image);
+
+  await install(project, ['sdcc']);
+  assert.equal(from(installs()[1]!), tag); assert.deepEqual(tail(installs()[1]!), ['sdcc']);
+  images.get(config.spawner.image)!.id = 'sha256:base2';
+  await install(project, ['imagemagick']);
+  assert.equal(from(installs()[2]!), config.spawner.image);
+  assert.deepEqual(tail(installs()[2]!), ['cmake', 'g++', 'imagemagick', 'sdcc']);
+
+  installExit = 1;
+  assert.deepEqual(await install(project, ['nope']), { status: 'failed', error: 'E: Unable to locate package' });
+  assert.deepEqual(await packages(project), { installed: ['cmake', 'g++', 'imagemagick', 'sdcc'] });
+
+  // A long install keeps running, is joined by the same request and refuses a different one.
+  installExit = 0; let release!: () => void; gate = new Promise(resolve => { release = resolve; });
+  const before = installs().length;
+  assert.deepEqual(await install(join(scratch, 'a'), ['jq'], 0), { status: 'installing' });
+  assert.deepEqual(await packages(join(scratch, 'b')), { installed: [], pending: ['jq'] });
+  await assert.rejects(install(join(scratch, 'b'), ['tree'], 0), /already installing/);
+  const joined = install(join(scratch, 'b'), ['jq']); release();
+  assert.deepEqual(await joined, { status: 'installed', packages: ['jq'] });
+  assert.equal(installs().length, before + 1);
+  assert.deepEqual(await packages(join(scratch, 'a')), { installed: ['jq'] });
+
+  // A failure nobody was waiting for is reported once to the next identical request.
+  installExit = 1; gate = new Promise(resolve => { release = resolve; });
+  assert.deepEqual(await install(other, ['nope'], 0), { status: 'installing' });
+  release(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await packages(other), { installed: [], pending: ['nope'] });
+  assert.equal((await install(other, ['nope']) as any).status, 'failed');
+  assert.deepEqual(await packages(other), { installed: [] });
+  await spawner.close();
+  await assert.rejects(install(other, ['jq']), /shutting down/);
 });
 
 test('native Linux boundary permits workspace files and rejects outside paths, symlinks, truncation and rename', async t => {
@@ -208,20 +290,22 @@ test('CLI identities survive reopen, cannot switch workspaces, and native sessio
 test('Claude logins stay in step between the shared home and a session copy', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quotient-login-sync-'));
   const shared = join(root, 'shared'), session = join(root, 'session'), uid = process.getuid!();
+  // Only root may give a file to a group it is not in, so use this user's own group.
+  const gid = process.getgid!();
   const login = (refreshToken: string, expiresAt: number) => JSON.stringify({ claudeAiOauth: { accessToken: `a-${refreshToken}`, refreshToken, expiresAt } });
   const path = (home: string) => join(home, '.claude/.credentials.json');
   try {
     for (const home of [shared, session]) mkdirSync(join(home, '.claude'), { recursive: true });
     writeFileSync(path(shared), login('r1', 1000), { mode: 0o600 });
     writeFileSync(path(session), login('r0', 500), { mode: 0o640 });
-    await syncClaudeLogin(session, shared, uid);
+    await syncClaudeLogin(session, shared, uid, gid);
     assert.equal(readFileSync(path(session), 'utf8'), login('r1', 1000));
     writeFileSync(path(session), login('r2', 2000));
-    await syncClaudeLogin(session, shared, uid);
+    await syncClaudeLogin(session, shared, uid, gid);
     assert.equal(readFileSync(path(shared), 'utf8'), login('r2', 2000));
     assert.equal(statSync(path(shared)).mode & 0o777, 0o600);
     writeFileSync(path(session), '{"not":"a login"}');
-    await syncClaudeLogin(session, shared, uid);
+    await syncClaudeLogin(session, shared, uid, gid);
     assert.equal(readFileSync(path(shared), 'utf8'), login('r2', 2000));
     assert.equal(readFileSync(path(session), 'utf8'), login('r2', 2000));
   } finally { rmSync(root, { recursive: true, force: true }); }

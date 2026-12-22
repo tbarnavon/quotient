@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { realpath, stat } from 'node:fs/promises';
 import { relative, isAbsolute, resolve, dirname, basename, join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { z } from 'zod';
 import type { Config } from './config.js';
@@ -75,23 +75,45 @@ function workspaceMount(path: string, volumes?: ReadonlyMap<string, string>): st
   }
   throw new Error('Workspace is outside the configured Docker volumes');
 }
-export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, string>): string[] {
-  return ['run', '--detach', '--name', containerName(installation, id), '--label', 'quotient.managed=true', '--label', `quotient.installation=${installation}`,
+export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, string>, image = config.spawner.image): string[] {
+  // --init reaps finished background processes. Left as zombies, they would use up the process limit.
+  return ['run', '--detach', '--init', '--name', containerName(installation, id), '--label', 'quotient.managed=true', '--label', `quotient.installation=${installation}`,
     '--network', config.spawner.network, '--cpus', '1', '--memory', '1g', '--memory-swap', '1g', '--pids-limit', '128',
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
     '--user', `${uid}:${config.spawner.gid}`, '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
     '--mount', workspaceMount(path, volumes), '--workdir', path,
-    '--env', 'HOME=/tmp/home', '--env', 'NPM_CONFIG_PREFIX=/tmp/home/.local', '--env', 'PYTHONUSERBASE=/tmp/home/.local', '--env', 'XDG_CACHE_HOME=/tmp/home/.cache', '--env', 'PATH=/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin', config.spawner.image, 'sleep', 'infinity'];
+    '--env', 'HOME=/tmp/home', '--env', 'NPM_CONFIG_PREFIX=/tmp/home/.local', '--env', 'PYTHONUSERBASE=/tmp/home/.local', '--env', 'XDG_CACHE_HOME=/tmp/home/.cache', '--env', 'PATH=/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin', image, 'sleep', 'infinity'];
 }
+/** A Debian package name. apt reads a trailing "-" as "remove this package", so it is refused. */
+export const packageList = z.array(z.string().regex(/^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+.]$/, 'Use exact Debian package names')).min(1).max(50);
+const installScript = `log=/var/tmp/quotient-install.log
+export DEBIAN_FRONTEND=noninteractive
+{ apt-get update && apt-get install -y --no-install-recommends -o APT::Cmd::Pattern-Only=true -- "$@" && apt-get clean; } > "$log" 2>&1 || { tail -c 4000 "$log" >&2; exit 1; }
+rm -rf "$log" /var/lib/apt/lists/*`;
+/** Installs run as root with network access, so they get no workspace, credentials or Docker socket. */
+export function installArgs(name: string, image: string, packages: string[], installation: string): string[] {
+  return ['run', '--name', name, '--label', 'quotient.managed=true', '--label', `quotient.installation=${installation}`,
+    '--network', 'bridge', '--cpus', '2', '--memory', '2g', '--memory-swap', '2g', '--pids-limit', '512',
+    '--cap-drop', 'ALL', ...['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'SETGID', 'SETUID', 'SETFCAP'].flatMap(cap => ['--cap-add', cap]),
+    '--security-opt', 'no-new-privileges', '--user', '0:0', '--workdir', '/', image, 'bash', '-c', installScript, 'quotient-install', ...packages];
+}
+export type InstallResult = { status: 'installed'; packages: string[] } | { status: 'installing' } | { status: 'failed'; error: string };
+/** `pending` is an install that is running, or that failed and has not been reported yet. */
+export type PackageStatus = { installed: string[]; pending?: string[] };
+const samePackages = (a: string[], b: string[]) => a.length === b.length && a.every(name => b.includes(name));
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), id: z.uuid(), chat_id: z.uuid(), role: z.enum(['orchestrator', 'worker']), workspace: z.string(), uid: z.number().int().min(200001).max(265535) }).strict(),
   z.object({ action: z.literal('exec'), id: z.uuid(), command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000) }).strict(),
   z.object({ action: z.literal('stop'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('packages'), workspace: z.string() }).strict(),
+  z.object({ action: z.literal('install'), workspace: z.string(), packages: packageList, wait_ms: z.number().int().min(0).max(120000) }).strict(),
 ]);
 export class DockerSpawner {
   private containers = new Map<string, { path: string; chatId: string; role: 'orchestrator' | 'worker'; uid: number; ready: boolean }>();
   private busy = new Set<string>();
   private workspaceVolumes?: ReadonlyMap<string, string>;
+  private installs = new Map<string, { packages: string[]; settled: boolean; done: Promise<InstallResult> }>();
+  private closing = new AbortController();
   constructor(private config: Config, private run: DockerRunner = dockerRun, private installation = installationId(config),
     private volumeContainer = process.env.QUOTIENT_VOLUME_WORKSPACES === '1' ? hostname() : undefined) {}
   private async remove(id: string): Promise<void> {
@@ -101,8 +123,79 @@ export class DockerSpawner {
     }
     this.containers.delete(id);
   }
+  private async image(name: string): Promise<{ id: string; labels: Record<string, string> } | undefined> {
+    const result = await this.run(['image', 'inspect', '--format', '{"id":{{json .Id}},"labels":{{json .Config.Labels}}}', name], 10000);
+    if (result.exitCode !== 0 && /no such image/i.test(result.stderr)) return undefined;
+    if (result.exitCode !== 0 || result.timedOut) throw new Error(`Cannot inspect sandbox image: ${result.stderr}`);
+    const image = z.object({ id: z.string().min(1), labels: z.record(z.string(), z.string()).nullable() }).parse(JSON.parse(result.stdout));
+    return { id: image.id, labels: image.labels ?? {} };
+  }
+  /** Each project has its own image. Scratch chats, which have no project, share one. */
+  private async projectImage(path: string): Promise<string> {
+    let key = path;
+    try {
+      const rel = relative(await realpath(this.config.scratch_root), path);
+      if (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) key = 'scratch';
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    return `quotient-project:${createHash('sha256').update(JSON.stringify([this.installation, key])).digest('hex').slice(0, 40)}`;
+  }
+  private async install(tag: string, requested: string[]): Promise<InstallResult> {
+    const base = await this.image(this.config.spawner.image);
+    if (!base) throw new Error(`Sandbox image ${this.config.spawner.image} is missing`);
+    const current = await this.image(tag);
+    const packages = [...new Set([...(current?.labels['quotient.packages'] ?? '').split(' ').filter(Boolean), ...requested])].sort();
+    // An updated base image is picked up here by reinstalling the project's packages on top of it.
+    const layered = current?.labels['quotient.base'] === base.id;
+    if (layered && samePackages(packages, current!.labels['quotient.packages']!.split(' '))) return { status: 'installed', packages };
+    const name = containerName(this.installation, randomUUID());
+    try {
+      const result = await this.run(installArgs(name, layered ? tag : this.config.spawner.image, layered ? requested : packages, this.installation), 900000, this.closing.signal);
+      if (result.timedOut) return { status: 'failed', error: 'The installation exceeded 15 minutes' };
+      if (result.exitCode !== 0) return { status: 'failed', error: result.stderr.slice(-4000) || `Installation exited with ${result.exitCode}` };
+      const commit = await this.run(['commit', '--change', 'USER node', '--change', 'CMD ["sleep","infinity"]', '--change', `LABEL quotient.base="${base.id}"`, '--change', `LABEL quotient.packages="${packages.join(' ')}"`, name, tag], 300000, this.closing.signal);
+      if (commit.exitCode !== 0 || commit.timedOut) return { status: 'failed', error: `Saving the sandbox image failed: ${commit.stderr.slice(-4000)}` };
+      // Best effort: Docker keeps the replaced image while a sandbox still uses it.
+      if (current && !layered) await this.run(['image', 'rm', current.id], 30000);
+      return { status: 'installed', packages };
+    } finally {
+      const removed = await this.run(['rm', '-f', name], 30000);
+      if (removed.exitCode !== 0 || removed.timedOut) console.error(`Install container cleanup failed: ${removed.stderr}`);
+    }
+  }
+  private async packageAction(r: { action: 'packages'; workspace: string } | { action: 'install'; workspace: string; packages: string[]; wait_ms: number }): Promise<PackageStatus | InstallResult> {
+    const path = await workspace(r.workspace, [...this.config.workspace_roots, this.config.scratch_root]);
+    await protectWorkspace(path, this.config);
+    const tag = await this.projectImage(path);
+    if (r.action === 'packages') {
+      const pending = this.installs.get(tag)?.packages;
+      const installed = (await this.image(tag))?.labels['quotient.packages'] ?? '';
+      return { installed: installed.split(' ').filter(Boolean), ...(pending ? { pending } : {}) };
+    }
+    this.closing.signal.throwIfAborted();
+    let job = this.installs.get(tag);
+    if (job && !samePackages(job.packages, r.packages)) {
+      if (!job.settled) throw new HttpError(409, `This project is already installing: ${job.packages.join(' ')}. Try again when that finishes`);
+      job = undefined;
+    }
+    if (!job) {
+      // The install outlives this request: a long one is picked up by asking for the same packages again.
+      const started = { packages: r.packages, settled: false, done: this.install(tag, r.packages).catch((error): InstallResult => ({ status: 'failed', error: String(error) })) };
+      void started.done.then(result => {
+        started.settled = true;
+        if (result.status === 'installed' && this.installs.get(tag) === started) this.installs.delete(tag);
+      });
+      this.installs.set(tag, started); job = started;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const result = await Promise.race([job.done, new Promise<InstallResult>(resolve => { timer = setTimeout(() => resolve({ status: 'installing' }), r.wait_ms); })]);
+      if (result.status === 'failed' && this.installs.get(tag) === job) this.installs.delete(tag);
+      return result;
+    } finally { clearTimeout(timer); }
+  }
   async action(raw: unknown, signal?: AbortSignal): Promise<unknown> {
     const r = requestSchema.parse(raw);
+    if (r.action === 'packages' || r.action === 'install') return await this.packageAction(r);
     if (this.busy.has(r.id)) throw new HttpError(409, 'Sandbox operation already running');
     this.busy.add(r.id);
     try {
@@ -123,7 +216,9 @@ export class DockerSpawner {
         const container = { path, chatId: r.chat_id, role: r.role, uid: r.uid, ready: false };
         this.containers.set(r.id, container);
         try {
-          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes), 30000, signal);
+          const tag = await this.projectImage(path);
+          const image = await this.image(tag) ? tag : this.config.spawner.image;
+          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image), 30000, signal);
           if (result.exitCode !== 0 || result.timedOut) throw new Error(`Sandbox create failed: ${result.stderr}`);
           signal?.throwIfAborted();
           container.ready = true;
@@ -178,6 +273,8 @@ export class DockerSpawner {
     }
   }
   async close(): Promise<void> {
+    this.closing.abort(new Error('Spawner is shutting down'));
+    await Promise.all([...this.installs.values()].map(job => job.done));
     for (const [id, container] of this.containers) {
       container.ready = false;
       await this.remove(id);
@@ -188,11 +285,15 @@ export interface Sandbox {
   create(id: string, path: string, owner: { chatId: string; role: 'orchestrator' | 'worker'; uid: number }, signal?: AbortSignal): Promise<void>;
   exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult>;
   stop(id: string): Promise<void>;
+  packages?(path: string, signal?: AbortSignal): Promise<PackageStatus>;
+  install?(path: string, packages: string[], signal?: AbortSignal): Promise<InstallResult>;
 }
 export class SpawnerClient implements Sandbox {
   constructor(private url: string, private token: string) {}
   async create(id: string, path: string, owner: { chatId: string; role: 'orchestrator' | 'worker'; uid: number }, signal?: AbortSignal): Promise<void> { await post(this.url, this.token, { action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid }, signal); }
   exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return post(this.url, this.token, { action: 'exec', id, command, timeout_ms: timeout }, signal); }
+  packages(path: string, signal?: AbortSignal): Promise<PackageStatus> { return post(this.url, this.token, { action: 'packages', workspace: path }, signal); }
+  install(path: string, packages: string[], signal?: AbortSignal): Promise<InstallResult> { return post(this.url, this.token, { action: 'install', workspace: path, packages, wait_ms: 120000 }, signal); }
   async stop(id: string): Promise<void> {
     try { await post(this.url, this.token, { action: 'stop', id }, AbortSignal.timeout(15000)); }
     catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }

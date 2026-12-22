@@ -97,7 +97,7 @@ async function replaceLogin(path: string, text: string, uid: number, gid: number
  * as soon as any of them refreshes. Keep the shared login and the session copy in step: whichever
  * holds the later access-token expiry wins and is written over the other.
  */
-export async function syncClaudeLogin(home: string, credentialHome: string, uid: number): Promise<void> {
+export async function syncClaudeLogin(home: string, credentialHome: string, uid: number, gid = uid): Promise<void> {
   const sessionPath = join(home, claudeCredential), sharedPath = join(credentialHome, claudeCredential);
   const [session, shared] = await Promise.all([readLogin(sessionPath), readLogin(sharedPath)]);
   const sessionExpiry = session && session.uid === uid ? claudeLoginExpiry(session.text) : undefined;
@@ -105,7 +105,7 @@ export async function syncClaudeLogin(home: string, credentialHome: string, uid:
   if (sessionExpiry !== undefined && shared && (sharedExpiry === undefined || sessionExpiry > sharedExpiry)) {
     await replaceLogin(sharedPath, session!.text, shared.uid, shared.gid, shared.mode & 0o770);
   } else if (sharedExpiry !== undefined && session?.text !== shared!.text && (sessionExpiry === undefined || sharedExpiry > sessionExpiry)) {
-    await replaceLogin(sessionPath, shared!.text, uid, uid, 0o640);
+    await replaceLogin(sessionPath, shared!.text, uid, gid, 0o640);
   }
 }
 
