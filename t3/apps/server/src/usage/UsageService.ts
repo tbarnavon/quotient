@@ -1756,7 +1756,7 @@ export const make = Effect.gen(function* () {
                 ([resolved, sourceId]): ScannedDir => ({
                   ...source,
                   files: source.files?.map((file) => ({ ...file, malformedRecords: [] })) ?? null,
-                  provider: reader.provider,
+                  provider: source.provider ?? reader.provider,
                   volumeId: resolved,
                   ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
                 }),

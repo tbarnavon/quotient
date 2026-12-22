@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
   TextGenerationError,
@@ -73,6 +74,7 @@ const core = Effect.fn("QuotientTest.core")(function* () {
         "/generate",
         "/settings/orchestrator",
         "/usage/dashboard",
+        "/usage/records",
         "/settings/native-provider",
         "/settings/native-auth/qoder",
       ].includes(url.pathname)
@@ -87,6 +89,20 @@ const core = Effect.fn("QuotientTest.core")(function* () {
       return;
     }
     response.setHeader("Content-Type", "application/json");
+    if (url.pathname === "/usage/records") {
+      const row = { session: "chat", ts: 1_000, input: 5, output: 7, cacheRead: 900_000, cacheWrite: 3 };
+      response.end(
+        JSON.stringify({
+          source: "core-database",
+          records: [
+            { ...row, provider: "claude", model: "claude-opus-5-6" },
+            { ...row, provider: "qoder", model: "auto" },
+            { ...row, provider: "future-provider", model: "x" },
+          ],
+        }),
+      );
+      return;
+    }
     if (url.pathname === "/usage/dashboard") {
       state.usageWindow = {
         from: Number(url.searchParams.get("from")),
@@ -462,6 +478,45 @@ it.effect("reads the dashboard in the selected time zone and honors revoked usag
       true,
     );
     expect(state.requests).toBe(before);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("reads recorded usage once per core and reports an unreachable core as failed", () =>
+  Effect.gen(function* () {
+    const { config, state } = yield* core();
+    const reader = QuotientDriver.usage;
+    if (reader?.kind !== "scan") throw new Error("Expected a usage scan");
+    const instance = (id: string) => ({
+      instanceId: ProviderInstanceId.make(id),
+      config,
+      environment: {},
+      configured: true,
+    });
+    const scan = reader.scan({
+      instances: [instance("one"), instance("two")],
+      settings: DEFAULT_SERVER_SETTINGS,
+      windowStartMs: 0,
+      retentionCutoffMs: 0,
+      awaitRefresh: false,
+    });
+    const scans = yield* scan;
+    expect(scans.map(({ provider, status }) => [provider, status])).toEqual([
+      ["claude", "ok"],
+      ["qoder", "ok"],
+    ]);
+    expect(scans[0]?.volumeId).toBe("core-database");
+    expect(scans[0]?.files?.[0]?.records[0]).toMatchObject({
+      timestampMs: 1_000,
+      sessionId: "chat",
+      totals: {
+        uncachedInputTokens: 5,
+        cachedInputTokens: 900_000,
+        cacheCreationTokens: 3,
+        outputTokens: 7,
+      },
+    });
+    state.fail = true;
+    expect((yield* scan).every((source) => source.status === "failed")).toBe(true);
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 

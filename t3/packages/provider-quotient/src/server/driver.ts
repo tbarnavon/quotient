@@ -24,6 +24,7 @@ import {
   type PromptingAction,
   type QuotientUsageWindow,
   TextGenerationError,
+  UsageProviderKind,
   UsageReadError,
   type ServerProvider,
   type ProviderInstanceId,
@@ -63,8 +64,14 @@ import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/s
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { ModelSelection } from "@t3tools/contracts";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
+import type {
+  ProviderUsageReader,
+  ProviderUsageScan,
+  UsageRecord,
+} from "@t3tools/provider-core/server/usage";
 import { applyUsageLimitsUpdate, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -1316,7 +1323,123 @@ const providerDriver = <Settings>(
       ),
     ),
 });
-export const QuotientDriver = providerDriver(QuotientSettings, () => decodeSettings({}));
+
+const CoreUsage = Schema.Struct({
+  source: Schema.NonEmptyString,
+  records: Schema.Array(
+    Schema.Struct({
+      provider: Schema.String,
+      model: Schema.String,
+      session: Schema.String,
+      ts: Schema.Number,
+      input: Schema.Number,
+      output: Schema.Number,
+      cacheRead: Schema.Number,
+      cacheWrite: Schema.Number,
+    }),
+  ),
+});
+const decodeCoreUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CoreUsage));
+const isUsageProvider = Schema.is(UsageProviderKind);
+
+/** One source per provider; the database's own identity keeps a core reached twice from counting twice. */
+export function coreUsageScans(usage: typeof CoreUsage.Type): ReadonlyArray<ProviderUsageScan> {
+  const byProvider = new Map<UsageProviderKind, UsageRecord[]>();
+  for (const row of usage.records) {
+    if (!isUsageProvider(row.provider)) continue;
+    const records = byProvider.get(row.provider) ?? [];
+    byProvider.set(row.provider, records);
+    records.push({
+      provider: row.provider,
+      timestampMs: row.ts,
+      model: row.model,
+      sessionId: row.session,
+      totals: {
+        uncachedInputTokens: row.input,
+        cachedInputTokens: row.cacheRead,
+        cacheCreationTokens: row.cacheWrite,
+        outputTokens: row.output,
+        reasoningTokens: 0,
+      },
+      reportedCostUsd: null,
+      speed: "standard",
+      // Each row sums a turn's many requests. Their count is unknown, so long-context prices, which
+      // apply per request, must never be triggered by the sum.
+      modelCalls: Number.MAX_SAFE_INTEGER,
+      dedupeKey: null,
+    });
+  }
+  return [...byProvider].map(([provider, records]) => ({
+    provider,
+    dir: `quotient/${usage.source}`,
+    hostId: "quotient",
+    volumeId: usage.source,
+    status: "ok" as const,
+    files: [{ path: `quotient/${usage.source}/${provider}`, records }],
+  }));
+}
+
+const readCoreUsage = Effect.fn("QuotientDriver.readCoreUsage")(
+  function* (config: QuotientSettings | undefined, from: number) {
+    const connection = yield* Effect.tryPromise({
+      try: () => readConnection(config ?? decodeSettings({})),
+      catch: () => new QuotientConnectionError({ detail: "Invalid private connection" }),
+    });
+    const to = (yield* Clock.currentTimeMillis) + 1;
+    const response = yield* HttpClient.execute(
+      HttpClientRequest.get(
+        `${connection.url}/usage/records?from=${Math.min(from, to - 1)}&to=${to}`,
+      ).pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`)),
+    ).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+    return yield* response.text.pipe(Effect.flatMap(decodeCoreUsage));
+  },
+  Effect.timeout("10 seconds"),
+  Effect.provide(FetchHttpClient.layer),
+  Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+  Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+);
+
+/** The CLIs run in the core, so their history is in its database and not in files T3 can scan. */
+const quotientUsage: ProviderUsageReader<QuotientSettings, never> = {
+  kind: "scan",
+  provider: "claude",
+  scan: Effect.fn("QuotientDriver.scanUsage")(function* ({
+    instances,
+    windowStartMs,
+    retentionCutoffMs,
+  }) {
+    const from = Math.max(0, Math.floor(windowStartMs), Math.ceil(retentionCutoffMs));
+    const reads = yield* Effect.forEach(instances, (instance) =>
+      readCoreUsage(instance.config, from).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("failed to read usage from the Quotient core", { cause }).pipe(
+            Effect.as(null),
+          ),
+        ),
+      ),
+    );
+    const cores = new Map(reads.flatMap((read) => (read ? [[read.source, read] as const] : [])));
+    const scans = [...cores.values()].flatMap(coreUsageScans);
+    if (!reads.includes(null)) return scans;
+    const failed = QuotientNativeProviders.map(
+      ({ provider }): ProviderUsageScan => ({
+        provider,
+        dir: "quotient/unreachable",
+        hostId: "quotient",
+        volumeId: "unreachable",
+        status: "failed",
+        message: "Could not read usage from the Quotient core.",
+        files: [],
+      }),
+    );
+    return [...scans, ...failed];
+  }),
+};
+
+export const QuotientDriver: ProviderDriver<QuotientSettings, QuotientDriverEnv> = {
+  ...providerDriver(QuotientSettings, () => decodeSettings({})),
+  usage: quotientUsage,
+};
 export const QuotientNativeDrivers = QuotientNativeProviders.map((native) =>
   providerDriver(QuotientNativeSettings, () => decodeNativeSettings({}), native),
 );

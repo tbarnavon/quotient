@@ -88,6 +88,8 @@ export interface ProviderUsageInstance<Config> {
 }
 
 export interface ProviderUsageScan {
+  /** Set when one reader covers several providers; defaults to the reader's own. */
+  readonly provider?: UsageProviderKind;
   readonly dir: string;
   readonly volumeId?: string;
   readonly hostId?: string;

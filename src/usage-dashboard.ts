@@ -12,6 +12,23 @@ type Subscription = TokenTotals & {
 };
 export const usageDayMs = 86_400_000;
 
+/**
+ * Recorded tokens for T3's Usage page, which prices them and assigns days in the reader's time zone.
+ * Every zone's midnight falls on a quarter hour, so a group never spans two days. Estimated calls are
+ * included. `source` names this database, so clients that reach one core twice count it once.
+ */
+export function usageRecords(store: Store, from: number, to: number) {
+  const source = store.db.prepare('SELECT id FROM prompts ORDER BY rowid LIMIT 1').get()?.id ?? 'empty';
+  const records = store.db.prepare(`
+    SELECT v.cli AS provider, v.model, p.chat_id AS session, MAX(c.ts) AS ts, SUM(c.input_tokens) AS input,
+      SUM(c.output_tokens) AS output, SUM(c.cache_read_tokens) AS cacheRead, SUM(c.cache_write_tokens) AS cacheWrite
+    FROM calls c JOIN conversations v ON v.id = c.conversation_id JOIN prompts p ON p.id = v.prompt_id
+    WHERE c.ts >= ? AND c.ts < ? AND c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens > 0
+    GROUP BY c.ts / 900000, v.cli, v.model, p.chat_id ORDER BY ts
+  `).all(from, to);
+  return { source, records };
+}
+
 export function usageDashboard(store: Store, models: readonly Model[], from: number, to: number, now = Date.now()) {
   const rows = store.db.prepare(`
     WITH attempts AS MATERIALIZED (

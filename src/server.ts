@@ -10,7 +10,7 @@ import { evaluate } from './evaluation.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { makeToolServer } from './mcp-tools.js';
 import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestrator-run.js';
-import { usageDashboard, usageDayMs } from './usage-dashboard.js';
+import { usageDashboard, usageDayMs, usageRecords } from './usage-dashboard.js';
 import { executionProvider } from './config.js';
 import { NativeAuth, nativeAuthRequest } from './native-auth.js';
 import { githubAuthAction, type GitHubAuth } from './github.js';
@@ -70,6 +70,12 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
           to: z.coerce.number().int().positive().max(8.64e15).default(now),
         }).strict().refine(range => range.to > range.from && range.to - range.from <= 92 * usageDayMs, 'Choose a usage window up to 92 days').parse(Object.fromEntries(params));
         return json(res, 200, usageDashboard(engine.store, engine.config.models, from, to, now));
+      }
+      if (req.method === 'GET' && req.url?.split('?')[0] === '/usage/records') {
+        const { from, to } = z.object({
+          from: z.coerce.number().int().nonnegative(), to: z.coerce.number().int().positive().max(8.64e15),
+        }).strict().refine(range => range.to > range.from, 'to must be after from').parse(Object.fromEntries(new URLSearchParams(req.url.split('?')[1])));
+        return json(res, 200, usageRecords(engine.store, from, to));
       }
       const usageMatch = /^\/usage\/([^/?]+)$/.exec(req.url?.split('?')[0] ?? '');
       if (req.method === 'GET' && usageMatch) {

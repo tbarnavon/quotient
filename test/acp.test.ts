@@ -240,6 +240,25 @@ test('usage dashboard requires authentication and reports persisted Orchestrator
   assert.equal(report.modes[0].runs, 1);
   assert.equal(report.modes[0].completed, 1);
   assert.equal(report.modes[0].measuredTokens, 19);
+
+  const usage = `${f.url}/usage/records`, headers = { Authorization: `Bearer ${token}` };
+  assert.equal((await fetch(`${usage}?from=0&to=1`)).status, 401);
+  assert.equal((await fetch(`${usage}?from=2&to=1`, { headers })).status, 400);
+  const read = async (from: number, to: number) => await (await fetch(`${usage}?from=${from}&to=${to}`, { headers })).json() as
+    { source: string; records: { provider: string; model: string; session: string; ts: number; input: number; output: number; cacheRead: number; cacheWrite: number }[] };
+  const recorded = await read(0, Date.now() + 1);
+  const [call] = recorded.records;
+  assert.equal(recorded.records.length, 1);
+  assert.equal(call.input + call.output + call.cacheRead + call.cacheWrite, 19);
+  assert.equal(call.session, f.id);
+  assert.deepEqual((await read(0, call.ts)).records, [], 'the window end is exclusive');
+  const conversation = f.store.db.prepare('SELECT conversation_id AS id FROM calls').get()!.id as string;
+  const quarter = Math.floor(call.ts / 900_000) * 900_000 - 900_000;
+  const add = f.store.db.prepare("INSERT INTO calls VALUES(?,?,?,1,10,1,0,0,?,'ok')");
+  add.run('a', conversation, quarter, 0); add.run('b', conversation, quarter + 899_999, 1); add.run('c', conversation, quarter - 1, 0);
+  const grouped = await read(0, Date.now() + 1);
+  assert.equal(grouped.source, recorded.source);
+  assert.deepEqual(grouped.records.map(row => row.input), [10, 20, call.input], 'calls are summed within one quarter hour only');
 });
 
 test('ACP resumes a saved Orchestrator run with completed worker evidence and updates one activity row', async t => {
@@ -520,6 +539,13 @@ test('free Qoder models stay routable when the credit pool is used up', async t 
   const blocking = (name: string) => (f.engine as any).blockingQuotas(f.engine.config.models.find(model => model.provider === 'qoder' && model.model === name)).length;
   assert.equal(blocking('efficient'), 0);
   assert.equal(blocking('auto'), 1);
+  const pool = (window: string, percent: number, limited = false) => f.store.quota({ subscription: 'qoder', window, percent, resetsAt: null, limited, source: 'native_usage' });
+  pool('plan', 100, true); pool('add_on', 86);
+  assert.equal(blocking('auto'), 0, 'add-on credits with room keep Qoder routable');
+  pool('add_on', 95);
+  assert.equal(blocking('auto'), 1);
+  pool('add_on', 86); pool('account_credits', 96, true);
+  assert.equal(blocking('auto'), 1, 'an exceeded account blocks whatever its pools say');
   f.store.quota({ subscription: 'qoder', window: 'unknown', percent: null, resetsAt: null, limited: true, source: 'cli_error' });
   assert.equal(blocking('efficient'), 1);
 });
