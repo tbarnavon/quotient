@@ -181,6 +181,11 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         const data = z.object({ filename: z.string().min(1).max(255), data: z.string().max(Math.ceil(maxArtifactBytes / 3) * 4) }).strict().parse(await body(req, Math.ceil(maxArtifactBytes / 3) * 4 + 4096));
         return json(res, 201, await new Artifacts(engine.store).upload(artifacts[1], data.filename, data.data));
       }
+      const files = /^\/chats\/([a-f0-9-]{36})\/files\?/.exec(req.url ?? '');
+      if (files && req.method === 'POST') {
+        const { name } = z.object({ name: z.string().min(1).max(1024) }).strict().parse(Object.fromEntries(new URLSearchParams(req.url!.slice(files[0].length))));
+        return json(res, 201, { path: await engine.attachFile(files[1], name, req) });
+      }
       const artifact = /^\/artifacts\/([a-f0-9-]{36})(\/preview)?$/.exec(req.url ?? '');
       if (artifact && req.method === 'GET') {
         const result = await new Artifacts(engine.store).read(artifact[1]);

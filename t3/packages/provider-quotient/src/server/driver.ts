@@ -326,11 +326,11 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
     // The core delivers it before the model's next tool call and refuses it once the turn is over;
     // T3 then sends it as the next turn.
     steering: {
-      send: (runtime, sessionId, text, images) =>
+      send: (runtime, sessionId, text, attachments) =>
         runtime
           .request("_quotient/steer", {
             sessionId,
-            prompt: [{ type: "text", text }, ...images],
+            prompt: [{ type: "text", text }, ...attachments],
           })
           .pipe(Effect.as(undefined)),
     },
@@ -357,6 +357,7 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
     permissionDisposition: () => "ask",
     // The core gives models its own tools and rules for delegating.
     ignoresMcpServers: true,
+    linksAttachedFiles: true,
     reportsPerTurnPromptUsage: true,
     promptFailure: (cause) => {
       if (isRequestError(cause) && isFailureData(cause.data)) {

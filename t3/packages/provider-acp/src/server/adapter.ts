@@ -1,3 +1,5 @@
+import * as NodeURL from "node:url";
+
 import {
   type ChatAttachment,
   type MessageId,
@@ -640,6 +642,11 @@ export interface AcpAdapterFlavor {
     | undefined;
   /** The agent drops the MCP servers T3 passes it, so instructions about T3's tools would name tools it lacks. */
   readonly ignoresMcpServers?: boolean;
+  /**
+   * The agent cannot open T3's attachment folder, so files are also sent as `resource_link` blocks
+   * for its bridge to deliver. The prompt text still names the same paths.
+   */
+  readonly linksAttachedFiles?: boolean;
   /** Grok Auto asks only about classifier refusals; T3 policy must not auto-approve them. */
   readonly permissionDisposition?: (
     policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
@@ -731,7 +738,7 @@ export interface AcpAdapterFlavor {
       runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
       sessionId: string,
       text: string,
-      images: ReadonlyArray<EffectAcpSchema.ContentBlock>,
+      attachments: ReadonlyArray<EffectAcpSchema.ContentBlock>,
     ) => Effect.Effect<string | undefined, EffectAcpErrors.AcpError>;
     readonly injectedSteerId?: (
       notification: EffectAcpSchema.SessionNotification,
@@ -12142,6 +12149,34 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return blocks;
         });
 
+        const attachedFileLinks = Effect.fnUntraced(function* (
+          attachments: ReadonlyArray<ChatAttachment>,
+        ) {
+          const links: Array<EffectAcpSchema.ContentBlock> = [];
+          if (flavor.linksAttachedFiles !== true) return links;
+          for (const attachment of attachments) {
+            if (isProviderNativeImageAttachment(attachment)) continue;
+            const path = host.resolveAttachmentPath(attachment);
+            if (path === null) continue;
+            links.push({
+              type: "resource_link",
+              name: attachment.name,
+              uri: NodeURL.pathToFileURL(path).href,
+            });
+            const extracted = host.resolveExtractedTextPath
+              ? yield* host.resolveExtractedTextPath(path)
+              : undefined;
+            if (extracted !== undefined) {
+              links.push({
+                type: "resource_link",
+                name: `${attachment.name}.txt`,
+                uri: NodeURL.pathToFileURL(extracted).href,
+              });
+            }
+          }
+          return links;
+        });
+
         const promptAttachmentBlocks = Effect.fnUntraced(function* (
           messageText: string,
           attachments: ReadonlyArray<ChatAttachment>,
@@ -12150,6 +12185,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const promptCapabilities = setup?.initializeResult.agentCapabilities?.promptCapabilities;
           if (!flavor.buildAttachmentPrompt) {
             const blocks = supportsImagePrompts ? yield* imageAttachmentBlocks(attachments) : [];
+            blocks.push(...(yield* attachedFileLinks(attachments)));
             if (promptCapabilities?.audio !== true) return blocks;
             // Five minutes of 16 kHz mono PCM16 fits in 10 MiB. Larger files stay path-only.
             let remaining = 10 * 1024 * 1024;
@@ -13864,6 +13900,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
               const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
+              const files = yield* attachedFileLinks(turnInput.message.attachments);
               const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,
@@ -13888,7 +13925,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 runtime,
                 context.nativeThreadId,
                 steerText,
-                images,
+                [...images, ...files],
               ).pipe(
                 Effect.catchIf(
                   (error) => error._tag === "AcpRequestError" && error.code === -32600,

@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, realpath } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { attachedFileMaxBytes } from './attached-files.js';
 import type { Config } from './config.js';
 import { HttpError } from './http.js';
 import type { Chat } from './store.js';
@@ -28,9 +31,11 @@ export const acpScope = z.enum(['orchestrator', 'claude', 'codex', 'qoder', 'kim
 
 const promptBlocks = z.array(z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: z.string() }), z.object({ type: z.literal('image'), data: z.string(), mimeType: z.string() }),
+  z.object({ type: z.literal('resource_link'), uri: z.string(), name: z.string() }),
 ])).min(1);
-/** A prompt's text and the images that fit the limits; `omitted` counts the rest. */
-function promptParts(blocks: z.infer<typeof promptBlocks>): { text: string; images: PromptImage[]; omitted: number } {
+type AttachedFile = { path: string; name: string };
+/** A prompt's text, its attached files and the images that fit the limits; `omitted` counts the other images. */
+function promptParts(blocks: z.infer<typeof promptBlocks>): { text: string; images: PromptImage[]; omitted: number; files: AttachedFile[] } {
   const text = blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n');
   if (!text.trim() || text.length > 65536) throw new RpcError(-32602, 'Prompt must contain 1–65536 characters of text');
   const attached = blocks.flatMap(block => block.type === 'image' ? [block] : []), images: PromptImage[] = [];
@@ -40,7 +45,12 @@ function promptParts(blocks: z.infer<typeof promptBlocks>): { text: string; imag
     if (!type || !data || data.length > imageLimits.each || size + data.length > imageLimits.total || images.length === imageLimits.count) continue;
     size += data.length; images.push({ mimeType: type, data });
   }
-  return { text, images, omitted: attached.length - images.length };
+  const files = blocks.flatMap(block => {
+    if (block.type !== 'resource_link') return [];
+    try { return [{ path: fileURLToPath(block.uri), name: block.name }]; }
+    catch { throw new RpcError(-32602, 'Attached files must be local file links'); }
+  });
+  return { text, images, omitted: attached.length - images.length, files };
 }
 
 export class AcpBridge {
@@ -85,6 +95,34 @@ export class AcpBridge {
       status: run.status === 'running' ? 'in_progress' : run.status === 'ok' ? 'completed' : 'failed',
       rawOutput: text, content: [{ type: 'content', content: { type: 'text', text } }],
     });
+  }
+  /** T3 names each file by a path only this client can open. Copies them into the workspace and names those paths instead. */
+  private async deliverFiles(id: string, text: string, files: AttachedFile[], signal?: AbortSignal): Promise<string> {
+    // Longest first: the text extracted from a document is stored under the document's own path plus a suffix.
+    for (const { path, name } of [...files].sort((a, b) => b.path.length - a.path.length)) {
+      try {
+        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        let data: Buffer;
+        try {
+          const stat = await file.stat();
+          if (!stat.isFile()) throw new Error('it is not a regular file');
+          if (stat.size > attachedFileMaxBytes) throw new Error(`it is larger than ${attachedFileMaxBytes / 1024 / 1024} MiB`);
+          data = await file.readFile();
+        } finally { await file.close(); }
+        const limit = AbortSignal.timeout(120_000);
+        const response = await fetch(`${this.url.replace(/\/$/, '')}/chats/${id}/files?${new URLSearchParams({ name })}`, {
+          method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/octet-stream' },
+          body: new Uint8Array(data), signal: signal ? AbortSignal.any([signal, limit]) : limit, redirect: 'error',
+        });
+        const saved = await response.json() as { path?: string; error?: string };
+        if (!response.ok || !saved.path) throw new Error(saved.error ?? `the core answered ${response.status}`);
+        text = text.includes(path) ? text.replaceAll(path, () => saved.path!) : `${text}\n\n[Attached file "${name}" is saved at: ${saved.path}]`;
+      } catch (error) {
+        signal?.throwIfAborted();
+        text += `\n\n[Quotient: the attached file "${name}" was not delivered: ${error instanceof Error ? error.message : String(error)}. Its saved path cannot be opened with your tools. Tell the user; do not guess its content.]`;
+      }
+    }
+    return text;
   }
   private async request<T>(path: string, method = 'GET', data?: unknown, signal?: AbortSignal, maxBytes = 2 * 1024 * 1024): Promise<T> {
     const response = await fetch(`${this.url.replace(/\/$/, '')}${path}`, {
@@ -247,8 +285,9 @@ export class AcpBridge {
     }
     if (method === '_quotient/steer') {
       const { sessionId } = sessionParams.parse(params); this.session(sessionId);
-      const { text, images, omitted } = promptParts(z.object({ prompt: promptBlocks }).parse(params).prompt);
-      await this.request(`/chats/${sessionId}/steer`, 'POST', { prompt: text, images, omitted_images: omitted }).catch((error: unknown) => {
+      const { text, images, omitted, files } = promptParts(z.object({ prompt: promptBlocks }).parse(params).prompt);
+      const prompt = await this.deliverFiles(sessionId, text, files);
+      await this.request(`/chats/${sessionId}/steer`, 'POST', { prompt, images, omitted_images: omitted }).catch((error: unknown) => {
         // T3 sends a message refused with this code as the next turn; 404 is a core without steering.
         throw error instanceof HttpError && [404, 409].includes(error.status) ? new RpcError(-32600, error.message) : error;
       });
@@ -260,10 +299,10 @@ export class AcpBridge {
         prompt: promptBlocks,
         _meta: z.object({ 'quotient/resumeRun': z.boolean().optional() }).optional(),
       }).parse(params);
-      const { text, images, omitted } = promptParts(data.prompt);
+      const { text, images, omitted, files } = promptParts(data.prompt);
       if (this.turns.has(sessionId)) throw new RpcError(-32602, 'One active prompt per session');
       const controller = new AbortController(); this.turns.set(sessionId, controller);
-      try { return await this.prompt(sessionId, text, controller.signal, data._meta?.['quotient/resumeRun'], images, omitted); }
+      try { return await this.prompt(sessionId, await this.deliverFiles(sessionId, text, files, controller.signal), controller.signal, data._meta?.['quotient/resumeRun'], images, omitted); }
       finally { this.turns.delete(sessionId); }
     }
     throw new RpcError(-32601, `Method not supported: ${method}`);

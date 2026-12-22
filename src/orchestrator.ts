@@ -13,6 +13,7 @@ import { sessionIdentity } from './sessions.js';
 import { readUsageSql } from './analytics-query.js';
 import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, proposedGuideChange, guideTarget, targetOf, lineDiff, instructionNames, type GuideTarget, type GuideRow } from './prompting.js';
 import { Artifacts } from './artifacts.js';
+import { saveAttachedFile } from './attached-files.js';
 import { futureReset } from './provider-limits.js';
 import { qoderAccountWindow, qoderCreditPools } from './usage-lookup.js';
 import { packageList, workspace, protectWorkspace, type Sandbox } from './spawner.js';
@@ -919,6 +920,15 @@ export class Orchestrator {
     const ctx = this.contexts.get(token);
     // A CLI stopped on purpose drops its connection too.
     if (ctx && !ctx.signal.aborted) (ctx.worker?.controller ?? ctx.turn.controller).abort(new Error('Tool client disconnected'));
+  }
+  /** Saves a file attached to a message where the chat's tools can read it, and returns its path. */
+  async attachFile(chatId: string, name: string, data: AsyncIterable<Uint8Array>): Promise<string> {
+    const chat = this.store.chat(chatId);
+    if (!chat) throw new HttpError(404, 'Unknown chat');
+    const canonical = await workspace(chat.workspace, [...this.config.workspace_roots, this.config.scratch_root]);
+    if (canonical !== chat.workspace) throw new HttpError(403, 'Workspace identity changed');
+    await protectWorkspace(canonical, this.config, dirname(this.store.path));
+    return await saveAttachedFile(canonical, name, data, this.config.spawner.gid);
   }
   /** Queues a message for the running turn. The model reads it before its next tool call, or once it finishes answering. */
   steer(chatId: string, text: string, attached: TurnImages = { images: [], omitted: 0 }): void {

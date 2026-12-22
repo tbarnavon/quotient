@@ -1,11 +1,11 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { AcpBridge } from '../src/acp.js';
 import { configSchema } from '../src/config.js';
@@ -405,6 +405,37 @@ test('ACP forwards attached images to the model and counts the ones it cannot se
   const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'look' }, image, { ...image, mimeType: 'image/tiff' }, { ...image, data: 'a'.repeat(5_000_004) }] });
   assert.equal(response.result.stopReason, 'end_turn');
   assert.deepEqual(seen, [{ images: [{ mimeType: 'image/png', data: 'aGk=' }], omitted: 2 }]);
+});
+
+test('ACP copies attached files into the workspace and names those paths to the model', async t => {
+  const f = await fixture(t), prompts: string[] = [], turn = f.engine.turn.bind(f.engine);
+  f.engine.turn = async (...args) => { prompts.push(args[1]); return await turn(...args); };
+  const store = mkdtempSync(join(tmpdir(), 'quotient-attach-')); t.after(() => rmSync(store, { recursive: true, force: true }));
+  const log = join(store, 'a b.log'), extracted = `${log}.txt`, content = 'line é\n'.repeat(30_000);
+  writeFileSync(log, content); writeFileSync(extracted, 'extracted'); symlinkSync(log, join(store, 'link'));
+  const link = (path: string, name: string) => ({ type: 'resource_link', uri: pathToFileURL(path).href, name });
+  const send = async (text: string, ...links: unknown[]) => {
+    const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text }, ...links] });
+    assert.equal(response.result?.stopReason, 'end_turn', JSON.stringify(response)); return prompts.at(-1)!;
+  };
+  const prompt = await send(`why?\n\n[Attached file "x" is saved at: ${log} (text extracted to: ${extracted})]`, link(log, '../a b.log'), link(extracted, 'a b.log.txt'));
+  const [, first, second] = /saved at: (.+) \(text extracted to: (.+)\)\]$/.exec(prompt)!;
+  const folder = join(f.path, '.quotient-attachments');
+  for (const path of [first!, second!]) assert.ok(path.startsWith(`${folder}/`) && !path.includes('..'+'/'), path);
+  assert.equal(readFileSync(first!, 'utf8'), content); assert.equal(readFileSync(second!, 'utf8'), 'extracted');
+  assert.equal(readFileSync(join(folder, '.gitignore'), 'utf8'), '*\n');
+  assert.doesNotMatch(prompt, /not delivered/); assert.ok(!prompt.includes(store));
+
+  assert.match(await send('gone', link(join(store, 'missing'), 'gone.txt')), /"gone.txt" was not delivered: .*ENOENT/);
+  assert.match(await send('link', link(join(store, 'link'), 'link')), /"link" was not delivered/);
+  assert.equal((await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'x' }, { type: 'resource_link', uri: 'https://example.com/a', name: 'a' }] })).error.code, -32602);
+  assert.equal((await fetch(`${f.url}/chats/${f.id}/files?name=x`, { method: 'POST', body: 'x' })).status, 401);
+
+  // An agent cannot use a planted link to make the core write elsewhere.
+  rmSync(folder, { recursive: true }); symlinkSync(store, folder);
+  const before = readdirSync(store);
+  assert.match(await send('planted', link(log, 'log')), /"log" was not delivered: .*is not a folder/);
+  assert.deepEqual(readdirSync(store), before);
 });
 
 test('ACP steers the running turn and refuses once none is running', async t => {
