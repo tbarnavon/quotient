@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { configSchema } from '../src/config.js';
-import { containerArgs, DockerSpawner, installationId, workspace, protectWorkspace, type CommandResult } from '../src/spawner.js';
+import { containerArgs, DockerSpawner, SpawnerClient, spawnerServer, installationId, workspace, protectWorkspace, type CommandResult } from '../src/spawner.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LinuxSessions, sessionEnv, syncClaudeLogin } from '../src/sessions.js';
@@ -155,6 +155,37 @@ test('a failed container cleanup cannot turn a failed create into a successful r
   await assert.rejects(spawner.action({ action: 'exec', id, command: 'pwd' }), /requires cleanup/);
   await spawner.action(request);
   assert.deepEqual(calls, ['run', 'rm', 'rm', 'run']);
+});
+
+test('slow removals are retried, keep the command result, and hold the next request until they finish', async t => {
+  const dir = await root(t), id = randomUUID(), removals: string[] = []; let slow = true, failing = false;
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => {
+    if (args[0] === 'image') return noImage;
+    if (args[0] === 'exec') return args.at(-1) === 'slow' ? { ...ok, stdout: 'partial', exitCode: 137 } : { ...ok, stdout: 'done' };
+    if (args[0] !== 'rm') return ok;
+    if (failing) return { ...ok, exitCode: 1, stderr: 'daemon unavailable' };
+    removals.push('rm'); if (!slow) return ok;
+    if (removals.length === 1) return { ...ok, exitCode: null, timedOut: true };
+    if (removals.length === 2) return { ...ok, exitCode: 1, stderr: 'Error response from daemon: removal of container x is already in progress' };
+    return ok;
+  });
+  const secret = 'x'.repeat(40), server = spawnerServer(spawner, secret);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const client = new SpawnerClient(`http://127.0.0.1:${(server.address() as { port: number }).port}`, secret);
+  const create = () => client.create(id, dir, { chatId: id, role: 'orchestrator', uid: 200001 });
+  await create();
+  const first = client.exec(id, 'slow', 1000);
+  while (!removals.length) await new Promise(resolve => setTimeout(resolve, 5));
+  const second = create();
+  const result = await first; assert.equal(result.timedOut, true); assert.equal(result.stdout, 'partial');
+  await second; assert.equal(removals.length, 3);
+  assert.equal((await client.exec(id, 'next', 1000)).stdout, 'done');
+  slow = false; failing = true;
+  assert.equal((await client.exec(id, 'slow', 1000)).stdout, 'partial');
+  await assert.rejects(client.exec(id, 'next', 1000), /requires cleanup/);
+  failing = false; await create();
+  assert.equal((await client.exec(id, 'next', 1000)).stdout, 'done');
 });
 
 test('packages install without workspace access and later sandboxes use the saved project image', async t => {

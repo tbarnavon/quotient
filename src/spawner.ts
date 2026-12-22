@@ -4,6 +4,7 @@ import { relative, isAbsolute, resolve, dirname, basename, join } from 'node:pat
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { Config } from './config.js';
 import { authorized, body, failure, HttpError, json, post } from './http.js';
@@ -117,9 +118,12 @@ export class DockerSpawner {
   constructor(private config: Config, private run: DockerRunner = dockerRun, private installation = installationId(config),
     private volumeContainer = process.env.QUOTIENT_VOLUME_WORKSPACES === '1' ? hostname() : undefined) {}
   private async remove(id: string): Promise<void> {
-    const result = await this.run(['rm', '-f', containerName(this.installation, id)], 10000);
-    if (result.timedOut || (result.exitCode !== 0 && !/^Error response from daemon: No such container: /m.test(result.stderr))) {
-      throw new Error(`Sandbox cleanup failed: ${result.stderr}`);
+    // A busy host can take long to remove a container, and Docker refuses a second removal while the first still runs.
+    for (let attempt = 1; ; attempt++) {
+      const result = await this.run(['rm', '-f', containerName(this.installation, id)], 20000);
+      if (!result.timedOut && (result.exitCode === 0 || /^Error response from daemon: No such container: /m.test(result.stderr))) break;
+      if (attempt === 3 || !(result.timedOut || /already in progress/.test(result.stderr))) throw new Error(`Sandbox cleanup failed: ${result.timedOut ? 'Docker did not answer in time' : result.stderr}`);
+      await delay(500);
     }
     this.containers.delete(id);
   }
@@ -240,7 +244,8 @@ export class DockerSpawner {
       const timedOut = result.timedOut || result.exitCode === 124 || result.exitCode === 137;
       if (timedOut || signal?.aborted) {
         container.ready = false;
-        await this.remove(r.id);
+        // Keep the command's result. The sandbox stays refused until a later create or stop removes it.
+        await this.remove(r.id).catch(error => console.error(String(error)));
       }
       return { ...result, timedOut };
     } finally { this.busy.delete(r.id); }
@@ -290,12 +295,21 @@ export interface Sandbox {
 }
 export class SpawnerClient implements Sandbox {
   constructor(private url: string, private token: string) {}
-  async create(id: string, path: string, owner: { chatId: string; role: 'orchestrator' | 'worker'; uid: number }, signal?: AbortSignal): Promise<void> { await post(this.url, this.token, { action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid }, signal); }
-  exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return post(this.url, this.token, { action: 'exec', id, command, timeout_ms: timeout }, signal); }
+  /** A stopped command holds its sandbox until cleanup ends. The refused request had no effect, so wait and repeat it. */
+  private async send<T>(request: object, signal?: AbortSignal): Promise<T> {
+    for (const deadline = Date.now() + 75000; ; await delay(250, undefined, { signal })) {
+      try { return await post<T>(this.url, this.token, request, signal); }
+      catch (error) {
+        if (!(error instanceof HttpError && error.status === 409 && error.message.includes('Sandbox operation already running')) || Date.now() > deadline) throw error;
+      }
+    }
+  }
+  async create(id: string, path: string, owner: { chatId: string; role: 'orchestrator' | 'worker'; uid: number }, signal?: AbortSignal): Promise<void> { await this.send({ action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid }, signal); }
+  exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return this.send({ action: 'exec', id, command, timeout_ms: timeout }, signal); }
   packages(path: string, signal?: AbortSignal): Promise<PackageStatus> { return post(this.url, this.token, { action: 'packages', workspace: path }, signal); }
   install(path: string, packages: string[], signal?: AbortSignal): Promise<InstallResult> { return post(this.url, this.token, { action: 'install', workspace: path, packages, wait_ms: 120000 }, signal); }
   async stop(id: string): Promise<void> {
-    try { await post(this.url, this.token, { action: 'stop', id }, AbortSignal.timeout(15000)); }
+    try { await this.send({ action: 'stop', id }, AbortSignal.timeout(90000)); }
     catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
   }
 }

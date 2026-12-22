@@ -458,6 +458,28 @@ test('explicit direct turns omit orchestrator summaries', async t => {
   assert.equal(events.some(event => event.type === 'orchestrator_summary'), false);
 });
 
+test('a sandbox whose removal failed is replaced instead of failing every later command', async t => {
+  let state: 'none' | 'ready' | 'dirty' = 'none', stops = 0; const events: string[] = [];
+  const sandbox: Sandbox = {
+    create: async () => { events.push('create'); state = 'ready'; },
+    exec: async (_id, command) => {
+      if (state !== 'ready') throw new HttpError(409, 'Service 409: {"error":"Sandbox requires cleanup"}');
+      events.push(command); const timedOut = command === 'slow'; if (timedOut) state = 'dirty';
+      return { stdout: 'partial', stderr: '', exitCode: timedOut ? 137 : 0, timedOut, truncated: false };
+    },
+    stop: async () => { if (++stops === 1) throw new HttpError(500, 'Sandbox cleanup failed'); },
+  };
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    const exec = (command: string) => s.engine.tool(r.mcpToken, 'exec', { command }) as Promise<any>;
+    assert.equal((await exec('slow')).stdout, 'partial');
+    assert.equal((await exec('next')).exitCode, 0); await exec('last');
+    assert.deepEqual(events, ['create', 'slow', 'create', 'next', 'last']);
+    yield { type: 'done' };
+  }, {}, {}, sandbox);
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+});
+
 test('GitHub reads run freely, GitHub changes ask first unless the chat has full access', async t => {
   let s: ReturnType<typeof setup>;
   s = setup(t, async function* (r) {

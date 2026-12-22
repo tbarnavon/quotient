@@ -428,7 +428,7 @@ test('Qoder control usage refreshes named accounts independently and drops obsol
         userQuota: { used: 100, total: 100, remaining: 0 },
         ...(team && first ? { addOnQuota: { used: 0, total: 100, remaining: 100 } } : {}),
         totalUsagePercentage: team && first ? 50 : 100, isQuotaExceeded: !team || !first },
-        session: { total_credits: 999 } });
+        session: { total_credits: 0.123456789 } });
     });
   `);
   const store = new Store(path);
@@ -442,7 +442,7 @@ test('Qoder control usage refreshes named accounts independently and drops obsol
   assert.equal(team.windows[0].percent, 50);
   assert.equal(team.windows[0].limited, false);
   assert.equal(defaultAccount.windows[0].limited, true);
-  assert.doesNotMatch(JSON.stringify(team), /private-account-id|999/);
+  assert.doesNotMatch(JSON.stringify(team), /private-account-id|0\.123456789/);
   assert.equal(store.subscriptionUsages().length, 2);
   writeFileSync(generation, 'second');
   await lookup.lookup('qoder', 'team');

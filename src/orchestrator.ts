@@ -103,11 +103,19 @@ export class Orchestrator {
     catch (error) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
     return runtimeId;
   }
-  /** A restarted spawner forgets its sandboxes. It refuses the command before running it, so a retry cannot repeat work. */
+  /** Drops a sandbox after a timeout. If that fails, the next command replaces it, so the result still reaches the model. */
+  private async discardRuntime(t: Turn, id: string): Promise<void> {
+    try { await this.closeRuntime(id); t.sandboxes.delete(id); }
+    catch (error) { this.emit(t, { type: 'runtime_cleanup_failed', id, message: String(error) }); }
+  }
+  /**
+   * A restarted spawner forgets its sandboxes, and one whose removal failed stays refused until it is created again.
+   * Both are refused before the command runs, so a retry cannot repeat work.
+   */
   private async execRuntime(ctx: Context, runtimeId: string, command: string, timeout: number): Promise<Awaited<ReturnType<Sandbox['exec']>>> {
     try { return await this.sandbox.exec(runtimeId, command, timeout, ctx.signal); }
     catch (error) {
-      if (!(error instanceof HttpError && error.status === 404 && error.message.includes('Unknown sandbox'))) throw error;
+      if (!(error instanceof HttpError && ((error.status === 404 && error.message.includes('Unknown sandbox')) || (error.status === 409 && error.message.includes('Sandbox requires cleanup'))))) throw error;
       ctx.signal.throwIfAborted();
       this.runtimes.delete(runtimeId);
       await this.openRuntime(ctx);
@@ -1156,7 +1164,7 @@ export class Orchestrator {
         try {
           const result = await this.github.git(githubGitSchema.parse(args), t.chat.workspace, async (command, timeout) => {
             const output = await this.execRuntime(ctx, runtimeId, command, timeout);
-            if (output.timedOut) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); }
+            if (output.timedOut) await this.discardRuntime(t, runtimeId);
             return output;
           }, ctx.signal);
           completed = true;
@@ -1179,7 +1187,7 @@ export class Orchestrator {
         throw error;
       }
       this.markEffect(ctx, undefined, result.exitCode !== 0 || result.timedOut || ctx.signal.aborted);
-      if (result.timedOut) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); }
+      if (result.timedOut) await this.discardRuntime(t, runtimeId);
       const failed = result.exitCode !== 0 || result.timedOut;
       if (failed) {
         const signature = `exec:${result.timedOut ? 'timeout' : result.stderr.replace(/(?:\/[\w.:-]+)+|\b\d+\b/g, '*').trim().slice(0, 500) || `exit:${result.exitCode}`}`;
