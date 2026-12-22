@@ -356,6 +356,8 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
         const status = cause.data.quotient.status;
         return makeProviderFailure({
           cause,
+          // The core writes this text for the user; without it T3 only says "Provider turn failed".
+          message: cause.errorMessage,
           class: status === "quota_hit" ? "usage_limit" : "provider_error",
           resetAt: cause.data.quotient.resetAt ?? null,
           code: `quotient/${status}`,

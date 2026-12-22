@@ -29,7 +29,7 @@ export async function* lines(command: string, args: string[], options: SpawnOpti
     else child.stdin!.end(input);
     for await (const chunk of child.stdout!) {
       bytes += Buffer.byteLength(chunk);
-      if (bytes > 16 * 1024 * 1024) throw new Error('Provider output exceeded 16 MiB');
+      if (bytes > 256 * 1024 * 1024) throw new Error('Provider output exceeded 256 MiB');
       buffer += chunk;
       let index: number;
       while ((index = buffer.indexOf('\n')) !== -1) {

@@ -32,7 +32,7 @@ type TurnImages = { images: readonly PromptImage[]; omitted: number };
 /** Ends the coordinator's current call, not the turn, so a message sent meanwhile can start the next one. */
 class SteerInterrupt extends Error { constructor() { super('The user sent a new message'); } }
 type ResearchTurn = { targets: Map<string, ModelKey>; guideProviders: Set<string> };
-type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined> };
+type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined> };
 type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
 type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; native?: string; nativeWrite?: boolean; failures: Map<string, number> };
 
@@ -246,7 +246,11 @@ export class Orchestrator {
   activeModelId(id: string): string {
     return this.retiredClaudeIds.get(id) ?? id;
   }
-  private emit(t: Turn, event: Event): void { this.store.event(t.id, event); t.sink(event); }
+  private emit(t: Turn, event: Event): void {
+    // Any work restarts the silence limit. Alerts are Quotient's own, so they are not a sign of life.
+    if (event.type !== 'worker_alert') t.silence?.refresh();
+    this.store.event(t.id, event); t.sink(event);
+  }
   private saveRun(t: Turn, notify = true): void {
     if (!t.run) return;
     this.store.saveOrchestratorRun(t.run);
@@ -548,10 +552,17 @@ export class Orchestrator {
     for (const provider of Object.keys(this.providers) as Model['provider'][]) void this.loggedIn(provider);
     const idle = this.idleTimers.get(chatId); if (idle) clearTimeout(idle); this.idleTimers.delete(chatId);
     if (this.runtimes.has(chatId)) t.sandboxes.add(chatId);
+    // A chat turn may run as long as it keeps working; its token and tool budgets still bound it.
+    // Unattended runs have nobody to stop them, so the limit covers their whole duration.
+    const unattended = Boolean(operation || evaluation || research);
     const timer = setTimeout(() => {
+      t.silence = undefined;
       if (t.status !== 'quota_hit') t.status = 'timed_out';
-      controller.abort(new Error('Prompt timeout exceeded'));
+      const limit = `${Math.round(t.budget.timeout_ms / 1000)} seconds`;
+      controller.abort(new Error(unattended ? `Stopped after ${limit}, the turn timeout`
+        : `Stopped after ${limit} without any activity. Send "continue" to pick up where it left off, or raise the turn timeout in Settings → Quotient.`));
     }, t.budget.timeout_ms);
+    if (!unattended) t.silence = timer;
     try {
       await this.runtimeClosures.get(chatId);
       const canonical = await workspace(chat.workspace, [...this.config.workspace_roots, this.config.scratch_root]);
@@ -604,9 +615,10 @@ export class Orchestrator {
         t.status = t.run && controller.signal.reason instanceof OrchestratorRunInterrupted
           ? 'interrupted' : controller.signal.aborted ? 'cancelled' : 'error';
       }
-      this.emit(t, { type: 'error', message: e instanceof Error ? e.message : String(e) });
+      const cause = t.status === 'timed_out' ? controller.signal.reason : e;
+      this.emit(t, { type: 'error', message: cause instanceof Error ? cause.message : String(cause) });
     } finally {
-      t.steerable = false;
+      t.steerable = false; t.silence = undefined;
       clearTimeout(timer); signal?.removeEventListener('abort', forward);
       controller.abort();
       await Promise.all([...t.workers.values()].map(w => w.done));
@@ -616,7 +628,9 @@ export class Orchestrator {
           continue;
         }
         try { await this.closeRuntime(id); } catch (e) {
-          if (t.status === 'ok') t.status = 'error';
+          // Clients show the last error, so a cleanup problem must not replace the reason the turn ended.
+          if (t.status !== 'ok') { this.emit(t, { type: 'runtime_cleanup_failed', id, message: String(e) }); continue; }
+          t.status = 'error';
           this.emit(t, { type: 'error', message: `Sandbox cleanup failed: ${String(e)}` });
         }
       }

@@ -210,6 +210,9 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         }).strict().parse(await body(req, imageLimits.total + 1024 * 1024));
         const controller = new AbortController();
         res.on('close', () => { if (!res.writableEnded) controller.abort(new OrchestratorRunInterrupted('Client disconnected')); });
+        // Clients drop a stream that is silent for 5 minutes. They skip blank lines.
+        const heartbeat = setInterval(() => { if (res.headersSent && !res.writableEnded && !res.destroyed) res.write('\n'); }, 60_000);
+        res.on('close', () => clearInterval(heartbeat));
         await engine.turn(match[1], data.prompt, event => {
           if (res.destroyed) return;
           if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });

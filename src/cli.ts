@@ -161,7 +161,7 @@ async function main(): Promise<void> {
       await response.body?.cancel();
     }
   }
-  const response = await fetch(`${url}/chats/${id}/turns`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }), signal: AbortSignal.timeout(config.budget.timeout_ms + 30000) });
+  const response = await fetch(`${url}/chats/${id}/turns`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt }) });
   if (!response.ok) throw new Error(`Server ${response.status}: ${await response.text()}`);
   if (!response.body) throw new Error('Missing event stream');
   let buffer = '', terminal = false;

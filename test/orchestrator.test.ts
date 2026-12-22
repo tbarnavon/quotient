@@ -480,6 +480,27 @@ test('a sandbox whose removal failed is replaced instead of failing every later 
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });
 
+test('a turn runs past the timeout while it is active, and silence stops it with the reason last', async t => {
+  let silent = false;
+  const sandbox: Sandbox = {
+    create: async () => {}, exec: async () => ({ stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }),
+    stop: async () => { if (silent) throw new Error('Sandbox operation already running'); },
+  };
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    await s.engine.tool(r.mcpToken, 'exec', { command: 'pwd' });
+    for (let i = 0; i < 12; i++) { await new Promise(resolve => setTimeout(resolve, 200)); yield { type: 'text', text: '.' }; }
+    if (silent) await new Promise<void>(resolve => r.signal.addEventListener('abort', () => resolve(), { once: true }));
+    r.signal.throwIfAborted(); yield { type: 'done' };
+  }, { timeout_ms: 1000 }, {}, sandbox);
+  assert.equal(await s.engine.turn(s.chat.id, 'busy', () => {}), 'ok');
+  silent = true; const events: Event[] = [];
+  assert.equal(await s.engine.turn(s.chat.id, 'stuck', event => events.push(event)), 'timed_out');
+  assert.match(String(events.filter(event => event.type === 'error').at(-1)!.message), /1 seconds without any activity/);
+  assert.ok(events.some(event => event.type === 'runtime_cleanup_failed'));
+  silent = false;
+});
+
 test('GitHub reads run freely, GitHub changes ask first unless the chat has full access', async t => {
   let s: ReturnType<typeof setup>;
   s = setup(t, async function* (r) {

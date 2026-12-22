@@ -284,7 +284,7 @@ export class AcpBridge {
     try {
       const response = await fetch(`${this.url.replace(/\/$/, '')}/chats/${id}/turns`, {
         method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resume, ...(images.length ? { images } : {}), ...(omitted ? { omitted_images: omitted } : {}) }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout((this.catalog?.settings?.turn_timeout_ms ?? this.config.budget.timeout_ms) + 30000)]), redirect: 'error',
+        signal, redirect: 'error',
       });
       if (!response.ok) {
         let detail = '';
@@ -339,7 +339,7 @@ export class AcpBridge {
         if (e.type === 'done' && !e.role) terminal = String(e.status);
       };
       for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
-        bytes += Buffer.byteLength(chunk); if (bytes > 16 * 1024 * 1024) throw new Error('Turn stream exceeded 16 MiB');
+        bytes += Buffer.byteLength(chunk); if (bytes > 256 * 1024 * 1024) throw new Error('Turn stream exceeded 256 MiB');
         buffer += chunk;
         let index: number;
         while ((index = buffer.indexOf('\n')) !== -1) { const line = buffer.slice(0, index); buffer = buffer.slice(index + 1); if (line.length > 1024 * 1024) throw new Error('Event exceeded 1 MiB'); if (line.trim()) event(JSON.parse(line)); }
