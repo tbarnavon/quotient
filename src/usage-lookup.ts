@@ -21,6 +21,8 @@ export type SubscriptionUsage = {
   credits: Record<string, CreditPool>;
 };
 export const qoderAccountWindow = 'account_credits';
+/** Pools any Qoder model can spend. */
+export const qoderCreditPools: ReadonlySet<string> = new Set(['plan', 'add_on', 'organization']);
 export const qoderQuotaMaxAgeMs = 180_000;
 
 function record(value: unknown): Record<string, unknown> {

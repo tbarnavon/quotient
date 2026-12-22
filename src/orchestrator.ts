@@ -14,7 +14,7 @@ import { readUsageSql } from './analytics-query.js';
 import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, proposedGuideChange, guideTarget, targetOf, lineDiff, instructionNames, type GuideTarget, type GuideRow } from './prompting.js';
 import { Artifacts } from './artifacts.js';
 import { futureReset } from './provider-limits.js';
-import { qoderAccountWindow } from './usage-lookup.js';
+import { qoderAccountWindow, qoderCreditPools } from './usage-lookup.js';
 import { packageList, workspace, protectWorkspace, type Sandbox } from './spawner.js';
 import { Store, QuotaNotes, type Chat, type Approval, type RuntimeMode } from './store.js';
 import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orchestratorRunActivity, resumeOrchestratorRun, type OrchestratorRun, type RunWorker } from './orchestrator-run.js';
@@ -829,11 +829,17 @@ export class Orchestrator {
   private blockingQuotas(model: Model) {
     // A free model spends no credits, so only a provider's own rate-limit refusal can block it.
     const free = this.creditMultiplier(model) === 0;
-    return this.store.quotas().filter(q => {
+    const subscription = model.account ? `${model.provider}/${model.account}` : model.provider;
+    const quotas = this.store.quotas(), switchPercent = this.config.quota.switch_percent;
+    // Qoder's account figure blends every pool, so it can pass the threshold while one still has room.
+    const poolWithRoom = model.provider === 'qoder' && quotas.some(q => q.subscription === subscription && q.source === 'native_usage'
+      && qoderCreditPools.has(q.window) && !q.limited && q.percent !== null && q.percent < switchPercent);
+    return quotas.filter(q => {
       if (!this.quotaApplies(model, q.window)) return false;
       if (free && q.source === 'native_usage') return false;
       if (model.provider === 'qoder' && q.source === 'native_usage' && q.window !== qoderAccountWindow) return false;
-      return q.subscription === (model.account ? `${model.provider}/${model.account}` : model.provider) && (q.limited || (q.percent !== null && q.percent >= this.config.quota.switch_percent));
+      if (poolWithRoom && q.window === qoderAccountWindow && !q.limited) return false;
+      return q.subscription === subscription && (q.limited || (q.percent !== null && q.percent >= switchPercent));
     });
   }
   private routeAllowed(model: Model): void {
