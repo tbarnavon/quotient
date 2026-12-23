@@ -13,7 +13,6 @@ import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
   splitOutputTokens,
-  type DailyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 import {
@@ -55,9 +54,15 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
+import { QuotientCreditRows } from "./QuotientCreditRows";
+import { usageBreakdownPeriods, type UsageTimePeriod } from "./usageDetails";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
@@ -169,6 +174,25 @@ function UsageScreen(props: {
     hiddenProviders,
     !headerOnly,
   );
+  const showingLimits = view === "limits";
+  const showCredits = !headerOnly && !showingLimits && !hiddenProviders.has("qoder");
+  const providersByEnvironment = useAtomValueWhileVisible(
+    environmentPresentations.providersByEnvironmentAtom,
+    showCredits,
+  );
+  const creditSources = showCredits
+    ? selectedEnvironments.flatMap((environment) =>
+        environment.canReadDiagnostics
+          ? (providersByEnvironment.get(environment.environmentId) ?? [])
+              .filter((provider) => provider.enabled && provider.driver === "quotient")
+              .map(({ instanceId }) => ({
+                environmentId: environment.environmentId,
+                environmentLabel: environment.label,
+                instanceId,
+              }))
+          : [],
+      )
+    : [];
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
@@ -196,18 +220,10 @@ function UsageScreen(props: {
     isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
       : days;
-  const chartTotals: readonly DailyTotals[] = isPast24Hours
-    ? merged.hourly.map((hour) => ({
-        day: hour.hourStart,
-        costUsd: hour.costUsd,
-        totalTokens: hour.totalTokens,
-        byProvider: hour.byProvider,
-      }))
-    : merged.daily;
-
+  const chartTotals = usageBreakdownPeriods(merged, isPast24Hours);
+  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -236,6 +252,14 @@ function UsageScreen(props: {
     }
     refreshingRef.current = true;
     setRefreshingUsage(true);
+    for (const { environmentId, instanceId } of creditSources) {
+      appAtomRegistry.refresh(
+        serverEnvironment.quotientUsageDashboard({
+          environmentId,
+          input: { instanceId, window: nextWindow },
+        }),
+      );
+    }
     void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
       setRefreshingUsage(false);
@@ -371,6 +395,13 @@ function UsageScreen(props: {
                       size="compact"
                     />
                   )}
+                  {creditSources.map((source) => (
+                    <QuotientCreditRows
+                      key={JSON.stringify([source.environmentId, source.instanceId])}
+                      {...source}
+                      window={window}
+                    />
+                  ))}
                   {hiddenProviders.has("codex") ? null : (
                     <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
                   )}
@@ -451,17 +482,37 @@ function UsageScreen(props: {
                           columns={width >= 900 ? 6 : wide ? 3 : 2}
                         />
                         <BreakdownSection merged={merged} metric={metric} wide={wide} />
-                        {merged.models.length > 0 ? (
-                          <SettingsSection title={gt`By model`}>
-                            <View className="p-4">
+                        <SettingsSection title={gt`Usage breakdown`}>
+                          <View className="gap-4 p-4">
+                            <SegmentedControl<"model" | "time">
+                              options={[
+                                { value: "model", label: gt`By model` },
+                                { value: "time", label: gt`By time` },
+                              ]}
+                              selected={breakdown}
+                              onSelect={setBreakdown}
+                              size="compact"
+                            />
+                            {breakdown === "time" ? (
+                              <UsageTimeRows
+                                periods={chartTotals}
+                                hourly={isPast24Hours}
+                                timeZone={window.timeZone}
+                                metric={metric}
+                              />
+                            ) : merged.models.length > 0 ? (
                               <UsageRows
                                 entries={merged.models}
                                 metric={metric}
                                 columns={wide ? 2 : 1}
                               />
-                            </View>
-                          </SettingsSection>
-                        ) : null}
+                            ) : (
+                              <Text className="text-sm text-foreground-muted">
+                                {gt`No activity in this window.`}
+                              </Text>
+                            )}
+                          </View>
+                        </SettingsSection>
                       </UsageUpdating>
                     </>
                   )}
@@ -632,6 +683,58 @@ function UsageSummary({
         {sessions}
         {metric === "cost" ? ` · ${gt`API estimate`}` : null}
       </Text>
+    </View>
+  );
+}
+
+function UsageTimeRows({
+  periods,
+  hourly,
+  timeZone,
+  metric,
+}: {
+  readonly periods: readonly UsageTimePeriod[];
+  readonly hourly: boolean;
+  readonly timeZone: string;
+  readonly metric: UsageChartMetric;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  if (periods.length === 0) {
+    return <Text className="text-sm text-foreground-muted">{gt`No activity in this window.`}</Text>;
+  }
+  return (
+    <View className="gap-3">
+      {periods.map((period) => {
+        const label = hourly
+          ? `${usageAxisDayLabel(period.calendarDay, locale)}, ${usageAxisHourLabel(period.day, locale, timeZone)}`
+          : usageAxisDayLabel(period.day, locale);
+        const cost = formatUsd(period.costUsd, locale);
+        const tokens = gt`${{ count: formatTokens(period.totalTokens, locale) }} tokens`;
+        const providers = [...period.byProvider].map(([provider, totals]) => {
+          const value =
+            metric === "cost"
+              ? formatUsd(totals.costUsd, locale)
+              : formatTokens(totals.totalTokens, locale);
+          return `${providerLabel(provider)} ${value}`;
+        });
+        return (
+          <View key={period.day} className="gap-1 border-b border-border/50 pb-3 last:border-b-0">
+            <View className="flex-row items-baseline justify-between gap-2">
+              <Text className="font-t3-medium text-foreground">{label}</Text>
+              <Text className="tabular-nums text-foreground">
+                {metric === "cost" ? cost : tokens}
+              </Text>
+            </View>
+            <Text className="text-right text-sm tabular-nums text-foreground-muted">
+              {metric === "cost" ? tokens : cost}
+            </Text>
+            {providers.length > 0 ? (
+              <Text className="text-sm text-foreground-muted">{providers.join(" · ")}</Text>
+            ) : null}
+          </View>
+        );
+      })}
     </View>
   );
 }
