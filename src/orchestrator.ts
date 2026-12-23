@@ -22,7 +22,7 @@ import { Store, QuotaNotes, type Chat, type Approval, type RuntimeMode } from '.
 import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orchestratorRunActivity, resumeOrchestratorRun, type OrchestratorRun, type RunWorker } from './orchestrator-run.js';
 import { budgetUsage, emptyUsage, imageLimits, loginRejected, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type PromptImage, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
 
-export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number };
+export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number; minTimeoutMs?: number };
 function evaluationInstructions(evaluation: Pick<EvaluationTurn, 'mode' | 'workerModel'>): string {
   if (evaluation.mode === 'standalone') return '\nComplete this evaluation task yourself. Delegation and budget increases are disabled.';
   if (evaluation.mode === 'delegated') return `\nDelegate the entire evaluation task exactly once to ${evaluation.workerModel}, wait for completion and return the result. Do not execute commands or use native file tools yourself. Budget increases are disabled.`;
@@ -609,6 +609,7 @@ export class Orchestrator {
       ...(run ? { run } : {}), original: checkpoint?.original ?? prompt, controller, workers: new Map(), active: new Set(), tokens: 0, delegations: 0, tools: 0, sandboxes: new Set(), sink, status: 'ok', budget: { ...this.config.budget } };
     if (evaluation) {
       t.budget.max_tokens = Math.min(t.budget.max_tokens, evaluation.maxTokens);
+      t.budget.timeout_ms = Math.max(t.budget.timeout_ms, evaluation.minTimeoutMs ?? 0);
       if (evaluation.mode === 'standalone') t.budget.max_delegations = 0;
       if (evaluation.mode === 'delegated') t.budget.max_delegations = 1;
     }

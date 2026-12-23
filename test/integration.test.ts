@@ -256,7 +256,7 @@ test('auxiliary generation is authenticated, tool-free, accounted and fails clos
 test('explicit evaluation isolates cases, enforces modes and aggregate budgets, and cancels without model calls in verification', async t => {
   const root = dir(t), store = new Store(join(root, 'state'));
   const config = configSchema.parse({ workspace_roots: [root], scratch_root: join(root, 'scratch'), permissions: { default_mode: 'full-access' } });
-  let engine: Orchestrator, calls = 0, blocked = false, started!: () => void;
+  let engine: Orchestrator, calls = 0, blocked = false, stalled = '', started!: () => void;
   const ready = new Promise<void>(resolve => { started = resolve; }), workspaces = new Set<string>(), cases = new Map<string, string>(), stops: string[] = [];
   const provider: Provider = {
     capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
@@ -270,6 +270,7 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
         assert.throws(() => readFileSync(join(r.cwd, 'quotient-eval.test.mjs')), /ENOENT/);
         assert.doesNotMatch(r.prompt, /assert\.deepEqual/);
       } else assert.ok(readFileSync(join(r.cwd, 'solution.mjs'), 'utf8').includes('export const solve'));
+      if (stalled && cases.get(r.cwd) === stalled) { await new Promise<void>(resolve => r.signal.addEventListener('abort', () => resolve(), { once: true })); r.signal.throwIfAborted(); }
       if (blocked && cases.get(r.cwd) === 'active-records') { yield { type: 'usage', usage: { ...emptyUsage(), input: 10, output: 5 } }; started(); await new Promise<void>(resolve => r.signal.addEventListener('abort', () => resolve(), { once: true })); r.signal.throwIfAborted(); }
       if (r.role === 'orchestrator' && r.instructions.includes('Delegate the entire evaluation task exactly once')) {
         await assert.rejects(engine.nativeTool(r.mcpToken, { phase: 'before', id: 'denied', name: 'Read', path: 'solution.mjs' }), /disabled/);
@@ -280,7 +281,7 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
         await assert.rejects(engine.tool(r.mcpToken, 'request_budget', { max_tokens: 1000000, reason: 'denied' }), /cannot be increased/);
         if (r.instructions.includes('Complete this evaluation task yourself')) await assert.rejects(engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'denied', context: '' }), /unavailable/);
       }
-      yield { type: 'text', text: 'fixture result' }; yield { type: 'usage', usage: { ...emptyUsage(), input: 10, output: 5 } }; yield { type: 'done' };
+      yield { type: 'text', text: 'fixture result' }; yield { type: 'usage', usage: { ...emptyUsage(), input: 10, output: 5, cacheRead: entry.size === 'large' ? 90000 : 0 } }; yield { type: 'done' };
     },
   };
   const owned = new Map<string, string>();
@@ -319,6 +320,12 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
     ['desk-invoice-payments', 'large'], ['desk-boundary-regressions', 'large'], ['desk-session-id-migration', 'large'],
   ]);
   assert.equal(allLarge.quality.passed, 3);
+  // The cap counts cache reads at a tenth, like turn budgets; the measured total keeps all of them.
+  assert.ok(allLarge.samples.every(sample => sample.tokens === 9015 && sample.measuredTokens === 90015));
+  const turnTimeout = engine.config.budget.timeout_ms; engine.config.budget.timeout_ms = 1000; stalled = 'numeric-sort';
+  const slow = await evaluate(engine, { ...input, orchestrators: ['claude-opus'], cases: ['numeric-sort', 'active-records'], modes: ['standalone'] }, new AbortController().signal);
+  engine.config.budget.timeout_ms = turnTimeout; stalled = '';
+  assert.deepEqual(slow.samples.map(({ status, quality }) => [status, quality]), [['timed_out', 'not_run'], ['ok', 'passed']]);
   assert.equal((await fetch(`${url}/evaluation-results`)).status, 401);
   const saved = await fetch(`${url}/evaluation-results`, { headers: { Authorization: `Bearer ${token}` } });
   assert.deepEqual(await saved.json(), store.evaluationResults().map(row => ({...row})));

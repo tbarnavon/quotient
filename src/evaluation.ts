@@ -5,11 +5,13 @@ import { dirname, join, normalize, isAbsolute, sep } from 'node:path';
 import { z } from 'zod';
 import type { Orchestrator } from './orchestrator.js';
 import { HttpError } from './http.js';
-import { totalUsage, type Event, type Usage } from './types.js';
+import { budgetUsage, totalUsage, type Event, type Usage } from './types.js';
 import { largeEvaluationCases, mediumEvaluationCases, workspaceEvaluationCheck } from './evaluation-cases.js';
 import type { EvaluationSample } from './store.js';
 
 const evaluationSizes = ['small', 'medium', 'large'] as const;
+// A large case takes longer than the default turn timeout, which covers an unattended turn's whole duration.
+const largeCaseTimeoutMs = 45 * 60_000;
 const evaluationModes = ['standalone', 'delegated', 'orchestrated'] as const;
 type EvaluationCase = {
   id: string;
@@ -58,7 +60,7 @@ export const evaluationSchema = z.object({
   orchestrators: z.array(z.string().min(1).max(100)).min(1).max(4).refine(ids => new Set(ids).size === ids.length, 'Orchestrators must be unique'),
   worker: z.string().min(1).max(100),
   max_tokens: z.number().int().min(100).max(10000000),
-  timeout_ms: z.number().int().min(1000).max(3600000).default(600000),
+  timeout_ms: z.number().int().min(1000).max(4 * 3600000).default(600000),
   cases: uniqueSelection(z.enum(evaluationCases.map(entry => entry.id))).optional(),
   sizes: uniqueSelection(z.enum(evaluationSizes)).optional(),
   modes: uniqueSelection(z.enum(evaluationModes)).optional(),
@@ -127,12 +129,14 @@ export async function evaluate(engine: Orchestrator, raw: unknown, signal: Abort
       if (tokens >= input.max_tokens) { status = 'budget_exhausted'; break runs; }
       const chat = await engine.createChat(undefined, model), began = Date.now();
       const sample: Sample = { runId, ts: began, caseId: entry.id, size: entry.size, mode, model, worker: input.worker, routingFingerprint: engine.evaluationRoutingFingerprint(model, input.worker, mode), chatId: chat.id, status: 'error', quality: 'not_run', tokens: 0, measuredTokens: 0, estimatedTokens: 0, fullyMeasured: true, parentTokens: 0, workerTokens: 0, delegations: 0, escalations: 0, duration_ms: 0, quotaBefore: engine.store.quotas(), quotaAfter: [], accounts: {} };
-      let observed = 0;
+      // Budget units, where cache reads count a tenth, as in the turn's own limit.
+      let observed = 0, reported = 0;
       const sink = (event: Event) => {
         if (event.type === 'start') sample.promptId = event.promptId as string;
         if (event.type === 'worker_done' && String(event.status).startsWith('escalated')) sample.escalations++;
         if (event.type === 'call_usage') {
           const usage = totalUsage(event.usage as Usage);
+          reported += budgetUsage(event.usage as Usage);
           if (event.actual) sample.measuredTokens += usage;
           else { sample.estimatedTokens += usage; sample.fullyMeasured = false; }
           if (event.role === 'orchestrator') sample.parentTokens += usage; else sample.workerTokens += usage;
@@ -148,7 +152,7 @@ export async function evaluate(engine: Orchestrator, raw: unknown, signal: Abort
 ${entry.size === 'small'
           ? 'Update solution.mjs, which exports solve. Keep the export name. Do not modify quotient-eval.test.mjs. '
           : ''}Verify the change and report the result.`;
-        sample.status = await engine.turn(chat.id, prompt, sink, combined, 'code', undefined, { mode, workerModel: input.worker, maxTokens: input.max_tokens - tokens });
+        sample.status = await engine.turn(chat.id, prompt, sink, combined, 'code', undefined, { mode, workerModel: input.worker, maxTokens: input.max_tokens - tokens, ...(entry.size === 'large' ? { minTimeoutMs: largeCaseTimeoutMs } : {}) });
         if (combined.aborted && (sample.status === 'cancelled' || sample.status === 'ok')) combined.throwIfAborted();
         if (sample.status === 'ok') {
           const result = await engine.validateEvaluation(chat.id, script, combined);
@@ -158,7 +162,7 @@ ${entry.size === 'small'
       } catch {
         sample.status = combined.aborted ? (signal.aborted ? 'cancelled' : 'timed_out') : 'error';
       } finally {
-        observed = Math.max(observed, sample.measuredTokens + sample.estimatedTokens);
+        observed = Math.max(observed, reported);
         tokens += observed; sample.tokens = observed; sample.duration_ms = Date.now() - began;
         sample.quotaAfter = engine.store.quotas();
         if (sample.promptId) {
@@ -171,7 +175,8 @@ ${entry.size === 'small'
       }
       if (status === 'error') break runs;
       if (sample.status === 'budget_exhausted' || tokens >= input.max_tokens) { status = 'budget_exhausted'; break runs; }
-      if (sample.status === 'cancelled' || sample.status === 'timed_out') { status = sample.status; break runs; }
+      // A turn that ran out of its own time is a result; only the evaluation's own limits stop the rest.
+      if (combined.aborted) { status = signal.aborted ? 'cancelled' : 'timed_out'; break runs; }
     }
     if (combined.aborted && status === 'ok') status = signal.aborted ? 'cancelled' : 'timed_out';
     const comparisons = input.orchestrators.flatMap(model => modes.map(mode => {

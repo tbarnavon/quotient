@@ -10,7 +10,7 @@ import { Store } from './store.js';
 import { DockerSpawner, SpawnerClient, spawnerServer } from './spawner.js';
 import { apiServer, listen } from './server.js';
 import { Orchestrator } from './orchestrator.js';
-import { post } from './http.js';
+import { post, postTool } from './http.js';
 import { startGateway } from './gateway.js';
 import { AcpBridge, acpScope } from './acp.js';
 import { configureFork, launchFork, readBridgeConnection } from './t3.js';
@@ -153,7 +153,7 @@ async function main(): Promise<void> {
     const controller = new AbortController(), stop = () => controller.abort();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     try {
-      const report = await post<{ status: string; quality: { failed: number; notRun: number } }>(`${url}/evaluate`, token, input, AbortSignal.any([controller.signal, AbortSignal.timeout(input.timeout_ms + 30000)]));
+      const report = await postTool(`${url}/evaluate`, token, input, AbortSignal.any([controller.signal, AbortSignal.timeout(input.timeout_ms + 30000)])) as { status: string; quality: { failed: number; notRun: number } };
       console.log(JSON.stringify(report, null, 2)); if (report.status !== 'ok' || report.quality.failed || report.quality.notRun) process.exitCode = 1;
     } finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
     return;

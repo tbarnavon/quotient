@@ -44,11 +44,11 @@ export async function post<T>(url: string, token: string, value: unknown, signal
   if (!response.ok) throw new HttpError(response.status, `Service ${response.status}: ${text.slice(0, 500)}`);
   return JSON.parse(text) as T;
 }
-/** Calls a tool endpoint, which may wait hours for the user. fetch gives up after 5 minutes without response headers. */
-export async function postTool(url: string, token: string, value: unknown): Promise<unknown> {
+/** Calls an endpoint that may take hours, such as a tool waiting for the user. fetch gives up after 5 minutes without response headers. */
+export async function postTool(url: string, token: string, value: unknown, signal = AbortSignal.timeout(toolCallMs)): Promise<unknown> {
   const data = JSON.stringify(value);
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
-    const req = request(url, { method: 'POST', agent: false, signal: AbortSignal.timeout(toolCallMs),
+    const req = request(url, { method: 'POST', agent: false, signal,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, resolve);
     req.setSocketKeepAlive(true, 30_000);
     req.on('error', reject);

@@ -6,7 +6,7 @@
 
 `quotient evaluate --run --orchestrators IDS --worker ID --max-tokens N` runs live model calls on isolated workspaces. By default it runs the original 12 small cases in all three modes. In `standalone` the orchestrator works directly. In `delegated` it delegates the entire task once to the specified worker. In `orchestrated` it uses its normal routing.
 
-Opt in to more work with comma-separated `--sizes small,medium,large`, select specific case IDs with `--cases IDS`, and limit runs with `--modes standalone,delegated,orchestrated`. When given together, case IDs and sizes are intersected. The authenticated `POST /evaluate` accepts the same selections as optional `cases`, `sizes` and `modes` arrays. Unknown and duplicate values are rejected.
+Opt in to more work with comma-separated `--sizes small,medium,large`, select specific case IDs with `--cases IDS`, and limit runs with `--modes standalone,delegated,orchestrated`. When given together, case IDs and sizes are intersected. The authenticated `POST /evaluate` accepts the same selections as optional `cases`, `sizes` and `modes` arrays. Unknown and duplicate values are rejected. `--max-tokens` counts cache reads at a tenth, like turn budgets. `--timeout-ms` covers the whole evaluation, up to four hours. Each large run may take at least 45 minutes, and a run that times out does not stop the rest.
 
 The 12 small cases each use a single implementation file and a visible test. The six medium cases use short, multi-file Node fixtures and hidden checks.
 
