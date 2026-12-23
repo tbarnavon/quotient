@@ -15,6 +15,8 @@ import {
   PromptingError,
   PromptingView,
   QuotientGitHubView,
+  QuotientNetworkView,
+  type QuotientNetworkChange,
   type QuotientGitHubAction,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -167,6 +169,9 @@ const decodeQuotientSettings = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientSettingsView),
 );
 const decodeQuotientGitHub = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientGitHubView));
+const decodeQuotientNetwork = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(QuotientNetworkView),
+);
 const settingsBody = (request: HttpClientRequest.HttpClientRequest, value: unknown) =>
   HttpClientRequest.bodyJson(request, value);
 const isQuotientSettingsError = Schema.is(QuotientSettingsError);
@@ -1049,6 +1054,8 @@ const create = Effect.fn("QuotientDriver.create")(function* (
   const settingsRequest = Effect.fn("QuotientDriver.settingsRequest")(function* (
     build: (url: string) => ReturnType<typeof settingsBody>,
     fallback: string,
+    /** Said instead when the core is too old to have the endpoint. */
+    missing?: string,
   ) {
     const connection = yield* Effect.tryPromise({
       try: () => readConnection(config),
@@ -1060,7 +1067,12 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     );
     const body = yield* response.text;
     if (response.status < 200 || response.status >= 300) {
-      return yield* new QuotientSettingsError({ detail: coreErrorDetail(body, fallback) });
+      return yield* new QuotientSettingsError({
+        detail:
+          response.status === 404 && missing !== undefined
+            ? missing
+            : coreErrorDetail(body, fallback),
+      });
     }
     return body;
   });
@@ -1068,8 +1080,9 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     build: Parameters<typeof settingsRequest>[0],
     decode: (body: string) => Effect.Effect<A, Schema.SchemaError>,
     fallback: string,
+    missing?: string,
   ) =>
-    settingsRequest(build, fallback).pipe(
+    settingsRequest(build, fallback, missing).pipe(
       Effect.flatMap(decode),
       Effect.timeout("20 seconds"),
       Effect.provide(FetchHttpClient.layer),
@@ -1105,6 +1118,21 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       (url) => settingsBody(HttpClientRequest.post(`${url}/settings/github`), { action }),
       decodeQuotientGitHub,
       "Quotient could not change the GitHub sign-in.",
+    );
+  const noNetworkSettings = "Update the Quotient server to manage network access.";
+  const readQuotientNetwork = () =>
+    settingsCall(
+      (url) => Effect.succeed(HttpClientRequest.get(`${url}/settings/network`)),
+      decodeQuotientNetwork,
+      "Could not read the network access settings.",
+      noNetworkSettings,
+    );
+  const updateQuotientNetwork = (change: QuotientNetworkChange) =>
+    settingsCall(
+      (url) => settingsBody(HttpClientRequest.put(`${url}/settings/network`), change),
+      decodeQuotientNetwork,
+      "Quotient could not save the network access.",
+      noNetworkSettings,
     );
   const generate = Effect.fn("QuotientDriver.generate")(
     function* (
@@ -1282,6 +1310,8 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           updateQuotientSettings,
           readQuotientGitHub,
           updateQuotientGitHub,
+          readQuotientNetwork,
+          updateQuotientNetwork,
         }
       : {}),
     snapshot: {

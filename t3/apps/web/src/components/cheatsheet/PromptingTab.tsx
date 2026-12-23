@@ -13,7 +13,7 @@ import type {
   PromptingView,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { plural, T, part, useGT, useMessages } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -26,6 +26,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { briefModelName, proposalApproval, providerLabel, statusLabel } from "./cheatSheet.logic";
 import { DetailBlock, ExpandRow, TabIntro } from "./ExpandRow";
 
 type Target = { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
@@ -118,9 +119,17 @@ export function GuidesTab({ target }: { readonly target: Target }) {
             return (
               <ExpandRow
                 key={provider.provider}
-                title={provider.provider}
+                title={providerLabel(provider.provider)}
                 meta={`${guideMeta(provider.guide, gt, gt`No guide yet`)}${
-                  additions > 0 ? ` · ${gt`${{ count: additions }} model additions`}` : ""
+                  additions > 0
+                    ? ` · ${gt`${plural(
+                        { count: additions },
+                        {
+                          one: part`${{ count: additions }} model addition`,
+                          other: part`${{ count: additions }} model additions`,
+                        },
+                      )}`}`
+                    : ""
                 }`}
                 badges={
                   <>
@@ -257,9 +266,9 @@ export function BriefsTab({ target }: { readonly target: Target }) {
 function targetLabel(target: PromptGuideTarget, gt: ReturnType<typeof useGT>) {
   switch (target.kind) {
     case "provider":
-      return gt`${{ provider: target.provider }} guide`;
+      return gt`${{ provider: providerLabel(target.provider) }} guide`;
     case "model":
-      return gt`${{ provider: target.provider }} · ${{ model: target.model }} addition`;
+      return gt`${{ provider: providerLabel(target.provider) }} · ${{ model: target.model }} addition`;
     case "instructions":
       return instructionLabel(target.name, gt);
   }
@@ -617,7 +626,10 @@ function ProposalCard({
 }) {
   const gt = useGT();
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(proposal.proposedText);
+  // Null until the operator types, so a changed proposal is never mistaken for their edit.
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? proposal.proposedText;
+  const approval = proposalApproval(proposal, draft);
   return (
     <article className="flex flex-col gap-2 rounded-lg border p-3">
       <header className="flex flex-wrap items-center gap-2">
@@ -639,30 +651,55 @@ function ProposalCard({
       {editing ? (
         <Textarea
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => setDraft(event.target.value)}
           rows={Math.min(16, Math.max(4, text.split("\n").length + 1))}
           aria-label={targetLabel(proposal.target, gt)}
         />
+      ) : approval.edited ? (
+        <>
+          <p className="font-medium text-xs">
+            <T>Your edited text will be saved:</T>
+          </p>
+          <GuideText text={text} />
+          <p className="text-muted-foreground text-xs">
+            <T>The changes below describe the original proposal, not your edit.</T>
+          </p>
+          <Diff lines={proposal.diff} />
+        </>
       ) : (
         <Diff lines={proposal.diff} />
       )}
+      {approval.blocked ? (
+        <p role="alert" className="text-destructive-foreground text-xs">
+          <T>The text is empty, so it cannot be approved.</T>
+        </p>
+      ) : null}
       {canWrite ? (
         <div className="flex flex-wrap gap-1">
-          <Button
-            size="xs"
-            onClick={() =>
-              void apply(
-                editing
-                  ? { action: "proposal.approve", id: proposal.id, text }
-                  : { action: "proposal.approve", id: proposal.id },
-              )
-            }
-          >
-            {editing ? <T>Approve edited text</T> : <T>Approve</T>}
+          <Button size="xs" disabled={approval.blocked} onClick={() => void apply(approval.action)}>
+            {approval.edited ? <T>Approve edited text</T> : <T>Approve</T>}
           </Button>
           <Button size="xs" variant="ghost-muted" onClick={() => setEditing(!editing)}>
-            {editing ? <T>Show changes</T> : <T>Edit before approving</T>}
+            {editing ? (
+              <T>Show changes</T>
+            ) : approval.edited ? (
+              <T>Keep editing</T>
+            ) : (
+              <T>Edit before approving</T>
+            )}
           </Button>
+          {approval.edited ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => {
+                setDraft(null);
+                setEditing(false);
+              }}
+            >
+              <T>Discard my edits</T>
+            </Button>
+          ) : null}
           <Button
             size="xs"
             variant="ghost-muted"
@@ -784,6 +821,7 @@ function BriefHistory({ target, view }: { readonly target: Target; readonly view
           <BriefPage
             key={cursor ?? "first"}
             target={target}
+            providers={view.providers}
             filter={cursor ? { ...filter, cursor } : filter}
             last={index === cursors.length - 1}
             onMore={(next) => setCursors([...cursors, next])}
@@ -823,11 +861,13 @@ function FilterSelect({
 
 function BriefPage({
   target,
+  providers,
   filter,
   last,
   onMore,
 }: {
   readonly target: Target;
+  readonly providers: PromptingView["providers"];
   readonly filter: DelegationBriefFilter;
   readonly last: boolean;
   readonly onMore: (cursor: string) => void;
@@ -845,14 +885,18 @@ function BriefPage({
   if (data.items.length === 0 && filter.cursor === undefined) {
     return (
       <li className="p-3 text-muted-foreground text-sm">
-        <T>No briefs yet. They appear when the orchestrator delegates work.</T>
+        {filter.provider || filter.model || filter.project || filter.outcome ? (
+          <T>No briefs match these filters.</T>
+        ) : (
+          <T>No briefs yet. They appear when the orchestrator delegates work.</T>
+        )}
       </li>
     );
   }
   return (
     <>
       {data.items.map((brief) => (
-        <BriefRow key={brief.workerId} brief={brief} />
+        <BriefRow key={brief.workerId} brief={brief} providers={providers} />
       ))}
       {last && data.nextCursor ? (
         <li className="p-2">
@@ -865,8 +909,15 @@ function BriefPage({
   );
 }
 
-function BriefRow({ brief }: { readonly brief: DelegationBrief }) {
+function BriefRow({
+  brief,
+  providers,
+}: {
+  readonly brief: DelegationBrief;
+  readonly providers: PromptingView["providers"];
+}) {
   const gt = useGT();
+  const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const [open, setOpen] = useState(false);
   const versions = brief.guideVersions;
@@ -886,7 +937,7 @@ function BriefRow({ brief }: { readonly brief: DelegationBrief }) {
         }
         size="sm"
       >
-        {brief.status}
+        {statusLabel(brief.status ?? brief.outcome, m)}
       </Badge>
     );
   return (
@@ -897,7 +948,7 @@ function BriefRow({ brief }: { readonly brief: DelegationBrief }) {
         onClick={() => setOpen(!open)}
         aria-expanded={open}
       >
-        <span className="font-medium">{brief.modelId}</span>
+        <span className="font-medium">{briefModelName(providers, brief)}</span>
         {outcome}
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{brief.task}</span>
         <span className="text-muted-foreground text-xs">
@@ -915,7 +966,13 @@ function BriefRow({ brief }: { readonly brief: DelegationBrief }) {
           <p className="text-muted-foreground text-xs">
             {gt`Guide versions: ${{ provider: versions.provider ?? "–" }} provider, ${{ model: versions.model ?? "–" }} model, ${{ rewrite: versions.rewrite ?? "–" }} rewriting`}
             {brief.failures !== null
-              ? ` · ${gt`${{ count: brief.failures }} failed commands`}`
+              ? ` · ${gt`${plural(
+                  { count: brief.failures },
+                  {
+                    one: part`${{ count: brief.failures }} failed command`,
+                    other: part`${{ count: brief.failures }} failed commands`,
+                  },
+                )}`}`
               : ""}
             {brief.tokens ? ` · ${gt`${{ tokens: brief.tokens.toLocaleString() }} tokens`}` : ""}
           </p>

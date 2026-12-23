@@ -69,6 +69,8 @@ export interface SettingsSearchItem {
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
+  /** Shown when a connected environment has the Quotient provider on. */
+  readonly quotientProviderOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
   readonly localEnvironmentOnly?: boolean;
   readonly primaryEnvironmentOnly?: boolean;
@@ -96,6 +98,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
+  readonly hasQuotientProvider?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -632,22 +635,6 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
-  },
-  {
-    id: "workflows-beta",
-    title: msg("Workflows"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
-  },
-  {
-    id: "workflow-skipped-runs",
-    title: msg("Skipped runs kept"),
-    to: "/settings/labs",
-    // Shown only while workflows are on, so search lands on the switch that turns them on.
-    targetId: "workflows-beta",
-    scope: "environment-defaults",
-    searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
     id: "background-compaction-beta",
@@ -1276,6 +1263,46 @@ const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "quotient-orchestrator-model",
+    title: msg("Orchestrator model"),
+    to: "/settings/providers",
+    searchTerms: [msg("quotient orchestrator model plans delegates")],
+    providerSettingsOnly: true,
+    quotientProviderOnly: true,
+  },
+  {
+    id: "quotient-orchestrator-settings",
+    title: msg("Orchestrator settings"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg(
+        "quotient permissions approval parallel workers subagents delegations tokens tool calls turn timeout budget quota idle limits",
+      ),
+    ],
+    providerSettingsOnly: true,
+    quotientProviderOnly: true,
+  },
+  {
+    id: "quotient-github",
+    title: msg("Quotient GitHub sign-in"),
+    to: "/settings/providers",
+    searchTerms: [msg("quotient github account sign in out device code")],
+    providerSettingsOnly: true,
+    quotientProviderOnly: true,
+  },
+  {
+    id: "quotient-network",
+    title: msg("Network access for commands"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg(
+        "quotient domains whitelist allowlist npm maven gradle pip registry internet sandbox download",
+      ),
+    ],
+    providerSettingsOnly: true,
+    quotientProviderOnly: true,
+  },
+  {
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
@@ -1500,35 +1527,6 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("Commits & pull requests"),
       msg("override generated commit change request pr titles descriptions branch bookmark"),
     ],
-    environmentOnly: true,
-    scope: "project-defaults",
-  },
-  {
-    id: "review-guides",
-    title: msg("Review guides (beta)"),
-    to: "/settings/source-control",
-    searchTerms: [
-      msg("Commits & pull requests"),
-      msg("pull request pr guided review guide tour beta experimental"),
-    ],
-    environmentOnly: true,
-  },
-  {
-    id: "review-guide-model",
-    title: msg("Review guide model"),
-    to: "/settings/source-control",
-    // Hidden until review guides are on, so a search lands on the switch that shows it.
-    targetId: "review-guides",
-    searchTerms: [msg("pull request pr guided review guide brief maintainer")],
-    environmentOnly: true,
-    scope: "project-defaults",
-  },
-  {
-    id: "review-guide-instructions",
-    title: msg("Review guide instructions"),
-    to: "/settings/source-control",
-    targetId: "review-guides",
-    searchTerms: [msg("pull request pr guided review guide preferences taste prompt custom")],
     environmentOnly: true,
     scope: "project-defaults",
   },
@@ -1879,7 +1877,8 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
+      (!item.quotientProviderOnly || availability.hasQuotientProvider === true),
   );
 }
 

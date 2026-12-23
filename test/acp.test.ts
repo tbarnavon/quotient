@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { AcpBridge } from '../src/acp.js';
-import { toolTitle, workerStats, workerTitle } from '../src/worker-view.js';
+import { approvalView, toolKind, toolTitle, workerStats, workerTitle } from '../src/worker-view.js';
 import { configSchema } from '../src/config.js';
 import { apiServer, listen } from '../src/server.js';
 import { Store } from '../src/store.js';
@@ -416,6 +416,67 @@ test('tool calls, worker titles and totals read as plain words', () => {
   assert.equal(workerStats({ tokens: 0, steps: 2, files: 0 }), '2 steps');
 });
 
+test('exec titles name the command that matters, or what the model says it does', () => {
+  const title = (command: string, description?: string) => toolTitle('exec', { command, description });
+  assert.equal(title('# list files\n\nls -la'), 'Run ls -la');
+  assert.equal(title('set -euo pipefail\nnpm test'), 'Run npm test');
+  assert.equal(title('set -e; cd "/a b" && npm test'), 'Run npm test');
+  assert.equal(title('cd /projects/x\nmake'), 'Run make');
+  assert.equal(title('# only a comment\nset -e'), 'Run # only a comment');
+  assert.equal(title('cd /tmp'), 'Run cd /tmp');
+  assert.equal(title('settle now'), 'Run settle now');
+  assert.equal(title('npm test', 'Run the tests'), 'Run the tests');
+  assert.equal(title('npm test', ' '), 'Run npm test');
+});
+
+test('tool rows get the kind T3 renders well', () => {
+  for (const prefix of ['', 'mcp__quotient__']) assert.equal(toolKind(`${prefix}exec`, { command: 'ls' }), 'execute');
+  assert.equal(toolKind('Read', { file_path: 'a' }), 'read');
+  assert.equal(toolKind('Glob', { pattern: '*' }), 'search'); assert.equal(toolKind('Grep', { pattern: 'x' }), 'search');
+  assert.equal(toolKind('WebFetch', { url: 'https://example.com' }), 'fetch');
+  for (const name of ['Write', 'Edit', 'NotebookEdit', 'WebSearch', 'mcp__quotient__github', 'constructor']) assert.equal(toolKind(name, { file_path: 'a', query: 'q' }), 'other');
+  assert.equal(toolKind('exec', undefined), 'other');
+});
+
+test('approval requests name the operation and show all of it in words', () => {
+  const tool = (operation: string, detail: unknown) => approvalView('tool', { operation, detail, mode: 'supervised' });
+  const command = 'cat <<EOF\n```\nEOF';
+  assert.deepEqual(tool('exec', { command }), { title: 'Run this command?', kind: 'other', text: command, content: `\`\`\`\`\n${command}\n\`\`\`\`` });
+  const github = tool('github', { command: 'gh pr comment 1', repo: 'a/b', input: 'line one\nline two' });
+  assert.equal(github.title, 'Run this GitHub command?');
+  assert.equal(github.text, 'Run this GitHub command?\n\nCommand: gh pr comment 1\nRepo: a/b\nInput:\nline one\nline two');
+  assert.equal(github.content, 'Command:\n```\ngh pr comment 1\n```\nRepo: a/b\nInput:\n```\nline one\nline two\n```');
+  assert.equal(tool('git push', { repo: 'a/b', directory: '.', branch: 'main' }).title, 'Push to GitHub?');
+  assert.equal(tool('git push', { repo: 'a/b', force: true }).text, 'Force push to GitHub?\n\nRepo: a/b\nForce: yes');
+  assert.equal(tool('install_packages', { packages: ['jq', 'ffmpeg'], reason: 'media', project: '/p' }).text, 'Install packages?\n\nPackages: jq, ffmpeg\nReason: media\nProject: /p');
+  assert.deepEqual([tool('Write', { path: 'a' }).title, tool('Write', { path: 'a' }).kind], ['Write this file?', 'edit']);
+  assert.equal(approvalView('budget', { current: { max_tokens: 100, max_tool_calls: 5 }, proposed: { max_tokens: 200, max_tool_calls: 5 }, reason: 'More work' }).text,
+    'Increase prompt budget?\n\nTokens per turn: 100 → 200\nTool calls per turn: 5 (unchanged)\nReason: More work');
+});
+
+test('command rows carry output and exit code, and recording the task shows only when it fails', async t => {
+  const f = await fixture(t);
+  f.engine.turn = (async (...args: any[]) => {
+    const sink = args.find(arg => typeof arg === 'function') as (event: unknown) => void;
+    const tool = (call: string, name: string, input: unknown) => sink({ type: 'tool', role: 'orchestrator', conversationId: 'c', name, input, call });
+    const result = (call: string, rest: object) => sink({ type: 'tool_result', role: 'orchestrator', conversationId: 'c', call, error: false, ...rest });
+    tool('ok', 'mcp__quotient__exec', { command: 'ls', description: 'List files' }); result('ok', { exec: { output: 'a', exitCode: 0, failed: false } });
+    tool('bad', 'exec', { command: 'false' }); result('bad', { exec: { output: '', exitCode: 1, failed: true } });
+    tool('quiet', 'mcp__quotient__record_task', { summary: 'recorded' }); result('quiet', {});
+    tool('refused', 'mcp__quotient__record_task', { summary: 'refused' }); result('refused', { error: true, detail: 'no' });
+    sink({ type: 'done', status: 'ok' });
+  }) as any;
+  await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'go' }] });
+  const updates = f.messages.map(m => m.params?.update).filter(update => update?.toolCallId);
+  const rows = updates.filter(update => update.sessionUpdate === 'tool_call');
+  assert.deepEqual(rows.map(row => [row.title, row.kind]), [['List files', 'execute'], ['Run false', 'execute'], ['Record task', 'other']]);
+  assert.equal(rows[2].rawInput.summary, 'refused');
+  const last = (index: number) => updates.filter(update => update.toolCallId === rows[index].toolCallId).at(-1)!;
+  assert.deepEqual([last(0).status, last(0).rawOutput], ['completed', { output: 'a', exitCode: 0 }]);
+  assert.deepEqual([last(1).status, last(1).rawOutput], ['failed', { output: '', exitCode: 1 }]);
+  assert.deepEqual([last(2).status, last(2).rawOutput], ['failed', 'no']);
+});
+
 test('a client with worker sessions gets one card per worker and its activity in its own session', async t => {
   const f = await fixture(t), worker = '7b0e6f5e-0000-4000-8000-000000000001';
   await f.call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } });
@@ -549,7 +610,9 @@ test('ACP forwards genuine permission requests and preserves approval or denial'
   await bridge.dispatch({ jsonrpc: '2.0', id: 2, method: 'session/load', params: { sessionId: f.id, cwd: f.path, mcpServers: [] } });
   await bridge.dispatch({ jsonrpc: '2.0', id: 3, method: 'session/prompt', params: { sessionId: f.id, prompt: [{ type: 'text', text: 'permission' }] } });
   assert.equal(messages.find(m => m.id === 3).result.stopReason, 'end_turn');
-  assert.ok(messages.some(m => m.method === 'session/request_permission'));
+  const asked = messages.find(m => m.method === 'session/request_permission').params.toolCall;
+  assert.deepEqual([asked.title, asked.kind, asked.rawInput], ['Write this file?', 'edit', { command: 'Write this file?\n\nPath: new.txt' }]);
+  assert.equal(asked.content[0].content.text, 'Path: new.txt');
   allowed = false;
   await bridge.dispatch({ jsonrpc: '2.0', id: 4, method: 'session/prompt', params: { sessionId: f.id, prompt: [{ type: 'text', text: 'permission' }] } });
   assert.match(messages.find(m => m.id === 4).error.message, /denied/);

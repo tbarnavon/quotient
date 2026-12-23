@@ -54,7 +54,7 @@ export function PullRequestGuideContent({
 }) {
   const navigation = useNavigation();
   const state = useReviewGuide(params, visible);
-  const { guide, stale } = reviewGuideState(state.data);
+  const { guide } = reviewGuideState(state.data);
   return (
     <Animated.View layout={PR_ROW_LAYOUT} className="w-full max-w-[760px] self-center">
       {!state.enabled ? (
@@ -82,11 +82,6 @@ export function PullRequestGuideContent({
                       guideGeneratedAt: guide.generatedAt,
                     }),
                   )
-                }
-                onRewrite={
-                  state.canWrite && !state.running && !stale && !state.startError && !state.error
-                    ? () => void state.write()
-                    : undefined
                 }
               />
             </Animated.View>
@@ -164,7 +159,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
               </Text>
             ) : changedGuide ? (
               <Text>
-                <T>This guide was rewritten. Go back to start the new tour.</T>
+                <T>This guide changed. Go back to start the tour again.</T>
               </Text>
             ) : !stop ? (
               <Text>{state.error ?? gt`Loading stop…`}</Text>
@@ -186,7 +181,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                 ) : null}
                 {stale ? (
                   <Text className="text-sm text-foreground-muted">
-                    <T>Excerpts are hidden until the guide is rewritten for the current head.</T>
+                    <T>Excerpts are hidden because the change has moved on since this guide.</T>
                   </Text>
                 ) : (
                   stop.excerpts.map((excerpt) => (

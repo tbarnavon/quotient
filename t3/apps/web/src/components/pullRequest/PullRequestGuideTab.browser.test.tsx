@@ -9,7 +9,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 const guideDiffFiles = vi.hoisted(() => new Map<string, FileDiffMetadata>());
-vi.mock(import("./guide/useReviewGuideWriter"), () => ({ useReviewGuideWriter: vi.fn() }));
+vi.mock(import("./guide/useReviewGuide"), () => ({ useReviewGuide: vi.fn() }));
 vi.mock(import("./guide/useGuideDiffFiles"), () => ({
   useGuideDiffFiles: () => ({
     files: guideDiffFiles,
@@ -21,7 +21,7 @@ vi.mock(import("./guide/useGuideDiffFiles"), () => ({
 import { render } from "../../../test/render";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { useChatShortcuts } from "../chat/useChatShortcuts";
-import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
+import { useReviewGuide } from "./guide/useReviewGuide";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 
 const reference: PullRequestRef = {
@@ -83,12 +83,9 @@ function ChatBeside({
 }
 
 it("steps with J and K beside a chat, also after a stop button or while the chat is maximized away", async () => {
-  vi.mocked(useReviewGuideWriter).mockReturnValue({
+  vi.mocked(useReviewGuide).mockReturnValue({
     query: { isPending: false, error: null } as never,
     data: { guide: threeStopGuide, run: null, currentHeadSha: "head" },
-    running: false,
-    canWrite: false,
-    write: async () => {},
   });
   const composerKeys: string[] = [];
 
@@ -98,7 +95,6 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
       <PullRequestGuideTab
         environmentId={EnvironmentId.make("environment")}
         reference={reference}
-        title="Test pull request"
         workspaceRoot="/workspace"
         active
         canComment={false}

@@ -131,16 +131,6 @@ export function useVisibleThreadShells(enabled = true): ReadonlyArray<Environmen
   );
 }
 
-// Only the scheduled task destination screen reads this, so it reseeds from live rows on each open.
-const destinationThreadShellsAtom = quietThreadShellList(
-  environmentThreadShells.visibleThreadShellsAtom,
-);
-
-/** Visible thread shells held through streaming ticks and recorded opens. */
-export function useDestinationThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(destinationThreadShellsAtom);
-}
-
 // Only the command palette reads this, and it mounts only while open, so it reseeds from live
 // rows on each open. It ranks Recent Threads by recorded opens, so it follows them.
 const paletteThreadShellsAtom = quietThreadShellList(

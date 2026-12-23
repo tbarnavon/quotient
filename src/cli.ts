@@ -11,6 +11,7 @@ import { DockerSpawner, SpawnerClient, spawnerServer } from './spawner.js';
 import { apiServer, listen } from './server.js';
 import { Orchestrator } from './orchestrator.js';
 import { post } from './http.js';
+import { startGateway } from './gateway.js';
 import { AcpBridge, acpScope } from './acp.js';
 import { configureFork, launchFork, readBridgeConnection } from './t3.js';
 import { UsageLookup } from './usage-lookup.js';
@@ -25,6 +26,7 @@ npm start -- <command> [options]
   doctor                  Check config, CLIs, login and Docker
   serve                   Run the authenticated headless API
   spawner                 Run the Docker-only sandbox service
+  gateway                 Run the download-only gateway for sandboxes (needs gateway.directory)
   chat --workspace PATH   Create a chat and send --prompt TEXT
   chat --chat UUID        Resume a chat and send --prompt TEXT
   spike --workspace PATH  Verify native file tools plus sandbox shell
@@ -68,6 +70,15 @@ async function main(): Promise<void> {
     await bridge.run(process.stdin); return;
   }
   const config = loadConfig(values.config);
+  if (command === 'gateway') {
+    if (!config.gateway) throw new Error('Set gateway.directory in the configuration to run the gateway');
+    const gateway = await startGateway({ directory: config.gateway.directory });
+    console.log(`Quotient gateway serving sandbox sockets in ${config.gateway.directory}`);
+    let closing = false;
+    const shutdown = async () => { if (closing) return; closing = true; await gateway.close(); };
+    process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
+    return;
+  }
   if (process.env.QUOTIENT_BUNDLED_ADAPTERS === '1') configureBundledAdapters(config);
   const adapter = providers(config);
   if (command === 'doctor') {

@@ -1,10 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  QuotientSettingsValues,
-  type ProviderInstanceId,
-  type QuotientSettingsChange,
-} from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import type { ProviderInstanceId, QuotientSettingsChange } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { TextInput, View } from "react-native";
@@ -17,24 +12,41 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SettingsSection } from "./components/SettingsSection";
+import {
+  applySettingsChanges,
+  formatNumberField,
+  NUMBER_FIELDS,
+  parseNumberField,
+  parseThresholds,
+  withoutSaved,
+  type Mode,
+  type NumberKey,
+  type SettingsChanges,
+} from "./quotient-settings-fields";
 import type { SettingsTarget } from "./settings-environment-filter";
-
-const isValid = Schema.is(QuotientSettingsValues);
-type Mode = QuotientSettingsValues["permissions"]["default_mode"];
-type Edit = (current: QuotientSettingsValues, value: number) => QuotientSettingsValues;
 
 function Row(props: {
   readonly title: string;
   readonly description: string;
+  readonly first?: boolean;
+  readonly error?: string | null;
   readonly children: ReactNode;
 }) {
   return (
-    <View className="flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
-      <View className="flex-1 gap-0.5">
-        <Text className="text-base text-foreground">{props.title}</Text>
-        <Text className="text-sm text-foreground-muted">{props.description}</Text>
+    <View className={props.first ? "px-4 py-3" : "border-t border-border-subtle px-4 py-3"}>
+      <View className="flex-row items-center gap-3">
+        <View className="flex-1 gap-0.5">
+          <Text className="text-base text-foreground">{props.title}</Text>
+          <Text className="text-sm text-foreground-muted">{props.description}</Text>
+        </View>
+        {props.children}
       </View>
-      {props.children}
+      {props.error ? (
+        <Text accessibilityRole="alert" className="pt-1 text-right text-sm text-danger-foreground">
+          {props.error}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -42,19 +54,24 @@ function Row(props: {
 function Field(props: {
   readonly label: string;
   readonly value: string;
+  /** Shown while the field has focus, when it differs from the resting text. */
+  readonly editingValue?: string;
   readonly disabled: boolean;
   readonly numeric?: boolean;
   readonly onChange: (text: string) => void;
   readonly onCommit: () => void;
 }) {
+  const [focused, setFocused] = useState(false);
   return (
     <TextInput
       accessibilityLabel={props.label}
-      className="w-24 rounded-lg border border-border-subtle px-3 py-2 text-right text-base text-foreground"
+      className={`w-32 rounded-lg border border-border-subtle px-3 py-2 text-right text-base ${props.disabled ? "text-foreground-muted" : "text-foreground"}`}
       keyboardType={props.numeric === false ? "numbers-and-punctuation" : "decimal-pad"}
       editable={!props.disabled}
-      value={props.value}
+      value={focused ? (props.editingValue ?? props.value) : props.value}
       onChangeText={props.onChange}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       onEndEditing={props.onCommit}
       returnKeyType="done"
     />
@@ -65,6 +82,8 @@ function Field(props: {
 export function QuotientSettings(props: {
   readonly environment: SettingsTarget;
   readonly instanceId: ProviderInstanceId;
+  /** Tells the sections of several environments apart. */
+  readonly titleSuffix?: string;
 }) {
   const gt = useGT();
   const { environmentId } = props.environment;
@@ -77,27 +96,26 @@ export function QuotientSettings(props: {
   const command = serverEnvironment.updateQuotientSettings;
   const canWrite = useAtomValue(command.permissionAtom(environmentId));
   const run = useAtomCommand(command);
-  const [draft, setDraft] = useState<QuotientSettingsValues | null>(null);
-  const [texts, setTexts] = useState<Readonly<Record<string, string>>>({});
+  const [changes, setChanges] = useState<SettingsChanges>({});
   const [saving, setSaving] = useState(false);
+  const sectionTitle = (title: string) =>
+    props.titleSuffix ? `${title} · ${props.titleSuffix}` : title;
 
   if (data === null) {
     return (
-      <View className="gap-1 p-4">
-        <Text className="text-base text-foreground">{gt`Orchestrator`}</Text>
-        <Text className="text-sm text-foreground-muted">
+      <SettingsSection title={sectionTitle(gt`Orchestrator settings`)}>
+        <Text className="p-4 text-sm text-foreground-muted">
           {error ?? (isPending ? gt`Loading the Quotient settings…` : "")}
         </Text>
-      </View>
+      </SettingsSection>
     );
   }
 
-  const values = draft ?? data.values;
+  const saved = data.values;
+  const values = applySettingsChanges(saved, changes).values;
   const disabled = !canWrite;
-  const valid = isValid(values);
-  const dirty = draft !== null || Object.keys(texts).length > 0;
-  const thresholdText = texts.thresholds ?? values.quota.budget_thresholds.join(", ");
-  const submit = async (change: QuotientSettingsChange) => {
+  const dirty = Object.keys(changes).length > 0;
+  const submit = async (change: QuotientSettingsChange, sent: SettingsChanges) => {
     setSaving(true);
     const result = await run({
       environmentId,
@@ -105,50 +123,80 @@ export function QuotientSettings(props: {
     });
     setSaving(false);
     if (result._tag !== "Success") return;
-    if (change.action === "reset") {
-      setDraft(null);
-      setTexts({});
-      return;
+    setChanges((current) => (change.action === "reset" ? {} : withoutSaved(current, sent)));
+  };
+  const save = (next: SettingsChanges) => {
+    const { values: merged, included } = applySettingsChanges(saved, next);
+    if (Object.keys(included).length > 0) {
+      void submit({ action: "save", values: merged }, included);
     }
-    // Keep edits made while this save was in flight.
-    const sent = JSON.stringify(change.values);
-    setDraft((current) => {
-      if (JSON.stringify(current) !== sent) return current;
-      setTexts({});
-      return null;
+  };
+  const commit = () => save(changes);
+  const saveNow = (change: SettingsChanges) => {
+    const next = { ...changes, ...change };
+    setChanges(next);
+    save(next);
+  };
+  const discard = (key: keyof SettingsChanges) =>
+    setChanges((current) => {
+      const { [key]: _, ...rest } = current;
+      return rest;
     });
+
+  const rangeError = (key: NumberKey) => {
+    const { unit, min, max } = NUMBER_FIELDS[key];
+    switch (unit) {
+      case "seconds":
+        return gt`Not saved. Enter ${{ min: min / 1000 }} to ${{ max: max / 1000 }} seconds.`;
+      case "minutes":
+        return gt`Not saved. Enter up to ${{ max: max / 60_000 }} minutes, and at least 1 second.`;
+      case "percent":
+        return gt`Not saved. Enter a number from ${{ min }} to ${{ max }}.`;
+      case "count":
+      case "tokens":
+        return gt`Not saved. Enter a whole number from ${{ min: min.toLocaleString() }} to ${{ max: max.toLocaleString() }}.`;
+    }
   };
-  const commit = () => {
-    if (dirty && valid) void submit({ action: "save", values });
-  };
-  const saveNow = (changed: QuotientSettingsValues) => {
-    setDraft(changed);
-    if (isValid(changed)) void submit({ action: "save", values: changed });
-  };
-  const number = (key: string, label: string, value: number, edit: Edit, scale = 1) => (
-    <Field
-      label={label}
-      disabled={disabled}
-      value={texts[key] ?? String(Math.round((value / scale) * 10) / 10)}
-      onChange={(text) => {
-        setTexts((current) => ({ ...current, [key]: text }));
-        // A blank or unreadable entry stays in the draft, so nothing saves until it is fixed.
-        const parsed = text.trim() === "" ? Number.NaN : Number(text.replace(",", "."));
-        setDraft(edit(values, Math.round(parsed * scale)));
-      }}
-      onCommit={commit}
-    />
+  const errorRow = (key: keyof SettingsChanges, message: string) => (
+    <View className="flex-row items-center justify-end gap-2 px-4 pb-3">
+      <Text accessibilityRole="alert" className="flex-1 text-sm text-danger-foreground">
+        {message}
+      </Text>
+      <Button tone="secondary" size="compact" label={gt`Discard`} onPress={() => discard(key)} />
+    </View>
   );
-  const toggle = (
+  const number = (
+    key: NumberKey,
+    title: string,
     label: string,
-    value: boolean,
-    edit: (current: QuotientSettingsValues, on: boolean) => QuotientSettingsValues,
-  ) => (
+    description: string,
+    options?: { readonly first?: boolean; readonly disabled?: boolean },
+  ) => {
+    const text = changes[key];
+    const invalid = text !== undefined && parseNumberField(key, text) === null;
+    const value = NUMBER_FIELDS[key].get(values);
+    return (
+      <View>
+        <Row title={title} description={description} first={options?.first}>
+          <Field
+            label={label}
+            disabled={disabled || options?.disabled === true}
+            value={text ?? formatNumberField(key, value, true)}
+            editingValue={text ?? formatNumberField(key, value, false)}
+            onChange={(next) => setChanges((current) => ({ ...current, [key]: next }))}
+            onCommit={commit}
+          />
+        </Row>
+        {canWrite && invalid ? errorRow(key, rangeError(key)) : null}
+      </View>
+    );
+  };
+  const toggle = (label: string, value: boolean, key: "parallel" | "subagents") => (
     <ThemedSwitch
       accessibilityLabel={label}
       disabled={disabled}
       value={value}
-      onValueChange={(on) => saveNow(edit(values, on))}
+      onValueChange={(on) => saveNow({ [key]: on })}
     />
   );
   const modeLabels: Record<Mode, string> = {
@@ -157,246 +205,160 @@ export function QuotientSettings(props: {
     "full-access": gt`Full access`,
   };
   const permissionsLabel = gt`Default permissions`;
+  const thresholdsInvalid =
+    changes.thresholds !== undefined && parseThresholds(changes.thresholds) === null;
 
   return (
-    <View>
-      <View className="gap-1 p-4">
-        <Text className="text-base text-foreground">{gt`Orchestrator`}</Text>
-        <Text className="text-sm text-foreground-muted">
-          {gt`How Quotient delegates work, spends quotas and waits. Saved on the Quotient server.`}
-        </Text>
-      </View>
-      <Row
-        title={permissionsLabel}
-        description={gt`What new Quotient chats may do without asking.`}
+    <>
+      <SettingsSection
+        title={sectionTitle(gt`Permissions`)}
+        footer={gt`How Quotient delegates work, spends quotas and waits. Saved on the Quotient server.`}
       >
-        {disabled ? (
-          <Text className="text-sm text-foreground">
-            {modeLabels[values.permissions.default_mode]}
-          </Text>
-        ) : (
-          <Menu
-            title={permissionsLabel}
-            actions={(Object.keys(modeLabels) as Mode[]).map((mode) => ({
-              id: mode,
-              title: modeLabels[mode],
-              state: mode === values.permissions.default_mode ? "on" : "off",
-            }))}
-            onPressAction={({ nativeEvent }) => {
-              const mode = (Object.keys(modeLabels) as Mode[]).find(
-                (candidate) => candidate === nativeEvent.event,
-              );
-              if (mode) {
-                saveNow({ ...values, permissions: { ...values.permissions, default_mode: mode } });
-              }
-            }}
-          >
-            <ControlPill
-              variant="pill"
-              label={modeLabels[values.permissions.default_mode]}
-              accessibilityLabel={permissionsLabel}
-            />
-          </Menu>
-        )}
-      </Row>
-      <Row
-        title={gt`Approval timeout (seconds)`}
-        description={gt`How long a permission request waits for an answer before it is refused.`}
-      >
+        <Row
+          first
+          title={permissionsLabel}
+          description={gt`What new Quotient chats may do without asking.`}
+        >
+          {disabled ? (
+            <Text className="text-sm text-foreground">
+              {modeLabels[values.permissions.default_mode]}
+            </Text>
+          ) : (
+            <Menu
+              title={permissionsLabel}
+              actions={(Object.keys(modeLabels) as Mode[]).map((mode) => ({
+                id: mode,
+                title: modeLabels[mode],
+                state: mode === values.permissions.default_mode ? "on" : "off",
+              }))}
+              onPressAction={({ nativeEvent }) => {
+                const mode = (Object.keys(modeLabels) as Mode[]).find(
+                  (candidate) => candidate === nativeEvent.event,
+                );
+                if (mode) saveNow({ mode });
+              }}
+            >
+              <ControlPill
+                variant="pill"
+                label={modeLabels[values.permissions.default_mode]}
+                accessibilityLabel={permissionsLabel}
+              />
+            </Menu>
+          )}
+        </Row>
         {number(
           "approval",
+          gt`Approval timeout (seconds)`,
           gt`Approval timeout`,
-          values.permissions.approval_timeout_ms,
-          (current, ms) => ({
-            ...current,
-            permissions: { ...current.permissions, approval_timeout_ms: ms },
-          }),
-          1000,
+          gt`How long a permission request waits for an answer before it is refused.`,
         )}
-      </Row>
-      <Row
-        title={gt`Parallel workers`}
-        description={gt`Let the orchestrator run several delegated tasks at once.`}
-      >
-        {toggle(gt`Parallel workers`, values.parallelism.enabled, (current, on) => ({
-          ...current,
-          parallelism: { ...current.parallelism, enabled: on },
-        }))}
-      </Row>
-      <Row title={gt`Most workers at once`} description={gt`From 1 to 10.`}>
-        {number(
-          "workers",
-          gt`Most workers at once`,
-          values.parallelism.max_workers,
-          (current, value) => ({
-            ...current,
-            parallelism: { ...current.parallelism, max_workers: value },
-          }),
-        )}
-      </Row>
-      <Row
-        title={gt`Native subagents`}
-        description={gt`Let workers start their own CLI's subagents.`}
-      >
-        {toggle(gt`Native subagents`, values.parallelism.native_subagents, (current, on) => ({
-          ...current,
-          parallelism: { ...current.parallelism, native_subagents: on },
-        }))}
-      </Row>
-      <Row
-        title={gt`Delegations per turn`}
-        description={gt`Handoffs to other models in one turn before Quotient asks you for more.`}
-      >
-        {number(
-          "delegations",
-          gt`Delegations per turn`,
-          values.budget.max_delegations,
-          (current, value) => ({
-            ...current,
-            budget: { ...current.budget, max_delegations: value },
-          }),
-        )}
-      </Row>
-      <Row
-        title={gt`Tokens per turn`}
-        description={gt`Tokens one turn may spend across every model before Quotient asks you for more.`}
-      >
-        {number("tokens", gt`Tokens per turn`, values.budget.max_tokens, (current, value) => ({
-          ...current,
-          budget: { ...current.budget, max_tokens: value },
-        }))}
-      </Row>
-      <Row
-        title={gt`Tool calls per turn`}
-        description={gt`Orchestrator tool calls in one turn before Quotient asks you for more.`}
-      >
-        {number(
-          "tools",
-          gt`Tool calls per turn`,
-          values.budget.max_tool_calls,
-          (current, value) => ({
-            ...current,
-            budget: { ...current.budget, max_tool_calls: value },
-          }),
-        )}
-      </Row>
-      <Row title={gt`Turn timeout (seconds)`} description={gt`A turn stops after this long.`}>
-        {number(
-          "turnTimeout",
-          gt`Turn timeout`,
-          values.budget.timeout_ms,
-          (current, ms) => ({ ...current, budget: { ...current.budget, timeout_ms: ms } }),
-          1000,
-        )}
-      </Row>
-      <Row
-        title={gt`Switch models at (% used)`}
-        description={gt`Paid models whose quota is used past this are skipped. Free models are never skipped for credits.`}
-      >
-        {number("switch", gt`Switch models at`, values.quota.switch_percent, (current, value) => ({
-          ...current,
-          quota: { ...current.quota, switch_percent: value },
-        }))}
-      </Row>
-      <Row
-        title={gt`Quota note step (%)`}
-        description={gt`How often the orchestrator is told about quota use.`}
-      >
-        {number("step", gt`Quota note step`, values.quota.step_percent, (current, value) => ({
-          ...current,
-          quota: { ...current.quota, step_percent: value },
-        }))}
-      </Row>
-      <Row
-        title={gt`Budget warnings (%)`}
-        description={gt`The orchestrator is warned as a worker passes these shares of its token budget. Up to five, separated by commas.`}
-      >
-        <Field
-          label={gt`Budget warnings`}
-          disabled={disabled}
-          numeric={false}
-          value={thresholdText}
-          onCommit={commit}
-          onChange={(text) => {
-            setTexts((current) => ({ ...current, thresholds: text }));
-            setDraft({
-              ...values,
-              quota: {
-                ...values.quota,
-                budget_thresholds: text
-                  .split(/[\s,;]+/)
-                  .filter(Boolean)
-                  .map(Number),
-              },
-            });
-          }}
-        />
-      </Row>
-      <Row
-        title={gt`Worker idle timeout (seconds)`}
-        description={gt`A worker waiting for follow-ups closes after this long.`}
-      >
-        {number(
-          "workerIdle",
-          gt`Worker idle timeout`,
-          values.workers.idle_timeout_ms,
-          (current, ms) => ({ ...current, workers: { ...current.workers, idle_timeout_ms: ms } }),
-          1000,
-        )}
-      </Row>
-      <Row
-        title={gt`Messages per worker`}
-        description={gt`How many follow-ups one worker can take.`}
-      >
+      </SettingsSection>
+      <SettingsSection title={sectionTitle(gt`Workers`)}>
+        <Row
+          first
+          title={gt`Parallel workers`}
+          description={gt`Let the orchestrator run several delegated tasks at once.`}
+        >
+          {toggle(gt`Parallel workers`, values.parallelism.enabled, "parallel")}
+        </Row>
+        {number("workers", gt`Most workers at once`, gt`Most workers at once`, gt`From 1 to 10.`, {
+          disabled: !values.parallelism.enabled,
+        })}
+        <Row
+          title={gt`Native subagents`}
+          description={gt`Let workers start their own CLI's subagents.`}
+        >
+          {toggle(gt`Native subagents`, values.parallelism.native_subagents, "subagents")}
+        </Row>
         {number(
           "messages",
           gt`Messages per worker`,
-          values.workers.max_messages,
-          (current, value) => ({
-            ...current,
-            workers: { ...current.workers, max_messages: value },
-          }),
+          gt`Messages per worker`,
+          gt`How many follow-ups one worker can take.`,
         )}
-      </Row>
-      <Row
-        title={gt`Session idle timeout (seconds)`}
-        description={gt`An unused provider session closes after this long.`}
-      >
+        {number(
+          "workerIdle",
+          gt`Worker idle timeout (minutes)`,
+          gt`Worker idle timeout`,
+          gt`A worker waiting for follow-ups closes after this long.`,
+        )}
+      </SettingsSection>
+      <SettingsSection title={sectionTitle(gt`Limits`)}>
+        {number(
+          "delegations",
+          gt`Delegations per turn`,
+          gt`Delegations per turn`,
+          gt`Handoffs to other models in one turn before Quotient asks you for more.`,
+          { first: true },
+        )}
+        {number(
+          "tokens",
+          gt`Tokens per turn`,
+          gt`Tokens per turn`,
+          gt`Tokens one turn may spend across every model before Quotient asks you for more.`,
+        )}
+        {number(
+          "tools",
+          gt`Tool calls per turn`,
+          gt`Tool calls per turn`,
+          gt`Orchestrator tool calls in one turn before Quotient asks you for more.`,
+        )}
+        {number(
+          "turnTimeout",
+          gt`Turn timeout (minutes)`,
+          gt`Turn timeout`,
+          gt`A chat turn stops after this long without any activity. Unattended runs, such as research, stop after this long in total.`,
+        )}
+        <Row
+          title={gt`Budget warnings (%)`}
+          description={gt`The orchestrator is warned as a worker passes these shares of its token budget. Up to five, separated by commas.`}
+        >
+          <Field
+            label={gt`Budget warnings`}
+            disabled={disabled}
+            numeric={false}
+            value={changes.thresholds ?? values.quota.budget_thresholds.join(", ")}
+            onChange={(text) => setChanges((current) => ({ ...current, thresholds: text }))}
+            onCommit={commit}
+          />
+        </Row>
+        {canWrite && thresholdsInvalid
+          ? errorRow("thresholds", gt`Not saved. Enter up to five whole numbers from 1 to 99.`)
+          : null}
+      </SettingsSection>
+      <SettingsSection title={sectionTitle(gt`Advanced`)}>
+        {number(
+          "switch",
+          gt`Switch models at (% used)`,
+          gt`Switch models at`,
+          gt`Paid models whose quota is used past this are skipped. Free models are never skipped for credits.`,
+          { first: true },
+        )}
+        {number(
+          "step",
+          gt`Quota note step (%)`,
+          gt`Quota note step`,
+          gt`How often the orchestrator is told about quota use.`,
+        )}
         {number(
           "sessionIdle",
+          gt`Session idle timeout (minutes)`,
           gt`Session idle timeout`,
-          values.runtime.idle_timeout_ms,
-          (current, ms) => ({ ...current, runtime: { ...current.runtime, idle_timeout_ms: ms } }),
-          1000,
+          gt`An unused provider session closes after this long.`,
         )}
-      </Row>
-      {canWrite && dirty && !valid ? (
-        <View className="flex-row flex-wrap items-center justify-end gap-2 border-t border-border-subtle p-4">
-          <Text className="flex-1 text-sm text-danger-foreground">
-            {gt`A value is out of range and was not saved.`}
-          </Text>
-          <Button
-            tone="secondary"
-            size="compact"
-            label={gt`Discard`}
-            onPress={() => {
-              setDraft(null);
-              setTexts({});
-            }}
-          />
-        </View>
-      ) : canWrite && data.customized && !dirty ? (
-        <View className="flex-row justify-end border-t border-border-subtle p-4">
+      </SettingsSection>
+      {canWrite && data.customized && !dirty ? (
+        <View className="flex-row justify-end">
           <Button
             tone="secondary"
             size="compact"
             label={gt`Reset to defaults`}
             loading={saving}
             disabled={saving}
-            onPress={() => void submit({ action: "reset" })}
+            onPress={() => void submit({ action: "reset" }, {})}
           />
         </View>
       ) : null}
-    </View>
+    </>
   );
 }

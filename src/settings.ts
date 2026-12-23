@@ -1,7 +1,11 @@
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, relative } from 'node:path';
 import { z } from 'zod';
 import type { Config } from './config.js';
 import { HttpError } from './http.js';
 import type { Store } from './store.js';
+import { workspace } from './spawner.js';
+import { accessDomains, domainError, networkSources, type NetworkAccess, type NetworkPolicy } from './network-rules.js';
 
 /**
  * Behaviour the operator tunes in Settings. quotient.yaml only supplies the starting values; once saved
@@ -69,6 +73,76 @@ export class UserSettingsStore {
     this.store.db.prepare('DELETE FROM server_preferences WHERE key=?').run(key);
     apply(this.config, this.defaults);
     return this.view();
+  }
+}
+
+export const networkDomain = z.string().max(255).superRefine((domain, context) => {
+  const message = domainError(domain);
+  if (message) context.addIssue({ code: 'custom', message });
+});
+export const networkSourceId = z.enum(networkSources.map(source => source.id) as [string, ...string[]]);
+const maxDomains = 100;
+const accessFields = { sources: z.array(networkSourceId).max(20), domains: z.array(networkDomain).max(maxDomains) };
+const savedAccess = z.object(accessFields).strict();
+const savedNetwork = z.object({ global: savedAccess, projects: z.record(z.string(), savedAccess) }).strict();
+const accessUpdate = z.object({ project: z.string().min(1).max(4096).nullable(), ...accessFields }).strict();
+
+/** All scratch chats share one entry, like their project image. The spawner keys sandboxes the same way. */
+export async function projectKey(path: string, config: Config): Promise<string> {
+  try {
+    const rel = relative(await realpath(config.scratch_root), path);
+    if (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) return 'scratch';
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  return path;
+}
+
+/** Which hosts sandboxes may download from. Nothing is allowed until the user says so. */
+export class NetworkStore {
+  constructor(private readonly store: Store, private readonly config: Config) {}
+  private load(): z.infer<typeof savedNetwork> {
+    const value = this.store.db.prepare('SELECT value FROM server_preferences WHERE key=?').get('network_access')?.value;
+    const parsed = value === undefined ? undefined : savedNetwork.safeParse(JSON.parse(String(value)));
+    if (parsed && !parsed.success) console.error(`Ignoring saved network access that no longer validates: ${parsed.error.message}`);
+    return parsed?.success ? parsed.data : { global: { sources: [], domains: [] }, projects: {} };
+  }
+  private save(project: string | null, access: NetworkAccess): void {
+    const next = this.load(), clean = { sources: [...new Set(access.sources)], domains: [...new Set(access.domains)] };
+    // Approvals add up. One entry over the limit would make everything saved here unreadable.
+    if (clean.domains.length > maxDomains) throw new HttpError(400, `At most ${maxDomains} domains can be allowed here. Remove some in Settings → Providers → Quotient first`);
+    if (project === null) next.global = clean;
+    else if (clean.sources.length || clean.domains.length) next.projects[project] = clean;
+    else delete next.projects[project];
+    this.store.db.prepare('INSERT INTO server_preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('network_access', JSON.stringify(next));
+  }
+  add(project: string, access: NetworkAccess): void {
+    const current = this.load().projects[project] ?? { sources: [], domains: [] };
+    this.save(project, { sources: [...current.sources, ...access.sources], domains: [...current.domains, ...access.domains] });
+  }
+  /** Every domain pattern a project's sandboxes may reach. */
+  domains(project: string): string[] {
+    const { global, projects } = this.load();
+    return [...new Set([...accessDomains(global), ...(projects[project] ? accessDomains(projects[project]) : [])])];
+  }
+  policy(): NetworkPolicy {
+    const { global, projects } = this.load();
+    return { global: accessDomains(global), projects: Object.fromEntries(Object.entries(projects).map(([project, access]) => [project, accessDomains(access)])) };
+  }
+  view(available: boolean) {
+    const { global, projects } = this.load();
+    return { available, sources: networkSources, global, projects: Object.entries(projects).sort(([a], [b]) => a.localeCompare(b)).map(([project, access]) => ({ project, ...access })) };
+  }
+  async update(raw: unknown): Promise<void> {
+    const parsed = accessUpdate.safeParse(raw);
+    if (!parsed.success) throw new HttpError(400, `Invalid network access: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`);
+    let { project, sources, domains } = parsed.data;
+    // A project already listed can be changed even when its folder no longer exists.
+    if (project !== null && project !== 'scratch' && (sources.length || domains.length) && !Object.hasOwn(this.load().projects, project)) {
+      let path: string;
+      try { path = await workspace(project, [...this.config.workspace_roots, this.config.scratch_root]); }
+      catch { throw new HttpError(400, 'Choose an existing project folder inside the workspace roots'); }
+      project = await projectKey(path, this.config);
+    }
+    this.save(project, { sources, domains });
   }
 }
 

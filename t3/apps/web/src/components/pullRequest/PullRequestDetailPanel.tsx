@@ -58,7 +58,6 @@ import type { MessageResolver } from "~/i18n/messages";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
-import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -194,7 +193,7 @@ import {
 import { resolveFilterOptions } from "./pullRequestListOptions";
 import { PullRequestGuideTab } from "./PullRequestGuideTab";
 import { guideRunKey, useGuideRunStore } from "./guide/guideRunStore";
-import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
+import { useReviewGuide } from "./guide/useReviewGuide";
 
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./changeRequestTerm";
 
@@ -501,10 +500,8 @@ export function PullRequestDetailPanel({
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
     () => linkedTab(revealAnchor) ?? initialTab,
   );
-  const reviewGuidesEnabled = useEnvironmentSettings(
-    environmentId,
-    (settings) => settings.reviewGuidesEnabled,
-  );
+  // The Guide tab exists only to read a guide that is already stored.
+  const hasStoredGuide = useReviewGuide({ environmentId, reference }).data?.guide != null;
   const guideKey = guideRunKey(environmentId, reference);
   // Derived after the query hooks so React Compiler caches closures keyed on it.
   const pullRequestKey = pullRequestRefKey(reference);
@@ -514,7 +511,7 @@ export function PullRequestDetailPanel({
   const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
   const tabScopeKey = `${environmentId}:${pullRequestKey}`;
   const effectiveTabBeforeDetail: PullRequestDetailTab =
-    requestedTab === "guide" && !reviewGuidesEnabled ? "summary" : requestedTab;
+    requestedTab === "guide" && !hasStoredGuide ? "summary" : requestedTab;
   const [tabMountState, setTabMountState] = useState(() => ({
     key: tabScopeKey,
     tabs: new Set<PullRequestDetailTab>([effectiveTabBeforeDetail]),
@@ -544,7 +541,7 @@ export function PullRequestDetailPanel({
     : null;
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || codeTabAvailable) &&
-    (value !== "guide" || reviewGuidesEnabled) &&
+    (value !== "guide" || hasStoredGuide) &&
     (value !== "artifacts" || !!artifactsUrl);
   // An unavailable tab falls back without overwriting the saved selection.
   const tab =
@@ -1100,16 +1097,6 @@ export function PullRequestDetailPanel({
   const canPrepareWorktree = prepareThread.isAllowed && canOperateThread;
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
-  const guideWriter = useReviewGuideWriter({
-    environmentId,
-    reference,
-    title: detail?.title ?? null,
-  });
-  const writeGuide = () => {
-    void guideWriter.write();
-    if (guideWriter.data?.guide == null) selectTab("guide");
-  };
-
   const openThreadWithTask = async (
     projectRef: ReturnType<typeof scopeProjectRef>,
     task: ThreadTask | null,
@@ -1933,10 +1920,6 @@ export function PullRequestDetailPanel({
                 canFixFindings={canFixFindings}
                 startFixFindings={startFixFindings}
                 handoffLabels={handoffLabels}
-                canWriteGuide={reviewGuidesEnabled && guideWriter.canWrite}
-                guideRunning={guideWriter.running}
-                guideWritten={guideWriter.data?.guide != null}
-                writeGuide={writeGuide}
                 pickableEnvironments={pickableEnvironments}
                 actingEnvironmentId={actingEnvironmentId}
                 onActingEnvironmentChange={selectActingEnvironment}
@@ -2476,7 +2459,6 @@ export function PullRequestDetailPanel({
                   environmentId={environmentId}
                   reference={reference}
                   active={tab === "guide"}
-                  title={detail.title}
                   workspaceRoot={detail.workspaceRoot}
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment

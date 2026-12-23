@@ -6,6 +6,8 @@ workspace_roots:
 server:
   host: 0.0.0.0
   port: 4317
+gateway:
+  directory: /gateway
 spawner:
   url: http://spawner:4318/
   host: 0.0.0.0

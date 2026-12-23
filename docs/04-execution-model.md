@@ -10,8 +10,9 @@ The CLIs run in the orchestrator, but their **effects** happen in a per-conversa
 |---|---|
 | **Shell commands** | Native shell tool disabled (`--disallowedTools Bash`, `excludeTools`, …). Replaced by an MCP `exec(cmd)` tool → spawner → `docker exec conv-<id> bash -c "…"`. |
 | **File read/edit** | Native file tools kept (models are trained on them). The chat's workspace is mounted at the **same path** in the orchestrator and in the sandbox, so both see the same files. |
-| **Missing software** | `install_packages` asks the user, every time and in every permission mode, then the spawner installs the Debian packages in a separate container and saves the result as that project's sandbox image. Later sandboxes in the project start from it; chats without a project share one image. A worktree counts as its own project folder. Only apt packages, no npm/pip/cargo. When the base sandbox image changes, the project image keeps its old base until the next install, which rebuilds it. |
-| **GitHub** | `github` runs the GitHub CLI and `github_git` clones, fetches and pushes, both from the orchestrator with the operator's sign-in (Settings → Providers → Quotient → GitHub). Sandboxes have no network, so local git work happens there and only transfers go through these tools. Shallow clones and Git LFS are not supported. |
+| **Missing software** | `install_packages` asks the user, every time and in every permission mode, then the spawner installs the Debian packages in a separate container and saves the result as that project's sandbox image. Later sandboxes in the project start from it; chats without a project share one image. A worktree counts as its own project folder. Only apt packages; npm, pip, cargo and the like come through network access below. When the base sandbox image changes, the project image keeps its old base until the next install, which rebuilds it. |
+| **GitHub** | `github` runs the GitHub CLI and `github_git` clones, fetches and pushes, both from the orchestrator with the operator's sign-in (Settings → Providers → Quotient → GitHub). Sandboxes cannot use git over the network, so local git work happens there and only transfers go through these tools. Shallow clones and Git LFS are not supported. |
+| **Downloads** (off by default) | Sandboxes keep `--network none`. `request_network` (or Settings) allows package sources or domains, per project or globally; `quotient gateway` then serves those hosts to the sandbox, download-only. See [Network access](#network-access). |
 | **Web fetch/search** | Each CLI's own web tools are enabled for the orchestrator and workers (Claude `WebSearch`/`WebFetch`, Codex `web_search="live"`, Qoder `WebSearch`/`WebFetch`, Kimi `WebSearch`/`FetchURL`). They run on the CLI vendor's side or in the orchestrator, not in the sandbox: a known limitation, see [Security](10-security.md). |
 
 ```
@@ -28,6 +29,22 @@ Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); 
 **Messages sent during a turn** reach the orchestrator before its next tool call, or as soon as it finishes answering. Quotient stops that model call and resumes the same session with the message; finished work is kept and workers keep running. If the turn is already over, T3 sends the message as the next turn.
 
 **Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes need no CLI (one general-purpose image), usage logging is centralised.
+
+## Network access
+
+```
+sandbox (--network none)                      gateway (internet, nothing else)
+ tools → 127.0.0.1:3128 → forwarder → Unix socket → policy → DNS → TLS → host
+```
+
+- The **gateway** is its own process with no Docker socket, credentials, workspace or data. The spawner is its only controller, over a Unix socket in the gateway's folder.
+- Each sandbox gets its **own folder** (socket, the gateway's CA certificate, the forwarder script), mounted read-only and alone, so the socket identifies the sandbox and its project.
+- The gateway ends TLS with a CA it creates at startup and forwards only `GET` and `HEAD` without a body, over verified TLS to a public address. It does not follow redirects; each new host is checked.
+- **Policy** is global plus per project (scratch chats share one entry), saved by the core, empty by default. Changes apply to running sandboxes; removed access closes open connections. A refused host shows up as a 403 and in the `exec` result's `blocked_domains`.
+- Proxy and CA settings for common tools are set through the environment, plus `~/.m2/settings.xml` and pnpm's global config. Project files are not touched. `HOME` and all caches move from the 256 MB `/tmp` to a disk volume that is deleted with the sandbox.
+- Without a configured or reachable gateway, sandboxes start as before, with no network. One started that way gets access only when it is replaced.
+
+**Does not work, by design:** `git clone/fetch` over HTTPS (it needs POST), publishing, logins, npm audit, and anything served from shared hosting that is not allowed, notably GitHub release downloads (Gradle's own distribution, many npm install scripts, Composer dist archives, uv's Python builds) and `storage.googleapis.com` (some large Go modules and Go toolchains).
 
 **Caveats:**
 - CLI file tools run in the orchestrator → each session runs as **its own Unix user** limited to its chat's workspace folder; credentials readable only via a dedicated group; CLI deny rules as a second layer.

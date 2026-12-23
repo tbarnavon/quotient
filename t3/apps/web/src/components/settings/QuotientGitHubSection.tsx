@@ -65,6 +65,7 @@ export function QuotientGitHubSection(props: {
 
   return (
     <SettingsSection
+      id="quotient-github"
       title={gt`GitHub`}
       description={gt`Agents use this sign-in through Quotient and never see the token. Changes on GitHub follow each chat's permissions.`}
     >

@@ -27,7 +27,7 @@ export class QoderProvider implements Provider {
     let done = false;
     let failed = false;
     const accounted = emptyUsage();
-    const messages = new Set<string>();
+    const messages = new Set<string>(), execCalls = new Set<unknown>();
     try {
       const launch = await this.sessions.prepare({ ...r, provider: 'qoder' }, this.entry, qoderArgs);
       for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? r.cwd, env: launch.env, signal: r.signal }, userMessage(r))) {
@@ -37,7 +37,7 @@ export class QoderProvider implements Provider {
           const total = parseUsage(event.usage);
           yield { type: 'usage', usage: { input: Math.max(0, total.input - accounted.input), output: Math.max(0, total.output - accounted.output), cacheRead: Math.max(0, total.cacheRead - accounted.cacheRead), cacheWrite: Math.max(0, total.cacheWrite - accounted.cacheWrite), estimated: false } };
         }
-        for (const normalized of claudeEvents(event.type === 'result' ? { ...event, usage: undefined } : event)) {
+        for (const normalized of claudeEvents(event.type === 'result' ? { ...event, usage: undefined } : event, execCalls)) {
           if (normalized.type === 'usage') {
             for (const key of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) accounted[key] += normalized.usage[key];
           }

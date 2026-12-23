@@ -13,6 +13,9 @@ sessions:
   launcher: /usr/local/bin/quotient-session
   home_root: /sessions
   credential_home: /home/node
+# Download-only internet access for sandboxes, off until allowed in Settings. Delete to disable.
+gateway:
+  directory: /gateway
 spawner:
   url: http://spawner:4318/
   host: 0.0.0.0

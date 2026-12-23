@@ -21,6 +21,8 @@ import type {
   PromptingView,
   QuotientGitHubAction,
   QuotientGitHubView,
+  QuotientNetworkChange,
+  QuotientNetworkView,
   QuotientSettingsChange,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -107,6 +109,10 @@ export interface ProviderInstance {
   readonly updateQuotientGitHub?: (
     action: QuotientGitHubAction,
   ) => Effect.Effect<QuotientGitHubView, QuotientSettingsError>;
+  readonly readQuotientNetwork?: () => Effect.Effect<QuotientNetworkView, QuotientSettingsError>;
+  readonly updateQuotientNetwork?: (
+    change: QuotientNetworkChange,
+  ) => Effect.Effect<QuotientNetworkView, QuotientSettingsError>;
   readonly invalidateCaches?: Effect.Effect<void>;
   /** Stops idle processes T3 keeps running from the binary an update is about to replace. */
   readonly beforeUpdate?: Effect.Effect<void>;

@@ -8,7 +8,8 @@ import { claudeRelativeCost, cliVersion, nativeModelId } from './model-discovery
 import { cheatSheetAction, cheatSheetLimits, ModelCheatSheet, modelKeyOf, modelKeyString, noteKinds, proposedItem, type CheatSheetAction, type ModelKey, type PromptCheatSheet, type ResearchRun } from './cheat-sheet.js';
 import { budgetAnswerMs, HttpError } from './http.js';
 import { brief, originalForWorker, instructions } from './prompts.js';
-import { UserSettingsStore } from './settings.js';
+import { UserSettingsStore, NetworkStore, networkDomain, networkSourceId, projectKey } from './settings.js';
+import { accessDomains, networkSources, patternCovered } from './network-rules.js';
 import { sessionIdentity } from './sessions.js';
 import { readUsageSql } from './analytics-query.js';
 import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, proposedGuideChange, guideTarget, targetOf, lineDiff, instructionNames, type GuideTarget, type GuideRow } from './prompting.js';
@@ -46,8 +47,10 @@ type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string)
 type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; native?: string; nativeWrite?: boolean; failures: Map<string, number> };
 
 export const toolSchemas = {
-  exec: z.object({ command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000) }).strict(),
+  // The description only titles the chat row, so no length of it may refuse the command.
+  exec: z.object({ command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000), description: z.string().optional().describe('A few words saying what the command does') }).strict(),
   install_packages: z.object({ packages: packageList, reason: z.string().trim().min(1).max(500) }).strict(),
+  request_network: z.object({ sources: z.array(networkSourceId).max(20).optional(), domains: z.array(networkDomain).max(20).optional(), reason: z.string().trim().min(1).max(500) }).strict(),
   github: githubSchema,
   github_git: githubGitSchema,
   get_usage: z.object({}).strict(),
@@ -73,10 +76,10 @@ export const toolSchemas = {
 };
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
-export const workerTools = ['exec', 'install_packages', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
-export const directTools = ['exec', 'install_packages', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
-/** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image. */
-const evaluationTools = (names: string[]) => names.filter(name => !['github', 'github_git', 'install_packages'].includes(name));
+export const workerTools = ['exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
+export const directTools = ['exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
+/** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image or network access. */
+const evaluationTools = (names: string[]) => names.filter(name => !['github', 'github_git', 'install_packages', 'request_network'].includes(name));
 export const orchestratorTools = [...directTools, 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
 /** Joins attachments, dropping the oldest images once a request would exceed the limits. */
 function mergeImages(all: TurnImages[]): TurnImages {
@@ -113,7 +116,7 @@ export class Orchestrator {
     const checkpoint = ctx.worker?.checkpoint ?? t.run;
     if (checkpoint) { checkpoint.sandboxUsed = true; this.saveRun(t, false); }
     this.runtimes.set(runtimeId, ctx.uid); t.sandboxes.add(runtimeId);
-    try { await this.sandbox.create(runtimeId, t.chat.workspace, { chatId: t.chat.id, role: ctx.role, uid: ctx.uid }, ctx.signal); }
+    try { await this.pushNetwork(); await this.sandbox.create(runtimeId, t.chat.workspace, { chatId: t.chat.id, role: ctx.role, uid: ctx.uid }, ctx.signal); }
     catch (error) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
     return runtimeId;
   }
@@ -127,6 +130,8 @@ export class Orchestrator {
    * Both are refused before the command runs, so a retry cannot repeat work.
    */
   private async execRuntime(ctx: Context, runtimeId: string, command: string, timeout: number): Promise<Awaited<ReturnType<Sandbox['exec']>>> {
+    // A change the spawner missed, above all a removal, reaches it before the next command.
+    if (this.networkStale) await this.pushNetwork();
     try { return await this.sandbox.exec(runtimeId, command, timeout, ctx.signal); }
     catch (error) {
       if (!(error instanceof HttpError && ((error.status === 404 && error.message.includes('Unknown sandbox')) || (error.status === 409 && error.message.includes('Sandbox requires cleanup'))))) throw error;
@@ -135,6 +140,23 @@ export class Orchestrator {
       await this.openRuntime(ctx);
       return await this.sandbox.exec(runtimeId, command, timeout, ctx.signal);
     }
+  }
+  private networkPush: Promise<unknown> = Promise.resolve();
+  private networkStale = false;
+  /** Sends the current policy, one at a time so an older one cannot arrive last. False when no gateway answers. */
+  private pushNetwork(): Promise<boolean> {
+    if (!this.sandbox.network) return Promise.resolve(false);
+    const next = this.networkPush.then(() => this.sandbox.network!(this.network.policy()));
+    this.networkPush = next.then(() => { this.networkStale = false; }, () => { this.networkStale = true; });
+    return next.then(result => result.available, () => false);
+  }
+  async networkView() {
+    const available = await this.sandbox.network?.().then(result => result.available, () => false) ?? false;
+    return this.network.view(available);
+  }
+  async updateNetwork(raw: unknown) {
+    await this.network.update(raw);
+    return this.network.view(await this.pushNetwork());
   }
   private requestApproval(t: Turn, kind: Approval['kind'], detail: unknown, signal: AbortSignal, workerId?: string): Promise<void> {
     signal.throwIfAborted();
@@ -188,7 +210,7 @@ export class Orchestrator {
   private stopAtBudget(t: Turn, resource: BudgetKey, why: string): unknown {
     const { label, unit, setting } = budgetNames[resource];
     t.status = 'budget_exhausted';
-    t.controller.abort(new Error(`${label} budget exhausted: this turn reached its limit of ${t.budget[resource]} ${unit}, ${why}. Send "continue" to pick up where it left off, or raise "${setting}" in Settings → Quotient.`));
+    t.controller.abort(new Error(`${label} budget exhausted: this turn reached its limit of ${t.budget[resource]} ${unit}, ${why}. Send "continue" to pick up where it left off, or raise "${setting}" in Settings → Providers → Quotient.`));
     return t.controller.signal.reason;
   }
   private async budget(t: Turn, signal: AbortSignal, resource: BudgetKey = 'max_tokens'): Promise<void> {
@@ -228,8 +250,10 @@ export class Orchestrator {
   readonly cheatSheet: ModelCheatSheet;
   readonly prompting: PromptingGuides;
   readonly settings: UserSettingsStore;
+  readonly network: NetworkStore;
   constructor(readonly config: Config, readonly store: Store, private providers: Record<string, Provider>, private sandbox: Sandbox, public toolUrl = '') {
     this.settings = new UserSettingsStore(store, config);
+    this.network = new NetworkStore(store, config);
     this.cheatSheet = new ModelCheatSheet(store);
     this.prompting = new PromptingGuides(store, config.knowledge_dir);
     const research = this.cheatSheet.lastResearch();
@@ -590,7 +614,7 @@ export class Orchestrator {
       if (t.status !== 'quota_hit') t.status = 'timed_out';
       const limit = `${Math.round(t.budget.timeout_ms / 1000)} seconds`;
       controller.abort(new Error(unattended ? `Stopped after ${limit}, the turn timeout`
-        : `Stopped after ${limit} without any activity. Send "continue" to pick up where it left off, or raise the turn timeout in Settings → Quotient.`));
+        : `Stopped after ${limit} without any activity. Send "continue" to pick up where it left off, or raise the turn timeout in Settings → Providers → Quotient.`));
     }, t.budget.timeout_ms);
     if (!unattended) t.silence = timer;
     try {
@@ -954,7 +978,7 @@ export class Orchestrator {
     if (!ctx || ctx.signal.aborted) return;
     if (!ctx.worker && ctx.turn.budgetApproval) {
       ctx.turn.status = 'budget_exhausted';
-      ctx.turn.controller.abort(new Error('Budget exhausted: this turn reached a limit, and the model’s CLI stopped waiting for your answer. Send "continue" to pick up where it left off, or raise the limits in Settings → Quotient.'));
+      ctx.turn.controller.abort(new Error('Budget exhausted: this turn reached a limit, and the model’s CLI stopped waiting for your answer. Send "continue" to pick up where it left off, or raise the limits in Settings → Providers → Quotient.'));
       return;
     }
     (ctx.worker?.controller ?? ctx.turn.controller).abort(new Error('Tool client disconnected'));
@@ -1260,6 +1284,7 @@ export class Orchestrator {
         }
       }
       if (name === 'install_packages') return await this.installPackages(ctx, [...new Set<string>(args.packages)], args.reason);
+      if (name === 'request_network') return await this.requestNetwork(ctx, [...new Set<string>(args.sources ?? [])], [...new Set<string>(args.domains ?? [])], args.reason);
       await this.toolPermission(ctx, 'exec', { command: args.command }, true);
       const runtimeId = await this.openRuntime(ctx);
       const command = args.command;
@@ -1308,6 +1333,27 @@ export class Orchestrator {
     }
     for (const id of t.sandboxes) this.staleRuntimes.add(id);
     return { status: 'installed', packages, note: 'Available from the next exec, which starts a fresh sandbox: /tmp is empty and background processes are gone.' };
+  }
+  /** Asks every time, even with full access, unless all of it is already allowed. */
+  private async requestNetwork(ctx: Context, sources: string[], domains: string[], reason: string): Promise<unknown> {
+    const t = ctx.turn;
+    if (!sources.length && !domains.length) throw new HttpError(400, 'Name at least one source or domain');
+    if (!await this.pushNetwork()) throw new HttpError(503, 'Network access is unavailable: no gateway is configured or reachable');
+    const project = await projectKey(t.chat.workspace, this.config), all = accessDomains({ sources, domains });
+    const granted = this.network.domains(project);
+    if (!all.every(domain => patternCovered(domain, granted))) {
+      const named = networkSources.filter(source => sources.includes(source.id)).map(source => `${source.name}: ${source.domains.join(', ')}`);
+      await this.requestApproval(t, 'tool', { operation: 'request_network', detail: {
+        domains: all, ...(named.length ? { sources: named.join('\n') } : {}), reason,
+        access: 'Download only (GET and HEAD over HTTPS). These domains see the requested URLs.',
+        kept: 'Kept for this project until removed in Settings', project: project === 'scratch' ? 'All scratch chats' : project,
+      } }, ctx.signal, ctx.worker?.snapshot.id);
+      ctx.signal.throwIfAborted();
+      this.network.add(project, { sources, domains });
+      if (!await this.pushNetwork()) return { status: 'saved', domains: all, note: 'Approved and saved, but the gateway did not answer. It applies once the gateway is reachable.' };
+    }
+    if (ctx.worker) this.progress(t, ctx.worker, 'request_network');
+    return { status: 'allowed', domains: all, note: 'Download only (GET and HEAD over HTTPS). Applies to running sandboxes; retry the command.' };
   }
   /** The model catalog a model sees. Only an orchestrator routing a normal turn gets approved cheat-sheet data. */
   private catalogForPrompt(t: Turn, role: 'orchestrator' | 'worker') {

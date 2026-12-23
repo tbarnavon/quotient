@@ -17,7 +17,9 @@ VM (Docker)
 │
 ├── spawner                          only component with Docker access (whitelisted actions, per-chat lock: 1 running worker per chat)
 │
-├── conv-<id> containers             one per conversation: general-purpose toolchain, NO CLIs, NO logins
+├── gateway                          download-only internet for sandboxes, per-project allow list; no Docker, logins or data
+│
+├── conv-<id> containers             one per conversation: general-purpose toolchain, NO CLIs, NO logins, NO network (own gateway socket only)
 │
 ├── volumes
 │     ├── projects/ + scratch/       workspaces, same model as T3 Code (mounted in orchestrator AND sandbox)
@@ -62,6 +64,7 @@ Based on a feature inventory of T3 Code at commit `fd984a5` (2026-12-18).
 **Change**
 
 - CLIs keep running in the orchestrator container, but their shell goes through the sandbox (see [Execution model](04-execution-model.md)).
+- Sandboxes download packages only through the [gateway](04-execution-model.md#network-access).
 
 **Add**
 

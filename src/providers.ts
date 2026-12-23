@@ -5,7 +5,8 @@ import { cliToolMs } from './http.js';
 import type { SessionLaunch, SessionRuntime } from './sessions.js';
 import { capture, lines } from './process.js';
 import { providerLimit } from './provider-limits.js';
-import { emptyUsage, type Provider, type ProviderEvent, type RunRequest, type Usage, type Quota } from './types.js';
+import { ownToolName } from './worker-view.js';
+import { emptyUsage, type ExecOutput, type Provider, type ProviderEvent, type RunRequest, type Usage, type Quota } from './types.js';
 
 type Json = Record<string, any>;
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
@@ -31,23 +32,48 @@ export function assistantBlock(event: Json, seen: Set<string>): Json | undefined
   if (!seen.has(id)) { seen.add(id); return event; }
   return { ...event, message: { ...event.message, usage: undefined } };
 }
-/** `call` pairs a result with its call, since parallel calls can finish in any order. `detail` says why it failed. */
-function toolResult(call: unknown, error: boolean, content?: unknown): ProviderEvent {
-  const text = (Array.isArray(content) ? content.map((part: Json) => typeof part?.text === 'string' ? part.text : '').join('\n') : typeof content === 'string' ? content : '').trim();
-  return { type: 'tool_result', error, ...(typeof call === 'string' ? { call } : {}), ...(error && text ? { detail: text.slice(0, 2000) } : {}) };
+// T3 keeps only the last 8000 characters of a command's output, so head, marker and tail stay below that.
+const outputHead = 2000, outputTail = 5800;
+export function boundOutput(text: string): string {
+  if (text.length <= outputHead + outputTail) return text;
+  // Neither cut may split a surrogate pair.
+  const head = text.slice(0, outputHead).replace(/[\uD800-\uDBFF]$/, ''), tail = text.slice(-outputTail).replace(/^[\uDC00-\uDFFF]/, '');
+  return `${head}\n\n[… ${text.length - head.length - tail.length} characters not shown …]\n\n${tail}`;
 }
-export function claudeEvents(e: Json): ProviderEvent[] {
+export const isExecTool = (name: unknown): boolean => typeof name === 'string' && ownToolName(name) === 'exec';
+/** An exec result for the chat; undefined for a failure that is not a command's result, such as a refused approval. */
+function execOutput(text: string, error: boolean): ExecOutput | undefined {
+  let r: Json = {};
+  try { r = JSON.parse(text) ?? {}; } catch { /* not the sandbox's JSON */ }
+  if (typeof r.stdout !== 'string' || typeof r.stderr !== 'string' || typeof r.timedOut !== 'boolean') {
+    if (error || !text) return undefined;
+    // A CLI may replace a large result with its own note, which quotes the start of the JSON.
+    return { output: text.includes('{"stdout":') ? 'The output was too large to show here. The model was told where to read it.' : boundOutput(text), failed: false };
+  }
+  const notes = [...(r.truncated ? ['[The sandbox cut this output off.]'] : []), ...(r.timedOut ? ['[Timed out]'] : [])];
+  const output = [r.stdout, r.stderr].filter(Boolean).map(part => part.replace(/\n$/, '')).join('\n');
+  return { output: [boundOutput(output), ...notes].filter(Boolean).join('\n'), ...(typeof r.exitCode === 'number' ? { exitCode: r.exitCode } : {}), failed: r.exitCode !== 0 || r.timedOut };
+}
+/** `call` pairs a result with its call, since parallel calls can finish in any order. `detail` says why it failed; `exec` is a command's output. */
+export function toolResult(call: unknown, error: boolean, content?: unknown, exec = false): ProviderEvent {
+  const text = (Array.isArray(content) ? content.map((part: Json) => typeof part?.text === 'string' ? part.text : '').join('\n') : typeof content === 'string' ? content : '').trim();
+  const output = exec ? execOutput(text, error) : undefined;
+  return { type: 'tool_result', error, ...(typeof call === 'string' ? { call } : {}), ...(output ? { exec: output } : error && text ? { detail: text.slice(0, 2000) } : {}) };
+}
+/** `execCalls` carries the IDs of exec calls from one line of a run to the next; their results name no tool. */
+export function claudeEvents(e: Json, execCalls = new Set<unknown>()): ProviderEvent[] {
   if (e.type === 'system' && e.subtype === 'init') return [{ type: 'session', id: e.session_id }];
   if (e.type === 'assistant') {
     const events: ProviderEvent[] = (e.message?.content ?? []).flatMap((b: Json): ProviderEvent[] => {
       if (b.type === 'text') return [{ type: 'text', text: b.text }];
+      if (b.type === 'tool_use' && isExecTool(b.name) && typeof b.id === 'string') execCalls.add(b.id);
       if (b.type === 'tool_use') return [{ type: 'tool', name: b.name, input: b.input, ...(typeof b.id === 'string' ? { call: b.id } : {}) }];
       return [];
     });
     if (e.message?.usage) events.push({ type: 'usage', usage: parseUsage(e.message.usage) });
     return events;
   }
-  if (e.type === 'user') return (e.message?.content ?? []).filter((b: Json) => b.type === 'tool_result').map((b: Json) => toolResult(b.tool_use_id, Boolean(b.is_error), b.content));
+  if (e.type === 'user') return (e.message?.content ?? []).filter((b: Json) => b.type === 'tool_result').map((b: Json) => toolResult(b.tool_use_id, Boolean(b.is_error), b.content, execCalls.has(b.tool_use_id)));
   if (e.type === 'rate_limit_event') {
     const q = e.rate_limit_info ?? {};
     const result: ProviderEvent[] = [{ type: 'quota', quota: quotaEvent(q.rateLimitType ?? 'unknown', q) }];
@@ -70,7 +96,7 @@ export function codexEvents(e: Json): ProviderEvent[] {
   if (e.type === 'thread.started') return [{ type: 'session', id: e.thread_id }];
   if (e.type === 'item.completed' && e.item?.type === 'agent_message') return [{ type: 'text', text: e.item.text }];
   if (e.type === 'item.started' && e.item?.type === 'mcp_tool_call') return [{ type: 'tool', name: e.item.tool, input: e.item.arguments, ...(typeof e.item.id === 'string' ? { call: e.item.id } : {}) }];
-  if (e.type === 'item.completed' && e.item?.type === 'mcp_tool_call') return [toolResult(e.item.id, e.item.status === 'failed' || Boolean(e.item.error), e.item.error?.message)];
+  if (e.type === 'item.completed' && e.item?.type === 'mcp_tool_call') return [toolResult(e.item.id, e.item.status === 'failed' || Boolean(e.item.error), e.item.error?.message ?? e.item.result?.content ?? e.item.result, isExecTool(e.item.tool))];
   if (e.type === 'turn.completed') {
     const usage: ProviderEvent[] = typeof e.usage?.input_tokens === 'number' && typeof e.usage?.output_tokens === 'number'
       ? [{ type: 'usage', usage: { ...emptyUsage(), input: Math.max(0, tokens(e.usage.input_tokens) - tokens(e.usage.cached_input_tokens)), cacheRead: tokens(e.usage.cached_input_tokens), output: tokens(e.usage.output_tokens) } }]
@@ -156,7 +182,7 @@ export class CliProvider implements Provider {
     let claudeResultFailed = false;
     let codexTurnFailed = false;
     let accounted = emptyUsage();
-    const messages = new Set<string>();
+    const messages = new Set<string>(), execCalls = new Set<unknown>();
     let launch: SessionLaunch | undefined;
     try {
       launch = await this.sessions.prepare({ ...r, provider: this.name }, this.command, this.name === 'claude' ? claudeArgs : codexArgs);
@@ -165,7 +191,7 @@ export class CliProvider implements Provider {
         try { parsed = JSON.parse(line); } catch { throw new Error('Provider emitted invalid JSON'); }
         const event = assistantBlock(parsed, messages);
         if (!event) continue;
-        for (const normalized of (this.name === 'claude' ? claudeEvents(event) : codexEvents(event))) {
+        for (const normalized of (this.name === 'claude' ? claudeEvents(event, execCalls) : codexEvents(event))) {
           if (normalized.type === 'usage' && this.name === 'claude') {
             const u = normalized.usage;
             const delta = event.type === 'result' ? {

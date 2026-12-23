@@ -1,17 +1,16 @@
 import type { EnvironmentId, PullRequestRef, PullRequestReviewGuideStop } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
-import { ScrollTextIcon, TriangleAlertIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
+import { TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
-import { Alert, AlertAction, AlertDescription } from "../ui/alert";
-import { Button } from "../ui/button";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Spinner } from "../ui/spinner";
 import type { ExcerptCommenting } from "./guide/GuideExcerpt";
 import { GuideProseContext } from "./guide/GuideProse";
 import { GuideTour } from "./guide/GuideTour";
-import { useReviewGuideWriter } from "./guide/useReviewGuideWriter";
+import { useReviewGuide } from "./guide/useReviewGuide";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
@@ -23,7 +22,6 @@ import type { PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 export function PullRequestGuideTab({
   environmentId,
   reference,
-  title,
   workspaceRoot,
   active,
   canComment,
@@ -37,7 +35,6 @@ export function PullRequestGuideTab({
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
-  title: string | null;
   workspaceRoot: string;
   active: boolean;
   canComment: boolean;
@@ -52,12 +49,7 @@ export function PullRequestGuideTab({
   onTourShown?: (() => void) | undefined;
 }) {
   const gt = useGT();
-  const resolve = useMessages();
-  const { query, data, running, canWrite, write } = useReviewGuideWriter({
-    environmentId,
-    reference,
-    title,
-  });
+  const { query, data } = useReviewGuide({ environmentId, reference });
   const reviewKey = pullRequestReviewKey(reference);
   const pending = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
@@ -94,14 +86,6 @@ export function PullRequestGuideTab({
   const stale = guide !== null && currentHeadSha !== null && currentHeadSha !== guide.headSha;
   const failure =
     runState?._tag === "Failed" && runState.headSha === currentHeadSha ? runState.detail : null;
-  const writeButton = (label: string, size: "sm" | "xs") =>
-    canWrite ? (
-      <Button size={size} variant="outline" disabled={running} onClick={() => void write()}>
-        {running ? <Spinner /> : <ScrollTextIcon aria-hidden className="size-3.5" />}
-        {running ? gt`Reading the change...` : label}
-      </Button>
-    ) : null;
-
   if (guide === null) {
     if (query.isPending && data === null) {
       return (
@@ -118,47 +102,28 @@ export function PullRequestGuideTab({
       <div
         tabIndex={-1}
         data-workspace-focus-default
-        className="scrollbar-gutter-both flex h-full flex-col items-center justify-center-safe gap-2 overflow-y-auto px-4 py-10 text-center outline-none"
+        className="flex min-h-48 flex-col items-center justify-center gap-2 px-4 py-10 text-center outline-none"
       >
-        <p className="text-sm font-medium text-foreground">
-          {running
-            ? gt`Writing a review guide`
-            : failure === null
-              ? gt`No review guide yet`
-              : gt`Could not write a review guide`}
-        </p>
-        <p className="max-w-md text-xs text-muted-foreground">
-          {running
-            ? (query.error ??
-              gt`An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.`)
-            : failure === null
-              ? (query.error ??
-                gt`A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.`)
-              : resolve(FAILURE_HINT)}
-        </p>
-        {writeButton(failure === null ? gt`Write guide` : gt`Try again`, "sm")}
-        {failure === null || running ? null : <FailureDetails detail={failure} />}
+        <p className="text-sm font-medium text-foreground">{gt`No review guide`}</p>
+        {query.error ? <p className="text-xs text-muted-foreground">{query.error}</p> : null}
       </div>
     );
   }
 
   const banner =
-    stale || failure !== null || running ? (
-      <Alert variant={running ? "info" : "warning"}>
-        {running ? <Spinner /> : <TriangleAlertIcon />}
+    stale || failure !== null ? (
+      <Alert variant="warning">
+        <TriangleAlertIcon />
         <AlertDescription>
-          {running ? (
-            gt`Rewriting this guide. You will be told when the new one is ready.`
-          ) : failure === null ? (
+          {failure === null ? (
             gt`Written before the latest push.`
           ) : (
             <>
-              {gt`Could not rewrite this guide. Check the review guide model in Settings → Source control.`}
+              {gt`Could not rewrite this guide.`}
               <FailureDetails detail={failure} />
             </>
           )}
         </AlertDescription>
-        {!running && canWrite ? <AlertAction>{writeButton(gt`Rewrite`, "xs")}</AlertAction> : null}
       </Alert>
     ) : null;
 
@@ -185,8 +150,6 @@ export function PullRequestGuideTab({
     </GuideProseContext>
   );
 }
-
-const FAILURE_HINT = msg("Check the review guide model in Settings → Source control & issues.");
 
 function FailureDetails({ detail }: { detail: string }) {
   return (

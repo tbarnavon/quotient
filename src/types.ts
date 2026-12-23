@@ -14,11 +14,13 @@ export const totalUsage = (u: Usage): number => u.input + u.output + u.cacheRead
  */
 export const budgetUsage = (u: Usage): number => u.input + u.output + u.cacheWrite + Math.ceil(u.cacheRead / 10);
 export type Quota = { subscription: string; window: string; percent: number | null; resetsAt: number | null; limited: boolean; source: string };
+/** A sandbox command's result as the chat shows it; `failed` does not change what the model was told. */
+export type ExecOutput = { output: string; exitCode?: number; failed: boolean };
 export type ProviderEvent =
   | { type: 'session'; id: string }
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string; input: unknown; call?: string }
-  | { type: 'tool_result'; error: boolean; call?: string; detail?: string }
+  | { type: 'tool_result'; error: boolean; call?: string; detail?: string; exec?: ExecOutput }
   | { type: 'usage'; usage: Usage }
   | { type: 'quota'; quota: Quota }
   | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number }

@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configSchema } from '../src/config.js';
 import { Store } from '../src/store.js';
-import { UserSettingsStore } from '../src/settings.js';
+import { NetworkStore, UserSettingsStore } from '../src/settings.js';
 
 test('settings saved in the UI override the file, survive a restart and reset to the file', t => {
   const root = mkdtempSync(join(tmpdir(), 'quotient-settings-'));
@@ -31,4 +31,28 @@ test('settings saved in the UI override the file, survive a restart and reset to
   again.reset();
   assert.equal(restarted.budget.max_delegations, 3);
   assert.equal(again.view().customized, false);
+});
+
+test('approvals cannot add up to an entry that makes all saved network access unreadable', t => {
+  const root = mkdtempSync(join(tmpdir(), 'quotient-network-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new Store(join(root, 'state')); t.after(() => store.close());
+  const network = new NetworkStore(store, configSchema.parse({ workspace_roots: [root] }));
+  const names = (count: number, prefix: string) => Array.from({ length: count }, (_, i) => `${prefix}${i}.example.com`);
+  network.add('scratch', { sources: ['npm'], domains: names(100, 'a') });
+  assert.throws(() => network.add('scratch', { sources: [], domains: names(1, 'b') }), /At most 100 domains/);
+  assert.equal(network.view(true).projects[0]!.domains.length, 100);
+});
+
+test('one entry can be removed from a project whose folder is gone', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'quotient-network-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new Store(join(root, 'state')); t.after(() => store.close());
+  const network = new NetworkStore(store, configSchema.parse({ workspace_roots: [root] }));
+  const project = join(root, 'gone'); mkdirSync(project);
+  await network.update({ project, sources: ['npm', 'java'], domains: [] });
+  rmSync(project, { recursive: true });
+  await network.update({ project, sources: ['java'], domains: [] });
+  assert.deepEqual(network.view(true).projects, [{ project, sources: ['java'], domains: [] }]);
+  await assert.rejects(network.update({ project: join(root, 'never'), sources: ['java'], domains: [] }), /existing project folder/);
 });

@@ -86,6 +86,12 @@ test('Kimi resumes with fresh scoped MCP credentials and rejects native permissi
       } else if (id === 20) {
         assert.deepEqual(result, { outcome: { outcome: 'cancelled' } });
         send({ method: 'session/update', params: { sessionId: 'prior-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'continued' } } } });
+        const update = data => send({ method: 'session/update', params: { sessionId: 'prior-session', update: data } });
+        const text = value => [{ type: 'content', content: { type: 'text', text: value } }];
+        update({ sessionUpdate: 'tool_call', toolCallId: 'e', title: 'mcp__quotient__exec', rawInput: { command: 'ls' } });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed', content: text(JSON.stringify({ stdout: 'a', stderr: '', exitCode: 0, timedOut: false, truncated: false })) });
+        update({ sessionUpdate: 'tool_call', toolCallId: 'u', title: 'mcp__quotient__get_usage' });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'u', status: 'completed', content: text('private') });
         send({ id: 5, result: { stopReason: 'end_turn' } });
       }
     }
@@ -99,7 +105,9 @@ test('Kimi resumes with fresh scoped MCP credentials and rejects native permissi
     cwd, model: 'fixture', prompt: 'continue', images: [{ mimeType: 'image/png', data: 'aGk=' }], instructions: 'fixture', sessionId: 'prior-session',
     mcpUrl: 'http://127.0.0.1:4317/tools', mcpToken: 'scoped-fixture', role: 'orchestrator', signal: AbortSignal.timeout(3000),
   })) events.push(event);
-  assert.deepEqual(events, [{ type: 'session', id: 'prior-session' }, { type: 'text', text: 'continued' }, { type: 'done' }]);
+  assert.deepEqual(events, [{ type: 'session', id: 'prior-session' }, { type: 'text', text: 'continued' },
+    { type: 'tool', name: 'mcp__quotient__exec', input: { command: 'ls' }, call: 'e' }, { type: 'tool_result', error: false, call: 'e', exec: { output: 'a', exitCode: 0, failed: false } },
+    { type: 'tool', name: 'mcp__quotient__get_usage', input: undefined, call: 'u' }, { type: 'tool_result', error: false, call: 'u' }, { type: 'done' }]);
 });
 
 const token = 'test-token-not-a-real-secret-123456789';

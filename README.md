@@ -3,3 +3,9 @@
   <h1>Quotient</h1>
   <p><strong>Early access</strong> · Most features are unfinished or still untested.</p>
 </div>
+
+## Downloads from sandboxes
+
+Sandboxes have no network. The `gateway` service (`quotient gateway`) can let them download packages from the sources and domains you allow, in Settings or when a model asks with `request_network`; nothing is allowed by default, and nothing can be uploaded. Details: [Execution model](docs/04-execution-model.md#network-access) and [Security](docs/10-security.md).
+
+The compose files already include it (a `quotient.yaml` of your own needs `gateway: { directory: /gateway }`), and it needs no token: only the spawner controls it, over a Unix socket in the `gateway` volume. To run without it, remove the `gateway` service and the `gateway:` key from the configuration. When running the spawner on the host, set `gateway.directory` to a short absolute path (58 characters at most) and run `quotient gateway` as the same user.

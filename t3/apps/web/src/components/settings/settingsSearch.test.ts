@@ -102,6 +102,26 @@ describe("searchSettings", () => {
     }
   });
 
+  it("finds Quotient settings only when a Quotient provider exists", () => {
+    for (const hasQuotientProvider of [false, true]) {
+      const ids = searchSettings(
+        "quotient",
+        filterAvailableSettingsSearchItems({
+          hasCloudPublicConfig: false,
+          hasEnvironment: true,
+          hasProviderSettingsEnvironment: true,
+          canManageLocalBackend: false,
+          isWslSettingsRowVisible: false,
+          hasThreadAutoSettlement: false,
+          hasQuotientProvider,
+        }),
+      ).map((item) => item.id);
+      expect(ids.includes("quotient-github")).toBe(hasQuotientProvider);
+      expect(ids.includes("quotient-network")).toBe(hasQuotientProvider);
+      expect(ids.includes("quotient-orchestrator-model")).toBe(hasQuotientProvider);
+    }
+  });
+
   it("finds settings by the section heading they sit under", () => {
     const ids = (query: string) => searchSettings(query).map((item) => item.id);
     expect(ids("creation")).toEqual(
@@ -144,8 +164,10 @@ describe("searchSettings", () => {
       "publish-agent-activity",
       "provider-health-check-interval",
       "source-control-writer-model",
-      "review-guide-model",
-      "review-guide-instructions",
+      "quotient-orchestrator-model",
+      "quotient-orchestrator-settings",
+      "quotient-github",
+      "quotient-network",
       "source-control-writing-style",
       "t3-connect",
       "hold-webhooks-while-offline",

@@ -17,7 +17,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -41,6 +41,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { QuotientGitHub } from "./QuotientGitHub";
+import { QuotientNetwork } from "./QuotientNetwork";
 import { QuotientSettings } from "./QuotientSettings";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -67,48 +68,70 @@ export function SettingsProviderAccountsRouteScreen() {
         ) : (
           selectedTargets.map((environment) => {
             const providers = managedProviders(environment, providersByEnvironment);
+            const orchestrators = providers.filter(
+              (provider) => provider.orchestratorModel !== undefined,
+            );
+            const quotient = providers.filter(
+              (provider) => provider.driver === "quotient" && provider.enabled,
+            );
+            const titleSuffix = selectedTargets.length > 1 ? environment.label : undefined;
+            const sectionTitle = (title: string) =>
+              titleSuffix ? `${title} · ${titleSuffix}` : title;
             return (
-              <SettingsSection key={environment.environmentId} title={environment.label}>
-                {providers
-                  .filter((provider) => provider.orchestratorModel !== undefined)
-                  .map((provider) => (
-                    <OrchestratorModelSetting
-                      key={provider.instanceId}
-                      environment={environment}
-                      provider={provider}
-                    />
-                  ))}
-                {providers
-                  .filter((provider) => provider.driver === "quotient" && provider.enabled)
-                  .map((provider) => (
-                    <QuotientGitHub
-                      key={`github:${provider.instanceId}`}
-                      environment={environment}
-                      instanceId={provider.instanceId}
-                    />
-                  ))}
-                {providers
-                  .filter((provider) => provider.driver === "quotient" && provider.enabled)
-                  .map((provider) => (
-                    <QuotientSettings
-                      key={`settings:${provider.instanceId}`}
-                      environment={environment}
-                      instanceId={provider.instanceId}
-                    />
-                  ))}
-                {!permittedEnvironments.has(environment.environmentId) ? (
-                  <View className="gap-1 p-4">
-                    <Text className="text-base text-foreground">
-                      <T>Limited permissions</T>
-                    </Text>
-                    <Text className="text-sm text-foreground-muted">
-                      {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
-                    </Text>
-                  </View>
-                ) : (
-                  <EnvironmentProviders environment={environment} providers={providers} />
-                )}
-              </SettingsSection>
+              <Fragment key={environment.environmentId}>
+                <SettingsSection title={environment.label}>
+                  {!permittedEnvironments.has(environment.environmentId) ? (
+                    <View className="gap-1 p-4">
+                      <Text className="text-base text-foreground">
+                        <T>Limited permissions</T>
+                      </Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
+                      </Text>
+                    </View>
+                  ) : (
+                    <EnvironmentProviders environment={environment} providers={providers} />
+                  )}
+                </SettingsSection>
+                {orchestrators.length > 0 ? (
+                  <SettingsSection title={sectionTitle(gt`Orchestrator model`)}>
+                    {orchestrators.map((provider) => (
+                      <OrchestratorModelSetting
+                        key={provider.instanceId}
+                        environment={environment}
+                        provider={provider}
+                      />
+                    ))}
+                  </SettingsSection>
+                ) : null}
+                {quotient.length > 0 ? (
+                  <SettingsSection title={sectionTitle(gt`GitHub`)}>
+                    {quotient.map((provider) => (
+                      <QuotientGitHub
+                        key={provider.instanceId}
+                        environment={environment}
+                        instanceId={provider.instanceId}
+                      />
+                    ))}
+                  </SettingsSection>
+                ) : null}
+                {quotient.map((provider) => (
+                  <QuotientNetwork
+                    key={provider.instanceId}
+                    environment={environment}
+                    instanceId={provider.instanceId}
+                    titleSuffix={titleSuffix}
+                  />
+                ))}
+                {quotient.map((provider) => (
+                  <QuotientSettings
+                    key={provider.instanceId}
+                    environment={environment}
+                    instanceId={provider.instanceId}
+                    titleSuffix={titleSuffix}
+                  />
+                ))}
+              </Fragment>
             );
           })
         )}
@@ -341,8 +364,9 @@ function OrchestratorModelSetting({
   const value = active?.name ?? provider.orchestratorModel ?? label;
   return (
     <View className="gap-2 p-4">
-      <Text className="text-base text-foreground">{label}</Text>
-      <Text className="text-sm text-foreground-muted">{gt`Coordinates Efficient and Fast from the next Orchestrator turn.`}</Text>
+      <Text className="text-sm text-foreground-muted">
+        {gt`The model that plans work and delegates it. Applies from your next message.`}
+      </Text>
       {canWrite && !pending && models.length > 0 ? (
         <Menu
           title={label}

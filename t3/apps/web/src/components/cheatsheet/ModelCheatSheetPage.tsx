@@ -11,10 +11,11 @@ import type {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ExternalLinkIcon, PlusIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
@@ -29,7 +30,9 @@ import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { providerLabel, statusLabel } from "./cheatSheet.logic";
 import { DetailBlock, ExpandRow, TabIntro } from "./ExpandRow";
 import { BriefsTab, GuideProposals, GuidesTab } from "./PromptingTab";
 
@@ -60,7 +63,7 @@ export function useModelCheatSheetTarget(): Target | null {
   return null;
 }
 
-/** Everything waiting for review or research, for the sidebar badge. */
+/** Everything waiting for review, for the sidebar badge. */
 export function useModelCheatSheetPendingCount(): number {
   const target = useModelCheatSheetTarget();
   const { data } = useEnvironmentQuery(
@@ -71,15 +74,8 @@ export function useModelCheatSheetPendingCount(): number {
           input: { instanceId: target.instanceId },
         }),
   );
-  return data
-    ? data.pendingCount +
-        data.research.dueModels +
-        data.prompting.pendingCount +
-        data.prompting.dueGuides
-    : 0;
+  return data ? data.pendingCount + data.prompting.pendingCount : 0;
 }
-
-const compact = new Intl.NumberFormat(undefined, { notation: "compact" });
 
 function pendingOf(card: ModelCheatSheetCard) {
   return (
@@ -153,6 +149,7 @@ export function ModelCheatSheetPage() {
           {data ? <ResearchButton sheet={data} canWrite={canWrite} apply={apply} /> : null}
           <AppRouteModalClose />
         </header>
+        {data ? <ResearchUnavailable sheet={data} canWrite={canWrite} /> : null}
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
             {target === null ? (
@@ -179,6 +176,8 @@ export function ModelCheatSheetPage() {
   );
 }
 
+const RESEARCH_REASON_ID = "cheatsheet-research-reason";
+
 function ResearchButton({
   sheet,
   canWrite,
@@ -188,22 +187,17 @@ function ResearchButton({
   readonly canWrite: boolean;
   readonly apply: Apply;
 }) {
-  const gt = useGT();
   const [starting, setStarting] = useState(false);
   const { research } = sheet;
   const due = research.dueModels + sheet.prompting.dueGuides;
   const running = research.running || starting;
+  const unavailable = !canWrite || due === 0 || research.blockedReason !== null;
   return (
     <Button
       size="sm"
       variant={due > 0 && !running ? "default" : "outline"}
-      disabled={!canWrite || running || due === 0 || research.blockedReason !== null}
-      title={
-        research.blockedReason ??
-        (due === 0
-          ? gt`Everything was researched in the last ${{ days: sheet.limits.researchDueDays }} days.`
-          : gt`Look up models and prompting guides online. Findings wait for your review.`)
-      }
+      disabled={running || unavailable}
+      aria-describedby={unavailable && !running ? RESEARCH_REASON_ID : undefined}
       onClick={() => {
         setStarting(true);
         void apply({ action: "research.start" }).finally(() => setStarting(false));
@@ -211,6 +205,31 @@ function ResearchButton({
     >
       {running ? <T>Researching…</T> : <T>Research</T>}
     </Button>
+  );
+}
+
+/** Why Research is off, as visible text: a disabled button shows no tooltip. */
+function ResearchUnavailable({
+  sheet,
+  canWrite,
+}: {
+  readonly sheet: ModelCheatSheet;
+  readonly canWrite: boolean;
+}) {
+  const gt = useGT();
+  const { research } = sheet;
+  if (research.running) return null;
+  const reason = !canWrite
+    ? gt`You don't have permission to start research.`
+    : (research.blockedReason ??
+      (research.dueModels + sheet.prompting.dueGuides === 0
+        ? gt`Research is off: everything was researched in the last ${{ days: sheet.limits.researchDueDays }} days.`
+        : null));
+  if (reason === null) return null;
+  return (
+    <p id={RESEARCH_REASON_ID} className="border-b px-5 py-1.5 text-muted-foreground text-xs">
+      {reason}
+    </p>
   );
 }
 
@@ -228,11 +247,32 @@ function ResearchStatus({ sheet }: { readonly sheet: ModelCheatSheet }) {
         {research.running
           ? gt`Research is running. Findings will appear here.`
           : due > 0 && dueGuides > 0
-            ? gt`${{ due }} models and ${{ guides: dueGuides }} guides are due for research`
+            ? gt`Due for research: ${plural(
+                { count: due },
+                { one: part`${{ count: due }} model`, other: part`${{ count: due }} models` },
+              )} and ${plural(
+                { count: dueGuides },
+                {
+                  one: part`${{ guides: dueGuides }} guide`,
+                  other: part`${{ guides: dueGuides }} guides`,
+                },
+              )}`
             : due > 0
-              ? gt`${{ due }} models are due for research`
+              ? gt`${plural(
+                  { count: due },
+                  {
+                    one: part`${{ count: due }} model is due for research`,
+                    other: part`${{ count: due }} models are due for research`,
+                  },
+                )}`
               : dueGuides > 0
-                ? gt`${{ guides: dueGuides }} guides are due for research`
+                ? gt`${plural(
+                    { count: dueGuides },
+                    {
+                      one: part`${{ guides: dueGuides }} guide is due for research`,
+                      other: part`${{ guides: dueGuides }} guides are due for research`,
+                    },
+                  )}`
                 : gt`Research is up to date: everything was researched in the last ${{ days: research.dueDays }} days`}
       </span>
       <span className="text-muted-foreground text-xs">
@@ -294,7 +334,7 @@ function ReviewTab({
               <header className="flex flex-wrap items-baseline gap-2 border-b px-3 py-2">
                 <span className="font-medium text-sm">{card.name}</span>
                 <span className="font-mono text-muted-foreground text-xs">
-                  {card.provider} · {card.model}
+                  {providerLabel(card.provider)} · {card.model}
                 </span>
               </header>
               <ul className="flex flex-col divide-y">
@@ -424,7 +464,7 @@ function ModelsTab({
                   <span className="min-w-0 flex-1 text-muted-foreground text-sm">
                     {card.name}{" "}
                     <span className="font-mono text-xs">
-                      {card.provider} · {card.model}
+                      {providerLabel(card.provider)} · {card.model}
                     </span>
                   </span>
                   {canWrite ? <BlockButton card={card} apply={apply} /> : null}
@@ -514,40 +554,14 @@ function ModelRow({
   const weaknesses = approved.filter((item) => item.kind === "weakness").length;
   const notes = card.notes.filter((note) => note.status === "approved" && visibleNote(note)).length;
   const pending = pendingOf(card);
-  const [starting, setStarting] = useState(false);
-  const summary = [
-    costLabel(card, gt),
-    card.contextTokens ? gt`${{ tokens: compact.format(card.contextTokens.value) }} context` : null,
-    card.vision?.value ? gt`reads images` : null,
-    knownLabel(strengths, weaknesses, notes, gt),
-  ].filter((entry) => entry !== null);
+  const summary = [costLabel(card, gt), knownLabel(strengths, weaknesses, notes, gt)].filter(
+    (entry) => entry !== null,
+  );
   return (
     <ExpandRow
       title={card.name}
-      subtitle={`${card.provider} · ${card.model}`}
+      subtitle={`${providerLabel(card.provider)} · ${card.model}`}
       meta={summary.join(" · ")}
-      trailing={
-        canWrite ? (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={sheet.research.running || starting || sheet.research.blockedReason !== null}
-            title={
-              sheet.research.blockedReason ??
-              gt`Research only this model now, even if it was researched recently.`
-            }
-            onClick={() => {
-              setStarting(true);
-              void apply({
-                action: "research.start",
-                model: { provider: card.provider, model: card.model },
-              }).finally(() => setStarting(false));
-            }}
-          >
-            {starting ? <T>Researching…</T> : <T>Research</T>}
-          </Button>
-        ) : null
-      }
       badges={
         <>
           {pending > 0 ? <Badge variant="info">{gt`${{ count: pending }} to review`}</Badge> : null}
@@ -561,11 +575,6 @@ function ModelRow({
               <T>Not offered</T>
             </Badge>
           )}
-          {card.researchDue ? (
-            <Badge variant="outline">
-              <T>Research due</T>
-            </Badge>
-          ) : null}
         </>
       }
     >
@@ -577,6 +586,46 @@ function ModelRow({
         apply={apply}
       />
     </ExpandRow>
+  );
+}
+
+function ModelResearchButton({
+  card,
+  sheet,
+  apply,
+}: {
+  readonly card: ModelCheatSheetCard;
+  readonly sheet: ModelCheatSheet;
+  readonly apply: Apply;
+}) {
+  const gt = useGT();
+  const [starting, setStarting] = useState(false);
+  const { blockedReason, running } = sheet.research;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={running || starting || blockedReason !== null}
+        onClick={() => {
+          setStarting(true);
+          void apply({
+            action: "research.start",
+            model: { provider: card.provider, model: card.model },
+          }).finally(() => setStarting(false));
+        }}
+      >
+        {starting ? <T>Researching…</T> : <T>Research</T>}
+      </Button>
+      <span className="text-muted-foreground text-xs">
+        {blockedReason ??
+          (running
+            ? gt`Research is running.`
+            : card.researchDue
+              ? gt`Research is due for this model.`
+              : gt`Research only this model now, even if it was researched recently.`)}
+      </span>
+    </div>
   );
 }
 
@@ -750,6 +799,8 @@ function ModelDetail({
       <MeasuredTable card={card} />
       <RoutingHistory card={card} />
 
+      {canWrite ? <ModelResearchButton card={card} sheet={sheet} apply={apply} /> : null}
+
       <footer className="flex flex-wrap items-center gap-2 border-t pt-3">
         {canWrite ? <BlockButton card={card} apply={apply} /> : null}
         {canWrite ? <CopyFrom card={card} sheet={sheet} apply={apply} /> : null}
@@ -847,7 +898,7 @@ function ReviewActions({
   }
   // Approved rows keep their actions out of the way until hovered or focused.
   return (
-    <span className="flex shrink-0 gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+    <span className="pointer-events-none flex shrink-0 gap-1 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
       <Button size="xs" variant="ghost-muted" onClick={onEdit}>
         <T>Edit</T>
       </Button>
@@ -1018,7 +1069,10 @@ function NoteRow({
           ) : null}
         </span>
       </span>
-      {canWrite && (note.scopeMissing || note.scope !== null) ? (
+      {canWrite &&
+      (note.scopeMissing ||
+        note.scope !== null ||
+        projects.some((candidate) => !candidate.missing)) ? (
         <ScopeSelect
           value={note.scope}
           projects={projects}
@@ -1258,17 +1312,30 @@ function CopyFrom({
       (other.notes.length > 0 || other.items.length > 0),
   );
   if (sources.length === 0) return null;
-  const label = gt`Copy notes from…`;
+  const label = gt`Copy notes and findings from…`;
+  const copy = async (source: ModelCheatSheetCard) => {
+    const message = `${gt`Copy notes and findings from ${{ source: source.name }} to ${{ target: card.name }}?`}\n${gt`The copies wait in Review until you approve them.`}`;
+    const confirmed = (await requestConfirmDialog(message)) ?? window.confirm(message);
+    if (!confirmed) return;
+    const copied = await apply({
+      action: "copy",
+      from: { provider: card.provider, model: source.model },
+      to: { provider: card.provider, model: card.model },
+    });
+    if (copied) {
+      toastManager.add({
+        type: "success",
+        title: gt`Copied notes and findings`,
+        description: gt`The copies are waiting in Review.`,
+      });
+    }
+  };
   return (
     <Select
       value={null}
       onValueChange={(model) => {
-        if (model)
-          void apply({
-            action: "copy",
-            from: { provider: card.provider, model },
-            to: { provider: card.provider, model: card.model },
-          });
+        const source = sources.find((candidate) => candidate.model === model);
+        if (source) void copy(source);
       }}
     >
       <SelectTrigger aria-label={label} size="sm" className="w-auto">
@@ -1345,7 +1412,13 @@ function MeasuredTable({ card }: { readonly card: ModelCheatSheetCard }) {
       )}
       {measured.rateLimitHits > 0 ? (
         <p className="text-muted-foreground text-xs">
-          {gt`Rate-limited ${{ count: measured.rateLimitHits }} times`}
+          {gt`${plural(
+            { count: measured.rateLimitHits },
+            {
+              one: part`Rate-limited ${{ count: measured.rateLimitHits }} time`,
+              other: part`Rate-limited ${{ count: measured.rateLimitHits }} times`,
+            },
+          )}`}
         </p>
       ) : null}
     </details>
@@ -1354,6 +1427,7 @@ function MeasuredTable({ card }: { readonly card: ModelCheatSheetCard }) {
 
 function RoutingHistory({ card }: { readonly card: ModelCheatSheetCard }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const m = useMessages();
   if (card.routing.length === 0) return null;
   return (
     <details className="text-sm">
@@ -1368,7 +1442,7 @@ function RoutingHistory({ card }: { readonly card: ModelCheatSheetCard }) {
             </span>
             <span className="min-w-0 flex-1 break-words">{entry.reason}</span>
             <Badge variant={entry.status === "ok" ? "success" : "warning"} size="sm">
-              {entry.status}
+              {statusLabel(entry.status, m)}
             </Badge>
           </li>
         ))}

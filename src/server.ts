@@ -143,6 +143,11 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         if (req.method === 'GET') return json(res, 200, await githubAuth.view());
         if (req.method === 'POST') return json(res, 200, await githubAuth.handle(githubAuthAction.parse(await body(req))));
       }
+      if (req.url === '/settings/network') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'GET') return json(res, 200, await engine.networkView());
+        if (req.method === 'PUT') return json(res, 200, await engine.updateNetwork(await body(req)));
+      }
       if (req.method === 'PATCH' && req.url === '/settings/orchestrator') {
         const { model } = z.object({ model: z.string().min(1) }).strict().parse(await body(req));
         engine.setOrchestratorModel(model);

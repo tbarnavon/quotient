@@ -465,6 +465,8 @@ import {
 import {
   QuotientGitHubAction,
   QuotientGitHubView,
+  QuotientNetworkChange,
+  QuotientNetworkView,
   QuotientSettingsChange,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -734,6 +736,8 @@ export const WS_METHODS = {
   serverUpdateQuotientSettings: "server.updateQuotientSettings",
   serverGetQuotientGitHub: "server.getQuotientGitHub",
   serverUpdateQuotientGitHub: "server.updateQuotientGitHub",
+  serverGetQuotientNetwork: "server.getQuotientNetwork",
+  serverUpdateQuotientNetwork: "server.updateQuotientNetwork",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1436,6 +1440,18 @@ const WsServerGetQuotientGitHubRpc = Rpc.make(WS_METHODS.serverGetQuotientGitHub
 const WsServerUpdateQuotientGitHubRpc = Rpc.make(WS_METHODS.serverUpdateQuotientGitHub, {
   payload: Schema.Struct({ instanceId: ProviderInstanceId, action: QuotientGitHubAction }),
   success: QuotientGitHubView,
+  error: QuotientSettingsRpcError,
+});
+
+const WsServerGetQuotientNetworkRpc = Rpc.make(WS_METHODS.serverGetQuotientNetwork, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId }),
+  success: QuotientNetworkView,
+  error: QuotientSettingsRpcError,
+});
+
+const WsServerUpdateQuotientNetworkRpc = Rpc.make(WS_METHODS.serverUpdateQuotientNetwork, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, change: QuotientNetworkChange }),
+  success: QuotientNetworkView,
   error: QuotientSettingsRpcError,
 });
 
@@ -2985,6 +3001,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateQuotientSettingsRpc,
   WsServerGetQuotientGitHubRpc,
   WsServerUpdateQuotientGitHubRpc,
+  WsServerGetQuotientNetworkRpc,
+  WsServerUpdateQuotientNetworkRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

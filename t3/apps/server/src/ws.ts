@@ -1244,6 +1244,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverUpdateQuotientSettings,
   WS_METHODS.serverGetQuotientGitHub,
   WS_METHODS.serverUpdateQuotientGitHub,
+  WS_METHODS.serverGetQuotientNetwork,
+  WS_METHODS.serverUpdateQuotientNetwork,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2610,6 +2612,23 @@ export const layerServerConfigWsRpc = (options: {
             return yield* new QuotientSettingsError({ detail: noQuotientSettings });
           }
           return yield* instance.updateQuotientGitHub(action);
+        }),
+        [WS_METHODS.serverGetQuotientNetwork]: Effect.fnUntraced(function* ({ instanceId }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientNetwork) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.readQuotientNetwork();
+        }),
+        [WS_METHODS.serverUpdateQuotientNetwork]: Effect.fnUntraced(function* ({
+          instanceId,
+          change,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.updateQuotientNetwork) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.updateQuotientNetwork(change);
         }),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */

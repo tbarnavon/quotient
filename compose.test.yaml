@@ -32,7 +32,22 @@ services:
     volumes:
       - *projects
       - *scratch
+      - gateway:/gateway
       - /var/run/docker.sock:/var/run/docker.sock
+  gateway:
+    build:
+      <<: *test-build
+      target: gateway
+    init: true
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - gateway:/gateway
+    # Its own network: it reaches the internet, but no other Quotient service.
+    networks: [egress]
   orchestrator:
     build:
       <<: *test-build
@@ -79,5 +94,7 @@ volumes:
   credentials:
   sessions:
   fork-state:
+  gateway:
 networks:
   client:
+  egress:

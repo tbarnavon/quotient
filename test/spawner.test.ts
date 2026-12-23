@@ -6,12 +6,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { configSchema } from '../src/config.js';
-import { containerArgs, DockerSpawner, SpawnerClient, spawnerServer, installationId, workspace, protectWorkspace, type CommandResult } from '../src/spawner.js';
+import { containerArgs, gatewaySource, DockerSpawner, SpawnerClient, spawnerServer, installationId, workspace, protectWorkspace, type CommandResult } from '../src/spawner.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LinuxSessions, sessionEnv, syncClaudeLogin } from '../src/sessions.js';
 import { Store } from '../src/store.js';
 import { CliProvider } from '../src/providers.js';
+import type { GatewayControl, GatewayState } from '../src/gateway.js';
 
 const ok: CommandResult = { stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false };
 const noImage: CommandResult = { ...ok, exitCode: 1, stderr: 'Error response from daemon: No such image: quotient-project' };
@@ -123,7 +124,7 @@ test('Docker timeout removes the container rather than leaving background execut
   const command = calls.find(args => args[0] === 'exec')!;
   assert.equal(command[command.indexOf('--signal=KILL') + 1], '0.1s');
   assert.equal(command.at(-1), 'sleep 100');
-  assert.deepEqual(calls.at(-1), ['rm', '-f', create[create.indexOf('--name') + 1]]);
+  assert.deepEqual(calls.at(-1), ['rm', '-f', '-v', create[create.indexOf('--name') + 1]]);
   await assert.rejects(spawner.action({ action: 'stop', id }), /Unknown sandbox/);
 });
 
@@ -135,7 +136,7 @@ test('Docker recovery and container names are scoped to one installation', async
   assert.notEqual(args[args.indexOf('--name') + 1], other[other.indexOf('--name') + 1]);
   const label = args.find(arg => arg.startsWith('quotient.installation='))!;
   await new DockerSpawner(config, async request => { calls.push(request); return { ...ok, stdout: request[0] === 'ps' ? 'abcdef123456\n' : '' }; }, first).recover();
-  assert.deepEqual(calls, [['ps', '-aq', '--filter', 'label=quotient.managed=true', '--filter', `label=${label}`], ['rm', '-f', 'abcdef123456']]);
+  assert.deepEqual(calls, [['ps', '-aq', '--filter', 'label=quotient.managed=true', '--filter', `label=${label}`], ['rm', '-f', '-v', 'abcdef123456']]);
   await assert.rejects(new DockerSpawner(config, async request => ({ ...ok, stdout: request[0] === 'ps' ? 'invalid-container' : '' }), second).recover(), /Invalid Docker container/);
 });
 
@@ -266,6 +267,83 @@ test('packages install without workspace access and later sandboxes use the save
   await assert.rejects(install(other, ['jq']), /shutting down/);
 });
 
+function fakeGateway(blocked: string[] = []) {
+  const states: GatewayState[] = [];
+  const control: GatewayControl & { down: boolean } = {
+    down: false,
+    async setState(state) { if (control.down) throw new Error('ECONNREFUSED'); states.push(structuredClone(state)); },
+    async takeBlocked() { return blocked.splice(0); },
+  };
+  return { states, control, blocked };
+}
+
+test('a sandbox mounts only its own gateway folder and a disk cache, and reports what was refused', async t => {
+  const dir = await root(t), project = join(dir, 'project'), scratch = join(dir, 'scratch');
+  await mkdir(project); await mkdir(join(scratch, 'a'), { recursive: true });
+  const config = configSchema.parse({ workspace_roots: [project], scratch_root: scratch, gateway: { directory: '/gateway' } });
+  const calls: string[][] = [], gateway = fakeGateway();
+  const spawner = new DockerSpawner(config, async args => { calls.push(args); return args[0] === 'image' ? noImage : ok; }, 'test', undefined, gateway.control);
+  const policy = { global: ['pypi.org'], projects: { [project]: ['registry.npmjs.org'] } };
+  assert.deepEqual(await spawner.action({ action: 'network', policy }), { available: true });
+  const one = randomUUID(), two = randomUUID();
+  await spawner.action({ action: 'create', id: one, chat_id: one, role: 'orchestrator', workspace: project, uid: 200001 });
+  await spawner.action({ action: 'create', id: two, chat_id: two, role: 'orchestrator', workspace: join(scratch, 'a'), uid: 200002 });
+  // The folder is registered before Docker is asked to mount it.
+  assert.deepEqual(gateway.states.at(-1), { policy, sandboxes: { [one]: project, [two]: 'scratch' } });
+  const run = calls.find(args => args[0] === 'run')!;
+  const mounts = run.filter((_, index) => run[index - 1] === '--mount');
+  assert.deepEqual(mounts.slice(1), [`type=bind,src=/gateway/${one},dst=/run/quotient,readonly`, 'type=volume,dst=/var/cache/quotient']);
+  assert.doesNotMatch(mounts.join(' '), new RegExp(two));
+  assert.equal(run[run.indexOf('--network') + 1], 'none'); assert.ok(run.includes('--read-only'));
+  const env = Object.fromEntries(run.filter((_, index) => run[index - 1] === '--env').map(entry => [entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)]));
+  assert.equal(env.HOME, '/var/cache/quotient/home'); assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:3128');
+  assert.equal(env.npm_config_audit, 'false'); assert.equal(env.npm_config_fund, 'false');
+  assert.match(env.JAVA_TOOL_OPTIONS!, /-Duser\.home=\/var\/cache\/quotient\/home .*-Djavax\.net\.ssl\.trustStore=\/run\/quotient\/truststore\.p12/);
+  assert.equal(run.at(-3), 'sh'); assert.match(run.at(-1)!, /forward\.mjs/); assert.equal(run.at(-4), config.spawner.image);
+  assert.deepEqual(calls.find(args => args[0] === 'exec')!.slice(1, 3), ['--user', '0:0']);
+
+  gateway.blocked.push('a.example.com', 'a.example.com', 'b.example.com');
+  const result = await spawner.action({ action: 'exec', id: one, command: 'curl' }) as CommandResult;
+  assert.deepEqual(result.blocked_domains, ['a.example.com', 'b.example.com']);
+  assert.ok(!('blocked_domains' in (await spawner.action({ action: 'exec', id: one, command: 'true' }) as object)));
+  await spawner.action({ action: 'stop', id: one });
+  assert.deepEqual(Object.keys(gateway.states.at(-1)!.sandboxes), [two]);
+  assert.ok(calls.at(-1)!.includes('-v'));
+  await spawner.close();
+});
+
+test('without a gateway that answers, sandboxes start and run with no network', async t => {
+  const dir = await root(t), gateway = fakeGateway(); gateway.control.down = true;
+  for (const [config, control] of [[configSchema.parse({ workspace_roots: [dir], gateway: { directory: '/gateway' } }), gateway.control], [configSchema.parse({ workspace_roots: [dir] }), undefined]] as const) {
+    const calls: string[][] = [];
+    const spawner = new DockerSpawner(config, async args => { calls.push(args); return args[0] === 'image' ? noImage : ok; }, 'test', undefined, control);
+    const id = randomUUID();
+    assert.deepEqual(await spawner.action({ action: 'network' }), { available: false });
+    await spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: dir, uid: 200001 });
+    assert.equal((await spawner.action({ action: 'exec', id, command: 'pwd' }) as CommandResult).exitCode, 0);
+    const run = calls.find(args => args[0] === 'run')!;
+    assert.equal(run.filter(arg => arg === '--mount').length, 1);
+    assert.deepEqual(run.slice(-2), ['sleep', 'infinity']); assert.ok(run.includes('HOME=/tmp/home'));
+    assert.equal(calls.filter(args => args[0] === 'exec').length, 1);
+    await spawner.close();
+  }
+});
+
+test('a containerized spawner mounts the sandbox folder of the gateway volume it finds on itself', async t => {
+  const dir = await root(t), projects = join(dir, 'projects'), scratch = join(dir, 'scratch');
+  await mkdir(projects); await mkdir(scratch);
+  const config = configSchema.parse({ workspace_roots: [projects], scratch_root: scratch, gateway: { directory: '/gateway' } });
+  const calls: string[][] = [], gateway = fakeGateway();
+  const mounts = [{ Type: 'volume', Destination: projects, Name: 'p', RW: true }, { Type: 'volume', Destination: scratch, Name: 's', RW: true }, { Type: 'volume', Destination: '/gateway', Name: 'quotient_gateway', RW: true }];
+  const spawner = new DockerSpawner(config, async args => { calls.push(args); return args[0] === 'image' ? noImage : args[0] === 'inspect' ? { ...ok, stdout: JSON.stringify(mounts) } : ok; }, 'test', 'abcdef123456', gateway.control);
+  await spawner.recover();
+  const id = randomUUID();
+  await spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: projects, uid: 200001 });
+  assert.ok(calls.find(args => args[0] === 'run')!.includes(`type=volume,src=quotient_gateway,dst=/run/quotient,volume-nocopy,volume-subpath=${id},readonly`));
+  assert.throws(() => gatewaySource('/a,b', id), /Unsafe/);
+  await spawner.close();
+});
+
 test('native Linux boundary permits workspace files and rejects outside paths, symlinks, truncation and rename', async t => {
   if (process.platform !== 'linux') return t.skip('Linux kernel boundary');
   const dir = await root(t), project = join(dir, 'project'), home = join(dir, 'home'), launcher = join(dir, 'session');
@@ -360,4 +438,11 @@ test('Claude logins stay in step between the shared home and a session copy', as
     assert.equal(readFileSync(path(shared), 'utf8'), login('r2', 2000));
     assert.equal(readFileSync(path(session), 'utf8'), login('r2', 2000));
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('simultaneous creations cannot take more than the sandbox slots of a chat', async t => {
+  const dir = await root(t), chat = randomUUID();
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => args[0] === 'image' ? noImage : ok);
+  const results = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => spawner.action({ action: 'create', id: randomUUID(), chat_id: chat, role: 'orchestrator', workspace: dir, uid: 200001 + i })));
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
 });

@@ -9,6 +9,8 @@ import { z } from 'zod';
 import type { Config } from './config.js';
 import { authorized, body, failure, HttpError, json, post } from './http.js';
 import { killGroup } from './process.js';
+import { gatewayControl, type GatewayControl } from './gateway.js';
+import type { NetworkPolicy } from './network-rules.js';
 
 export async function workspace(path: string, roots: string[]): Promise<string> {
   const canonical = await realpath(path);
@@ -26,7 +28,7 @@ export async function workspace(path: string, roots: string[]): Promise<string> 
   throw new HttpError(403, 'Workspace is outside configured roots');
 }
 export async function protectWorkspace(path: string, config: Config, stateDirectory = config.data_dir): Promise<void> {
-  for (const configured of [config.data_dir, stateDirectory, config.sessions.home_root, config.sessions.credential_home, config.knowledge_dir, ...(process.env.GH_CONFIG_DIR ? [process.env.GH_CONFIG_DIR] : []), ...config.accounts.map(a => a.credential_home)]) {
+  for (const configured of [config.data_dir, stateDirectory, config.sessions.home_root, config.sessions.credential_home, config.knowledge_dir, ...(config.gateway ? [config.gateway.directory] : []), ...(process.env.GH_CONFIG_DIR ? [process.env.GH_CONFIG_DIR] : []), ...config.accounts.map(a => a.credential_home)]) {
     let parent = resolve(configured), suffix: string[] = [], base: string;
     for (;;) {
       try { base = join(await realpath(parent), ...suffix); break; }
@@ -39,7 +41,8 @@ export async function protectWorkspace(path: string, config: Config, stateDirect
     if ((!rel.startsWith('..') && !isAbsolute(rel)) || (!inverse.startsWith('..') && !isAbsolute(inverse))) throw new HttpError(403, 'Workspace overlaps protected state, knowledge or credentials');
   }
 }
-export type CommandResult = { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; truncated: boolean };
+/** `blocked_domains` are hosts the gateway refused the sandbox since its last command. */
+export type CommandResult = { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; truncated: boolean; blocked_domains?: string[] };
 export type DockerRunner = (args: string[], timeout: number, signal?: AbortSignal) => Promise<CommandResult>;
 export const dockerRun: DockerRunner = async (args, timeout, signal) => {
   signal?.throwIfAborted();
@@ -76,14 +79,44 @@ function workspaceMount(path: string, volumes?: ReadonlyMap<string, string>): st
   }
   throw new Error('Workspace is outside the configured Docker volumes');
 }
-export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, string>, image = config.spawner.image): string[] {
+const cache = '/var/cache/quotient', gatewayMount = '/run/quotient', proxyPort = 3128;
+/** Points common tools at the forwarder and the gateway's CA, without touching project files. */
+function networkEnv(): Record<string, string> {
+  const home = `${cache}/home`, proxy = `http://127.0.0.1:${proxyPort}`, local = 'localhost,127.0.0.1,::1', ca = `${gatewayMount}/bundle.pem`;
+  return {
+    // Caches follow HOME onto the disk volume; /tmp is too small for them.
+    HOME: home, TMPDIR: `${cache}/tmp`, NPM_CONFIG_PREFIX: `${home}/.local`, PYTHONUSERBASE: `${home}/.local`, XDG_CACHE_HOME: `${home}/.cache`, GEM_HOME: `${home}/.gem`,
+    PATH: `${home}/.local/bin:${home}/.cargo/bin:${home}/go/bin:${home}/.gem/bin:/usr/local/bin:/usr/bin:/bin`,
+    HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, NO_PROXY: local, no_proxy: local,
+    SSL_CERT_FILE: ca, CURL_CA_BUNDLE: ca, GIT_SSL_CAINFO: ca, PIP_CERT: ca, REQUESTS_CA_BUNDLE: ca, CARGO_HTTP_CAINFO: ca,
+    NODE_EXTRA_CA_CERTS: `${gatewayMount}/ca.pem`, NODE_USE_ENV_PROXY: '1',
+    // npm's audit and fund checks POST, which the gateway refuses.
+    npm_config_audit: 'false', npm_config_fund: 'false', npm_config_update_notifier: 'false', pnpm_config_store_dir: `${home}/.pnpm-store`,
+    YARN_HTTP_PROXY: proxy, YARN_HTTPS_PROXY: proxy, YARN_HTTPS_CA_FILE_PATH: ca, YARN_ENABLE_TELEMETRY: '0',
+    GOPROXY: 'https://proxy.golang.org', DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+    // Sandbox uids have no passwd entry, so Java would not find HOME by itself.
+    JAVA_TOOL_OPTIONS: [`-Duser.home=${home}`, ...['http', 'https'].flatMap(p => [`-D${p}.proxyHost=127.0.0.1`, `-D${p}.proxyPort=${proxyPort}`]), '-Dhttp.nonProxyHosts=localhost|127.*|[::1]',
+      `-Djavax.net.ssl.trustStore=${gatewayMount}/truststore.p12`, '-Djavax.net.ssl.trustStorePassword=changeit', '-Djavax.net.ssl.trustStoreType=PKCS12'].join(' '),
+  };
+}
+/** The gateway creates one folder per sandbox; only that folder is mounted, so a sandbox sees no other socket. */
+export function gatewaySource(directory: string, id: string, volume?: string): string {
+  if (volume) return `type=volume,src=${volume},dst=${gatewayMount},volume-nocopy,volume-subpath=${id},readonly`;
+  if (/[,\n]/.test(directory)) throw new Error('Unsafe gateway directory');
+  return `type=bind,src=${join(directory, id)},dst=${gatewayMount},readonly`;
+}
+export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, string>, image = config.spawner.image, gateway?: string): string[] {
+  const env = gateway ? networkEnv() : { HOME: '/tmp/home', NPM_CONFIG_PREFIX: '/tmp/home/.local', PYTHONUSERBASE: '/tmp/home/.local', XDG_CACHE_HOME: '/tmp/home/.cache', PATH: '/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin' };
   // --init reaps finished background processes. Left as zombies, they would use up the process limit.
   return ['run', '--detach', '--init', '--name', containerName(installation, id), '--label', 'quotient.managed=true', '--label', `quotient.installation=${installation}`,
     '--network', config.spawner.network, '--cpus', '1', '--memory', '1g', '--memory-swap', '1g', '--pids-limit', '128',
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
     '--user', `${uid}:${config.spawner.gid}`, '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
     '--mount', workspaceMount(path, volumes), '--workdir', path,
-    '--env', 'HOME=/tmp/home', '--env', 'NPM_CONFIG_PREFIX=/tmp/home/.local', '--env', 'PYTHONUSERBASE=/tmp/home/.local', '--env', 'XDG_CACHE_HOME=/tmp/home/.cache', '--env', 'PATH=/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin', image, 'sleep', 'infinity'];
+    // The cache volume is anonymous, so `rm -v` deletes it with the sandbox.
+    ...(gateway ? ['--mount', gateway, '--mount', `type=volume,dst=${cache}`] : []),
+    ...Object.entries(env).flatMap(([name, value]) => ['--env', `${name}=${value}`]), image,
+    ...(gateway ? ['sh', '-c', `while :; do node --v8-pool-size=1 ${gatewayMount}/forward.mjs; sleep 1; done`] : ['sleep', 'infinity'])];
 }
 /** A Debian package name. apt reads a trailing "-" as "remove this package", so it is refused. */
 export const packageList = z.array(z.string().regex(/^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+.]$/, 'Use exact Debian package names')).min(1).max(50);
@@ -107,25 +140,43 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('exec'), id: z.uuid(), command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000) }).strict(),
   z.object({ action: z.literal('stop'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('packages'), workspace: z.string() }).strict(),
+  z.object({ action: z.literal('network'), policy: z.object({ global: z.array(z.string().max(255)), projects: z.record(z.string(), z.array(z.string().max(255))) }).strict().optional() }).strict(),
   z.object({ action: z.literal('install'), workspace: z.string(), packages: packageList, wait_ms: z.number().int().min(0).max(120000) }).strict(),
 ]);
 export class DockerSpawner {
-  private containers = new Map<string, { path: string; chatId: string; role: 'orchestrator' | 'worker'; uid: number; ready: boolean }>();
+  private containers = new Map<string, { path: string; project: string; chatId: string; role: 'orchestrator' | 'worker'; uid: number; ready: boolean; network: boolean }>();
+  /** Held only here and in the gateway: the core sends it again before each new sandbox. */
+  private policy: NetworkPolicy = { global: [], projects: {} };
+  private gatewayVolume?: string;
+  private synced: Promise<unknown> = Promise.resolve();
+  private resync?: NodeJS.Timeout;
   private busy = new Set<string>();
   private workspaceVolumes?: ReadonlyMap<string, string>;
   private installs = new Map<string, { packages: string[]; settled: boolean; done: Promise<InstallResult> }>();
   private closing = new AbortController();
   constructor(private config: Config, private run: DockerRunner = dockerRun, private installation = installationId(config),
-    private volumeContainer = process.env.QUOTIENT_VOLUME_WORKSPACES === '1' ? hostname() : undefined) {}
+    private volumeContainer = process.env.QUOTIENT_VOLUME_WORKSPACES === '1' ? hostname() : undefined,
+    private gateway: GatewayControl | undefined = config.gateway && gatewayControl(config.gateway.directory, 5000)) {}
+  /** Sends the gateway everything it should know; false when there is none or it does not answer. */
+  private syncGateway(): Promise<boolean> {
+    const { gateway } = this;
+    if (!gateway || (this.volumeContainer && !this.gatewayVolume)) return Promise.resolve(false);
+    const next = this.synced.then(() => gateway.setState({ policy: this.policy, sandboxes: Object.fromEntries([...this.containers].map(([id, c]) => [id, c.project])) }))
+      .then(() => true, () => false);
+    this.synced = next;
+    return next;
+  }
   private async remove(id: string): Promise<void> {
     // A busy host can take long to remove a container, and Docker refuses a second removal while the first still runs.
     for (let attempt = 1; ; attempt++) {
-      const result = await this.run(['rm', '-f', containerName(this.installation, id)], 20000);
+      const result = await this.run(['rm', '-f', '-v', containerName(this.installation, id)], 20000);
       if (!result.timedOut && (result.exitCode === 0 || /^Error response from daemon: No such container: /m.test(result.stderr))) break;
       if (attempt === 3 || !(result.timedOut || /already in progress/.test(result.stderr))) throw new Error(`Sandbox cleanup failed: ${result.timedOut ? 'Docker did not answer in time' : result.stderr}`);
       await delay(500);
     }
+    const network = this.containers.get(id)?.network;
     this.containers.delete(id);
+    if (network) await this.syncGateway();
   }
   private async image(name: string): Promise<{ id: string; labels: Record<string, string> } | undefined> {
     const result = await this.run(['image', 'inspect', '--format', '{"id":{{json .Id}},"labels":{{json .Config.Labels}}}', name], 10000);
@@ -135,12 +186,15 @@ export class DockerSpawner {
     return { id: image.id, labels: image.labels ?? {} };
   }
   /** Each project has its own image. Scratch chats, which have no project, share one. */
-  private async projectImage(path: string): Promise<string> {
-    let key = path;
+  private async projectKey(path: string): Promise<string> {
     try {
       const rel = relative(await realpath(this.config.scratch_root), path);
-      if (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) key = 'scratch';
+      if (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) return 'scratch';
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    return path;
+  }
+  private async projectImage(path: string): Promise<string> {
+    const key = await this.projectKey(path);
     return `quotient-project:${createHash('sha256').update(JSON.stringify([this.installation, key])).digest('hex').slice(0, 40)}`;
   }
   private async install(tag: string, requested: string[]): Promise<InstallResult> {
@@ -200,6 +254,10 @@ export class DockerSpawner {
   async action(raw: unknown, signal?: AbortSignal): Promise<unknown> {
     const r = requestSchema.parse(raw);
     if (r.action === 'packages' || r.action === 'install') return await this.packageAction(r);
+    if (r.action === 'network') {
+      if (r.policy) this.policy = r.policy;
+      return { available: await this.syncGateway() };
+    }
     if (this.busy.has(r.id)) throw new HttpError(409, 'Sandbox operation already running');
     this.busy.add(r.id);
     try {
@@ -207,6 +265,8 @@ export class DockerSpawner {
         const path = await workspace(r.workspace, [...this.config.workspace_roots, this.config.scratch_root]);
         await protectWorkspace(path, this.config);
         if (this.volumeContainer && !this.workspaceVolumes) throw new Error('Workspace volumes have not been initialized');
+        // Before the checks below: nothing may wait between them and claiming the slot, or two creations could both pass.
+        const project = await this.projectKey(path);
         const existing = this.containers.get(r.id);
         if (existing) {
           if (existing.path !== path || existing.chatId !== r.chat_id || existing.role !== r.role || existing.uid !== r.uid) throw new HttpError(409, 'Sandbox belongs to another conversation');
@@ -217,13 +277,21 @@ export class DockerSpawner {
         // The core enforces the operator's worker limit from Settings; this is only the hard ceiling.
         const limit = r.role === 'worker' ? 10 : 1;
         if ([...this.containers.values()].filter(c => c.chatId === r.chat_id && c.role === r.role).length >= limit) throw new HttpError(409, 'Per-chat sandbox limit reached');
-        const container = { path, chatId: r.chat_id, role: r.role, uid: r.uid, ready: false };
+        const container = { path, project, chatId: r.chat_id, role: r.role, uid: r.uid, ready: false, network: false };
         this.containers.set(r.id, container);
         try {
           const tag = await this.projectImage(path);
           const image = await this.image(tag) ? tag : this.config.spawner.image;
-          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image), 30000, signal);
+          // Without a gateway that answers, the sandbox starts with no way out at all.
+          container.network = await this.syncGateway();
+          const mount = container.network ? gatewaySource(this.config.gateway?.directory ?? '', r.id, this.gatewayVolume) : undefined;
+          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image, mount), 30000, signal);
           if (result.exitCode !== 0 || result.timedOut) throw new Error(`Sandbox create failed: ${result.stderr}`);
+          if (container.network) {
+            // A new volume belongs to root unless the image has the folder; older project images do not.
+            const writable = await this.run(['exec', '--user', '0:0', containerName(this.installation, r.id), 'chmod', '1777', cache], 10000, signal);
+            if (writable.exitCode !== 0 || writable.timedOut) throw new Error(`Sandbox cache setup failed: ${writable.stderr}`);
+          }
           signal?.throwIfAborted();
           container.ready = true;
           return { id: r.id };
@@ -240,14 +308,19 @@ export class DockerSpawner {
         return { stopped: true };
       }
       if (!container.ready) throw new HttpError(409, 'Sandbox requires cleanup');
-      const result = await this.run(['exec', '--workdir', container.path, containerName(this.installation, r.id), 'timeout', '--signal=KILL', `${r.timeout_ms / 1000}s`, 'bash', '-c', 'mkdir -p "$HOME" && umask 0002 && exec bash -c "$1"', 'quotient-exec', r.command], r.timeout_ms + 5000, signal);
+      // Also restores the socket of a sandbox after a gateway restart.
+      if (container.network) await this.syncGateway();
+      // The forwarder starts with the container; a first command must not get there before it listens.
+      const setup = container.network ? `mkdir -p "$HOME" "$TMPDIR" && { for i in {1..30}; do (: <>/dev/tcp/127.0.0.1/${proxyPort}) 2>/dev/null && break; sleep 0.1; done; }` : 'mkdir -p "$HOME"';
+      const result = await this.run(['exec', '--workdir', container.path, containerName(this.installation, r.id), 'timeout', '--signal=KILL', `${r.timeout_ms / 1000}s`, 'bash', '-c', `${setup} && umask 0002 && exec bash -c "$1"`, 'quotient-exec', r.command], r.timeout_ms + 5000, signal);
+      const blocked = container.network ? await this.gateway!.takeBlocked(r.id).catch(() => []) : [];
       const timedOut = result.timedOut || result.exitCode === 124 || result.exitCode === 137;
       if (timedOut || signal?.aborted) {
         container.ready = false;
         // Keep the command's result. The sandbox stays refused until a later create or stop removes it.
         await this.remove(r.id).catch(error => console.error(String(error)));
       }
-      return { ...result, timedOut };
+      return { ...result, timedOut, ...(blocked.length ? { blocked_domains: [...new Set(blocked)].slice(0, 50) } : {}) };
     } finally { this.busy.delete(r.id); }
   }
   async recover(): Promise<void> {
@@ -267,18 +340,28 @@ export class DockerSpawner {
       }
       if (new Set(volumes.values()).size !== roots.length) throw new Error('Workspace and scratch roots must use distinct Docker volumes');
       this.workspaceVolumes = volumes;
+      const gateway = this.config.gateway && entries.find(entry => entry.Destination === this.config.gateway!.directory);
+      if (gateway && gateway.Type === 'volume' && gateway.Name && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(gateway.Name)) this.gatewayVolume = gateway.Name;
+      else if (this.config.gateway) console.error(`No Docker volume at ${this.config.gateway.directory}; sandboxes get no network`);
     }
     const result = await this.run(['ps', '-aq', '--filter', 'label=quotient.managed=true', '--filter', `label=quotient.installation=${this.installation}`], 10000);
     if (result.exitCode !== 0) throw new Error(`Docker unavailable: ${result.stderr}`);
     const ids = result.stdout.trim().split(/\s+/).filter(Boolean);
     if (ids.some(id => !/^[a-f0-9]{12,64}$/.test(id))) throw new Error('Invalid Docker container id');
     if (ids.length) {
-      const removed = await this.run(['rm', '-f', ...ids], 30000);
+      const removed = await this.run(['rm', '-f', '-v', ...ids], 30000);
       if (removed.exitCode !== 0 || removed.timedOut) throw new Error(`Sandbox recovery cleanup failed: ${removed.stderr}`);
+    }
+    if (this.gateway) {
+      await this.syncGateway();
+      // A restarted gateway gets its sockets and policy back without waiting for the next command.
+      this.resync = setInterval(() => { void this.syncGateway(); }, 10000);
+      this.resync.unref();
     }
   }
   async close(): Promise<void> {
     this.closing.abort(new Error('Spawner is shutting down'));
+    clearInterval(this.resync);
     await Promise.all([...this.installs.values()].map(job => job.done));
     for (const [id, container] of this.containers) {
       container.ready = false;
@@ -292,6 +375,8 @@ export interface Sandbox {
   stop(id: string): Promise<void>;
   packages?(path: string, signal?: AbortSignal): Promise<PackageStatus>;
   install?(path: string, packages: string[], signal?: AbortSignal): Promise<InstallResult>;
+  /** Replaces the network policy when one is given, and says whether the gateway answers. */
+  network?(policy?: NetworkPolicy, signal?: AbortSignal): Promise<{ available: boolean }>;
 }
 export class SpawnerClient implements Sandbox {
   constructor(private url: string, private token: string) {}
@@ -308,6 +393,7 @@ export class SpawnerClient implements Sandbox {
   exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return this.send({ action: 'exec', id, command, timeout_ms: timeout }, signal); }
   packages(path: string, signal?: AbortSignal): Promise<PackageStatus> { return post(this.url, this.token, { action: 'packages', workspace: path }, signal); }
   install(path: string, packages: string[], signal?: AbortSignal): Promise<InstallResult> { return post(this.url, this.token, { action: 'install', workspace: path, packages, wait_ms: 120000 }, signal); }
+  network(policy?: NetworkPolicy, signal?: AbortSignal): Promise<{ available: boolean }> { return post(this.url, this.token, { action: 'network', ...(policy ? { policy } : {}) }, signal ?? AbortSignal.timeout(20000)); }
   async stop(id: string): Promise<void> {
     try { await this.send({ action: 'stop', id }, AbortSignal.timeout(90000)); }
     catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }

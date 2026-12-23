@@ -73,6 +73,7 @@ import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { QuotientGitHubSection } from "./QuotientGitHubSection";
+import { QuotientNetworkSection } from "./QuotientNetworkSection";
 import { QuotientSettingsSection } from "./QuotientSettingsSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
@@ -1595,6 +1596,11 @@ export function ProviderInstanceCard({
       {environmentId !== undefined && liveProvider?.driver === "quotient" && enabled ? (
         <>
           <QuotientGitHubSection
+            environmentId={environmentId}
+            instanceId={instanceId}
+            readOnly={readOnly}
+          />
+          <QuotientNetworkSection
             environmentId={environmentId}
             instanceId={instanceId}
             readOnly={readOnly}

@@ -827,6 +827,22 @@ export function EnvironmentProviderSettings({
   const selectedRow =
     rows.find((row) => row.instanceId === selectedInstanceId) ??
     (targetInstanceMissing ? null : (rows[0] ?? null));
+  // A search jump to a Quotient setting opens that provider, whose card holds the target.
+  // It jumps once per search: a target that never renders must not block picking another provider.
+  const searchTargetId = useSettingsSearchTargetId();
+  const [openedSearchTargetId, setOpenedSearchTargetId] = useState<string | null>(null);
+  if (searchTargetId === null) {
+    if (openedSearchTargetId !== null) setOpenedSearchTargetId(null);
+  } else if (searchTargetId.startsWith("quotient-") && searchTargetId !== openedSearchTargetId) {
+    const quotientRow =
+      selectedRow?.driver === "quotient"
+        ? selectedRow
+        : rows.find((row) => row.driver === "quotient");
+    if (quotientRow) {
+      setOpenedSearchTargetId(searchTargetId);
+      setSelectedInstanceId(quotientRow.instanceId);
+    }
+  }
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,

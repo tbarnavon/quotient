@@ -22,6 +22,8 @@ COPY package.json ./
 COPY knowledge ./knowledge
 ARG QUOTIENT_CONFIG_SOURCE=quotient.example.yaml
 COPY ${QUOTIENT_CONFIG_SOURCE} ./quotient.yaml
+# The gateway's sockets. A new volume copies this owner from whichever container mounts it first.
+RUN install -d -o 1000 -g 1000 -m 0700 /gateway
 
 # Docker's static CLI build: Debian's docker-cli is compiled with an older Go whose standard library
 # misses the Go 1.26.12 / 1.27.5 security fixes. 29.10.2 is built with Go 1.27.5.
@@ -53,6 +55,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && echo "$sum  /tmp/gh.tgz" | sha256sum -c - \
     && tar -xzf /tmp/gh.tgz -C /usr/local/bin --strip-components=2 "gh_${GITHUB_CLI_VERSION}_linux_$TARGETARCH/bin/gh" \
     && rm /tmp/gh.tgz && /usr/local/bin/gh --version
+
+# Download-only internet access for sandboxes. openssl comes with ca-certificates.
+FROM base AS gateway
+RUN openssl version
+USER 1000:1000
+CMD ["node", "dist/src/cli.js", "gateway"]
 
 FROM base AS spawner
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker

@@ -9,7 +9,7 @@ import type {
   ModelProfileItem,
   ModelProfileItemKind,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react-native";
+import { part, plural, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
-import { IconButton } from "../../components/ui/IconButton";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -26,6 +26,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { providerLabel, workerStatusLabel } from "./cheatSheetPresentation";
 import { DetailBlock, ExpandRow, type Tag } from "./ExpandRow";
 import { useModelCheatSheetTarget } from "./modelCheatSheetTarget";
 import { BriefsSection, GuideProposals, GuidesSection } from "./PromptingSection";
@@ -148,11 +149,32 @@ function Research({
         {research.running
           ? gt`Research is running. Findings will appear here.`
           : due > 0 && dueGuides > 0
-            ? gt`${{ due }} models and ${{ guides: dueGuides }} guides are due for research`
+            ? gt`${plural(
+                { models: due },
+                { one: part`${{ models: due }} model`, other: part`${{ models: due }} models` },
+              )} and ${plural(
+                { guides: dueGuides },
+                {
+                  one: part`${{ guides: dueGuides }} guide`,
+                  other: part`${{ guides: dueGuides }} guides`,
+                },
+              )} are due for research`
             : due > 0
-              ? gt`${{ due }} models are due for research`
+              ? gt`${plural(
+                  { models: due },
+                  {
+                    one: part`${{ models: due }} model is due for research`,
+                    other: part`${{ models: due }} models are due for research`,
+                  },
+                )}`
               : dueGuides > 0
-                ? gt`${{ guides: dueGuides }} guides are due for research`
+                ? gt`${plural(
+                    { guides: dueGuides },
+                    {
+                      one: part`${{ guides: dueGuides }} guide is due for research`,
+                      other: part`${{ guides: dueGuides }} guides are due for research`,
+                    },
+                  )}`
                 : gt`Research is up to date: everything was researched in the last ${{ days: sheet.limits.researchDueDays }} days`}
       </Text>
       <Text textRole="footnote" className="text-foreground-muted">
@@ -245,7 +267,10 @@ function Models({
   const [project, setProject] = useState<string | null>(null);
   const needle = query.trim().toLowerCase();
   const matches = (card: ModelCheatSheetCard) =>
-    needle === "" || `${card.name} ${card.provider} ${card.model}`.toLowerCase().includes(needle);
+    needle === "" ||
+    `${card.name} ${card.provider} ${providerLabel(card.provider)} ${card.model}`
+      .toLowerCase()
+      .includes(needle);
   const active = sheet.models.filter((card) => !card.blocked && matches(card));
   const shown = active.filter((card) =>
     filter === "due" ? card.researchDue : filter === "review" ? pendingOf(card) > 0 : true,
@@ -327,7 +352,7 @@ function Models({
               <View className="min-w-0 flex-1">
                 <Text className="text-foreground-muted">{card.name}</Text>
                 <Text textRole="footnote" className="font-mono text-foreground-muted">
-                  {`${card.provider} · ${card.model}`}
+                  {`${providerLabel(card.provider)} · ${card.model}`}
                 </Text>
               </View>
               {canWrite ? <BlockButton card={card} apply={apply} /> : null}
@@ -381,10 +406,9 @@ function ModelRow({
   const weaknesses = approved.filter((item) => item.kind === "weakness").length;
   const notes = card.notes.filter((note) => note.status === "approved" && visibleNote(note)).length;
   const pending = pendingOf(card);
-  const [starting, setStarting] = useState(false);
   // Two short lines on a phone: who runs it and its price, then what is known about it.
   const facts = [
-    card.provider,
+    providerLabel(card.provider),
     costLabel(card, gt),
     card.contextTokens ? gt`${{ tokens: compact.format(card.contextTokens.value) }} context` : null,
   ].filter((entry) => entry !== null);
@@ -400,23 +424,6 @@ function ModelRow({
       meta={knownLabel(strengths, weaknesses, notes, gt)}
       tags={tags}
       divider={divider}
-      trailing={
-        canWrite ? (
-          <IconButton
-            icon="arrow.clockwise"
-            variant="tonal"
-            accessibilityLabel={gt`Research only this model now, even if it was researched recently.`}
-            disabled={starting || sheet.research.running || sheet.research.blockedReason !== null}
-            onPress={() => {
-              setStarting(true);
-              void apply({
-                action: "research.start",
-                model: { provider: card.provider, model: card.model },
-              }).finally(() => setStarting(false));
-            }}
-          />
-        ) : null
-      }
     >
       <ModelDetail
         card={card}
@@ -468,6 +475,8 @@ function ModelDetail({
   readonly apply: Apply;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const [starting, setStarting] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
   const [adding, setAdding] = useState<"item" | "note" | null>(null);
   const items = card.items.filter(
@@ -493,8 +502,33 @@ function ModelDetail({
         onPress={() => setAdding(adding === kind ? null : kind)}
       />
     ) : null;
+  const researchUnavailable =
+    sheet.research.blockedReason ??
+    (sheet.research.running ? gt`Research is already running.` : null);
   return (
     <>
+      {canWrite ? (
+        <View className="items-start gap-1">
+          <Button
+            size="compact"
+            tone="secondary"
+            label={gt`Research this model`}
+            loading={starting}
+            disabled={starting || researchUnavailable !== null}
+            onPress={() => {
+              setStarting(true);
+              void apply({
+                action: "research.start",
+                model: { provider: card.provider, model: card.model },
+              }).finally(() => setStarting(false));
+            }}
+          />
+          <Muted>
+            {researchUnavailable ??
+              gt`Research only this model now, even if it was researched recently.`}
+          </Muted>
+        </View>
+      ) : null}
       <View className="flex-row flex-wrap gap-x-6 gap-y-3">
         <Fact label={gt`Can orchestrate`} value={card.canOrchestrate ? yes : no} />
         <Fact
@@ -571,7 +605,7 @@ function ModelDetail({
               textRole="footnote"
               className="text-foreground"
             >
-              {`${new Date(entry.at).toLocaleDateString()} · ${entry.status} · ${entry.reason}`}
+              {`${new Date(entry.at).toLocaleDateString()} · ${workerStatusLabel(entry.status || null, m)} · ${entry.reason}`}
             </Text>
           ))}
         </DetailBlock>
@@ -767,9 +801,13 @@ function ItemRow({
         {value}
       </Text>
       <Text textRole="footnote" className="text-foreground-muted">
-        {item.label === "evaluated"
-          ? gt`from ${{ source: item.author }} · checked against real runs`
-          : gt`from ${{ source: item.author }}`}
+        {item.author === "user"
+          ? item.label === "evaluated"
+            ? gt`from you · checked against real runs`
+            : gt`from you`
+          : item.label === "evaluated"
+            ? gt`from research · checked against real runs`
+            : gt`from research`}
       </Text>
       {sourceUrl ? (
         <Text
@@ -817,7 +855,7 @@ function NoteRow({
   }
   const project = sheet.projects.find((candidate) => candidate.path === note.scope);
   const details = [
-    gt`from ${{ source: note.author }}`,
+    note.author === "user" ? gt`from you` : gt`from the orchestrator`,
     note.scope === null
       ? null
       : note.scopeMissing
@@ -1051,6 +1089,7 @@ function CopyFrom({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const sources = sheet.models.filter(
     (other) =>
       other.provider === card.provider &&
@@ -1058,14 +1097,39 @@ function CopyFrom({
       (other.notes.length > 0 || other.items.length > 0),
   );
   if (sources.length === 0) return null;
+  const confirmCopy = (source: ModelCheatSheetCard) =>
+    Dialog.alert(
+      gt`Copy notes and findings?`,
+      gt`Copies the notes and findings of ${{ source: source.name }} to ${{ target: card.name }}. They wait in Review until you approve them.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text: gt({ context: "verb, copy notes and findings" })`Copy`,
+          onPress: () => {
+            setOpen(false);
+            void apply({
+              action: "copy",
+              from: { provider: card.provider, model: source.model },
+              to: { provider: card.provider, model: card.model },
+            }).then(setCopied);
+          },
+        },
+      ],
+    );
   if (!open) {
     return (
-      <Button
-        size="compact"
-        tone="text"
-        label={gt`Copy notes from…`}
-        onPress={() => setOpen(true)}
-      />
+      <View className="gap-1">
+        <Button
+          size="compact"
+          tone="text"
+          label={gt`Copy notes and findings from…`}
+          onPress={() => {
+            setCopied(false);
+            setOpen(true);
+          }}
+        />
+        {copied ? <Muted>{gt`The copies are waiting in Review.`}</Muted> : null}
+      </View>
     );
   }
   return (
@@ -1075,16 +1139,10 @@ function CopyFrom({
           key={source.model}
           size="small"
           label={source.name}
-          onPress={() => {
-            setOpen(false);
-            void apply({
-              action: "copy",
-              from: { provider: card.provider, model: source.model },
-              to: { provider: card.provider, model: card.model },
-            });
-          }}
+          onPress={() => confirmCopy(source)}
         />
       ))}
+      <Button size="compact" tone="text" label={gt`Cancel`} onPress={() => setOpen(false)} />
     </View>
   );
 }
@@ -1099,12 +1157,29 @@ function Measured({ card }: { readonly card: ModelCheatSheetCard }) {
       {measured.byTask.map((row) => (
         <Text key={row.taskType} textRole="footnote" className="text-foreground">
           {row.enoughData
-            ? gt`${{ task: row.taskType }}: ${{ runs: row.runs }} runs, ${{ ok: row.ok }} succeeded, ${{ escalated: row.escalated }} escalated, ${{ failed: row.failed }} failed`
-            : gt`${{ task: row.taskType }}: not enough data (needs ${{ runs: measured.minRuns }} measured runs)`}
+            ? gt`${{ task: row.taskType }}: ${plural(
+                { runs: row.runs },
+                { one: part`${{ runs: row.runs }} run`, other: part`${{ runs: row.runs }} runs` },
+              )}, ${{ ok: row.ok }} succeeded, ${{ escalated: row.escalated }} escalated, ${{ failed: row.failed }} failed`
+            : gt`${{ task: row.taskType }}: not enough data (needs ${plural(
+                { runs: measured.minRuns },
+                {
+                  one: part`${{ runs: measured.minRuns }} measured run`,
+                  other: part`${{ runs: measured.minRuns }} measured runs`,
+                },
+              )})`}
         </Text>
       ))}
       {measured.rateLimitHits > 0 ? (
-        <Muted>{gt`Rate-limited ${{ count: measured.rateLimitHits }} times`}</Muted>
+        <Muted>
+          {gt`${plural(
+            { count: measured.rateLimitHits },
+            {
+              one: part`Rate-limited ${{ count: measured.rateLimitHits }} time`,
+              other: part`Rate-limited ${{ count: measured.rateLimitHits }} times`,
+            },
+          )}`}
+        </Muted>
       ) : null}
     </>
   );

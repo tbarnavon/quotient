@@ -1493,6 +1493,12 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverGetQuotientGitHub,
     staleTimeMs: 0,
   });
+  const quotientNetwork = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:quotient-network",
+    tag: WS_METHODS.serverGetQuotientNetwork,
+    // Agents' approved requests add to it at any time.
+    staleTimeMs: 0,
+  });
   const promptGuideVersions = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:prompt-guide-versions",
     tag: WS_METHODS.serverGetPromptGuideVersions,
@@ -1943,6 +1949,21 @@ export function createServerEnvironmentAtoms<R, E>(
         Effect.sync(() =>
           registry.refresh(
             quotientGitHub({ environmentId, input: { instanceId: input.instanceId } }),
+          ),
+        ),
+    }),
+    quotientNetwork,
+    updateQuotientNetwork: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-quotient-network",
+      tag: WS_METHODS.serverUpdateQuotientNetwork,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(
+            quotientNetwork({ environmentId, input: { instanceId: input.instanceId } }),
           ),
         ),
     }),

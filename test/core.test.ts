@@ -11,7 +11,7 @@ import { readUsageSql } from '../src/analytics-query.js';
 import { usageDashboard } from '../src/usage-dashboard.js';
 import { qoderUsage, kimiUsage, kimiReady } from '../src/usage-lookup.js';
 import { budgetAnswerMs, cliToolMs, toolCallMs } from '../src/http.js';
-import { assistantBlock, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv, userMessage } from '../src/providers.js';
+import { assistantBlock, boundOutput, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv, userMessage } from '../src/providers.js';
 
 function temp(t: any): string { const dir = mkdtempSync(join(tmpdir(), 'quotient-test-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -175,6 +175,26 @@ test('expired quota becomes unknown; thresholds are merged and reset-aware', t =
   notes.budget('prompt', 50, 1, 100, [50, 80]); notes.budget('prompt', 85, 2, 100, [50, 80]);
   assert.match(notes.take(), /85 tokens · 2 delegations · 85%/);
   notes.budget('prompt', 86, 2, 100, [50, 80]); assert.equal(notes.take(), '');
+});
+
+test('exec results reach the chat as bounded output with their exit code, whatever the CLI', () => {
+  const sandbox = (stdout: string, stderr = '', exitCode = 0, timedOut = false, truncated = false) => [{ type: 'text', text: JSON.stringify({ stdout, stderr, exitCode, timedOut, truncated }) }];
+  const calls = new Set<unknown>();
+  claudeEvents({ type: 'assistant', message: { content: ['a', 'b', 'c', 'd'].map(id => ({ type: 'tool_use', id, name: 'mcp__quotient__exec', input: { command: 'x' } })) } }, calls);
+  const claude = (id: string, content: unknown, is_error = false) => claudeEvents({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } }, calls)[0];
+  assert.deepEqual(claude('a', sandbox('one\n', 'two\n')), { type: 'tool_result', error: false, call: 'a', exec: { output: 'one\ntwo', exitCode: 0, failed: false } });
+  assert.deepEqual(claude('b', sandbox('', 'boom', 2, false, true)), { type: 'tool_result', error: false, call: 'b', exec: { output: 'boom\n[The sandbox cut this output off.]', exitCode: 2, failed: true } });
+  assert.deepEqual(claude('c', 'Approval denied', true), { type: 'tool_result', error: true, call: 'c', detail: 'Approval denied' });
+  assert.deepEqual(claude('d', '<persisted-output>\nPreview: {"stdout":"…'), { type: 'tool_result', error: false, call: 'd', exec: { output: 'The output was too large to show here. The model was told where to read it.', failed: false } });
+  assert.deepEqual(claude('other', sandbox('private')), { type: 'tool_result', error: false, call: 'other' });
+  const codex = (tool: string, item: object) => codexEvents({ type: 'item.completed', item: { type: 'mcp_tool_call', id: 'i', server: 'quotient', tool, status: 'completed', ...item } })[0];
+  assert.deepEqual(codex('exec', { result: { content: sandbox('late', '', 124, true) } }), { type: 'tool_result', error: false, call: 'i', exec: { output: 'late\n[Timed out]', exitCode: 124, failed: true } });
+  assert.deepEqual(codex('exec', { status: 'failed', result: { content: [{ type: 'text', text: 'Sandbox gone' }] } }), { type: 'tool_result', error: true, call: 'i', detail: 'Sandbox gone' });
+  assert.deepEqual(codex('github', { result: { content: sandbox('private') } }), { type: 'tool_result', error: false, call: 'i' });
+  const long = boundOutput(`head${'x'.repeat(300_000)}tail`);
+  assert.ok(long.length <= 8000 && long.startsWith('head') && long.endsWith('tail'));
+  assert.match(long, /characters not shown/);
+  assert.equal(boundOutput('x'.repeat(7800)).length, 7800);
 });
 
 test('Claude events normalize tools, cached tokens and is_error despite success subtype', () => {

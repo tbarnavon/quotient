@@ -13,11 +13,9 @@ import { useAppearancePreferences } from "../../settings/appearance/AppearancePr
 export function GuideOutline({
   guide,
   onOpen,
-  onRewrite,
 }: {
   readonly guide: PullRequestReviewGuide;
   readonly onOpen: (position: number) => void;
-  readonly onRewrite?: () => void;
 }) {
   const gt = useGT();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
@@ -54,15 +52,8 @@ export function GuideOutline({
               image: "text.alignleft",
               state: appearance.codeWordBreak ? "on" : "off",
             },
-            ...(onRewrite
-              ? [{ id: "rewrite", title: gt`Rewrite guide`, image: "arrow.clockwise" }]
-              : []),
           ]}
-          onPressAction={({ nativeEvent }) =>
-            nativeEvent.event === "word-wrap"
-              ? setCodeWordBreak(!appearance.codeWordBreak)
-              : onRewrite?.()
-          }
+          onPressAction={() => setCodeWordBreak(!appearance.codeWordBreak)}
         >
           <Pressable
             accessibilityRole="button"

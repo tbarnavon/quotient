@@ -10,6 +10,8 @@ import { OrchestratorRunInterrupted } from '../src/orchestrator-run.js';
 import { emptyUsage, orchestratorSelection, type Provider, type ProviderEvent, type RunRequest, type Event } from '../src/types.js';
 import { HttpError } from '../src/http.js';
 import type { Sandbox } from '../src/spawner.js';
+import { apiServer } from '../src/server.js';
+import { approvalView, toolTitle } from '../src/worker-view.js';
 
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { resolve, promise }; }
 function setup(t: any, run: (r: RunRequest) => AsyncIterable<ProviderEvent>, budget: object = {}, orchestrator: object = {}, sandboxOverride?: Sandbox) {
@@ -533,7 +535,7 @@ test('a turn runs past the timeout while it is active, and silence stops it with
   assert.equal(await s.engine.turn(s.chat.id, 'busy', () => {}), 'ok');
   silent = true; const events: Event[] = [];
   assert.equal(await s.engine.turn(s.chat.id, 'stuck', event => events.push(event)), 'timed_out');
-  assert.match(String(events.filter(event => event.type === 'error').at(-1)!.message), /1 seconds without any activity/);
+  assert.match(String(events.filter(event => event.type === 'error').at(-1)!.message), /1 seconds without any activity.*Settings → Providers → Quotient\./);
   assert.ok(events.some(event => event.type === 'runtime_cleanup_failed'));
   silent = false;
 });
@@ -620,6 +622,75 @@ test('package installs ask every time, even with full access, and the next comma
     if (event.type !== 'approval_required') return;
     asked.push(event.detail); setImmediate(() => s.engine.approve(s.chat.id, event.id as string, allow));
   }), 'ok');
+});
+
+test('network access asks every time, even with full access, is kept per project and applies without a restart', async t => {
+  const pushed: any[] = []; let available = false;
+  const sandbox: Sandbox = {
+    create: async () => {}, stop: async () => {},
+    exec: async () => ({ stdout: '', stderr: '403', exitCode: 1, timedOut: false, truncated: false, blocked_domains: ['docs.example.com'] }),
+    network: async policy => { if (policy) pushed.push(policy); return { available }; },
+  };
+  let allow = true; const asked: any[] = [];
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    const tool = (name: string, args: object) => s.engine.tool(r.mcpToken, name, args) as Promise<any>;
+    const ask = (args: object) => tool('request_network', { reason: 'fetch dependencies', ...args });
+    await assert.rejects(ask({ sources: ['python'] }), /unavailable/);
+    available = true;
+    await assert.rejects(ask({}), /at least one/);
+    for (const bad of [{ sources: ['cobol'] }, { domains: ['*.com'] }, { domains: ['10.0.0.1'] }]) await assert.rejects(ask(bad));
+    assert.equal(asked.length, 0);
+    assert.equal((await ask({ sources: ['python'], domains: ['*.example.com'] })).status, 'allowed');
+    assert.equal((await ask({ domains: ['pypi.org', 'docs.example.com'] })).status, 'allowed');
+    assert.equal(asked.length, 1);
+    assert.deepEqual((await tool('exec', { command: 'curl' })).blocked_domains, ['docs.example.com']);
+    allow = false;
+    await assert.rejects(ask({ domains: ['example.com'] }), /denied/);
+    yield { type: 'done' };
+  }, {}, {}, sandbox);
+  assert.equal(await s.engine.turn(s.chat.id, 'go', event => {
+    if (event.type !== 'approval_required') return;
+    asked.push(event.detail); setImmediate(() => s.engine.approve(s.chat.id, event.id as string, allow));
+  }), 'ok');
+  const view = approvalView('tool', asked[0]);
+  assert.equal(view.title, 'Allow network access?');
+  for (const text of ['pypi.org', 'files.pythonhosted.org', '*.example.com', 'fetch dependencies', 'Download only', 'until removed in Settings']) assert.ok(view.text.includes(text), text);
+  assert.equal(toolTitle('request_network', { sources: ['python'], domains: ['a.example.com'] }), 'Request network access to python, a.example.com');
+  const granted = ['pypi.org', 'files.pythonhosted.org', '*.example.com'];
+  assert.deepEqual(pushed.at(-1), { global: [], projects: { [s.chat.workspace]: granted } });
+  const stored = await s.engine.networkView();
+  assert.deepEqual(stored.projects, [{ project: s.chat.workspace, sources: ['python'], domains: ['*.example.com'] }]);
+  assert.deepEqual(stored.global, { sources: [], domains: [] }); assert.equal(stored.available, true);
+});
+
+test('network access is off by default, edited over HTTP, validated and survives a restart', async t => {
+  const pushed: any[] = [];
+  const sandbox: Sandbox = { create: async () => {}, stop: async () => {}, exec: async () => { throw new Error('unused'); }, network: async policy => { if (policy) pushed.push(policy); return { available: true }; } };
+  const s = setup(t, async function* () { yield { type: 'done' }; }, {}, {}, sandbox);
+  const token = 'x'.repeat(40), server = apiServer(s.engine, token);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const call = async (body?: unknown, auth = token) => {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/settings/network`, { method: body ? 'PUT' : 'GET', headers: { Authorization: `Bearer ${auth}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, body: await response.json() as any };
+  };
+  assert.equal((await call(undefined, 'wrong')).status, 401);
+  const empty = (await call()).body;
+  assert.deepEqual([empty.available, empty.global, empty.projects], [true, { sources: [], domains: [] }, []]);
+  assert.deepEqual(empty.sources.map((source: any) => source.id), ['npm', 'python', 'java', 'rust', 'go', 'ruby', 'php', 'dotnet']);
+  const bad = await call({ project: null, sources: [], domains: ['https://example.com/x'] });
+  assert.equal(bad.status, 400); assert.match(bad.body.error, /lowercase hostname/);
+  assert.equal((await call({ project: '/etc', sources: ['npm'], domains: [] })).status, 400);
+  await call({ project: null, sources: ['go'], domains: [] });
+  await call({ project: 'scratch', sources: [], domains: ['example.com'] });
+  const saved = (await call({ project: s.chat.workspace, sources: ['npm'], domains: [] })).body;
+  assert.deepEqual(saved.projects.map((entry: any) => entry.project).sort(), [s.chat.workspace, 'scratch'].sort());
+  assert.deepEqual(pushed.at(-1).global, ['proxy.golang.org', 'sum.golang.org']);
+  const removed = (await call({ project: 'scratch', sources: [], domains: [] })).body;
+  assert.deepEqual(removed.projects.map((entry: any) => entry.project), [s.chat.workspace]);
+  const again = new Orchestrator(s.engine.config, s.store, {}, sandbox);
+  assert.deepEqual((await again.networkView()).global, { sources: ['go'], domains: [] });
 });
 
 test('attached images reach models that read them, and others are told they did not', async t => {

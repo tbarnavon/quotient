@@ -1,5 +1,5 @@
 import { Button } from "../../../components/ui/Button";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -16,8 +16,8 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
   const notice = guideNoticeState(state, messages);
   if (notice.kind === "ready") return null;
   const compact = state.data?.guide != null;
-  const failed = notice.kind === "failed" || notice.kind === "unavailable";
-  const busy = notice.kind === "loading" || notice.kind === "writing";
+  const failed = notice.kind === "unavailable";
+  const busy = notice.kind === "loading";
   return (
     <Animated.View
       layout={PR_ROW_LAYOUT}
@@ -42,36 +42,15 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
       <View style={compact ? undefined : { minHeight: 100 }} className="pt-3 pb-4">
         <Text className="text-sm leading-6 text-foreground-muted">{notice.description}</Text>
       </View>
-      <View className="min-h-12 flex-row flex-wrap items-center justify-between gap-3">
-        {state.canWrite || busy || notice.kind === "unavailable" ? (
+      {failed ? (
+        <View className="min-h-12 flex-row items-center">
           <Button
-            label={notice.action}
+            label={gt`Try again`}
             tone={compact ? "secondary" : "contrast"}
-            disabled={busy}
-            onPress={() => (notice.kind === "unavailable" ? state.refresh() : void state.write())}
-            loading={busy}
+            onPress={() => state.refresh()}
           />
-        ) : (
-          <Text className="text-xs text-foreground-muted">
-            {notice.kind === "failed"
-              ? gt`Reconnect or ask someone with write access to retry.`
-              : gt`Writing a guide requires a connection and write access.`}
-          </Text>
-        )}
-        {notice.kind === "writing" && state.data?.run?._tag === "Running" ? (
-          <Text className="shrink text-xs text-foreground-muted">
-            <T>
-              Started{" "}
-              <Var>
-                {new Date(state.data.run.startedAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </Var>
-            </T>
-          </Text>
-        ) : null}
-      </View>
+        </View>
+      ) : null}
     </Animated.View>
   );
 }

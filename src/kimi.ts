@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { lines } from './process.js';
 import { kimiSessionConfig, savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
+import { isExecTool, toolResult } from './providers.js';
 import type { SessionLaunch, SessionRuntime } from './sessions.js';
 import type { Provider, ProviderEvent, RunRequest } from './types.js';
 
@@ -17,8 +18,11 @@ const permission = z.object({
 });
 const sessionUpdate = z.object({ sessionId: z.string(), update: z.object({
   sessionUpdate: z.string(), title: z.string().optional(), status: z.string().optional(), rawInput: z.unknown().optional(),
-  content: z.object({ type: z.string(), text: z.string().optional() }).optional(),
+  // A message chunk carries one block; a tool call carries a list.
+  toolCallId: z.string().optional(), rawOutput: z.unknown().optional(), content: z.unknown().optional(),
 }) });
+const textBlock = z.object({ type: z.literal('text'), text: z.string() });
+const toolContent = z.object({ content: textBlock });
 
 export class KimiProvider implements Provider {
   readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true };
@@ -37,6 +41,7 @@ export class KimiProvider implements Provider {
       const mcpServers = [{ name: 'quotient', type: 'http', url: new URL('/kimi-tools', r.mcpUrl).href,
         headers: [{ name: 'Authorization', value: `Bearer ${r.mcpToken}` }] }];
       let phase = 1, acceptsImages = false;
+      const execCalls = new Set<string>();
       let limited: Extract<ProviderEvent, { type: 'error' }> | undefined;
       for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? launch.home, env: launch.env, signal: r.signal }, write => {
         send = write;
@@ -56,9 +61,19 @@ export class KimiProvider implements Provider {
           const parsed = sessionUpdate.safeParse(message.params);
           if (!parsed.success || parsed.data.sessionId !== id) continue;
           const update = parsed.data.update;
-          if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) yield { type: 'text', text: update.content.text };
-          if (update.sessionUpdate === 'tool_call' && update.title) yield { type: 'tool', name: update.title, input: update.rawInput };
-          if (update.sessionUpdate === 'tool_call_update' && (update.status === 'completed' || update.status === 'failed')) yield { type: 'tool_result', error: update.status === 'failed' };
+          const chunk = textBlock.safeParse(update.content);
+          if (update.sessionUpdate === 'agent_message_chunk' && chunk.success && chunk.data.text) yield { type: 'text', text: chunk.data.text };
+          if (update.sessionUpdate === 'tool_call' && update.title) {
+            if (update.toolCallId && isExecTool(update.title)) execCalls.add(update.toolCallId);
+            yield { type: 'tool', name: update.title, input: update.rawInput, ...(update.toolCallId ? { call: update.toolCallId } : {}) };
+          }
+          if (update.sessionUpdate === 'tool_call_update' && (update.status === 'completed' || update.status === 'failed')) {
+            const exec = execCalls.has(update.toolCallId ?? '');
+            const content = (Array.isArray(update.content) ? update.content : []).flatMap(block => { const item = toolContent.safeParse(block); return item.success ? [item.data.content] : []; });
+            const result = toolResult(update.toolCallId, update.status === 'failed', content.length ? content : update.rawOutput, exec);
+            // Only a command's output is passed on.
+            yield { type: 'tool_result', error: update.status === 'failed', ...(update.toolCallId ? { call: update.toolCallId } : {}), ...(result.type === 'tool_result' && result.exec ? { exec: result.exec } : {}) };
+          }
           continue;
         }
         if (message.id !== phase || message.method) continue;

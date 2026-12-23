@@ -28,7 +28,6 @@ export function ExpandRow({
   tags = [],
   muted = false,
   divider = false,
-  trailing,
   children,
 }: {
   readonly title: string;
@@ -37,8 +36,6 @@ export function ExpandRow({
   readonly tags?: ReadonlyArray<Tag>;
   readonly muted?: boolean;
   readonly divider?: boolean;
-  /** A control beside the row that does not open it. */
-  readonly trailing?: ReactNode;
   readonly children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -81,7 +78,6 @@ export function ExpandRow({
             ) : null}
           </View>
         </Pressable>
-        {trailing}
       </View>
       {open ? <View className="gap-5 px-4 pb-5">{children}</View> : null}
     </View>

@@ -45,13 +45,10 @@ export function QuotientGitHub(props: {
   const problem = error ?? data?.error ?? null;
 
   return (
-    <View className="gap-3 border-t border-border-subtle p-4">
-      <View className="gap-1">
-        <Text className="text-base text-foreground">{gt`GitHub`}</Text>
-        <Text className="text-sm text-foreground-muted">
-          {gt`Agents use this sign-in through Quotient and never see the token. Changes on GitHub follow each chat's permissions.`}
-        </Text>
-      </View>
+    <View className="gap-3 p-4">
+      <Text className="text-sm text-foreground-muted">
+        {gt`Agents use this sign-in through Quotient and never see the token. Changes on GitHub follow each chat's permissions.`}
+      </Text>
       {signIn ? (
         <Text selectable className="text-base text-foreground">
           <T>

@@ -3,6 +3,7 @@ import { resolve, isAbsolute } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { orchestratorSelection } from './types.js';
+import { maxDirectory } from './gateway.js';
 
 const absolutePath = z.string().refine(isAbsolute, 'must be an absolute path');
 export const executionProvider = z.enum(['claude', 'codex', 'qoder', 'kimi']);
@@ -74,6 +75,8 @@ export const configSchema = z.object({
     switch_percent: z.number().min(1).max(100).default(90),
     budget_thresholds: z.array(z.number().int().min(1).max(99)).default([50, 80]),
   }).strict().default(() => ({ step_percent: 5, switch_percent: 90, budget_thresholds: [50, 80] })),
+  // Download-only internet access for sandboxes. Absent means none.
+  gateway: z.object({ directory: absolutePath.max(maxDirectory) }).strict().optional(),
   spawner: z.object({
     url: z.url().refine(v => ['http:', 'https:'].includes(new URL(v).protocol)),
     host: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),

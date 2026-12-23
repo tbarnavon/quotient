@@ -7,10 +7,10 @@ import { attachedFileMaxBytes } from './attached-files.js';
 import type { Config } from './config.js';
 import { HttpError } from './http.js';
 import type { Chat } from './store.js';
-import { emptyUsage, imageLimits, imageTypes, loginRejected, totalUsage, orchestratorModes, orchestratorSelection, type Event, type OrchestratorSummary, type PromptImage, type Usage } from './types.js';
+import { emptyUsage, type ExecOutput, imageLimits, imageTypes, loginRejected, totalUsage, orchestratorModes, orchestratorSelection, type Event, type OrchestratorSummary, type PromptImage, type Usage } from './types.js';
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
 import type { orchestratorRunActivity } from './orchestrator-run.js';
-import { toolTitle, workerStats, workerTitle } from './worker-view.js';
+import { approvalView, ownToolName, toolKind, toolTitle, workerStats, workerTitle } from './worker-view.js';
 
 // T3 sends up to 80 MiB of images as base64 on one line; promptParts() keeps what fits imageLimits.
 const maxInputLine = 112 * 1024 * 1024;
@@ -76,8 +76,9 @@ export class AcpBridge {
       const timer = event.kind === 'budget' ? undefined : setTimeout(abort, this.catalog?.settings?.approval_timeout_ms ?? this.config.permissions.approval_timeout_ms);
       this.responses.set(id, finish); this.permissionIds.set(String(event.id), id); signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) { abort(); return; }
+      const view = approvalView(event.kind, event.detail);
       this.send({ jsonrpc: '2.0', id, method: 'session/request_permission', params: {
-        sessionId, toolCall: { toolCallId: String(event.id), title: event.kind === 'budget' ? 'Increase prompt budget' : 'Approve tool operation', kind: 'other', status: 'pending', content: [{ type: 'content', content: { type: 'text', text: JSON.stringify(event.detail) } }] },
+        sessionId, toolCall: { toolCallId: String(event.id), title: view.title, kind: view.kind, status: 'pending', rawInput: { command: view.text }, content: [{ type: 'content', content: { type: 'text', text: view.content } }] },
         options: [{ optionId: 'approve', name: 'Approve once', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
       } });
     });
@@ -317,7 +318,7 @@ export class AcpBridge {
     throw new RpcError(-32601, `Method not supported: ${method}`);
   }
   private async prompt(id: string, prompt: string, signal: AbortSignal, resume?: boolean, images: PromptImage[] = [], omitted = 0): Promise<Wire> {
-    const workers = new Map<string, string>(), tools = new Map<string, { row: string | undefined; call: unknown; session: string; hidden?: { title: string; input: unknown } }[]>();
+    const workers = new Map<string, string>(), tools = new Map<string, { row: string | undefined; call: unknown; session: string; exec: boolean; hidden?: { title: string; input: unknown } }[]>();
     const views = new Map<string, WorkerView>();
     const runs = new Set<string>();
     const mainUsage = new Map<string, { usage: Usage; actual: boolean }>();
@@ -325,6 +326,9 @@ export class AcpBridge {
     const toolUpdate = (toolCallId: string, status: string, text?: string) => this.update(id, { sessionUpdate: 'tool_call_update', toolCallId, status, ...(text ? { content: [{ type: 'content', content: { type: 'text', text } }] } : {}) });
     // T3 shows an ordinary tool's rawOutput, not its content.
     const rowUpdate = (session: string, toolCallId: string, status: string, reason?: string) => this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status, ...(reason ? { rawOutput: reason, content: [{ type: 'content', content: { type: 'text', text: reason } }] } : {}) });
+    // A command's row also carries its exit code, where T3 reads it.
+    const execUpdate = (session: string, toolCallId: string, failed: boolean, { output, exitCode }: ExecOutput) => this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: failed ? 'failed' : 'completed',
+      rawOutput: { output, ...(exitCode === undefined ? {} : { exitCode }) }, ...(output ? { content: [{ type: 'content', content: { type: 'text', text: output } }] } : {}) });
     // The worker card's text is replaced on every update, so the brief is kept at its top.
     const briefs = new Map<string, string>();
     const workerUpdate = (worker: string, status: string, text: string) => toolUpdate(worker, status, `${briefs.get(worker) ?? ''}${text}`);
@@ -424,12 +428,13 @@ export class AcpBridge {
         const scope = String(e.workerId ?? e.conversationId ?? 'orchestrator');
         if (e.type === 'tool') {
           const calls = tools.get(scope) ?? []; tools.set(scope, calls);
-          // Waiting gets no row: the worker's own rows show progress. Nor does a started worker that has a card. Both stay listed so results still match.
-          const starts = this.workerSessions && /(?:^|__)start_worker$/.test(String(e.name));
-          const tool = starts || /(?:^|__)wait_worker$/.test(String(e.name)) ? undefined : randomUUID();
+          // Waiting gets no row: the worker's own rows show progress. Nor do a started worker that has a card and the recording of the task.
+          // All stay listed so results still match; the last two get a row if they fail.
+          const own = ownToolName(String(e.name)), quiet = own === 'record_task' || (this.workerSessions && /(?:^|__)start_worker$/.test(String(e.name)));
+          const tool = quiet || /(?:^|__)wait_worker$/.test(String(e.name)) ? undefined : randomUUID();
           const named = toolTitle(String(e.name), e.input), title = e.role === 'worker' && !view ? `Worker: ${named}` : named, session = view?.card ?? id;
-          calls.push({ row: tool, call: e.call, session, ...(starts ? { hidden: { title, input: e.input } } : {}) });
-          if (tool) this.update(session, { sessionUpdate: 'tool_call', toolCallId: tool, title, kind: 'other', status: 'in_progress', rawInput: e.input });
+          calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(quiet ? { hidden: { title, input: e.input } } : {}) });
+          if (tool) this.update(session, { sessionUpdate: 'tool_call', toolCallId: tool, title, kind: toolKind(String(e.name), e.input), status: 'in_progress', rawInput: e.input });
         }
         if (e.type === 'tool_result') {
           const calls = tools.get(scope) ?? [], match = calls.findIndex(item => item.call !== undefined && item.call === e.call);
@@ -439,7 +444,9 @@ export class AcpBridge {
             tool.row = randomUUID();
             this.update(tool.session, { sessionUpdate: 'tool_call', toolCallId: tool.row, title: tool.hidden.title, kind: 'other', status: 'in_progress', rawInput: tool.hidden.input });
           }
-          if (tool?.row) rowUpdate(tool.session, tool.row, e.error ? 'failed' : 'completed', typeof e.detail === 'string' ? e.detail : undefined);
+          const exec = tool?.exec ? e.exec as ExecOutput | undefined : undefined;
+          if (tool?.row && exec) execUpdate(tool.session, tool.row, Boolean(e.error) || exec.failed, exec);
+          else if (tool?.row) rowUpdate(tool.session, tool.row, e.error ? 'failed' : 'completed', typeof e.detail === 'string' ? e.detail : undefined);
         }
         if (e.type === 'error' && e.role !== 'worker') {
           diagnostic = String(e.message);

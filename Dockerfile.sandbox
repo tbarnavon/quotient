@@ -1,5 +1,6 @@
-FROM node:24.24.0-trixie-slim
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends bash coreutils python3 python3-venv git build-essential curl ffmpeg ca-certificates && rm -rf /var/lib/apt/lists/*
+FROM node:26.15.1-trixie-slim
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends bash coreutils python3 python3-venv git build-essential curl ffmpeg ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 1777 /var/cache/quotient
 USER node
 ENV HOME=/tmp/home
 CMD ["sleep", "infinity"]

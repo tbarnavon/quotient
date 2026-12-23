@@ -13,7 +13,7 @@ import type {
   PromptingView,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -25,6 +25,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { proposalApproval, providerLabel, workerStatusLabel } from "./cheatSheetPresentation";
 import { DetailBlock, ExpandRow } from "./ExpandRow";
 
 type Target = { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
@@ -112,7 +113,7 @@ export function GuidesSection({ target }: { readonly target: Target }) {
             <ExpandRow
               key={provider.provider}
               divider={index > 0}
-              title={provider.provider}
+              title={providerLabel(provider.provider)}
               meta={guideMeta(provider.guide, gt, gt`No guide yet`)}
               tags={[
                 ...(pending > 0
@@ -244,9 +245,9 @@ function instructionLabel(name: PromptInstructionName, gt: Gt) {
 function targetLabel(target: PromptGuideTarget, gt: Gt) {
   switch (target.kind) {
     case "provider":
-      return gt`${{ provider: target.provider }} guide`;
+      return gt`${{ provider: providerLabel(target.provider) }} guide`;
     case "model":
-      return gt`${{ provider: target.provider }} · ${{ model: target.model }} addition`;
+      return gt`${{ provider: providerLabel(target.provider) }} · ${{ model: target.model }} addition`;
     case "instructions":
       return instructionLabel(target.name, gt);
   }
@@ -478,7 +479,13 @@ function Stats({ stats }: { readonly stats: ReadonlyArray<PromptGuideStats> }) {
           textRole="footnote"
           className={row.enough ? "text-foreground" : "text-foreground-muted"}
         >
-          {gt`Version ${{ version: row.version }}: ${{ runs: row.runs }} delegations, ${{ ok: percent(row.ok, row.runs) }} OK, ${{ escalated: percent(row.escalated, row.runs) }} escalated, ${{ failed: percent(row.failed, row.runs) }} failed`}
+          {gt`Version ${{ version: row.version }}: ${plural(
+            { runs: row.runs },
+            {
+              one: part`${{ runs: row.runs }} delegation`,
+              other: part`${{ runs: row.runs }} delegations`,
+            },
+          )}, ${{ ok: percent(row.ok, row.runs) }} OK, ${{ escalated: percent(row.escalated, row.runs) }} escalated, ${{ failed: percent(row.failed, row.runs) }} failed`}
         </Text>
       ))}
       <Muted>
@@ -487,6 +494,9 @@ function Stats({ stats }: { readonly stats: ReadonlyArray<PromptGuideStats> }) {
     </View>
   );
 }
+
+// Kept outside the component so switching tabs does not drop an edit.
+const proposalDrafts = new Map<string, string>();
 
 function Proposal({
   proposal,
@@ -499,7 +509,21 @@ function Proposal({
 }) {
   const gt = useGT();
   const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(proposal.proposedText);
+  const [draft, setDraft] = useState(() => proposalDrafts.get(proposal.id) ?? null);
+  const { text, edited, blank, change } = proposalApproval(proposal, draft);
+  const edit = (next: string | null) => {
+    if (next === null || next === proposal.proposedText) {
+      proposalDrafts.delete(proposal.id);
+      setDraft(null);
+    } else {
+      proposalDrafts.set(proposal.id, next);
+      setDraft(next);
+    }
+  };
+  const settle = (done: PromptingAction) =>
+    void apply(done).then((saved) => {
+      if (saved) proposalDrafts.delete(proposal.id);
+    });
   return (
     <View className="gap-2">
       <Text className="font-t3-medium text-foreground">{targetLabel(proposal.target, gt)}</Text>
@@ -516,53 +540,69 @@ function Proposal({
           multiline
           className="min-h-32 rounded-lg border border-border-subtle px-3 py-2 text-foreground"
           value={text}
-          onChangeText={setText}
+          onChangeText={edit}
         />
       ) : (
-        <View className="rounded-lg border border-border-subtle px-3 py-2">
-          {proposal.diff.map((line, index) => (
-            <Text
-              // oxlint-disable-next-line react/no-array-index-key -- diff lines repeat and have no identity
-              key={index}
-              textRole="footnote"
-              className={
-                line.op === "+"
-                  ? "text-adaptive-emerald-600"
-                  : line.op === "-"
-                    ? "text-danger line-through"
-                    : "text-foreground-muted"
-              }
-            >
-              {`${line.op} ${line.text}`}
-            </Text>
-          ))}
+        <View className="gap-2">
+          {edited ? (
+            <>
+              <Muted>{gt`Approving saves your edited text:`}</Muted>
+              <Block text={text} />
+              <Muted>{gt`The original proposal, which will not be saved:`}</Muted>
+            </>
+          ) : null}
+          <View className="rounded-lg border border-border-subtle px-3 py-2">
+            {proposal.diff.map((line, index) => (
+              <Text
+                // oxlint-disable-next-line react/no-array-index-key -- diff lines repeat and have no identity
+                key={index}
+                textRole="footnote"
+                className={
+                  line.op === "+"
+                    ? "text-adaptive-emerald-600"
+                    : line.op === "-"
+                      ? "text-danger line-through"
+                      : "text-foreground-muted"
+                }
+              >
+                {`${line.op} ${line.text}`}
+              </Text>
+            ))}
+          </View>
         </View>
       )}
+      {editing && edited ? <Muted>{gt`Approving saves your edited text.`}</Muted> : null}
+      {blank ? <Muted>{gt`The text is empty, so it cannot be approved.`}</Muted> : null}
       {canWrite ? (
         <View className="flex-row flex-wrap gap-2">
           <Button
             size="compact"
             tone="primary"
-            label={editing ? gt`Approve edited text` : gt`Approve`}
-            onPress={() =>
-              void apply(
-                editing
-                  ? { action: "proposal.approve", id: proposal.id, text }
-                  : { action: "proposal.approve", id: proposal.id },
-              )
-            }
+            label={edited ? gt`Approve edited text` : gt`Approve`}
+            disabled={blank}
+            onPress={() => settle(change)}
           />
           <Button
             size="compact"
             tone="secondary"
-            label={editing ? gt`Show changes` : gt`Edit before approving`}
+            label={
+              editing ? gt`Show changes` : edited ? gt`Keep editing` : gt`Edit before approving`
+            }
             onPress={() => setEditing(!editing)}
           />
+          {edited ? (
+            <Button
+              size="compact"
+              tone="text"
+              label={gt`Discard my edits`}
+              onPress={() => edit(null)}
+            />
+          ) : null}
           <Button
             size="compact"
             tone="text"
             label={gt`Dismiss`}
-            onPress={() => void apply({ action: "proposal.dismiss", id: proposal.id })}
+            onPress={() => settle({ action: "proposal.dismiss", id: proposal.id })}
           />
         </View>
       ) : null}
@@ -607,6 +647,7 @@ function Briefs({ target, view }: { readonly target: Target; readonly view: Prom
           <BriefPage
             key={cursor ?? "first"}
             target={target}
+            providers={view.providers}
             filter={cursor ? { ...filter, cursor } : filter}
             last={index === cursors.length - 1}
             onMore={(next) => setCursors([...cursors, next])}
@@ -619,11 +660,13 @@ function Briefs({ target, view }: { readonly target: Target; readonly view: Prom
 
 function BriefPage({
   target,
+  providers,
   filter,
   last,
   onMore,
 }: {
   readonly target: Target;
+  readonly providers: PromptingView["providers"];
   readonly filter: DelegationBriefFilter;
   readonly last: boolean;
   readonly onMore: (cursor: string) => void;
@@ -637,12 +680,26 @@ function BriefPage({
   );
   if (data === null) return <Muted>{error ?? gt`Loading…`}</Muted>;
   if (data.items.length === 0 && filter.cursor === undefined) {
-    return <Muted>{gt`No briefs yet. They appear when the orchestrator delegates work.`}</Muted>;
+    return (
+      <Muted>
+        {filter.outcome === undefined
+          ? gt`No briefs yet. They appear when the orchestrator delegates work.`
+          : gt`No briefs match these filters.`}
+      </Muted>
+    );
   }
   return (
     <>
       {data.items.map((brief) => (
-        <Brief key={brief.workerId} brief={brief} />
+        <Brief
+          key={brief.workerId}
+          brief={brief}
+          modelName={
+            providers
+              .find((provider) => provider.provider === brief.provider)
+              ?.models.find((model) => model.model === brief.model)?.name ?? brief.model
+          }
+        />
       ))}
       {last && data.nextCursor ? (
         <Button
@@ -656,15 +713,22 @@ function BriefPage({
   );
 }
 
-function Brief({ brief }: { readonly brief: DelegationBrief }) {
+function Brief({
+  brief,
+  modelName,
+}: {
+  readonly brief: DelegationBrief;
+  readonly modelName: string;
+}) {
   const gt = useGT();
+  const m = useMessages();
   const [open, setOpen] = useState(false);
   const versions = brief.guideVersions;
   return (
     <View className="gap-2">
       <Pressable accessibilityRole="button" onPress={() => setOpen(!open)}>
         <Text className="font-t3-medium text-foreground">
-          {`${brief.modelId} · ${brief.status ?? gt({ context: "delegation outcome" })`Running`}`}
+          {`${modelName} · ${workerStatusLabel(brief.status, m)}`}
         </Text>
         <Text
           textRole="footnote"
@@ -680,6 +744,8 @@ function Brief({ brief }: { readonly brief: DelegationBrief }) {
           {brief.reason ? <Muted>{gt`Why this model: ${{ reason: brief.reason }}`}</Muted> : null}
           <Muted>{gt`Your prompt`}</Muted>
           <Block text={brief.original} />
+          <Muted>{gt`Worker task`}</Muted>
+          <Block text={brief.task} />
           {brief.context ? (
             <>
               <Muted>{gt`Context`}</Muted>

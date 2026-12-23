@@ -61,6 +61,35 @@ export type QuotientGitHubView = typeof QuotientGitHubView.Type;
 export const QuotientGitHubAction = Schema.Literals(["sign-in", "cancel", "sign-out"]);
 export type QuotientGitHubAction = typeof QuotientGitHubAction.Type;
 
+/** Named package sources and custom domains that sandboxed commands may download from. */
+const networkAccess = {
+  sources: Schema.Array(Schema.String),
+  domains: Schema.Array(Schema.String),
+};
+
+export const QuotientNetworkView = Schema.Struct({
+  /** False while the download gateway is not running; saved access applies once it is. */
+  available: Schema.Boolean,
+  sources: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      domains: Schema.Array(Schema.String),
+    }),
+  ),
+  global: Schema.Struct(networkAccess),
+  /** `project` is a workspace path, or "scratch" for chats without a project. */
+  projects: Schema.Array(Schema.Struct({ project: Schema.String, ...networkAccess })),
+});
+export type QuotientNetworkView = typeof QuotientNetworkView.Type;
+
+/** Replaces one project's access, or the access of all projects when `project` is null. */
+export const QuotientNetworkChange = Schema.Struct({
+  project: Schema.NullOr(Schema.String),
+  ...networkAccess,
+});
+export type QuotientNetworkChange = typeof QuotientNetworkChange.Type;
+
 export class QuotientSettingsError extends Schema.TaggedError<QuotientSettingsError>()(
   "QuotientSettingsError",
   { detail: Schema.String },

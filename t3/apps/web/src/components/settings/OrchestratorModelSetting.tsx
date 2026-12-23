@@ -44,8 +44,9 @@ export function OrchestratorModelSetting({
   }
   return (
     <SettingsRow
+      id="quotient-orchestrator-model"
       title={label}
-      description={gt`Coordinates Efficient and Fast from the next Orchestrator turn.`}
+      description={gt`The model that plans work and delegates it. Applies from your next message.`}
       control={
         <Select
           value={provider.orchestratorModel}
