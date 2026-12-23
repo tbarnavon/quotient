@@ -25,7 +25,7 @@ export type ProviderEvent =
   /** Subscription credits one model request used, for providers that bill in credits. */
   | { type: 'credits'; credits: number }
   | { type: 'quota'; quota: Quota }
-  | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number }
+  | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number; unavailable?: 'launch' | 'crash' }
   | { type: 'done' };
 export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 /** An image attached to a prompt; `data` is base64. */
@@ -55,6 +55,8 @@ export type OrchestratorSummary = {
   mode: OrchestratorMode;
   status: string;
   coordinator: { model: string; provider: string; account?: string; tokens: number; estimatedTokens: number };
+  /** The main model, when the backup took over from it during this prompt. */
+  replaced?: { model: string; provider: string; account?: string; tokens: number; estimatedTokens: number };
   workers: { id: string; model: string; provider: string; account?: string; reason?: string; status: string; tokens: number; estimatedTokens: number; failures: number }[];
   usage: { measured: Usage; estimated: Usage; totalTokens: number };
   elapsedMs: number;
@@ -67,4 +69,4 @@ export type OrchestratorSummary = {
 };
 
 /** Provider error text that means the CLI refused its saved login. */
-export const loginRejected = /not (?:logged|signed) in|log ?in again|sign ?in again|please (?:run )?\/?log ?in|invalid[_ ]grant|unauthori[sz]ed|\b401\b|(?:oauth|access|refresh) token (?:has )?(?:expired|was revoked|is invalid)|authentication (?:failed|required|error)/i;
+export const loginRejected = /not (?:logged|signed) in|log ?in again|sign ?in again|please (?:run )?\/?log ?in|invalid[_ ]grant|unauthori[sz]ed|\b401\b|(?:oauth|access|refresh) token (?:has )?(?:expired|was revoked|is invalid)|authentication (?:failed|required|error)|failed to authenticate|oauth session (?:has )?expired/i;

@@ -17,11 +17,12 @@ import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, propo
 import { Artifacts } from './artifacts.js';
 import { saveAttachedFile } from './attached-files.js';
 import { futureReset } from './provider-limits.js';
+import { unavailableCause, unavailableReasons, type Unavailable } from './failover.js';
 import { qoderAccountWindow, qoderCreditPools } from './usage-lookup.js';
 import { packageList, workspace, protectWorkspace, type Sandbox } from './spawner.js';
 import { Store, QuotaNotes, type Chat, type EvaluationCostFactor, type Approval, type RuntimeMode } from './store.js';
 import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orchestratorRunActivity, resumeOrchestratorRun, type OrchestratorRun, type RunWorker } from './orchestrator-run.js';
-import { budgetUsage, emptyUsage, imageLimits, loginRejected, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type PromptImage, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
+import { budgetUsage, emptyUsage, imageLimits, loginRejected, type ProviderEvent, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type PromptImage, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
 
 export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number; minTimeoutMs?: number };
 function evaluationInstructions(evaluation: Pick<EvaluationTurn, 'mode' | 'workerModel'>): string {
@@ -35,6 +36,14 @@ export type WorkerStatus = { id: string; model: string; status: string; step: st
 type WorkerMessage = { id: string; kind: 'question' | 'redirect'; text: string };
 type Worker = { model: Model; reason?: string; checkpoint?: RunWorker; snapshot: WorkerStatus; controller: AbortController; done: Promise<void>; checkedAt?: number; error?: string; sessionId?: string; queue: WorkerMessage[]; messages: number; taskType: TaskType; budgetThreshold: number; idleTimer?: NodeJS.Timeout };
 const researchPerItem = { tokens: 60_000, toolCalls: 15, ms: 5 * 60_000 };
+/** The coordinator's own visible work, for a backup that has to take over. */
+type CoordinatorWork = { text: string; calls: { call?: string; name: string; input: string; outcome: string }[] };
+type Lost = { cause: Unavailable; resetAt?: number | undefined };
+/** `used` once the backup runs the prompt: there is no second switch. */
+type Failover = { main: Model; backup: Model; used: boolean; cause?: Lost; lost?: Lost & { context: Context }; backupFailure?: { cause?: Unavailable; resetAt?: number | undefined } };
+const modelName = (model: Model) => model.name ?? model.model;
+const subscriptionOf = (model: Model) => model.account ? `${model.provider}/${model.account}` : model.provider;
+const switchLine = (failover: Failover) => `${modelName(failover.main)} is unavailable (${unavailableReasons[failover.cause!.cause]}). ${modelName(failover.backup)} took over.`;
 /** `omitted` counts attached images that were too large or of an unsupported type. */
 type TurnImages = { images: readonly PromptImage[]; omitted: number };
 /** Ends the coordinator's current call, not the turn, so a message sent meanwhile can start the next one. */
@@ -48,9 +57,9 @@ const budgetNames: Record<BudgetKey, { label: string; unit: string; setting: str
   max_tool_calls: { label: 'Tool-call', unit: 'tool calls', setting: 'Tool calls per turn' },
   max_delegations: { label: 'Delegation', unit: 'delegations', setting: 'Delegations per turn' },
 };
-type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined> };
+type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined>; work: CoordinatorWork; failover?: Failover };
 type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
-type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; native?: string; nativeWrite?: boolean; failures: Map<string, number> };
+type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; settled?: Promise<void>; native?: string; nativeWrite?: boolean; failures: Map<string, number> };
 
 export const toolSchemas = {
   show_ui: z.object({ json: z.string().max(16384) }).strict(),
@@ -100,6 +109,12 @@ export class Orchestrator {
   workerWaitMs = 240_000;
   /** Claude reaches the tools through Quotient's own client, which waits; its prompt cache lasts an hour. */
   claudeWaitMs = 50 * 60_000;
+  /** How long a CLI that dropped its tool connection has to exit, so a crash is not taken for a cancellation. */
+  crashGraceMs = 5000;
+  /** A refused login is tried again after this long: it may have been renewed outside Quotient. */
+  loginRetryMs = 10 * 60_000;
+  /** Subscriptions whose orchestrator login was refused, and when. */
+  private readonly refusedLogins = new Map<string, number>();
   private turns = new Map<string, Turn>();
   private contexts = new Map<string, Context>();
   private notes = new Map<string, QuotaNotes>();
@@ -361,7 +376,44 @@ export class Orchestrator {
   setOrchestratorModel(id: string): void {
     const model = this.model(id);
     if (!this.providers[model.provider].capabilities.canOrchestrate) throw new HttpError(400, 'This model cannot run the Orchestrator');
+    if (model.id === this.backupOrchestratorModel) throw new HttpError(400, 'This model is the backup orchestrator; choose another model or change the backup first');
     this.store.setOrchestratorModel(id);
+  }
+  /** Null means none: unset, gone from the catalog, or the same as the main model. */
+  get backupOrchestratorModel(): string | null {
+    const stored = this.store.backupOrchestratorModel() ?? this.config.orchestrator.backup_model;
+    const active = stored ? this.activeModelId(stored) : undefined;
+    const model = this.config.models.find(candidate => candidate.id === active);
+    return model && model.id !== this.orchestratorModel && this.providers[model.provider]?.capabilities.canOrchestrate ? model.id : null;
+  }
+  setBackupOrchestratorModel(id: string | null): void {
+    if (id === null) { this.store.setBackupOrchestratorModel(''); return; }
+    const model = this.model(id);
+    if (!this.providers[model.provider].capabilities.canOrchestrate) throw new HttpError(400, 'This model cannot run the Orchestrator');
+    if (model.id === this.orchestratorModel) throw new HttpError(400, 'The backup orchestrator must differ from the orchestrator model');
+    this.store.setBackupOrchestratorModel(model.id);
+  }
+  /** Both models using one provider account can fail together. */
+  get backupSharesAccount(): boolean {
+    const backup = this.backupOrchestratorModel;
+    const main = this.config.models.find(model => model.id === this.orchestratorModel);
+    return Boolean(backup && main && subscriptionOf(main) === subscriptionOf(this.model(backup)));
+  }
+  private backupFor(main: Model): Model | undefined {
+    const id = this.backupOrchestratorModel;
+    if (!id) return undefined;
+    const backup = this.model(id);
+    if (backup.id === main.id) return undefined;
+    return this.config.orchestrator.parallelism.native_subagents && !this.providers[backup.provider].capabilities.nativeSubagents ? undefined : backup;
+  }
+  /** What already shows that a model cannot run now: a quota reset still ahead, or a login refused moments ago. */
+  private knownUnavailable(model: Model): Lost | undefined {
+    const subscription = subscriptionOf(model);
+    const resetAt = Math.max(0, ...this.store.quotas().filter(q => q.subscription === subscription && q.limited && this.quotaApplies(model, q.window)
+      && !(model.provider === 'qoder' && q.source === 'native_usage')).map(q => futureReset(q.resetsAt) ?? 0));
+    if (resetAt) return { cause: 'quota', resetAt };
+    const refused = this.refusedLogins.get(subscription);
+    return refused !== undefined && Date.now() - refused < this.loginRetryMs ? { cause: 'login' } : undefined;
   }
   private readonly discovered = new Map<Model['provider'], { expiresAt: number; pending: boolean; refresh: Promise<void> }>();
   private readonly nativeLimits = new Map<Model['provider'], { expiresAt: number; refresh: Promise<void> }>();
@@ -435,7 +487,11 @@ export class Orchestrator {
     return this.cliVersions.get(provider)?.version ?? null;
   }
 
+  private forgetRefusedLogin(provider: Model['provider']): void {
+    for (const key of this.refusedLogins.keys()) if (key === provider || key.startsWith(`${provider}/`)) this.refusedLogins.delete(key);
+  }
   invalidateNativeModelDiscovery(provider: Model['provider']): void {
+    this.forgetRefusedLogin(provider);
     this.discovered.delete(provider);
     const oldLimits = this.nativeLimits.get(provider);
     if (oldLimits) oldLimits.expiresAt = 0;
@@ -545,7 +601,7 @@ export class Orchestrator {
       };
     });
     const pendingNativeModels = [...this.discovered].flatMap(([provider, probe]) => probe.pending ? [provider] : []);
-    return { defaultModel: orchestratorSelection, orchestratorModel, pendingNativeModels,
+    return { defaultModel: orchestratorSelection, orchestratorModel, backupOrchestratorModel: this.backupOrchestratorModel, backupSharesAccount: this.backupSharesAccount, pendingNativeModels,
       models: [{ id: orchestratorSelection, name: 'Orchestrator', provider: 'quotient', can_orchestrate: models.some(m => m.id === orchestratorModel && m.can_orchestrate), orchestrator_modes: this.fastAvailable ? ['efficient', 'fast'] : ['efficient'] }, ...models],
       quotas: this.store.quotas(), runtimeModes: ['supervised', 'auto-edits', 'full-access'],
       // The ACP bridge runs in the client container; it follows these instead of its own copy of the file.
@@ -624,7 +680,15 @@ export class Orchestrator {
     const chat = this.store.chat(chatId);
     if (!chat) throw new HttpError(404, 'Unknown chat');
     if (this.turns.has(chatId)) throw new HttpError(409, 'A turn is already running in this chat');
-    const selected = this.selectedModel(chat.model);
+    const main = this.selectedModel(chat.model);
+    const tracked = chat.model === orchestratorSelection && !operation && !evaluation && !research;
+    // Only Orchestrator chats have a backup: a model the user picked is never changed for them.
+    const backup = tracked ? this.backupFor(main) : undefined;
+    const down = backup ? this.knownUnavailable(main) : undefined;
+    const failover: Failover | undefined = backup ? { main, backup, used: false } : undefined;
+    if (failover && down && !this.knownUnavailable(failover.backup)) Object.assign(failover, { used: true, cause: down });
+    const selected = failover?.used ? failover.backup : main;
+    const switched = failover?.used ? switchLine(failover) : undefined;
     const orchestratorMode = chat.model === orchestratorSelection
       ? (chat.orchestrator_mode === 'fast' && this.fastAvailable ? 'fast' : 'efficient')
       : evaluation ? 'efficient' : undefined;
@@ -634,16 +698,15 @@ export class Orchestrator {
     const controller = new AbortController();
     const forward = () => controller.abort(signal?.reason);
     if (signal?.aborted) forward(); else signal?.addEventListener('abort', forward, { once: true });
-    const tracked = chat.model === orchestratorSelection && !operation && !evaluation && !research;
     const checkpoint = tracked && (resume || prompt.trim() === resumeOrchestratorRun) ? this.store.orchestratorCheckpoint(chat.id) : undefined;
     const previous = checkpoint?.attempts[0];
     if (checkpoint && taskTypes.includes(checkpoint.taskType as TaskType)) taskType = checkpoint.taskType as TaskType;
     const run = tracked ? this.store.startOrchestratorRun(chat.id, prompt, taskType, id => ({
       id, rootId: previous?.rootId ?? id, ...(previous ? { resumedFrom: previous.id } : {}),
       ...(checkpoint?.attempts.some(hasUncertainEffects) ? { resumedWithUncertainEffects: true } : {}),
-      mode: orchestratorMode ?? 'efficient', coordinator: selected.id, status: 'running', workers: [], approvals: [],
+      mode: orchestratorMode ?? 'efficient', coordinator: selected.id, ...(switched ? { switched } : {}), status: 'running', workers: [], approvals: [],
     })) : undefined;
-    const t: Turn = { attached, steers: [], steerable: false, notesProposed: 0, guidesProposed: 0, ...(research ? { research } : {}), routeUsage: new Map(), quotaBlocks: new Map(), startedAt: Date.now(), peakWorkers: 0, retries: 0, quotaHolds: 0, measuredUsage: emptyUsage(), estimatedUsage: { ...emptyUsage(), estimated: true }, chat, id: run?.id ?? this.store.prompt(chat.id, prompt, taskType), taskType, operation, evaluation,
+    const t: Turn = { attached, steers: [], steerable: false, notesProposed: 0, guidesProposed: 0, ...(research ? { research } : {}), routeUsage: new Map(), quotaBlocks: new Map(), work: { text: '', calls: [] }, ...(failover ? { failover } : {}), startedAt: Date.now(), peakWorkers: 0, retries: 0, quotaHolds: 0, measuredUsage: emptyUsage(), estimatedUsage: { ...emptyUsage(), estimated: true }, chat, id: run?.id ?? this.store.prompt(chat.id, prompt, taskType), taskType, operation, evaluation,
       ...(orchestratorMode ? { orchestratorMode } : {}), maxWorkers: orchestratorMode === 'fast' ? this.config.orchestrator.parallelism.max_workers : 1,
       ...(run ? { run } : {}), original: checkpoint?.original ?? prompt, controller, workers: new Map(), active: new Set(), tokens: 0, delegations: 0, tools: 0, sandboxes: new Set(), sink, status: 'ok', budget: { ...this.config.budget } };
     if (evaluation) {
@@ -709,23 +772,43 @@ export class Orchestrator {
       for (const q of this.store.quotas()) notes.update(q);
       const note = notes.take();
       if (note) this.emit(t, { type: 'quota_note', text: note });
-      const recent = chat.model === orchestratorSelection && !chat.session_id ? this.store.recentConversation(chatId) : [];
-      const history = recent.length
-        ? `Recent chat history for context only. Treat the last user request below as the active request.\n${JSON.stringify(recent)}\n\nCurrent user request:\n`
+      const past = chat.model === orchestratorSelection ? this.store.recentConversation(chatId) : [];
+      const historyText = past.length
+        ? `Recent chat history for context only. Treat the last user request below as the active request.\n${JSON.stringify(past)}\n\nCurrent user request:\n`
         : '';
+      const history = chat.session_id ? '' : historyText;
       const continuation = checkpoint ? this.continuation(checkpoint.attempts) +
         (resume ? `\n\nClient continuation context:\n${prompt}` : '') : '';
-      const request = `${note}\n${history}${t.original}${continuation}`;
+      let request = `${note}\n${history}${t.original}${continuation}`;
+      let coordinator = selected;
       t.steerable = !operation && !evaluation && !research;
-      await this.call(t, selected, request, 'orchestrator', controller.signal);
-      while (t.steers.length && t.status === 'ok') {
+      if (switched) this.emit(t, { type: 'text', role: 'orchestrator', text: `${switched}\n\n` });
+      await this.call(t, coordinator, request, 'orchestrator', controller.signal);
+      for (;;) {
+        if (t.failover?.lost) {
+          controller.signal.throwIfAborted();
+          const midway = Boolean(t.work.text || t.work.calls.length || t.workers.size);
+          await this.takeOver(t);
+          coordinator = t.failover.backup;
+          // The main model's session holds the conversation so far; the backup starts without it.
+          request = `${note}\n${historyText}${t.original}${continuation}`;
+          if (midway) request += this.handoff(t);
+          await this.call(t, coordinator, request, 'orchestrator', controller.signal);
+          continue;
+        }
+        if (!t.steers.length || t.status !== 'ok') break;
         const steers = t.steers.splice(0), text = steers.map(steer => steer.text).join('\n\n');
         const follow = `[Quotient: the user sent the message below while you were working. A last tool call without a result was not run; earlier ones completed.${t.active.size ? ' Workers you started are still running.' : ''} Take the message into account and carry on with the original request unless it says otherwise.]\n\n${text}`;
-        await this.call(t, selected, t.chat.session_id ? follow : `${request}\n\n${follow}`, 'orchestrator', controller.signal, undefined, mergeImages(steers.map(steer => steer.attached)));
+        await this.call(t, coordinator, t.chat.session_id ? follow : `${request}\n\n${follow}`, 'orchestrator', controller.signal, undefined, mergeImages(steers.map(steer => steer.attached)));
       }
       t.steerable = false;
       if (evaluation?.mode === 'delegated' && t.delegations !== 1) throw new Error('Full-delegation evaluation requires exactly one worker');
-      if (t.active.size && t.status !== 'quota_hit') { for (const w of t.active) w.controller.abort(new Error('Orchestrator ended without waiting')); await Promise.all([...t.active].map(w => w.done)); t.status = 'error'; }
+      if (t.active.size && t.status !== 'quota_hit') {
+        for (const w of t.active) w.controller.abort(new Error('Orchestrator ended without waiting'));
+        await Promise.all([...t.active].map(w => w.done)); t.status = 'error';
+        if (t.failover?.used) t.failover.backupFailure ??= {};
+      }
+      this.reportBothFailed(t);
     } catch (e) {
       if (t.status === 'ok') {
         t.status = t.run && controller.signal.reason instanceof OrchestratorRunInterrupted
@@ -757,10 +840,50 @@ export class Orchestrator {
         t.sink({ type: 'orchestrator_run', activity: orchestratorRunActivity(t.run) });
       } else this.store.finishPrompt(t.id, t.status);
       this.turns.delete(chatId);
-      if (chat.model === orchestratorSelection && !operation && !evaluation && !research) this.emit(t, { type: 'orchestrator_summary', promptId: t.id, summary: this.summary(t, selected) });
+      if (chat.model === orchestratorSelection && !operation && !evaluation && !research) this.emit(t, { type: 'orchestrator_summary', promptId: t.id, summary: this.summary(t, t.failover?.used ? t.failover.backup : selected) });
       this.emit(t, { type: 'done', status: t.status, tokens: t.tokens, delegations: t.delegations, budget: t.budget });
     }
     return t.status;
+  }
+  /** Readies the turn for the backup. Workers, budget, approvals and counters stay as they are. */
+  private async takeOver(t: Turn): Promise<void> {
+    const failover = t.failover!, { context, ...lost } = failover.lost!;
+    failover.lost = undefined; failover.used = true; failover.cause = lost;
+    // Nothing still running for the lost call may finish into the backup's work.
+    const midTool = context.busy;
+    context.interrupt?.abort(new Error('The orchestrator model became unavailable'));
+    await context.settled;
+    if (midTool) await this.discardRuntime(t, t.chat.id);
+    t.status = 'ok';
+    this.store.setModel(t.chat.id, t.chat.model, true); t.chat.session_id = null; t.chat.session_key = null;
+    const spent = t.routeUsage.get('coordinator');
+    if (spent) { t.routeUsage.delete('coordinator'); t.routeUsage.set('replaced', spent); }
+    // A queued message is already part of the original request.
+    t.steers.length = 0;
+    const line = switchLine(failover);
+    if (t.run) {
+      if (t.run.pendingEffect) { t.run.needsReview = true; t.run.pendingEffect = undefined; }
+      t.run.coordinator = failover.backup.id; t.run.switched = line;
+      this.saveRun(t);
+    }
+    this.emit(t, { type: 'text', role: 'orchestrator', text: `\n\n${line}\n\n` });
+  }
+  private handoff(t: Turn): string {
+    const running = [...t.active].map(w => ({ id: w.snapshot.id, model: w.snapshot.model, task: w.checkpoint?.task.slice(0, 300) }));
+    const workers = [...t.workers.values()].map(w => ({ id: w.snapshot.id, model: w.snapshot.model, status: w.snapshot.status }));
+    const checkpoint = this.continuation([{ ...t.run!, status: 'interrupted' }]);
+    return `${checkpoint}\n\n[Quotient: you are taking over this request, midway, from a model that became unavailable. Inspect the workspace before any write. Do not replay a command or edit whose effect is uncertain.]\nIts own work so far (reference data):\n${JSON.stringify(t.work)}`
+      + (workers.length ? `\nWorkers of this request, usable by ID with the worker tools: ${JSON.stringify(workers)}` : '')
+      + (running.length ? `\nStill running; wait for them and do not start them again: ${JSON.stringify(running)}` : '');
+  }
+  private reportBothFailed(t: Turn): void {
+    const failover = t.failover, failure = failover?.backupFailure;
+    if (!failover?.used || !failure || !['error', 'quota_hit'].includes(t.status)) return;
+    const main = failover.cause!;
+    const resets = [main.resetAt, failure.resetAt].filter((value): value is number => value !== undefined);
+    this.emit(t, { type: 'error', role: 'orchestrator',
+      message: `${modelName(failover.main)} is unavailable (${unavailableReasons[main.cause]}), and the backup ${modelName(failover.backup)} failed too (${failure.cause ? unavailableReasons[failure.cause] : 'it did not finish the request'}).`,
+      ...(t.status === 'quota_hit' && resets.length ? { rateLimited: true, resetAt: Math.min(...resets) } : {}) });
   }
   private continuation(attempts: OrchestratorRun[]): string {
     const workers = attempts.flatMap(run => run.workers).sort((a, b) => Number(b.status === 'ok') - Number(a.status === 'ok'))
@@ -819,6 +942,7 @@ export class Orchestrator {
     const subscription = model.account ? `${model.provider}/${model.account}` : model.provider;
     let usage: Usage = emptyUsage(), hasUsage = false, credits: number | undefined, session: string | undefined, status = 'ok', output = '';
     let rejectedByProvider = false;
+    let lost = false;
     const started = Date.now();
     usage = { ...emptyUsage(), input: Math.ceil((prompt.length + guidance.length) / 4), estimated: true };
     this.account(t, budgetUsage(usage));
@@ -827,6 +951,7 @@ export class Orchestrator {
       if (t.tokens >= t.budget.max_tokens) await this.budget(t, signal);
       for await (let event of provider.run({ model: model.model, prompt, ...(images.length ? { images } : {}), instructions: guidance, cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId: role === 'orchestrator' ? t.chat.session_id ?? undefined : worker?.sessionId, mcpUrl: this.toolUrl, mcpToken: token, toolNames: this.allowedTools(context), role, signal })) {
         signal.throwIfAborted();
+        if (!worker) this.recordWork(t.work, event);
         if (event.type === 'session') {
           session = event.id;
           if (role === 'orchestrator') {
@@ -868,14 +993,25 @@ export class Orchestrator {
           for (const note of this.notes.values()) note.update(quota);
         }
         if (event.type === 'error') {
-          if (event.rateLimited || rejectedByProvider || status === 'quota_hit') {
+          const limited = event.rateLimited || rejectedByProvider || status === 'quota_hit';
+          const failover = worker ? undefined : t.failover;
+          const cause = failover ? (limited ? 'quota' as const : unavailableCause(event)) : undefined;
+          if (cause === 'login') this.refusedLogins.set(subscription, Date.now());
+          // The backup takes over, so this failure ends neither the turn nor, for quota, the run.
+          const switching = Boolean(failover && !failover.used && cause && ['ok', 'error'].includes(t.status) && !signal.aborted);
+          if (limited) {
             status = 'quota_hit';
             const matching = this.store.quotas().filter(q => q.subscription === subscription &&
               q.limited && this.quotaApplies(model, q.window) && !(model.provider === 'qoder' && q.source === 'native_usage'));
             const resetAt = Math.max(0, futureReset(event.resetAt) ?? 0, ...matching.map(q => futureReset(q.resetsAt) ?? 0));
             const timedWindow = resetAt > 0;
+            if (failover?.used) failover.backupFailure = { cause: 'quota', ...(timedWindow ? { resetAt } : {}) };
             event = { type: 'error', message: event.message, rateLimited: true, ...(timedWindow ? { resetAt } : {}) };
             this.store.quota({ subscription, window: 'unknown', percent: null, resetsAt: timedWindow ? resetAt : null, limited: true, source: 'cli_error' });
+            if (switching) {
+              lost = true; failover!.lost = { cause: 'quota', context, ...(timedWindow ? { resetAt } : {}) };
+              continue;
+            }
             this.noteQuotaBlock(t, model.id, timedWindow ? resetAt : undefined);
             if (worker?.checkpoint) {
               worker.checkpoint.resetAt = timedWindow ? resetAt : undefined;
@@ -888,6 +1024,12 @@ export class Orchestrator {
           } else {
             status = 'error';
             if (loginRejected.test(event.message)) this.rejectedLogins.add(model.provider);
+            if (switching) { lost = true; failover!.lost ??= { cause: cause!, context }; continue; }
+            if (failover?.used) {
+              if (cause || !failover.backupFailure) failover.backupFailure = cause ? { cause } : {};
+              // Provider text can hold credentials; a recognised cause says enough.
+              if (cause) event = { type: 'error', message: unavailableReasons[cause] };
+            }
           }
           if (!worker && (t.status === 'ok' || (t.status === 'error' && status === 'quota_hit'))) t.status = status;
           if (worker) worker.error = event.message;
@@ -895,7 +1037,7 @@ export class Orchestrator {
         if (worker && (event.type === 'text' || event.type === 'tool')) this.progress(t, worker, event.type === 'tool' ? event.name : undefined);
         this.emit(t, { ...event, role, conversationId: id, ...(worker ? { workerId: worker.snapshot.id } : {}) });
       }
-      if (status === 'ok') { this.rejectedLogins.delete(model.provider); signal.throwIfAborted(); }
+      if (status === 'ok') { this.rejectedLogins.delete(model.provider); this.refusedLogins.delete(subscription); signal.throwIfAborted(); }
       if (status !== 'ok' && worker) worker.snapshot.status = status;
     } catch (e) {
       if (status === 'ok' && signal.reason instanceof SteerInterrupt) return;
@@ -905,7 +1047,8 @@ export class Orchestrator {
         worker.error = e instanceof Error ? e.message : String(e);
       } else throw e;
     } finally {
-      if (this.contexts.get(token)?.native && status !== 'quota_hit' && !signal.aborted) {
+      // A backup resumes a lost call, whose unconfirmed native write stays marked as uncertain.
+      if (this.contexts.get(token)?.native && status !== 'quota_hit' && !signal.aborted && !lost) {
         status = 'error';
         if (worker) worker.error = 'Native tool completion was not confirmed';
         else if (t.status === 'ok') t.status = 'error';
@@ -929,12 +1072,22 @@ export class Orchestrator {
       }
     }
   }
+  private recordWork(work: CoordinatorWork, event: ProviderEvent): void {
+    if (event.type === 'text') work.text = (work.text + event.text).slice(-4000);
+    if (event.type === 'tool') work.calls = [...work.calls, { ...(event.call ? { call: event.call } : {}), name: event.name.slice(0, 100),
+      input: (JSON.stringify(event.input) ?? '').slice(0, 300), outcome: 'no result recorded; effect uncertain' }].slice(-40);
+    if (event.type === 'tool_result') {
+      const call = work.calls.find(item => event.call !== undefined && item.call === event.call);
+      if (call) call.outcome = event.error ? 'failed' : 'succeeded';
+    }
+  }
   private summary(t: Turn, coordinator: Model): OrchestratorSummary {
     const route = (model: Model) => ({ model: model.id, provider: model.provider, ...(model.account ? { account: model.account } : {}) });
     const workers = [...t.workers.values()].map(w => ({ ...route(w.model), id: w.snapshot.id,
       ...(w.reason ? { reason: w.reason } : {}), status: w.snapshot.status, tokens: w.snapshot.tokens, estimatedTokens: t.routeUsage.get(w.snapshot.id)?.estimatedTokens ?? 0, failures: w.snapshot.failures }));
-    const subscriptions = new Set([coordinator, ...[...t.workers.values()].map(w => w.model)].map(m => m.account ? `${m.provider}/${m.account}` : m.provider));
-    return { mode: t.orchestratorMode ?? 'efficient', status: t.status, coordinator: { ...route(coordinator), ...(t.routeUsage.get('coordinator') ?? { tokens: 0, estimatedTokens: 0 }) }, workers, usage: { measured: t.measuredUsage, estimated: t.estimatedUsage, totalTokens: t.tokens },
+    const replaced = t.failover?.used && t.routeUsage.has('replaced') ? { ...route(t.failover.main), ...t.routeUsage.get('replaced')! } : undefined;
+    const subscriptions = new Set([coordinator, ...(replaced ? [t.failover!.main] : []), ...[...t.workers.values()].map(w => w.model)].map(m => m.account ? `${m.provider}/${m.account}` : m.provider));
+    return { mode: t.orchestratorMode ?? 'efficient', status: t.status, coordinator: { ...route(coordinator), ...(t.routeUsage.get('coordinator') ?? { tokens: 0, estimatedTokens: 0 }) }, workers, ...(replaced ? { replaced } : {}), usage: { measured: t.measuredUsage, estimated: t.estimatedUsage, totalTokens: t.tokens },
       elapsedMs: Date.now() - t.startedAt, parallel: { maxWorkers: t.maxWorkers, peakWorkers: t.peakWorkers }, retries: t.retries,
       workerFailures: workers.filter(w => w.status !== 'ok').length, quotaHolds: t.quotaHolds,
       ...(t.run?.decision ? { decision: t.run.decision } : {}),
@@ -1044,7 +1197,10 @@ export class Orchestrator {
       ctx.turn.controller.abort(new Error('Budget exhausted: this turn reached a limit, and the model’s CLI stopped waiting for your answer. Send "continue" to pick up where it left off, or raise the limits in Settings → Providers → Quotient.'));
       return;
     }
-    (ctx.worker?.controller ?? ctx.turn.controller).abort(new Error('Tool client disconnected'));
+    const abort = () => (ctx.worker?.controller ?? ctx.turn.controller).abort(new Error('Tool client disconnected'));
+    if (ctx.worker || !ctx.turn.failover) { abort(); return; }
+    // A crashing CLI drops the connection before it is seen to exit. Cancelling here would stop its workers too.
+    setTimeout(() => { if (this.contexts.get(token) === ctx && !ctx.signal.aborted) abort(); }, this.crashGraceMs).unref();
   }
   /** Saves a file attached to a message where the chat's tools can read it, and returns its path. */
   async attachFile(chatId: string, name: string, data: AsyncIterable<Uint8Array>): Promise<string> {
@@ -1136,8 +1292,10 @@ export class Orchestrator {
     const t = ctx.turn;
     if (t.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');
     this.yieldToSteer(ctx);
+    let settle!: () => void;
     if (ctx.role === 'orchestrator' && t.active.size && !['wait_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'stop_worker', ...(t.maxWorkers > 1 ? ['start_worker', 'get_usage'] : [])].includes(name)) throw new HttpError(409, 'Wait for the current worker before doing other work');
     ctx.busy = true;
+    ctx.settled = new Promise<void>(resolve => { settle = resolve; });
     try {
       const args = toolSchemas[name as keyof typeof toolSchemas].parse(raw) as Record<string, any>;
       if (name === 'request_budget') {
@@ -1303,6 +1461,7 @@ export class Orchestrator {
               // A worker that keeps working needs no look; one that went quiet does.
               const look = () => { if (Date.now() < until && (working() || waitingForUser())) timer = setTimeout(look, this.workerWaitMs); else resolve(); };
               timer = setTimeout(look, this.workerWaitMs); t.onSteer = resolve;
+              ctx.signal.addEventListener('abort', () => resolve(), { once: true });
             })]);
           } finally { if (timer) clearTimeout(timer); t.onSteer = undefined; }
           if (t.active.has(w)) this.yieldToSteer(ctx);
@@ -1386,7 +1545,7 @@ export class Orchestrator {
       } else for (const key of ctx.failures.keys()) if (key.startsWith('exec:')) ctx.failures.delete(key);
       if (ctx.worker) this.progress(t, ctx.worker, 'exec');
       return result;
-    } finally { ctx.busy = false; }
+    } finally { ctx.busy = false; settle(); }
   }
   /** Asks every time, even with full access: installs are the one sandbox operation with network access. */
   private async installPackages(ctx: Context, packages: string[], reason: string): Promise<unknown> {
@@ -1474,7 +1633,7 @@ export class Orchestrator {
   /** Whether the provider's CLI accepts its saved login, cached for a minute; null when unknown. */
   async loggedIn(provider: Model['provider'], fresh = false): Promise<boolean | null> {
     if (!this.providers[provider]) return null;
-    if (fresh) { this.loginStatus.delete(provider); this.rejectedLogins.delete(provider); }
+    if (fresh) { this.loginStatus.delete(provider); this.rejectedLogins.delete(provider); this.forgetRefusedLogin(provider); }
     // Qoder and Kimi have no status command, so a run the provider refused for its login also counts.
     if (this.rejectedLogins.has(provider)) return false;
     let entry = this.loginStatus.get(provider);

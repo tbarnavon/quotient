@@ -150,9 +150,13 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         if (req.method === 'PUT') return json(res, 200, await engine.updateNetwork(await body(req)));
       }
       if (req.method === 'PATCH' && req.url === '/settings/orchestrator') {
-        const { model } = z.object({ model: z.string().min(1) }).strict().parse(await body(req));
-        engine.setOrchestratorModel(model);
-        return json(res, 200, { model: engine.orchestratorModel });
+        const update = z.object({ model: z.string().min(1).optional(), backup: z.string().min(1).nullable().optional() }).strict()
+          .refine(value => (value.model === undefined) !== (value.backup === undefined), 'Set either model or backup').parse(await body(req));
+        if (update.model !== undefined) engine.setOrchestratorModel(update.model);
+        else engine.setBackupOrchestratorModel(update.backup!);
+        // Without a backup the answer is what clients got before there was one.
+        return json(res, 200, { model: engine.orchestratorModel, ...(update.backup !== undefined || engine.backupOrchestratorModel !== null
+          ? { backup: engine.backupOrchestratorModel, backupSharesAccount: engine.backupSharesAccount } : {}) });
       }
       if (req.method === 'GET' && req.url === '/chats') return json(res, 200, engine.store.chats());
       if (req.method === 'POST' && req.url === '/chats') {

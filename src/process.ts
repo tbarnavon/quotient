@@ -1,5 +1,7 @@
 import { spawn, execFile, type SpawnOptions } from 'node:child_process';
 
+/** The CLI process itself failed, as opposed to reporting an error. */
+export class ProcessFailure extends Error { constructor(readonly kind: 'launch' | 'crash', message: string) { super(message); } }
 export function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
   if (!pid) return;
   try { process.kill(process.platform === 'win32' ? pid : -pid, signal); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e; }
@@ -42,8 +44,8 @@ export async function* lines(command: string, args: string[], options: SpawnOpti
     if (buffer.trim()) yield buffer;
     const result = await exit;
     signal.throwIfAborted();
-    if (result.error) throw result.error;
-    if (result.code !== 0) throw new Error(`${command} exited ${result.code}: ${stderr || 'no diagnostic output'}`);
+    if (result.error) throw new ProcessFailure('launch', result.error.message);
+    if (result.code !== 0) throw new ProcessFailure('crash', `${command} exited ${result.code}: ${stderr || 'no diagnostic output'}`);
   } finally {
     signal.removeEventListener('abort', stop);
     if (!ended) { stop(); await exit; }

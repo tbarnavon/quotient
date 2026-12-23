@@ -27,6 +27,8 @@ export type OrchestratorRun = {
   resumedFrom?: string;
   mode: OrchestratorMode;
   coordinator: string;
+  /** Set when the backup orchestrator runs this prompt: the line that says why. */
+  switched?: string;
   status: string;
   workers: RunWorker[];
   approvals: { id: string; kind: string; workerId?: string; status: string }[];
@@ -56,6 +58,7 @@ export function formatOrchestratorRun(run: OrchestratorRun): string {
   const lines = [
     `${run.mode === 'fast' ? 'Fast' : 'Efficient'} · ${run.coordinator} · ${status(run.status)}${reset(run.resetAt)}`,
   ];
+  if (run.switched) lines.push(run.switched);
   if (run.resumedFrom) lines.push('Continuing from saved progress.');
   if (run.resumedWithUncertainEffects) lines.push('The previous attempt had uncertain workspace effects. Check the workspace before repeating work.');
   if (run.decision) lines.push(run.decision);

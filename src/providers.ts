@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { Config } from './config.js';
 import { cliToolMs } from './http.js';
 import type { SessionLaunch, SessionRuntime } from './sessions.js';
-import { capture, lines } from './process.js';
+import { capture, lines, ProcessFailure } from './process.js';
+import { HttpError } from './http.js';
 import { providerLimit } from './provider-limits.js';
 import { ownToolName } from './worker-view.js';
 import { emptyUsage, type ExecOutput, type Provider, type ProviderEvent, type RunRequest, type Usage, type Quota } from './types.js';
@@ -157,6 +158,11 @@ export function codexArgs(r: RunRequest): string[] {
   ];
   return ['exec', ...(r.sessionId ? ['resume'] : []), ...(r.imagePaths ?? []).map(path => `--image=${path}`), '--ignore-user-config', '--ignore-rules', '--strict-config', '--json', '--skip-git-repo-check', '--model', r.model, ...configs.flatMap(c => ['-c', c]), ...(r.sessionId ? [r.sessionId] : []), '-'];
 }
+/** A session that could not be prepared means the CLI cannot start; a refused workspace is not the CLI's fault. */
+export function processFailure(error: unknown, started: boolean): { unavailable?: 'launch' | 'crash' } {
+  if (error instanceof ProcessFailure) return { unavailable: error.kind };
+  return started || error instanceof HttpError ? {} : { unavailable: 'launch' };
+}
 export class CliProvider implements Provider {
   get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true }; }
   constructor(readonly name: 'claude' | 'codex', private command: string = name, private sessions?: SessionRuntime, private accounts: Config['accounts'] = [], private defaultHome?: string) {}
@@ -176,7 +182,7 @@ export class CliProvider implements Provider {
     } catch (e) { return { loggedIn: false, detail: String(e) }; }
   }
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
-    if (!this.sessions) { yield { type: 'error', message: 'Isolated CLI session runtime unavailable; no same-user fallback' }; return; }
+    if (!this.sessions) { yield { type: 'error', message: 'Isolated CLI session runtime unavailable; no same-user fallback', unavailable: 'launch' }; return; }
     const prompt = this.name === 'claude' ? (r.images?.length ? userMessage(r) : r.prompt) : `${r.instructions}\n\n${r.prompt}`;
     let done = false;
     let claudeResultFailed = false;
@@ -209,12 +215,12 @@ export class CliProvider implements Provider {
           }
         }
       }
-      if (!done) yield { type: 'error', message: 'Provider exited without a terminal result' };
+      if (!done) yield { type: 'error', message: 'Provider exited without a terminal result', unavailable: 'crash' };
     } catch (e) {
       if (r.signal.aborted) throw e;
       if (codexTurnFailed || claudeResultFailed) return;
       const message = e instanceof Error ? e.message : String(e);
-      yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message) };
+      yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message), ...processFailure(e, Boolean(launch)) };
     } finally {
       await launch?.finish?.().catch(error => console.error(`Could not save the refreshed ${this.name} login: ${error instanceof Error ? error.message : String(error)}`));
     }

@@ -15,6 +15,7 @@ export function formatOrchestratorSummary(summary: OrchestratorSummary): string 
   const lines = [
     `Mode: ${summary.mode === 'fast' ? 'Fast' : 'Efficient'} · ${status}`,
     `Coordinator: ${modelLabel(coordinator)} · ${tokens(coordinator.tokens, coordinator.estimatedTokens)}`,
+    ...(summary.replaced ? [`Unavailable coordinator: ${modelLabel(summary.replaced)} · ${tokens(summary.replaced.tokens, summary.replaced.estimatedTokens)}`] : []),
     `Total usage: ${tokens(summary.usage.totalTokens, totalUsage(summary.usage.estimated))}`,
     `Elapsed: ${elapsed}s`,
   ];

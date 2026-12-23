@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { lines } from './process.js';
 import { kimiSessionConfig, savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
-import { isExecTool, toolResult } from './providers.js';
+import { isExecTool, toolResult, processFailure } from './providers.js';
 import type { SessionLaunch, SessionRuntime } from './sessions.js';
 import type { Provider, ProviderEvent, RunRequest } from './types.js';
 
@@ -31,13 +31,15 @@ export class KimiProvider implements Provider {
   async auth(account?: string) { return await savedLogin(this.home, account, async home => (await kimiSessionConfig(home)).credential, 'Kimi'); }
 
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
-    if (!this.sessions) { yield { type: 'error', message: 'Isolated Kimi session runtime unavailable' }; return; }
+    if (!this.sessions) { yield { type: 'error', message: 'Isolated Kimi session runtime unavailable', unavailable: 'launch' }; return; }
     let send!: (line: string) => void;
     const request = (id: number, method: string, params: unknown) => send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     const respond = (id: number | string | null, result: unknown) => send(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    let started = false;
     try {
       let id = r.sessionId === undefined ? undefined : sessionIdSchema.parse(r.sessionId);
       const launch = await this.sessions.prepare({ ...r, provider: 'kimi' }, this.entry, () => ['acp']);
+      started = true;
       const mcpServers = [{ name: 'quotient', type: 'http', url: new URL('/kimi-tools', r.mcpUrl).href,
         headers: [{ name: 'Authorization', value: `Bearer ${r.mcpToken}` }] }];
       let phase = 1, acceptsImages = false;
@@ -79,7 +81,7 @@ export class KimiProvider implements Provider {
         if (message.id !== phase || message.method) continue;
         if (message.error) {
           const detail = r.mcpToken ? message.error.message.replaceAll(r.mcpToken, '[redacted]') : message.error.message;
-          const failure = { type: 'error', message: detail, ...providerLimit(detail, message.error.data) } as const;
+          const failure = { type: 'error', message: detail, ...providerLimit(detail, message.error.data), ...(phase < 5 ? { unavailable: 'launch' as const } : {}) } as const;
           if (phase === 5 && failure.rateLimited && failure.resetAt === undefined && this.quotaReset) {
             limited = failure;
             break;
@@ -115,11 +117,11 @@ export class KimiProvider implements Provider {
         yield resetAt === undefined ? limited : { ...limited, resetAt };
         return;
       }
-      yield { type: 'error', message: 'Kimi exited without a terminal result' };
+      yield { type: 'error', message: 'Kimi exited without a terminal result', unavailable: 'crash' };
     } catch (error) {
       if (r.signal.aborted) throw error;
       const message = error instanceof Error ? error.message : String(error);
-      yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message) };
+      yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message), ...processFailure(error, started) };
     }
   }
 }

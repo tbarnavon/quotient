@@ -208,6 +208,9 @@ export class Store {
   setOrchestratorMode(chat: string, mode: OrchestratorMode): void { this.db.prepare('UPDATE chats SET orchestrator_mode=? WHERE id=?').run(mode, chat); }
   orchestratorModel(): string | undefined { return this.db.prepare("SELECT value FROM server_preferences WHERE key='orchestrator_model'").get()?.value as string | undefined; }
   setOrchestratorModel(model: string): void { this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('orchestrator_model',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(model); }
+  /** An empty string is a saved "None"; undefined leaves the configured value. */
+  backupOrchestratorModel(): string | undefined { return this.db.prepare("SELECT value FROM server_preferences WHERE key='backup_orchestrator_model'").get()?.value as string | undefined; }
+  setBackupOrchestratorModel(model: string): void { this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('backup_orchestrator_model',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(model); }
   nativeModels(): unknown {
     const stored = this.db.prepare("SELECT value FROM server_preferences WHERE key='native_models'").get()?.value;
     return typeof stored === 'string' ? JSON.parse(stored) : [];

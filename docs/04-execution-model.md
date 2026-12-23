@@ -29,6 +29,8 @@ Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); 
 
 **Messages sent during a turn** reach the orchestrator before its next tool call, or as soon as it finishes answering. Quotient stops that model call and resumes the same session with the message; finished work is kept and workers keep running. If the turn is already over, T3 sends the message as the next turn.
 
+**Backup orchestrator** (setting, or `orchestrator.backup_model`; none by default) takes over an Orchestrator chat's request when the main model cannot run: its login expired or was refused, a quota or rate limit blocks it, its CLI cannot start or crashes, or its provider is down after the CLI's own retries. Cancellation, a denied permission, an exhausted budget or time limit, an invalid request and ordinary task failures do not switch. Midway, the backup gets the request, recent conversation, the work so far and the workers, which keep running; budget, permissions and approvals carry over. It switches at most once per message. The next message tries the main model again, unless its quota reset is still ahead or its login was refused in the last 10 minutes.
+
 **Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes need no CLI (one general-purpose image), usage logging is centralised.
 
 ## Network access

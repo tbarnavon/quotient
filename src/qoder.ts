@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { lines } from './process.js';
 import type { SessionRuntime } from './sessions.js';
 import { emptyUsage, totalUsage, type Provider, type ProviderEvent, type RunRequest } from './types.js';
-import { assistantBlock, claudeEvents, parseUsage, userMessage } from './providers.js';
+import { assistantBlock, claudeEvents, parseUsage, userMessage, processFailure } from './providers.js';
 import { savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
 
@@ -23,13 +23,15 @@ export class QoderProvider implements Provider {
   async auth(account?: string) { return await savedLogin(this.home, account, '.qoder/.auth/user', 'Qoder'); }
 
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
-    if (!this.sessions) { yield { type: 'error', message: 'Isolated Qoder session runtime unavailable' }; return; }
+    if (!this.sessions) { yield { type: 'error', message: 'Isolated Qoder session runtime unavailable', unavailable: 'launch' }; return; }
     let done = false;
     let failed = false;
+    let started = false;
     const accounted = emptyUsage(), credited = new Map<string, number>();
     const messages = new Set<string>(), execCalls = new Set<unknown>();
     try {
       const launch = await this.sessions.prepare({ ...r, provider: 'qoder' }, this.entry, qoderArgs);
+      started = true;
       for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? r.cwd, env: launch.env, signal: r.signal }, userMessage(r))) {
         const parsed = JSON.parse(line);
         // Every block of a message repeats its request's credits. The result's total_credits covers the whole
@@ -59,12 +61,12 @@ export class QoderProvider implements Provider {
           yield normalized;
         }
       }
-      if (!done) yield { type: 'error', message: 'Qoder exited without a terminal result' };
+      if (!done) yield { type: 'error', message: 'Qoder exited without a terminal result', unavailable: 'crash' };
     } catch (error) {
       if (r.signal.aborted) throw error;
       if (failed) return;
       const message = error instanceof Error ? error.message : String(error);
-      yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message) };
+      yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message), ...processFailure(error, started) };
     }
   }
 }

@@ -44,6 +44,8 @@ export const configSchema = z.object({
   orchestrator: z.object({
     provider: executionProvider.optional(),
     model: z.string().default('claude-opus'),
+    /** Takes over when `model` cannot run. Settings override it. */
+    backup_model: z.string().optional(),
     parallelism: z.object({ enabled: z.boolean(), max_workers: z.number().int().min(1).max(10), native_subagents: z.boolean() }).strict()
       .default({ enabled: false, max_workers: 1, native_subagents: false }),
   }).strict().default(() => ({ model: 'claude-opus', parallelism: { enabled: false, max_workers: 1, native_subagents: false } })),
@@ -102,6 +104,9 @@ export const configSchema = z.object({
   const selected = c.models.find(m => m.id === c.orchestrator.model || (c.orchestrator.provider === m.provider && m.model === c.orchestrator.model));
   if (!selected) ctx.addIssue({ code: 'custom', message: 'orchestrator model must exist' });
   if (selected && c.orchestrator.provider && selected.provider !== c.orchestrator.provider) ctx.addIssue({ code: 'custom', message: 'orchestrator provider must match its model' });
+  const backup = c.orchestrator.backup_model;
+  if (backup && !c.models.some(m => m.id === backup)) ctx.addIssue({ code: 'custom', message: 'backup orchestrator model must exist' });
+  if (backup && backup === selected?.id) ctx.addIssue({ code: 'custom', message: 'backup orchestrator model must differ from the orchestrator model' });
   if (new Set(c.accounts.map(a => a.id)).size !== c.accounts.length) ctx.addIssue({ code: 'custom', message: 'account ids must be unique' });
   if (!c.sessions.codex_binary && [...c.models, ...c.accounts].some(entry => entry.provider === 'codex')) {
     ctx.addIssue({ code: 'custom', path: ['sessions', 'codex_binary'], message: 'Codex requires an explicitly configured native executable' });
