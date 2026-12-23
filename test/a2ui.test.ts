@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { basic, choose, display, parseSurface, splitSurfaces, submission, tables } from '../t3/packages/shared/src/a2ui.js';
+import { showUiExample } from '../src/mcp-tools.js';
 
 const wrap = (components: unknown[], dataModel = {}) => JSON.stringify({
   version: '1.0', createSurface: { surfaceId: 'form', catalogId: basic, components, dataModel },
@@ -41,4 +42,8 @@ test('submission retries failures and locks synchronously', async () => {
   assert.equal(await once(async()=>true),false);
   assert.equal(await sent,true);
   assert.equal(await once(async()=>true),false);
+});
+
+test('the example in the show_ui description is valid', () => {
+  assert.doesNotThrow(() => parseSurface(showUiExample));
 });
