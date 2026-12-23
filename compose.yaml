@@ -56,7 +56,15 @@ services:
     ports: ["127.0.0.1:4319:4319"]
     environment:
       QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
+      # Android notifications, off until a key is given: docs/16-android-notifications.md
+      QUOTIENT_FCM_CREDENTIALS_FILE: ${QUOTIENT_FCM_KEY_FILE:+/run/secrets/fcm.json}
     volumes:
+      - type: bind
+        source: ${QUOTIENT_FCM_KEY_FILE:-/dev/null}
+        target: /run/secrets/fcm.json
+        read_only: true
+        bind:
+          create_host_path: false
       - projects:/projects
       - scratch:/scratch
       - fork-state:/fork-state

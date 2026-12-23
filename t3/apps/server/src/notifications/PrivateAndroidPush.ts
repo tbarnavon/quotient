@@ -197,7 +197,11 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const settings = yield* ServerSettings.ServerSettingsService;
   const http = yield* HttpClient.HttpClient;
-  const path = yield* Config.option(Config.String("QUOTIENT_FCM_CREDENTIALS_FILE"));
+  // Compose passes an empty value when no key is configured.
+  const path = Option.filter(
+    yield* Config.option(Config.String("QUOTIENT_FCM_CREDENTIALS_FILE")),
+    (file) => file.trim() !== "",
+  );
   const account = yield* Option.match(path, {
     onNone: () => Effect.succeed(null),
     onSome: (file) =>

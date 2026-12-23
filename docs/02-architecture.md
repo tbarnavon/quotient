@@ -94,6 +94,8 @@ Quotient sends Android push directly from the paired T3 server. Alerts cover pen
 | UnifiedPush + self-hosted ntfy (possible later, for other users) | ntfy runs on the VM behind the same proxy; the app registers as a UnifiedPush client. | No Google at all, good for de-Googled phones. React Native support needs checking, and the ntfy app (or an embedded distributor) must stay running. |
 | Desktop | OS notifications from the desktop app while it's connected. | Already in T3; no change. |
 
+[Android notifications](16-android-notifications.md) has the setup steps.
+
 FCM data contains routing identifiers and the event kind. The Android app supplies the notification text and opens the paired thread over its authenticated connection. The server stores its delivery queue and registration against the pairing session so it can recover pending sends after restart and stop sending to revoked sessions.
 
 ## Rules for the fork

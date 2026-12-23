@@ -74,6 +74,22 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      # Without this repository secret the APK still builds, but cannot receive notifications.
+      - name: Add the Firebase configuration
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.QUOTIENT_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo '::notice::QUOTIENT_GOOGLE_SERVICES_JSON is not set; building without notifications.'
+            exit 0
+          fi
+          file="$RUNNER_TEMP/google-services.json"
+          printf '%s' "$GOOGLE_SERVICES_JSON" > "$file"
+          if ! jq --exit-status 'any(.client[]; .client_info.android_client_info.package_name == "dev.quotient.app")' "$file" > /dev/null; then
+            echo '::error::QUOTIENT_GOOGLE_SERVICES_JSON must be the google-services.json of an Android app with the package name dev.quotient.app.'
+            exit 1
+          fi
+          echo "QUOTIENT_ANDROID_GOOGLE_SERVICES_FILE=$file" >> "$GITHUB_ENV"
       - name: Generate mobile build inputs
         run: |
           pnpm --filter @t3tools/mobile run generate

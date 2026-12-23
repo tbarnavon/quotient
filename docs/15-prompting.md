@@ -1,6 +1,6 @@
 # Prompting tab
 
-[← Model cheat sheet](14-model-cheat-sheet.md) · [Index](../README.md)
+[← Model cheat sheet](14-model-cheat-sheet.md) · [Index](../README.md) · [Android notifications →](16-android-notifications.md)
 
 ---
 
@@ -146,4 +146,4 @@ Human API token only; tool tokens get 401.
 
 ---
 
-[← Model cheat sheet](14-model-cheat-sheet.md) · [Index](../README.md)
+[← Model cheat sheet](14-model-cheat-sheet.md) · [Index](../README.md) · [Android notifications →](16-android-notifications.md)
