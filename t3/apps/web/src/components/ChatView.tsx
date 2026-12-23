@@ -89,6 +89,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
@@ -630,6 +631,10 @@ export default function ChatView(props: ChatViewProps) {
     };
   }, [routeThreadKey]);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
+  const canWriteLimitSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const updateLimitSettings = useAtomCommand(serverEnvironment.updateSettings, {
     reportFailure: false,
   });
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -3128,6 +3133,11 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const limitProjectId = activeThreadShell?.projectId ?? null;
+  const canAlwaysResume =
+    canWriteLimitSettings &&
+    serverConfig?.environment.capabilities.projectSettingsOverrides === true &&
+    !resolveProjectSettings(settings, limitProjectId).settings.autoResumeLimitedThreads;
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -3147,6 +3157,25 @@ export default function ChatView(props: ChatViewProps) {
             });
             if (result._tag === "Failure") throw squashAtomCommandFailure(result);
           },
+          onAlwaysResume:
+            canAlwaysResume && limitProjectId !== null
+              ? async () => {
+                  const result = await updateLimitSettings({
+                    environmentId,
+                    input: {
+                      patch: {
+                        projectSettingsOverrides: {
+                          [limitProjectId]: {
+                            ...settings.projectSettingsOverrides[limitProjectId],
+                            autoResumeLimitedThreads: true,
+                          },
+                        },
+                      },
+                    },
+                  });
+                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                }
+              : undefined,
         }
       : null,
     messages,

@@ -45,7 +45,11 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import {
+  anyAutoResume,
+  autoResumesLimitedThreads,
+  limitRecoveryCommand,
+} from "./usageLimitRecovery.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -178,6 +182,7 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const failedAt = DateTime.makeUnsafe(nowMs - failedAgoMs);
   const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
     id: ThreadId.make("thread:limited"),
+    projectId: ProjectId.make("project:limited"),
     providerInstanceId: ProviderInstanceId.make("claudeAgent"),
     status: "failed",
     lastErrorClass: "usage_limit",
@@ -193,6 +198,29 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   };
   return candidate;
 };
+
+describe("auto-resume by project", () => {
+  const always = ProjectId.make("project:always");
+  const never = ProjectId.make("project:never");
+  const other = ProjectId.make("project:other");
+  const projectSettingsOverrides = {
+    [always]: { autoResumeLimitedThreads: true },
+    [never]: { autoResumeLimitedThreads: false },
+  };
+
+  it.each([true, false])("a project's choice wins over the environment's (%s)", (everywhere) => {
+    const settings = { autoResumeLimitedThreads: everywhere, projectSettingsOverrides };
+    assert.isTrue(autoResumesLimitedThreads(settings, always));
+    assert.isFalse(autoResumesLimitedThreads(settings, never));
+    assert.equal(autoResumesLimitedThreads(settings, other), everywhere);
+    assert.equal(autoResumesLimitedThreads(settings, null), everywhere);
+    assert.isTrue(anyAutoResume(settings));
+  });
+
+  it("reads no unarmed threads when nothing resumes", () => {
+    assert.isFalse(anyAutoResume({ autoResumeLimitedThreads: false }));
+  });
+});
 
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {
@@ -235,7 +263,13 @@ describe("limitRecoveryCommand arming", () => {
           prefix: "t3-task-cancel-usage-limit-",
           name: "task-cancel-usage-limit",
           adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
-          settings: { autoResumeLimitedThreads: true },
+          // On for this project alone, so the sweep must look past the environment setting.
+          settings: {
+            autoResumeLimitedThreads: false,
+            projectSettingsOverrides: {
+              [ProjectId.make("project:task-cancel-limit")]: { autoResumeLimitedThreads: true },
+            },
+          },
           environmentDescriptor: descriptorOf(
             EnvironmentId.make("environment:task-cancel-limit"),
             "Task Cancel Limit",

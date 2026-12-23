@@ -235,16 +235,16 @@ export function AutoSettleSettingsRows(props: {
 
   return (
     <View className="gap-6">
-      {!projectSelected ? (
-        <SettingsSection title={gt`Usage limits`}>
-          <SettingsSwitchRow
-            icon="clock"
-            label={gt`Resume after usage limits`}
-            subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
-            value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
-            disabled={disabledFor("autoResumeLimitedThreads")}
-            onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
-          />
+      <SettingsSection title={gt`Usage limits`}>
+        <SettingsSwitchRow
+          icon="clock"
+          label={gt`Resume after usage limits`}
+          subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
+          value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
+          disabled={disabledFor("autoResumeLimitedThreads")}
+          onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
+        />
+        {!projectSelected ? (
           <SettingsSwitchRow
             icon="clock"
             label={gt`Snooze until limits reset`}
@@ -253,8 +253,8 @@ export function AutoSettleSettingsRows(props: {
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
           />
-        </SettingsSection>
-      ) : null}
+        ) : null}
+      </SettingsSection>
       <SettingsSection title={gt`Auto-settle`}>
         <SettingsSwitchRow
           icon="arrow.triangle.branch"

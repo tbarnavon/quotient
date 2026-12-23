@@ -1,9 +1,11 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
@@ -20,6 +22,8 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed } from "../../lib/clock";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -33,6 +37,11 @@ export function UsageLimitRecoveryCard({
   const m = useMessages();
   const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resetAt = thread.runtime?.usageLimitResetAt ?? null;
@@ -94,10 +103,10 @@ export function UsageLimitRecoveryCard({
       snoozedUntil: thread.snoozedUntil,
     }) && !resetPassed;
   async function toggle(action: "resume" | "snooze") {
-    if (!resetAt || !runId || !canSchedule) return;
+    if (!resetAt || !runId || !canSchedule) return false;
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
       setError(gt`The reset time has passed. Retry the thread manually.`);
-      return;
+      return false;
     }
     setPending(true);
     setError(null);
@@ -109,6 +118,38 @@ export function UsageLimitRecoveryCard({
           runId,
           resetAt,
           ...(action === "resume" ? { autoResume: !scheduled } : { snooze: !snoozed }),
+        },
+      },
+    });
+    setPending(false);
+    if (AsyncResult.isFailure(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setError(errorDisplayMessage(cause, m) ?? gt`Could not change limit recovery.`);
+      return false;
+    }
+    return true;
+  }
+  const projectId = thread.projectId;
+  const canAlwaysResume =
+    canWriteSettings &&
+    settings != null &&
+    projectId != null &&
+    !resolveProjectSettings(settings, projectId).settings.autoResumeLimitedThreads;
+  async function alwaysResume() {
+    if (!settings || projectId == null) return;
+    // The setting leaves a choice already made for this limit alone, so schedule this thread too.
+    if (!scheduled && !(await toggle("resume"))) return;
+    setPending(true);
+    const result = await updateSettings({
+      environmentId,
+      input: {
+        patch: {
+          projectSettingsOverrides: {
+            [projectId]: {
+              ...settings.projectSettingsOverrides[projectId],
+              autoResumeLimitedThreads: true,
+            },
+          },
         },
       },
     });
@@ -208,6 +249,13 @@ export function UsageLimitRecoveryCard({
                   disabled={pending}
                   onPress={() => void toggle("resume")}
                 />
+                {canAlwaysResume ? (
+                  <RecoveryAction
+                    label={gt`Always resume in this project`}
+                    disabled={pending}
+                    onPress={() => void alwaysResume()}
+                  />
+                ) : null}
                 <RecoveryAction
                   label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
                   disabled={pending || (!snoozed && resetPassed)}

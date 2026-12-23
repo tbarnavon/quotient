@@ -30,6 +30,7 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { autoResumesLimitedThreads } from "../orchestration-v2/usageLimitRecovery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import { encryptRelayAlert, pushRelayUrl } from "./PrivatePushRelay.ts";
@@ -478,7 +479,11 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const quota = quotaNotification(job, thread, preferences?.autoResumeLimitedThreads ?? false);
+      const quota = quotaNotification(
+        job,
+        thread,
+        preferences !== null && autoResumesLimitedThreads(preferences, thread.projectId),
+      );
       if (
         quota &&
         (job.kind === "blocked" || (job.kind === "quota" && quota.reset !== job.due_at))

@@ -37,6 +37,8 @@ type RecoveryProps = {
   resetPassed?: boolean;
   displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
+  /** Turns auto-resume on for the whole project; absent when it is on or cannot be changed. */
+  onAlwaysResume?: (() => Promise<void>) | undefined;
 };
 
 function parseEpochMs(isoDate: string | null): number | null {
@@ -151,10 +153,17 @@ function usageLimitRecoveryBannerItem(
   };
 }
 
-function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+function RecoveryActions({
+  runId,
+  resetAt,
+  recovery,
+  snoozedUntil,
+  onChange,
+  onAlwaysResume,
+}: RecoveryProps) {
   const m = useMessages();
   const gt = useGT();
-  const [pendingAction, setPendingAction] = useState<"resume" | "snooze" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"resume" | "always" | "snooze" | null>(null);
   const pending = pendingAction !== null;
 
   const scheduled =
@@ -195,6 +204,22 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     }
     setPendingAction(null);
   }
+  async function always() {
+    if (resetAt === null || !onAlwaysResume) return;
+    setPendingAction("always");
+    try {
+      // The setting leaves a choice already made for this limit alone, so schedule this thread too.
+      if (!scheduled) await onChange({ runId, resetAt, autoResume: true });
+      await onAlwaysResume();
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not change auto-resume")),
+        description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
+      });
+    }
+    setPendingAction(null);
+  }
   // Inline errors would widen the actions column and crush the title.
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
@@ -207,6 +232,11 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
               ? gt`Resume now`
               : gt`Resume at reset`}
       </InlineButton>
+      {onAlwaysResume ? (
+        <InlineButton touchTarget="padded" disabled={pending} onClick={() => void always()}>
+          {pendingAction === "always" ? gt`Saving...` : gt`Always resume in this project`}
+        </InlineButton>
+      ) : null}
       <InlineButton
         touchTarget="padded"
         disabled={pending || (!snoozed && resetPassed)}

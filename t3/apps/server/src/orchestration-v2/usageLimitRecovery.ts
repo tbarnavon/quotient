@@ -1,8 +1,39 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type ProjectId,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
+export type AutoResumeSettings = Pick<ServerSettings, "autoResumeLimitedThreads"> &
+  Partial<Pick<ServerSettings, "projectSettingsOverrides">>;
+
+/** Whether threads of this project resume at their reset; a project's own choice wins. */
+export function autoResumesLimitedThreads(
+  settings: AutoResumeSettings,
+  projectId: ProjectId | null,
+): boolean {
+  const own =
+    projectId === null
+      ? undefined
+      : settings.projectSettingsOverrides?.[projectId]?.autoResumeLimitedThreads;
+  return own ?? settings.autoResumeLimitedThreads;
+}
+
+/** Whether any project may resume, so the candidate query must return unarmed threads. */
+export function anyAutoResume(settings: AutoResumeSettings): boolean {
+  return (
+    settings.autoResumeLimitedThreads ||
+    Object.values(settings.projectSettingsOverrides ?? {}).some(
+      (entry) => entry.autoResumeLimitedThreads === true,
+    )
+  );
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
