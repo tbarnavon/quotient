@@ -23,6 +23,11 @@ import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orches
 import { budgetUsage, emptyUsage, imageLimits, loginRejected, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type PromptImage, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
 
 export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number };
+function evaluationInstructions(evaluation: Pick<EvaluationTurn, 'mode' | 'workerModel'>): string {
+  if (evaluation.mode === 'standalone') return '\nComplete this evaluation task yourself. Delegation and budget increases are disabled.';
+  if (evaluation.mode === 'delegated') return `\nDelegate the entire evaluation task exactly once to ${evaluation.workerModel}, wait for completion and return the result. Do not execute commands or use native file tools yourself. Budget increases are disabled.`;
+  return '\nRoute this evaluation task normally. Budget increases are disabled.';
+}
 const qoderRefreshMs = 10 * 60_000;
 const usesDiscoveredModels = (provider: Model['provider']) => provider === 'codex' || provider === 'qoder';
 export type WorkerStatus = { id: string; model: string; status: string; step: string; done: string; next: string; summary: string; tokens: number; startedAt: number; lastProgressAt: number; failures: number; recentTools: string[]; changedFiles: string[] };
@@ -529,6 +534,23 @@ export class Orchestrator {
     await protectWorkspace(canonical, this.config, dirname(this.store.path));
     return this.store.createChat(canonical, modelId, path ? 'project' : 'scratch', mode);
   }
+  evaluationRoutingFingerprint(modelId: string, workerModel: string, mode: EvaluationTurn['mode']): string {
+    const models = this.config.models.filter(entry => this.providers[entry.provider]);
+    const keys = models.map(modelKeyOf);
+    const catalog = this.catalogForPrompt({ orchestratorMode: 'efficient', chat: { workspace_kind: 'scratch' } }, 'orchestrator');
+    // Use configured limits so the remaining aggregate budget does not split otherwise comparable samples.
+    const prompts = models.map(model => [
+      model.id,
+      this.providers[model.provider].capabilities.nativeFiles,
+      instructions(catalog, 'worker', this.config.budget, 1, 'efficient',
+        this.prompting.instructions('worker', modelKeyOf(model), keys), model.id),
+    ]);
+    const parent = instructions(catalog, 'orchestrator', this.config.budget, 1, 'efficient',
+      this.prompting.instructions('orchestrator', modelKeyOf(this.model(modelId)), keys), modelId);
+    return createHash('sha256').update(JSON.stringify([
+      parent, prompts, evaluationInstructions({ mode, workerModel }), brief('', '', ''),
+    ])).digest('hex');
+  }
   async validateEvaluation(chatId: string, script: string, signal: AbortSignal) {
     const chat = this.store.chat(chatId); if (!chat) throw new HttpError(404, 'Unknown evaluation chat');
     if (this.turns.has(chatId)) throw new HttpError(409, 'Evaluation turn is still running');
@@ -744,7 +766,7 @@ export class Orchestrator {
         role === 'worker' || t.orchestratorMode ? this.prompting.instructions(role, modelKeyOf(model), this.config.models.filter(entry => this.providers[entry.provider]).map(modelKeyOf)) : '', model.id);
     const workspaceGuidance = !t.operation && !provider.capabilities.nativeFiles
       ? '\nWhen workspace access is allowed, use Quotient’s exec tool for all project file and shell operations.' : '';
-    const guidance = baseGuidance + workspaceGuidance + (role !== 'orchestrator' || !t.evaluation ? '' : t.evaluation.mode === 'standalone' ? '\nComplete this evaluation task yourself. Delegation and budget increases are disabled.' : t.evaluation.mode === 'delegated' ? `\nDelegate the entire evaluation task exactly once to ${t.evaluation.workerModel}, wait for completion and return the result. Do not execute commands or use native file tools yourself. Budget increases are disabled.` : '\nRoute this evaluation task normally. Budget increases are disabled.');
+    const guidance = baseGuidance + workspaceGuidance + (role === 'orchestrator' && t.evaluation ? evaluationInstructions(t.evaluation) : '');
     const identity = sessionIdentity(worker?.snapshot.id ?? t.chat.id, model.provider, model.account);
     const uid = this.store.sessionIdentity(identity, t.chat.workspace, model.provider, model.account);
     if (!worker && this.runtimes.has(t.chat.id) && this.runtimes.get(t.chat.id) !== uid) {
@@ -1194,7 +1216,7 @@ export class Orchestrator {
         t.workers.set(w.snapshot.id, w);
         if (!t.research) {
           this.prompting.recordBrief({
-            worker_id: id, prompt_id: t.id, chat_id: t.chat.id, project: t.chat.workspace_kind === 'project' ? t.chat.workspace : null,
+            worker_id: id, prompt_id: t.id, chat_id: t.chat.id, project: t.chat.workspace_kind === 'project' ? t.chat.workspace ?? null : null,
             provider: model.provider, model: model.model, model_id: model.id, task_type: args.task_type, task: args.task, context: args.context,
             reason: args.reason ?? null, guide_versions: this.prompting.versionsFor(model.provider, model.model), created_at: Date.now(),
           });
@@ -1356,7 +1378,7 @@ export class Orchestrator {
     return { status: 'allowed', domains: all, note: 'Download only (GET and HEAD over HTTPS). Applies to running sandboxes; retry the command.' };
   }
   /** The model catalog a model sees. Only an orchestrator routing a normal turn gets approved cheat-sheet data. */
-  private catalogForPrompt(t: Turn, role: 'orchestrator' | 'worker') {
+  private catalogForPrompt(t: Pick<Turn, 'orchestratorMode' | 'research' | 'operation'> & { chat: Pick<Chat, 'workspace_kind'> & Partial<Pick<Chat, 'workspace'>> }, role: 'orchestrator' | 'worker') {
     const blocked = this.cheatSheet.blocked();
     const models = this.config.models.filter(candidate => this.providers[candidate.provider] && !blocked.has(modelKeyString(modelKeyOf(candidate))) &&
       this.loginStatus.get(candidate.provider)?.loggedIn !== false)
@@ -1367,7 +1389,7 @@ export class Orchestrator {
         return rate === undefined ? model : { ...model, credit_multiplier: rate, ...(rate === 0 ? { free: true } : {}) };
       });
     if (role !== 'orchestrator' || !t.orchestratorMode || t.research || t.operation) return models;
-    const context = this.cheatSheet.promptContext(models.map(modelKeyOf), t.chat.workspace_kind === 'project' ? t.chat.workspace : null);
+    const context = this.cheatSheet.promptContext(models.map(modelKeyOf), t.chat.workspace_kind === 'project' ? t.chat.workspace ?? null : null);
     return models.map(model => {
       const cheatSheet: PromptCheatSheet | undefined = context.get(modelKeyString(modelKeyOf(model)));
       return cheatSheet ? { ...model, cheat_sheet: cheatSheet } : model;

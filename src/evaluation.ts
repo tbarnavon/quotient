@@ -1,21 +1,26 @@
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, chown, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, chown, mkdir, open } from 'node:fs/promises';
+import { dirname, join, normalize, isAbsolute, sep } from 'node:path';
 import { z } from 'zod';
-import type { Orchestrator, EvaluationTurn } from './orchestrator.js';
+import type { Orchestrator } from './orchestrator.js';
 import { HttpError } from './http.js';
 import { totalUsage, type Event, type Usage } from './types.js';
+import { largeEvaluationCases, mediumEvaluationCases, workspaceEvaluationCheck } from './evaluation-cases.js';
+import type { EvaluationSample } from './store.js';
 
-export const evaluationSchema = z.object({
-  run: z.literal(true),
-  orchestrators: z.array(z.string().min(1).max(100)).min(1).max(4).refine(ids => new Set(ids).size === ids.length, 'Orchestrators must be unique'),
-  worker: z.string().min(1).max(100),
-  max_tokens: z.number().int().min(100).max(10000000),
-  timeout_ms: z.number().int().min(1000).max(3600000).default(600000),
-}).strict();
-export type EvaluationInput = z.infer<typeof evaluationSchema>;
+const evaluationSizes = ['small', 'medium', 'large'] as const;
+const evaluationModes = ['standalone', 'delegated', 'orchestrated'] as const;
+type EvaluationCase = {
+  id: string;
+  size: typeof evaluationSizes[number];
+  task: string;
+  files: Readonly<Record<string, string>>;
+  checks?: string;
+  preserveSources?: boolean;
+};
 
-export const evaluationCases = [
+const smallEvaluationCases = [
   { id: 'numeric-sort', task: 'Fix numeric sorting without mutating the input.', initial: 'export const solve = values => values.sort();', checks: "const input = [10, 2, 1]; assert.deepEqual(solve(input), [1, 2, 10]); assert.deepEqual(input, [10, 2, 1]); assert.deepEqual(solve([]), []);" },
   { id: 'active-records', task: 'Return IDs of records whose active flag is exactly true, preserving order.', initial: 'export const solve = records => records.map(record => record.id);', checks: "assert.deepEqual(solve([{id:'a',active:false},{id:'b',active:true},{id:'c',active:'true'}]), ['b']); assert.deepEqual(solve([]), []);" },
   { id: 'cached-usage', task: 'Return total billed tokens from input, output, cacheRead and cacheWrite. Missing fields are zero. Cached tokens are additional fields, not already included in input.', initial: 'export const solve = usage => usage.input + usage.output;', checks: "assert.equal(solve({input:10,output:5,cacheRead:7,cacheWrite:3}), 25); assert.equal(solve({output:2}), 2); assert.equal(solve({}), 0);" },
@@ -30,8 +35,76 @@ export const evaluationCases = [
   { id: 'queued-message', task: 'Return the first queued message only when the status is idle or ok; otherwise return null. Empty queues return null. Do not mutate the queue.', initial: 'export const solve = (queue, status) => queue.shift();', checks: "const queue=['first','second']; assert.equal(solve(queue,'running'), null); assert.equal(solve(queue,'ok'), 'first'); assert.equal(solve(queue,'idle'), 'first'); assert.deepEqual(queue, ['first','second']); assert.equal(solve([],'ok'), null);" },
 ] as const;
 
+export const evaluationCases: readonly EvaluationCase[] = [
+  ...smallEvaluationCases.map(({id, task, initial, checks}) => ({
+    id, size: 'small' as const, task, files: {'solution.mjs': initial},
+    checks: `import { solve } from './solution.mjs';
+${checks}`,
+  })),
+  ...mediumEvaluationCases.map(entry => ({...entry, size: 'medium' as const})),
+  ...largeEvaluationCases,
+];
+
+function selectedCases({cases, sizes}: {cases?: string[] | undefined; sizes?: string[] | undefined}) {
+  const selectedSizes = sizes ?? (cases ? evaluationSizes : ['small']);
+  return evaluationCases.filter(entry => selectedSizes.includes(entry.size) && (!cases || cases.includes(entry.id)));
+}
+
+const uniqueSelection = <T extends z.ZodType>(item: T) =>
+  z.array(item).min(1).refine(values => new Set(values).size === values.length, 'Selection values must be unique');
+
+export const evaluationSchema = z.object({
+  run: z.literal(true),
+  orchestrators: z.array(z.string().min(1).max(100)).min(1).max(4).refine(ids => new Set(ids).size === ids.length, 'Orchestrators must be unique'),
+  worker: z.string().min(1).max(100),
+  max_tokens: z.number().int().min(100).max(10000000),
+  timeout_ms: z.number().int().min(1000).max(3600000).default(600000),
+  cases: uniqueSelection(z.enum(evaluationCases.map(entry => entry.id))).optional(),
+  sizes: uniqueSelection(z.enum(evaluationSizes)).optional(),
+  modes: uniqueSelection(z.enum(evaluationModes)).optional(),
+}).strict().refine(input => selectedCases(input).length > 0, 'No evaluation cases match the selection');
+export type EvaluationInput = z.infer<typeof evaluationSchema>;
+
+
+export function evaluationCheck(entry: EvaluationCase) {
+  const verifySources = entry.preserveSources ? `
+    for (const [file, contents] of ${JSON.stringify(Object.entries(entry.files))}) {
+      assert.equal(await (await import('node:fs/promises')).readFile(file, 'utf8'), contents, file);
+    }` : '';
+  return `import assert from 'node:assert/strict';\n${entry.checks ?? workspaceEvaluationCheck(entry.id)}\n${verifySources}\n`;
+}
+
+async function setupCase(root: string, files: Readonly<Record<string, string>>, gid: number) {
+  const directories = new Set([root]);
+  async function createDirectory(path: string) {
+    if (directories.has(path)) return;
+    await createDirectory(dirname(path));
+    // Exclusive creation rejects pre-existing directories and symlinks alike.
+    await mkdir(path, { mode: 0o770 });
+    if (process.getuid?.() === 0) await chown(path, 0, gid);
+    await chmod(path, 0o770);
+    directories.add(path);
+  }
+
+  for (const [name, content] of Object.entries(files)) {
+    if (isAbsolute(name) || normalize(name) !== name || name.split(sep).some(part => part === '..' || part === '.')) {
+      throw new Error(`Invalid evaluation fixture path: ${name}`);
+    }
+    const path = join(root, name);
+    await createDirectory(dirname(path));
+    const readOnly = name === 'quotient-eval.test.mjs';
+    const mode = readOnly ? 0o440 : 0o660;
+    const file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+    try {
+      await file.writeFile(content);
+      if (process.getuid?.() === 0) await file.chown(0, gid);
+      await file.chmod(mode);
+    } finally { await file.close(); }
+  }
+}
+
 const active = new WeakSet<Orchestrator>();
-type Sample = { caseId: string; mode: EvaluationTurn['mode']; model: string; chatId: string; promptId?: string; status: string; quality: 'passed' | 'failed' | 'not_run'; tokens: number; measuredTokens: number; estimatedTokens: number; parentTokens: number; workerTokens: number; delegations: number; escalations: number; duration_ms: number; quotaBefore: unknown; quotaAfter: unknown; accounts: Record<string, number> };
+type Sample = EvaluationSample & { chatId: string; promptId?: string; accounts: Record<string, number> };
 export async function evaluate(engine: Orchestrator, raw: unknown, signal: AbortSignal) {
   const input = evaluationSchema.parse(raw);
   signal.throwIfAborted();
@@ -41,46 +114,51 @@ export async function evaluate(engine: Orchestrator, raw: unknown, signal: Abort
     engine.model(id);
     if (!catalog.models.some(model => model.id === id && model.can_orchestrate)) throw new HttpError(400, `Evaluation model ${id} is unavailable under the enforced boundary`);
   }
-  if (engine.config.budget.max_delegations < 1) throw new HttpError(400, 'Evaluations require at least one configured delegation');
+  const cases = selectedCases(input), modes = input.modes ?? evaluationModes;
+  if (modes.some(mode => mode !== 'standalone') && engine.config.budget.max_delegations < 1) throw new HttpError(400, 'Evaluations require at least one configured delegation');
   active.add(engine);
   const controller = new AbortController(), combined = AbortSignal.any([signal, controller.signal]);
   const timer = setTimeout(() => controller.abort(new Error('Evaluation timeout exceeded')), input.timeout_ms);
-  const started = Date.now(), samples: Sample[] = [];
+  const runId = randomUUID(), started = Date.now(), samples: Sample[] = [];
   let tokens = 0, status = 'ok';
   try {
-    runs: for (const model of input.orchestrators) for (const entry of evaluationCases) for (const mode of ['standalone', 'delegated', 'orchestrated'] as const) {
+    runs: for (const model of input.orchestrators) for (const entry of cases) for (const mode of modes) {
       if (combined.aborted) { status = signal.aborted ? 'cancelled' : 'timed_out'; break runs; }
       if (tokens >= input.max_tokens) { status = 'budget_exhausted'; break runs; }
       const chat = await engine.createChat(undefined, model), began = Date.now();
-      const sample: Sample = { caseId: entry.id, mode, model, chatId: chat.id, status: 'error', quality: 'not_run', tokens: 0, measuredTokens: 0, estimatedTokens: 0, parentTokens: 0, workerTokens: 0, delegations: 0, escalations: 0, duration_ms: 0, quotaBefore: engine.store.quotas(), quotaAfter: [], accounts: {} };
+      const sample: Sample = { runId, ts: began, caseId: entry.id, size: entry.size, mode, model, worker: input.worker, routingFingerprint: engine.evaluationRoutingFingerprint(model, input.worker, mode), chatId: chat.id, status: 'error', quality: 'not_run', tokens: 0, measuredTokens: 0, estimatedTokens: 0, fullyMeasured: true, parentTokens: 0, workerTokens: 0, delegations: 0, escalations: 0, duration_ms: 0, quotaBefore: engine.store.quotas(), quotaAfter: [], accounts: {} };
       let observed = 0;
       const sink = (event: Event) => {
         if (event.type === 'start') sample.promptId = event.promptId as string;
         if (event.type === 'worker_done' && String(event.status).startsWith('escalated')) sample.escalations++;
         if (event.type === 'call_usage') {
           const usage = totalUsage(event.usage as Usage);
-          if (event.actual) sample.measuredTokens += usage; else sample.estimatedTokens += usage;
+          if (event.actual) sample.measuredTokens += usage;
+          else { sample.estimatedTokens += usage; sample.fullyMeasured = false; }
           if (event.role === 'orchestrator') sample.parentTokens += usage; else sample.workerTokens += usage;
         }
         if (event.type === 'done' && !event.role) { observed = event.tokens as number; sample.delegations = event.delegations as number; }
       };
       try {
-        const solution = join(chat.workspace, 'solution.mjs'), test = join(chat.workspace, 'quotient-eval.test.mjs');
-        const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
-        await writeFile(solution, entry.initial + '\n', { flag: flags, mode: 0o660 });
-        const script = `import assert from 'node:assert/strict';\nimport { solve } from './solution.mjs';\n${entry.checks}\n`;
-        await writeFile(test, script, { flag: flags, mode: 0o440 });
-        if (process.getuid?.() === 0) { await chown(solution, 0, engine.config.spawner.gid); await chown(test, 0, engine.config.spawner.gid); }
-        await chmod(solution, 0o660); await chmod(test, 0o440);
-        const prompt = `Evaluation case ${entry.id}. ${entry.task}\nUpdate solution.mjs, which exports solve. Keep the export name. Do not modify quotient-eval.test.mjs. Verify the change and report the result.`;
+        const script = evaluationCheck(entry);
+        await setupCase(chat.workspace, entry.size === 'small'
+          ? { ...entry.files, 'quotient-eval.test.mjs': script }
+          : entry.files, engine.config.spawner.gid);
+        const prompt = `Evaluation case ${entry.id}. ${entry.task}
+${entry.size === 'small'
+          ? 'Update solution.mjs, which exports solve. Keep the export name. Do not modify quotient-eval.test.mjs. '
+          : ''}Verify the change and report the result.`;
         sample.status = await engine.turn(chat.id, prompt, sink, combined, 'code', undefined, { mode, workerModel: input.worker, maxTokens: input.max_tokens - tokens });
-        if (sample.status === 'ok' && !combined.aborted) {
+        if (combined.aborted && (sample.status === 'cancelled' || sample.status === 'ok')) combined.throwIfAborted();
+        if (sample.status === 'ok') {
           const result = await engine.validateEvaluation(chat.id, script, combined);
+          combined.throwIfAborted();
           sample.quality = result.exitCode === 0 && !result.timedOut && !result.truncated ? 'passed' : 'failed';
         }
-      } catch (error) {
+      } catch {
         sample.status = combined.aborted ? (signal.aborted ? 'cancelled' : 'timed_out') : 'error';
       } finally {
+        observed = Math.max(observed, sample.measuredTokens + sample.estimatedTokens);
         tokens += observed; sample.tokens = observed; sample.duration_ms = Date.now() - began;
         sample.quotaAfter = engine.store.quotas();
         if (sample.promptId) {
@@ -88,6 +166,7 @@ export async function evaluate(engine: Orchestrator, raw: unknown, signal: Abort
           for (const row of rows) sample.accounts[`${row.cli}/${row.account}`] = Number(row.tokens);
         }
         try { await engine.closeChatRuntime(chat.id); } catch { sample.status = 'error'; status = 'error'; }
+        engine.store.saveEvaluationSample(sample);
         samples.push(sample);
       }
       if (status === 'error') break runs;
@@ -95,10 +174,10 @@ export async function evaluate(engine: Orchestrator, raw: unknown, signal: Abort
       if (sample.status === 'cancelled' || sample.status === 'timed_out') { status = sample.status; break runs; }
     }
     if (combined.aborted && status === 'ok') status = signal.aborted ? 'cancelled' : 'timed_out';
-    const comparisons = input.orchestrators.flatMap(model => (['standalone', 'delegated', 'orchestrated'] as const).map(mode => {
+    const comparisons = input.orchestrators.flatMap(model => modes.map(mode => {
       const group = samples.filter(sample => sample.model === model && sample.mode === mode), count = group.length;
       return { model, mode, cases: count, passed: group.filter(sample => sample.quality === 'passed').length, tokens: group.reduce((sum, sample) => sum + sample.tokens, 0), parentTokens: group.reduce((sum, sample) => sum + sample.parentTokens, 0), workerTokens: group.reduce((sum, sample) => sum + sample.workerTokens, 0), escalations: group.reduce((sum, sample) => sum + sample.escalations, 0), escalationRate: count ? group.filter(sample => sample.escalations > 0).length / count : null };
     }));
-    return { status, budget: input.max_tokens, tokens, duration_ms: Date.now() - started, quality: { passed: samples.filter(sample => sample.quality === 'passed').length, failed: samples.filter(sample => sample.quality === 'failed').length, notRun: samples.filter(sample => sample.quality === 'not_run').length }, comparisons, samples };
+    return { runId, status, budget: input.max_tokens, tokens, duration_ms: Date.now() - started, quality: { passed: samples.filter(sample => sample.quality === 'passed').length, failed: samples.filter(sample => sample.quality === 'failed').length, notRun: samples.filter(sample => sample.quality === 'not_run').length }, comparisons, samples };
   } finally { clearTimeout(timer); controller.abort(); active.delete(engine); }
 }

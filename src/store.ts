@@ -12,6 +12,14 @@ export type RuntimeMode = 'supervised' | 'auto-edits' | 'full-access';
 export type Chat = { id: string; workspace: string; model: string; session_id: string | null; created_at: number; runtime_mode: RuntimeMode | null; workspace_kind: 'project' | 'scratch'; session_key: string | null; orchestrator_mode: OrchestratorMode };
 export type Approval = { id: string; chat_id: string; prompt_id: string; kind: 'tool' | 'budget'; detail: string; status: string; created_at: number; resolved_at: number | null };
 export type Artifact = { id: string; chat_id: string; filename: string; mime: string; size: number; sha256: string; created_at: number; kind: 'artifact' | 'attachment' };
+export type EvaluationSample = {
+  runId: string; ts: number; caseId: string; size: 'small' | 'medium' | 'large';
+  mode: 'standalone' | 'delegated' | 'orchestrated'; model: string; worker: string; routingFingerprint: string;
+  status: string; quality: 'passed' | 'failed' | 'not_run';
+  tokens: number; measuredTokens: number; estimatedTokens: number; fullyMeasured: boolean; parentTokens: number; workerTokens: number;
+  delegations: number; escalations: number; duration_ms: number; quotaBefore: unknown; quotaAfter: unknown;
+};
+
 export class Store {
   readonly db: DatabaseSync;
   readonly path: string;
@@ -103,6 +111,16 @@ export class Store {
       DROP TABLE IF EXISTS knowledge_proposals;
       DROP TABLE IF EXISTS knowledge_updates;
       PRAGMA user_version=13; COMMIT;`);
+    if (version < 14) this.db.exec(`BEGIN;
+      CREATE TABLE evaluation_samples(
+        run_id TEXT NOT NULL, ts INTEGER NOT NULL, case_id TEXT NOT NULL, size TEXT NOT NULL, mode TEXT NOT NULL,
+        orchestrator TEXT NOT NULL, worker TEXT NOT NULL, routing_fingerprint TEXT NOT NULL, status TEXT NOT NULL, quality TEXT NOT NULL,
+        tokens INTEGER NOT NULL, measured_tokens INTEGER NOT NULL, estimated_tokens INTEGER NOT NULL, fully_measured INTEGER NOT NULL,
+        parent_tokens INTEGER NOT NULL, worker_tokens INTEGER NOT NULL, delegations INTEGER NOT NULL, escalations INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL, quota_before TEXT NOT NULL, quota_after TEXT NOT NULL,
+        PRIMARY KEY(run_id,case_id,mode,orchestrator)
+      );
+      PRAGMA user_version=14; COMMIT;`);
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {
@@ -116,6 +134,32 @@ export class Store {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+  saveEvaluationSample(sample: EvaluationSample): void {
+    this.db.prepare(`INSERT INTO evaluation_samples
+      (run_id,ts,case_id,size,mode,orchestrator,worker,routing_fingerprint,status,quality,tokens,measured_tokens,
+       estimated_tokens,fully_measured,parent_tokens,worker_tokens,delegations,escalations,duration_ms,quota_before,quota_after)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      sample.runId, sample.ts, sample.caseId, sample.size, sample.mode, sample.model, sample.worker, sample.routingFingerprint,
+      sample.status, sample.quality, sample.tokens, sample.measuredTokens, sample.estimatedTokens, Number(sample.fullyMeasured),
+      sample.parentTokens, sample.workerTokens, sample.delegations, sample.escalations, sample.duration_ms,
+      JSON.stringify(sample.quotaBefore), JSON.stringify(sample.quotaAfter),
+    );
+  }
+  evaluationResults() {
+    return this.db.prepare(`SELECT size, mode, orchestrator, worker, routing_fingerprint AS routingFingerprint,
+      COUNT(DISTINCT run_id) AS runs, COUNT(*) AS samples,
+      COUNT(CASE WHEN quality IN ('passed','failed') THEN 1 END) AS gradedSamples,
+      COUNT(CASE WHEN quality='passed' THEN 1 END) AS passed,
+      CAST(COUNT(CASE WHEN quality='passed' THEN 1 END) AS REAL) /
+        NULLIF(COUNT(CASE WHEN quality IN ('passed','failed') THEN 1 END),0) AS passRate,
+      COUNT(successful_tokens) AS measuredSamples,
+      CASE WHEN COUNT(successful_tokens) >= 3 THEN AVG(successful_tokens) END AS averageTokens,
+      AVG(duration_ms) AS averageDurationMs
+      FROM (SELECT *, CASE WHEN status='ok' AND quality='passed' AND fully_measured=1 AND measured_tokens>0
+        THEN measured_tokens END AS successful_tokens FROM evaluation_samples)
+      GROUP BY size,mode,orchestrator,worker,routing_fingerprint
+      ORDER BY size,mode,orchestrator,worker,routing_fingerprint`).all();
   }
   createChat(workspace: string, model: string, workspaceKind: Chat['workspace_kind'] = 'project', mode: OrchestratorMode = 'efficient'): Chat {
     const chat: Chat = { id: randomUUID(), workspace, model, session_id: null, created_at: Date.now(), runtime_mode: null, workspace_kind: workspaceKind, session_key: null, orchestrator_mode: mode };

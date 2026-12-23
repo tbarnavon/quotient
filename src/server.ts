@@ -87,6 +87,7 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         if (account && (provider !== 'qoder' || !engine.config.accounts.some(entry => entry.provider === provider && entry.id === account))) throw new HttpError(404, 'Unknown usage account');
         return json(res, 200, await usageLookup.lookup(provider, account));
       }
+      if (req.method === 'GET' && req.url === '/evaluation-results') return json(res, 200, engine.store.evaluationResults());
       if (req.method === 'POST' && req.url === '/evaluate') {
         const data = await body(req), controller = new AbortController();
         res.on('close', () => { if (!res.writableEnded) controller.abort(new Error('Client disconnected')); });

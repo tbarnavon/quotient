@@ -30,8 +30,10 @@ npm start -- <command> [options]
   chat --workspace PATH   Create a chat and send --prompt TEXT
   chat --chat UUID        Resume a chat and send --prompt TEXT
   spike --workspace PATH  Verify native file tools plus sandbox shell
-  evaluate --run          Run 12 isolated cases in three modes (live model calls)
+  evaluate --run          Run isolated cases (live model calls, defaults to 12 small cases in all modes)
                           Requires --orchestrators IDS --worker ID --max-tokens N
+                          Use --cases IDS, --sizes small,medium,large, --modes standalone,delegated,orchestrated
+  evaluation-results      Read grouped results from saved evaluation samples
   chats                   List persistent chats
   runs --chat UUID        Inspect saved Orchestrator runs
   usage                   Read stored model token totals and quota windows
@@ -54,6 +56,7 @@ async function main(): Promise<void> {
     model: { type: 'string' }, 'orchestrator-mode': { type: 'string' }, url: { type: 'string' }, help: { type: 'boolean', short: 'h' },
     connection: { type: 'string' }, dev: { type: 'boolean' }, port: { type: 'string' }, host: { type: 'string' }, 'fork-home': { type: 'string' },
     'no-browser': { type: 'boolean' }, lan: { type: 'boolean' }, 'tailscale-serve': { type: 'boolean' }, provider: { type: 'string' }, account: { type: 'string' },
+    cases: { type: 'string', multiple: true }, sizes: { type: 'string', multiple: true }, modes: { type: 'string', multiple: true },
     run: { type: 'boolean' }, orchestrators: { type: 'string' }, worker: { type: 'string' }, 'max-tokens': { type: 'string' }, 'timeout-ms': { type: 'string' },
   } });
   const command = positionals[0];
@@ -135,7 +138,7 @@ async function main(): Promise<void> {
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
     return;
   }
-  if (command === 'usage' || command === 'chats' || command === 'runs') {
+  if (command === 'usage' || command === 'chats' || command === 'runs' || command === 'evaluation-results') {
     if (values.provider && (command !== 'usage' || (values.provider !== 'qoder' && values.provider !== 'kimi'))) throw new Error('--provider must be qoder or kimi for usage');
     if (values.account !== undefined && (command !== 'usage' || values.provider !== 'qoder' || !/^[a-zA-Z0-9._-]+$/.test(values.account))) throw new Error('--account requires a Qoder account ID and --provider qoder');
     if (command === 'runs' && !values.chat) throw new Error('--chat is required');
@@ -146,7 +149,7 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(await response.json(), null, 2)); return;
   }
   if (command === 'evaluate') {
-    const input = evaluationSchema.parse({ run: values.run, orchestrators: values.orchestrators?.split(','), worker: values.worker, max_tokens: Number(values['max-tokens']), ...(values['timeout-ms'] ? { timeout_ms: Number(values['timeout-ms']) } : {}) });
+    const input = evaluationSchema.parse({ run: values.run, orchestrators: values.orchestrators?.split(','), worker: values.worker, cases: values.cases?.flatMap(value => value.split(',')), sizes: values.sizes?.flatMap(value => value.split(',')), modes: values.modes?.flatMap(value => value.split(',')), max_tokens: Number(values['max-tokens']), ...(values['timeout-ms'] ? { timeout_ms: Number(values['timeout-ms']) } : {}) });
     const controller = new AbortController(), stop = () => controller.abort();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     try {

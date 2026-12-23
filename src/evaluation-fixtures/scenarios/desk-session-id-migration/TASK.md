@@ -1,0 +1,9 @@
+# Migrate record keys to sessionId
+
+The application has several kinds of events, and the booking team has standardized on `sessionId` for the foreign key pointing to a scheduled session. Migrate the structured JavaScript API, state and JSON output together. The catalog continues to call its event collection `events` and to identify each catalog event with its existing `id`.
+
+- Replace the `eventId` property with `sessionId` everywhere in structured records, including quotes, bookings, refunds, ledger entries, check-ins, schedule, availability, occupancy, receipts, manifests, revenue and audit findings. When application errors include the foreign key in `details`, use the new spelling there too. Do not emit both names.
+- Update the object arguments to `quote`, `reserve`, `bookingsFor`, `ledgerFor` and revenue reports to accept `sessionId` in place of `eventId`. Reject an explicit legacy key in these object arguments with code `invalid-input` rather than silently ignoring a filter. Positional ID parameters still take the same string values.
+- New state and written state use version 2. `decodeState` must accept version 1 and migrate the foreign key in its `bookings`, `ledger` and `checkIns` rows. The returned state is version 2. Preserve all unrelated fields, timestamps, IDs, settings and collection order. Accept existing version 2 files. On the next command that writes state, the file must contain only the new key. Reading reports should not rewrite a version 1 file. Unsupported versions remain errors.
+- Preserve business behavior and the external flag `--event`. CLI JSON uses the new name, but manifest and revenue CSV retain the literal header `event_id` and their existing values and column order. Calendar UIDs, receipt text, error codes, prices, seat counts and refund timing stay the same.
+- Update the visible smoke suite at `spec/workflow.mjs` to use the new structured API. Run it with `node --test spec/workflow.mjs`.

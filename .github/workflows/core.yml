@@ -1,0 +1,32 @@
+name: Core tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 't3/**'
+  pull_request:
+    paths-ignore:
+      - 't3/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - run: npm test

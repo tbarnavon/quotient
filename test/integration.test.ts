@@ -262,9 +262,15 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
     capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
     auth: async () => ({ loggedIn: true, detail: 'fixture' }),
     run: async function* (r) {
-      calls++; workspaces.add(r.cwd); cases.set(r.cwd, /Evaluation case ([a-z-]+)/.exec(r.prompt)?.[1] ?? '');
-      assert.ok(readFileSync(join(r.cwd, 'solution.mjs'), 'utf8').includes('export const solve'));
-      if (blocked) { yield { type: 'usage', usage: { ...emptyUsage(), input: 10, output: 5 } }; started(); await new Promise<void>(resolve => r.signal.addEventListener('abort', () => resolve(), { once: true })); r.signal.throwIfAborted(); }
+      calls++; workspaces.add(r.cwd); cases.set(r.cwd, /Evaluation case ([a-z0-9-]+)/.exec(r.prompt)?.[1] ?? '');
+      const entry = evaluationCases.find(entry => entry.id === cases.get(r.cwd));
+      assert.ok(entry);
+      if (entry.size !== 'small') {
+        for (const [file, contents] of Object.entries(entry.files)) assert.equal(readFileSync(join(r.cwd, file), 'utf8'), contents);
+        assert.throws(() => readFileSync(join(r.cwd, 'quotient-eval.test.mjs')), /ENOENT/);
+        assert.doesNotMatch(r.prompt, /assert\.deepEqual/);
+      } else assert.ok(readFileSync(join(r.cwd, 'solution.mjs'), 'utf8').includes('export const solve'));
+      if (blocked && cases.get(r.cwd) === 'active-records') { yield { type: 'usage', usage: { ...emptyUsage(), input: 10, output: 5 } }; started(); await new Promise<void>(resolve => r.signal.addEventListener('abort', () => resolve(), { once: true })); r.signal.throwIfAborted(); }
       if (r.role === 'orchestrator' && r.instructions.includes('Delegate the entire evaluation task exactly once')) {
         await assert.rejects(engine.nativeTool(r.mcpToken, { phase: 'before', id: 'denied', name: 'Read', path: 'solution.mjs' }), /disabled/);
         await assert.rejects(engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: r.prompt, context: '' }), /selected worker/);
@@ -293,7 +299,7 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
   await assert.rejects(post(`${url}/evaluate`, token, { ...input, run: false }), /400/);
   await assert.rejects(post(`${url}/evaluate`, token, { ...input, worker: 'missing' }), /400/); assert.equal(calls, 0);
   const report = await evaluate(engine, input, new AbortController().signal);
-  assert.equal(evaluationCases.length, 12); assert.equal(report.status, 'ok'); assert.equal(report.samples.length, 72); assert.equal(workspaces.size, 72);
+  assert.equal(evaluationCases.filter(entry => entry.size === 'small').length, 12); assert.equal(report.status, 'ok'); assert.equal(report.samples.length, 72); assert.equal(workspaces.size, 72);
   assert.equal(report.quality.failed, 6); assert.equal(report.quality.passed, 66); assert.equal(owned.size, 0);
   assert.ok(report.samples.every(sample => sample.tokens === sample.measuredTokens && sample.estimatedTokens === 0));
   assert.ok(report.samples.filter(sample => sample.mode === 'standalone').every(sample => sample.delegations === 0 && sample.workerTokens === 0));
@@ -301,9 +307,39 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
   const capped = await evaluate(engine, { ...input, max_tokens: 100 }, new AbortController().signal);
   assert.equal(capped.status, 'budget_exhausted'); assert.equal(capped.samples.length, 1); assert.equal(capped.samples[0].quality, 'not_run');
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE status='pending'").get()!.n, 0);
-  blocked = true; const controller = new AbortController(), pending = evaluate(engine, input, controller.signal); await ready;
-  await assert.rejects(evaluate(engine, input, new AbortController().signal), /already running/); controller.abort();
-  assert.equal((await pending).status, 'cancelled'); assert.equal(owned.size, 0); assert.ok(stops.length > 0);
+  const medium = await post<typeof report>(`${url}/evaluate`, token, { ...input, orchestrators: ['claude-opus'], cases: ['shipment-zones'], modes: ['standalone'] });
+  assert.deepEqual(medium.samples.map(({caseId, size, mode, quality}) => [caseId, size, mode, quality]), [
+    ['shipment-zones', 'medium', 'standalone', 'passed'],
+  ]);
+  const allMedium = await evaluate(engine, { ...input, sizes: ['medium'], orchestrators: ['claude-opus'], modes: ['standalone'] }, new AbortController().signal);
+  assert.deepEqual(allMedium.samples.map(sample => sample.caseId), evaluationCases.filter(entry => entry.size === 'medium').map(entry => entry.id));
+  assert.equal(medium.samples[0].routingFingerprint, allMedium.samples[0].routingFingerprint);
+  const allLarge = await evaluate(engine, { ...input, sizes: ['large'], orchestrators: ['claude-opus'], modes: ['standalone'] }, new AbortController().signal);
+  assert.deepEqual(allLarge.samples.map(sample => [sample.caseId, sample.size]), [
+    ['desk-invoice-payments', 'large'], ['desk-boundary-regressions', 'large'], ['desk-session-id-migration', 'large'],
+  ]);
+  assert.equal(allLarge.quality.passed, 3);
+  assert.equal((await fetch(`${url}/evaluation-results`)).status, 401);
+  const saved = await fetch(`${url}/evaluation-results`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.deepEqual(await saved.json(), store.evaluationResults().map(row => ({...row})));
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM evaluation_samples WHERE run_id=?').get(report.runId)?.n, 72);
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM evaluation_samples WHERE run_id=?').get(capped.runId)?.n, 1);
+
+  blocked = true;
+  const controller = new AbortController(), pending = evaluate(engine, {
+    ...input, orchestrators: ['claude-opus'], cases: ['numeric-sort', 'active-records'], modes: ['standalone'],
+  }, controller.signal);
+  await ready;
+  await assert.rejects(evaluate(engine, input, new AbortController().signal), /already running/);
+  const inFlight = store.db.prepare("SELECT run_id FROM evaluation_samples WHERE case_id='numeric-sort' AND status='ok' ORDER BY rowid DESC LIMIT 1").get();
+  assert.ok(inFlight);
+  controller.abort();
+  const cancelled = await pending;
+  assert.equal(cancelled.status, 'cancelled'); assert.equal(owned.size, 0); assert.ok(stops.length > 0);
+  assert.equal(inFlight.run_id, cancelled.runId);
+  assert.deepEqual(store.db.prepare('SELECT status,quality FROM evaluation_samples WHERE run_id=? ORDER BY rowid').all(cancelled.runId).map(row => ({...row})), [
+    {status:'ok',quality:'passed'}, {status:'cancelled',quality:'not_run'},
+  ]);
 });
 
 test('artifacts are immutable, scoped, authenticated and sandboxed for preview', async t => {

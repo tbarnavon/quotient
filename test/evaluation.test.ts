@@ -1,0 +1,182 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { evaluationCases, evaluationCheck, evaluationSchema } from '../src/evaluation.js';
+import { boundaryReference, invoiceReference, migrationReference } from './evaluation-references.js';
+import { Store, type EvaluationSample } from '../src/store.js';
+
+const references: Record<string, (files: Readonly<Record<string, string>>) => Record<string, string>> = {
+  'desk-boundary-regressions': boundaryReference,
+  'desk-invoice-payments': invoiceReference,
+  'desk-session-id-migration': migrationReference,
+  'shipment-zones': files => ({
+    'quote.mjs': files['quote.mjs'].replace('lines, postalCode)', "lines, postalCode, method = 'standard')")
+      .replace('zoneFor(postalCode), merchandise', 'zoneFor(postalCode), merchandise, method'),
+    'shipping/rates.mjs': `const rates = { local: 500, regional: 900 };
+export function deliveryCharge(zone, amount, method) {
+  if (method === 'pickup') {
+    if (zone !== 'local') throw new RangeError('pickup unavailable');
+    return 0;
+  }
+  if (method !== 'standard') throw new RangeError('unknown shipping method');
+  return amount >= 5000 ? 0 : rates[zone];
+}`,
+  }),
+  'attendance-regressions': files => ({
+    'attendance.mjs': files['attendance.mjs'].replace('    if (group', '    const trimmed = name.trim();\n    if (trimmed && group')
+      .replace('includes(name)', 'includes(trimmed)').replace('push(name)', 'push(trimmed)'),
+    'lib/day.mjs': files['lib/day.mjs'].replace('[day, month, year]', '[month, day, year]'),
+    'lib/status.mjs': "export const classify = status => new Map([['P','present'],['E','excused']]).get(status);",
+  }),
+  'shared-catalog-formatter': files => ({
+    'format/catalog.mjs': `export const formatCatalog = (items, render) =>
+  items.filter(item => item.enabled).sort((a,b) => a.rank-b.rank).map(render);`,
+    ...Object.fromEntries(['format/text.mjs', 'format/csv.mjs'].map(file => [
+      file, "import { formatCatalog } from './catalog.mjs';\n" + files[file]
+        .replace('items.filter(item => item.enabled).sort((a,b) => a.rank-b.rank)\n    .map(item => ', 'formatCatalog(items, item => '),
+    ])),
+  }),
+  'dispatch-codebase-answers': () => ({
+    'answers.json': JSON.stringify({
+      nicoDestination: 'dock-7', miraDestination: 'desk-2', missingDestination: 'unassigned',
+      operatorAction: 'page-operator', exhaustedAction: 'suspend', unknownAction: 'manual-review',
+    }),
+  }),
+  'release-build-pipeline': files => ({
+    'scripts/build.mjs': files['scripts/build.mjs'].replace('readFile, writeFile', 'readFile, writeFile, mkdir')
+      .replace('await writeFile', "await mkdir(new URL('../out/', import.meta.url), {recursive:true});\nawait writeFile"),
+    'lib/catalog.mjs': files['lib/catalog.mjs'].replace('version:0,totalCents:0', 'version:1,totalCents:items.reduce((sum,item) => sum + item.cents,0)'),
+    'lib/row.mjs': files['lib/row.mjs'].replace('({id,label,cents:Math.floor', '({id,label:label.trim().toUpperCase(),cents:Math.round'),
+  }),
+  'late-renewal-reminders': files => ({
+    'renewals/time/units.mjs': files['renewals/time/units.mjs'].replace('minutes: 1', 'minutes: 60'),
+  }),
+};
+
+test('large fixtures contain at least 25 modules and 1200 nonblank implementation lines', () => {
+  const cases = evaluationCases.filter(entry => entry.size === 'large');
+  assert.equal(cases.length, 3);
+  assert.equal(evaluationCases.filter(entry => entry.size === 'medium').length, 6);
+  for (const entry of cases) {
+    const modules = Object.entries(entry.files).filter(([file]) => file.endsWith('.mjs') && !file.startsWith('spec/'));
+    const lines = modules.reduce((count, [, contents]) =>
+      count + contents.split('\n').filter(line => line.trim() && !line.trimStart().startsWith('//')).length, 0);
+    assert.ok(modules.length >= 25, entry.id + ': ' + modules.length + ' modules');
+    assert.ok(lines >= 1200, entry.id + ': ' + lines + ' lines');
+    assert.ok(Object.hasOwn(entry.files, 'TASK.md'), entry.id);
+  }
+});
+
+test('hidden graders stay out of workspaces and, in root builds, out of reach of provider sessions', () => {
+  const assets = statSync(new URL('../src/evaluation-fixtures/', import.meta.url));
+  if (assets.uid === 0) assert.equal(assets.mode & 0o077, 0);
+  for (const entry of evaluationCases.filter(entry => entry.size !== 'small')) {
+    assert.ok(!Object.keys(entry.files).some(file => file.startsWith('graders/')));
+  }
+});
+
+for (const entry of evaluationCases.filter(candidate => candidate.size !== 'small')) {
+  test(`hidden grader rejects the initial ${entry.id} fixture and accepts the reference`, t => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quotient-grader-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    function write(files: Readonly<Record<string, string>>) {
+      for (const [file, contents] of Object.entries(files)) {
+        const path = join(cwd, file);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, contents);
+      }
+    }
+    const script = evaluationCheck(entry);
+    const quoted = script.replaceAll("'", "'\\''");
+    assert.ok(Buffer.byteLength(`node --input-type=module -e '${quoted}'`) <= 65_536);
+    const check = () => spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd, timeout: 5000, encoding: 'utf8',
+    });
+    write(entry.files);
+    const original = check();
+    assert.ifError(original.error);
+    assert.equal(original.status, 1, original.stderr);
+    if (entry.size === 'large') assert.match(original.stderr, /AssertionError/);
+    const reference = references[entry.id](entry.files);
+    write(reference);
+    const fixed = check();
+    assert.ifError(fixed.error);
+    assert.equal(fixed.status, 0, fixed.stderr);
+
+    if (entry.size === 'large') {
+      const visibleSpecs = Object.keys(entry.files).filter(file => file.startsWith('spec/') && file.endsWith('.mjs'));
+      const smoke = spawnSync(process.execPath, ['--test', ...visibleSpecs], { cwd, timeout: 5000, encoding: 'utf8' });
+      assert.ifError(smoke.error);
+      assert.equal(smoke.status, 0, smoke.stdout + smoke.stderr);
+    }
+    const omitted = {
+      'desk-invoice-payments': ['reports/receipts.mjs'],
+      'desk-boundary-regressions': Object.keys(reference),
+      'desk-session-id-migration': ['state/database.mjs'],
+    }[entry.id] ?? [];
+    if (entry.id === 'desk-boundary-regressions') assert.equal(omitted.length, 6);
+    if (entry.id === 'desk-session-id-migration') assert.ok(Object.keys(reference).length >= 12);
+    for (const file of omitted) {
+      write({ [file]: entry.files[file] });
+      const partial = check();
+      assert.ifError(partial.error);
+      assert.equal(partial.status, 1, file + '\n' + partial.stderr);
+      assert.match(partial.stderr, /AssertionError/, file);
+      write({ [file]: reference[file] });
+    }
+  });
+}
+
+test('evaluation selection rejects unknown, empty and duplicate filters', () => {
+  const request = { run: true, orchestrators: ['opus'], worker: 'haiku', max_tokens: 1000 };
+  for (const selection of [
+    { cases: ['typo'] }, { sizes: ['tiny'] }, { modes: ['direct'] }, { cases: [] },
+    { cases: ['numeric-sort', 'numeric-sort'] }, { sizes: ['small', 'small'] },
+    { modes: ['standalone', 'standalone'] }, { cases: ['numeric-sort'], sizes: ['large'] },
+  ]) assert.equal(evaluationSchema.safeParse({ ...request, ...selection }).success, false);
+  assert.equal(evaluationSchema.safeParse({ ...request, cases: ['shipment-zones'] }).success, true);
+  assert.equal(evaluationSchema.safeParse({ ...request, sizes: ['small', 'medium', 'large'], modes: ['standalone'] }).success, true);
+});
+
+test('migrates a version 13 usage database and groups durable evaluation results', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'quotient-evaluation-db-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const original = new Store(directory);
+  const oldChat = original.createChat('/existing', 'opus');
+  original.close();
+  const oldDatabase = new DatabaseSync(join(directory, 'usage.db'));
+  oldDatabase.exec('DROP TABLE evaluation_samples; PRAGMA user_version=13');
+  oldDatabase.close();
+
+  const store = new Store(directory);
+  t.after(() => store.close());
+  assert.deepEqual({ ...store.chat(oldChat.id) }, oldChat);
+  assert.deepEqual(store.evaluationResults(), []);
+  const sample: EvaluationSample = {
+    runId: 'run-1', ts: 1, caseId: 'shipment-zones', size: 'medium', mode: 'standalone',
+    model: 'opus', worker: 'haiku', routingFingerprint: 'v1', status: 'ok', quality: 'passed',
+    tokens: 10, measuredTokens: 10, estimatedTokens: 0, fullyMeasured: true, parentTokens: 10, workerTokens: 0,
+    delegations: 0, escalations: 0, duration_ms: 20, quotaBefore: [], quotaAfter: [],
+  };
+  store.saveEvaluationSample(sample);
+  store.saveEvaluationSample({ ...sample, caseId: 'other', quality: 'failed' });
+  store.saveEvaluationSample({ ...sample, runId: 'run-2', fullyMeasured: false, estimatedTokens: 50, tokens: 60 });
+  store.saveEvaluationSample({ ...sample, runId: 'run-3', status: 'cancelled', quality: 'not_run' });
+  assert.equal(store.evaluationResults()[0].averageTokens, null);
+  store.saveEvaluationSample({ ...sample, runId: 'run-4', measuredTokens: 40, tokens: 40 });
+  assert.equal(store.evaluationResults()[0].averageTokens, null);
+  store.saveEvaluationSample({ ...sample, runId: 'run-4', caseId: 'another' });
+  store.saveEvaluationSample({ ...sample, routingFingerprint: 'v2', caseId: 'third' });
+  const [first, second] = store.evaluationResults();
+  assert.deepEqual({ ...first }, {
+    size: 'medium', mode: 'standalone', orchestrator: 'opus', worker: 'haiku', routingFingerprint: 'v1',
+    runs: 4, samples: 6, gradedSamples: 5, passed: 4, passRate: 0.8,
+    measuredSamples: 3, averageTokens: 20, averageDurationMs: 20,
+  });
+  assert.equal(second.routingFingerprint, 'v2');
+  assert.equal(second.averageTokens, null);
+});
