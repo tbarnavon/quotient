@@ -119,4 +119,7 @@ jobs:
           retention-days: 14
       - name: Test the native notification code
         working-directory: t3/apps/mobile/android
-        run: ./gradlew :t3-agent-notifications:testReleaseUnitTest --no-daemon --max-workers=2 --build-cache
+        # Android Gradle Plugin 9 creates only debug unit tests by default; release reuses the APK's build.
+        run: |
+          ./gradlew :t3-agent-notifications:testReleaseUnitTest --no-daemon --max-workers=2 --build-cache \
+            -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false
