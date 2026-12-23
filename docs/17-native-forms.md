@@ -24,21 +24,57 @@ The orchestrator's `show_ui` tool takes a `json` string containing one complete
 - Use a tree rooted at `root`. Row and Column take child IDs in `children`.
   Card takes one `child`. A Button's child must be Text. Text accepts a literal
   or a binding to a TextField. Each input owns one top-level path.
-- ChoicePicker needs a label, a bound value, `options` of unique
-  `{label,value}` pairs and variant `mutuallyExclusive` or `multipleSelection`.
-  Optional flat `dataModel` entries initialize input strings or arrays of option
-  IDs. Defaults are the empty string and empty array.
-- The Quotient catalog `urn:quotient:tables:1` defines only Table. Set its
-  `@catalogId` to that identifier. Supply `columns` as header strings and
-  `rows` as equally wide arrays of strings. Catalog IDs are never fetched.
+- Every input needs a label and a bound value. Optional flat `dataModel` entries
+  set starting values.
+
+| Component | Keys beyond `id` | Value |
+|---|---|---|
+| Row, Column | `children`, `justify`, `align` | |
+| List | `children`, `direction`, `align` | |
+| Card | `child` | |
+| Tabs | `tabs` of `{title,child}` | |
+| Modal | `trigger` (Text or Button), `content` | |
+| Divider | `axis` | |
+| Text | `text`, `variant` `body` or `caption` | |
+| Icon | `name` from the basic catalog | |
+| Image | `url`, `description`, `fit`, `variant` | |
+| Video, AudioPlayer | `url`, `description` | |
+| Button | `child` (Text), `action`, `variant` | |
+| TextField | `variant` `shortText`, `longText` or `number`, `placeholder` | string |
+| CheckBox | | boolean |
+| ChoicePicker | `options`, `variant`, `displayStyle`, `filterable` | array of option values |
+| Slider | `max`, `min`, `steps` | number |
+| DateTimeInput | `enableDate`, `enableTime`, `min`, `max` | `YYYY-MM-DD`, `HH:MM` or both joined by `T` |
+
+- Any component accepts `weight`, its share of a Row.
+- Inputs and buttons accept `@checks`: rules with a `condition` and an optional
+  `message`. Conditions call `required`, `email`, `length`, `numeric`, `and`, `or`
+  or `not`. A button stays disabled until its own rules and those of every input
+  hold. `regex` is refused, since a crafted pattern can freeze the client.
+- Two components come from Quotient's own catalogs and need their `@catalogId`.
+  Catalog IDs are never fetched.
+  - `urn:quotient:tables:1`: Table, with `columns` as header strings and `rows`
+    as equally wide arrays of strings.
+  - `urn:quotient:charts:1`: Chart, with `type` `bar`, `line`, `area`, `pie` or
+    `donut`, `labels`, `series` of `{name,values}` with one number per label, and
+    optional `title` and `unit`. Pies take one series without negative values.
+
+Not supported: later updates to a surface, children generated from a data list,
+function calls outside `@checks`, custom SVG icons and `obscured` fields.
 
 ## Limits and safety
 
-Allow 16,384 UTF-16 units per message, 64 components, eight levels, 32 options,
-50 rows and eight columns. Use ASCII identifiers starting with a letter, then
-letters, digits or underscores, at most 48 characters. Plain strings have a
-512-unit limit. Unknown keys, markup, interpolation, calls and dynamic actions
-are rejected. There are no scripts, embedded browsers, links or resource loads.
+Allow 16,384 UTF-16 units per message, 100 components, eight levels, eight tabs,
+32 options, and tables of 50 rows and eight columns. Charts take six series of 60
+points; pies take eight slices. Use ASCII identifiers starting with a letter,
+then letters, digits or underscores, at most 48 characters. Plain strings have a
+512-unit limit. Unknown keys, markup, interpolation and dynamic actions are
+rejected. There are no scripts or embedded browsers.
+
+Images, video and audio need a full `https` address without credentials. Nothing
+is requested when a surface appears: the client shows the description and the
+host, and loads or opens the address only when the user presses it. Otherwise an
+agent misled by a web page could leak data through an address.
 
 The tool emits compact JSON in an `a2ui` code fence through the persisted
 assistant text stream. Older clients show code. Both clients revalidate even

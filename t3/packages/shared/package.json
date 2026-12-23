@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./a2ui": "./src/a2ui.ts",
+    "./a2ui-chart": "./src/a2uiChart.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {

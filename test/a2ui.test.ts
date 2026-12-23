@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { basic, choose, display, parseSurface, splitSurfaces, submission, tables, titleId } from '../t3/packages/shared/src/a2ui.js';
+import { basic, blocked, buttonVariant, charts, choose, interactive, isMoment, type Of, display, parseSurface, splitSurfaces, submission, tables, titleId } from '../t3/packages/shared/src/a2ui.js';
 import { showUiExample } from '../src/mcp-tools.js';
 
 const wrap = (components: unknown[], dataModel = {}) => JSON.stringify({
@@ -21,6 +21,70 @@ test('strict component tree, inert strings and bounded catalog', () => {
   ]) assert.throws(() => parseSurface(wrap(nodes)));
   assert.throws(() => parseSurface(' '.repeat(16385)));
   assert.deepEqual(splitSurfaces('```a2ui\nbad\n```'), ['```a2ui\nbad\n```']);
+});
+
+const path = (name: string) => ({ '@path': '/' + name });
+const button = { id: 'go', component: 'Button', child: 'caption', action: { event: { name: 'go' } } };
+const caption = { id: 'caption', component: 'Text', text: 'Go' };
+const column = (...children: string[]) => ({ id: 'root', component: 'Column', children });
+
+test('the rest of the basic catalog, tables and charts are accepted', () => {
+  const surface = parseSurface(wrap([
+    column('tabs', 'more', 'line', 'row', 'go'), button, caption,
+    { id: 'tabs', component: 'Tabs', tabs: [{ title: 'A', child: 'list' }, { title: 'B', child: 'chart' }] },
+    { id: 'list', component: 'List', direction: 'horizontal', children: ['icon', 'image', 'video', 'sound'] },
+    { id: 'icon', component: 'Icon', name: 'home' },
+    { id: 'image', component: 'Image', url: 'https://example.org/a.png?x=1', description: 'A', fit: 'cover', variant: 'avatar' },
+    { id: 'video', component: 'Video', url: 'https://example.org/a.mp4' },
+    { id: 'sound', component: 'AudioPlayer', url: 'https://example.org/a.mp3' },
+    { id: 'chart', component: 'Chart', '@catalogId': charts, type: 'line', labels: ['Mon', 'Tue'], series: [{ name: 'Visits', values: [1, -2.5] }] },
+    { id: 'more', component: 'Modal', trigger: 'open', content: 'details' },
+    { id: 'open', component: 'Text', text: 'More' }, { id: 'details', component: 'Text', text: 'Details', variant: 'caption' },
+    { id: 'line', component: 'Divider' },
+    { id: 'row', component: 'Row', justify: 'spaceBetween', align: 'center', children: ['ok', 'size', 'day'] },
+    { id: 'ok', component: 'CheckBox', label: 'OK', value: path('ok'), weight: 2 },
+    { id: 'size', component: 'Slider', label: 'Size', min: 2, max: 10, value: path('size') },
+    { id: 'day', component: 'DateTimeInput', label: 'Day', enableDate: true, value: path('day') },
+  ], { day: '2026-12-24' }));
+  assert.deepEqual(surface.initial, { ok: false, size: 2, day: '2026-12-24' });
+  assert.equal(interactive(surface), true);
+});
+
+test('unsafe or meaningless values are refused', () => {
+  const chart = { id: 'root', component: 'Chart', '@catalogId': charts, type: 'pie', labels: ['A'], series: [{ name: 'S', values: [1] }] };
+  assert.equal(interactive(parseSurface(wrap([chart]))), false);
+  for (const node of [
+    ...['http://example.org/a.png', 'javascript:alert(1)', 'https://user:pw@example.org/', 'data:image/png;base64,AA'].map(url => ({ id: 'root', component: 'Image', url })),
+    { id: 'root', component: 'Icon', name: 'constructor' },
+    { id: 'root', component: 'TextField', label: 'Password', variant: 'obscured', value: path('a') },
+    { id: 'root', component: 'Slider', label: 'S', min: 3, max: 3, value: path('a') },
+    { id: 'root', component: 'DateTimeInput', label: 'D', value: path('a') },
+    { id: 'root', component: 'Tabs', tabs: [{ title: 'A', child: 'root' }] },
+    { id: 'root', component: 'TextField', label: 'T', value: path('a'), '@checks': [{ condition: { '@call': 'regex', args: { value: path('a'), pattern: '(a+)+$' } } }] },
+    { id: 'root', component: 'TextField', label: 'T', value: path('a'), '@checks': [{ condition: { '@call': 'required', args: { value: path('b') } } }] },
+    { ...chart, series: [{ name: 'S', values: [-1] }] }, { ...chart, series: [{ name: 'S', values: [1, 2] }] },
+    { ...chart, '@catalogId': basic },
+  ]) assert.throws(() => parseSurface(wrap([node])), JSON.stringify(node));
+  assert.equal(isMoment('2026-02-30', true, false), false);
+  assert.equal(isMoment('2026-02-28T09:30', true, true), true);
+  assert.equal(isMoment('09:30', false, true), true);
+  assert.equal(isMoment('', true, false), false);
+});
+
+test('a button waits until every rule holds', () => {
+  const rule = (call: string, name: string, extra = {}) => ({ '@call': call, args: { value: path(name), ...extra } });
+  const surface = parseSurface(wrap([
+    column('mail', 'age', 'go'), caption,
+    { ...button, '@checks': [{ condition: { '@call': 'or', args: { values: [rule('required', 'mail'), rule('required', 'age')] } }, message: 'Fill one' }] },
+    { id: 'mail', component: 'TextField', label: 'Mail', value: path('mail'), '@checks': [{ condition: rule('email', 'mail'), message: 'Bad mail' }] },
+    { id: 'age', component: 'TextField', label: 'Age', variant: 'number', value: path('age'), '@checks': [{ condition: rule('numeric', 'age', { min: 18 }) }] },
+  ]));
+  const go = surface.nodes.get('go') as Of<'Button'>;
+  assert.equal(buttonVariant(surface, go), 'primary');
+  assert.deepEqual(blocked(surface, go, { mail: '', age: '' }), { message: 'Fill one' });
+  assert.deepEqual(blocked(surface, go, { mail: 'ada', age: '' }), { message: 'Bad mail' });
+  assert.deepEqual(blocked(surface, go, { mail: 'ada@example.org', age: '17' }), {});
+  assert.equal(blocked(surface, go, { mail: 'ada@example.org', age: '18' }), undefined);
 });
 
 test('round trip bindings and choice changes', () => {

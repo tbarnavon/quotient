@@ -1,19 +1,65 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useGT } from "gt-react";
 import {
-  choose,
+  blocked,
+  buttonVariant,
   display,
+  interactive,
   key,
   reply,
   submission,
   titleId,
-  type Surface,
+  triggerLabel,
+  type Align,
   type Component,
+  type Justify,
+  type Of,
+  type Surface,
+  type Value,
 } from "@t3tools/shared/a2ui";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { cn } from "~/lib/utils";
+import { Button, type ButtonVariant } from "../ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
+import { cn } from "~/lib/utils";
+import { AgentFormChart } from "./AgentFormChart";
+import { AgentFormInput, outOfRange } from "./AgentFormInputs";
+import { AgentFormMedia } from "./AgentFormMedia";
+import { AgentFormIcon, AgentFormModal, AgentFormTabs } from "./AgentFormParts";
+
+const justifyClass: Record<Justify, string> = {
+  start: "justify-start",
+  center: "justify-center",
+  end: "justify-end",
+  stretch: "justify-stretch",
+  spaceBetween: "justify-between",
+  spaceAround: "justify-around",
+  spaceEvenly: "justify-evenly",
+};
+const alignClass: Record<Align, string> = {
+  start: "items-start",
+  center: "items-center",
+  end: "items-end",
+  stretch: "items-stretch",
+};
+const variants: Record<NonNullable<Of<"Button">["variant"]>, ButtonVariant> = {
+  primary: "default",
+  default: "outline",
+  borderless: "ghost",
+};
+/** Components that take the free room in a Row rather than only the width of their content. */
+const wide = new Set<Component["component"]>([
+  "Card",
+  "Column",
+  "List",
+  "Tabs",
+  "TextField",
+  "ChoicePicker",
+  "Slider",
+  "DateTimeInput",
+  "Table",
+  "Chart",
+  "Video",
+  "AudioPlayer",
+]);
 
 export function AgentForm({
   surface,
@@ -23,113 +69,233 @@ export function AgentForm({
   send: ((text: string) => Promise<void>) | undefined;
 }) {
   const gt = useGT();
-  const [values, set] = useState(surface.initial);
+  const formId = useId();
+  const [values, setValues] = useState(surface.initial);
+  const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
   const [once] = useState(submission);
   const [status, mark] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const disabled = !send || status === "sending" || status === "sent";
-  function submit(n: Component & { component: "Button" }) {
+  const title = titleId(surface);
+
+  function change(path: string, value: Value) {
+    setValues((current) => ({ ...current, [path]: value }));
+    setTouched((current) => (current.has(path) ? current : new Set(current).add(path)));
+  }
+  function submit(node: Of<"Button">) {
     if (!send || disabled) return;
     const dispatch = send;
     void once(() => {
       mark("sending");
-      return dispatch(reply(surface, n, values));
+      return dispatch(reply(surface, node, values));
     })
       .then((ok) => {
         if (ok) mark("sent");
       })
       .catch(() => mark("error"));
   }
-  const title = titleId(surface);
-  function draw(id: string): ReactNode {
+  /** Why a button cannot send: the surface's checks, then dates outside their limits. */
+  function reason(node: Of<"Button">) {
+    const broken = blocked(surface, node, values);
+    if (broken) return broken.message ?? gt`Complete the form to continue`;
+    return [...surface.nodes.values()].some((n) => outOfRange(n, values))
+      ? gt`A date or time is outside its limits`
+      : undefined;
+  }
+  const failure = gt`Could not send. Try again.`;
+
+  /** `align` is that of the surrounding Column, which buttons and text follow. */
+  function draw(id: string, align?: Align): ReactNode {
     const n = surface.nodes.get(id)!;
     switch (n.component) {
       case "Card":
+        return (
+          <div key={id} className="flex min-w-0 flex-col rounded-xl border border-border p-3">
+            {draw(n.child)}
+          </div>
+        );
       case "Column":
+        return (
+          <div
+            key={id}
+            data-component="Column"
+            className={cn(
+              "flex min-w-0 flex-col gap-3",
+              n.justify && justifyClass[n.justify],
+              n.align && alignClass[n.align],
+            )}
+          >
+            {n.children.map((child) => draw(child, n.align))}
+          </div>
+        );
       case "Row":
         return (
           <div
             key={id}
-            className={
-              n.component === "Card"
-                ? "rounded-xl border border-border p-3"
-                : n.component === "Row"
-                  ? "flex flex-row flex-wrap gap-3"
-                  : "flex flex-col gap-4"
-            }
+            data-component="Row"
+            className={cn(
+              "flex min-w-0 flex-row flex-wrap gap-3",
+              n.justify && justifyClass[n.justify],
+              n.align && alignClass[n.align],
+            )}
           >
-            {n.component === "Card" ? draw(n.child) : n.children.map(draw)}
+            {n.children.map((child) => {
+              const node = surface.nodes.get(child)!;
+              const grows =
+                !node.weight && (!n.justify || n.justify === "stretch") && wide.has(node.component);
+              return (
+                <div
+                  key={child}
+                  className={cn("flex min-w-0 flex-col", grows && "flex-1 basis-40")}
+                  style={node.weight ? { flex: `${node.weight} 1 0%` } : undefined}
+                >
+                  {draw(child, n.align === "stretch" ? undefined : n.align)}
+                </div>
+              );
+            })}
           </div>
+        );
+      case "List": {
+        const horizontal = n.direction === "horizontal";
+        return (
+          <div
+            key={id}
+            role="list"
+            className={cn(
+              "flex min-w-0 gap-3",
+              horizontal ? "snap-x overflow-x-auto pb-2" : "flex-col",
+              n.align && alignClass[n.align],
+            )}
+          >
+            {n.children.map((child) => (
+              <div
+                key={child}
+                role="listitem"
+                className={cn(
+                  "flex min-w-0 flex-col",
+                  horizontal &&
+                    (wide.has(surface.nodes.get(child)!.component)
+                      ? "w-60 shrink-0 snap-start"
+                      : "max-w-60 shrink-0 snap-start"),
+                )}
+              >
+                {draw(child, n.align === "stretch" ? undefined : n.align)}
+              </div>
+            ))}
+          </div>
+        );
+      }
+      case "Tabs":
+        return <AgentFormTabs key={id} node={n} draw={draw} />;
+      case "Modal": {
+        const trigger = surface.nodes.get(n.trigger)!;
+        return (
+          <div key={id} className={cn("flex", !align && "self-start")}>
+            <AgentFormModal
+              label={triggerLabel(surface, n, values)}
+              variant={
+                trigger.component === "Button" && trigger.variant
+                  ? variants[trigger.variant]
+                  : "outline"
+              }
+              sent={status === "sent"}
+            >
+              {draw(n.content)}
+              {status === "error" ? (
+                <p role="alert" className="text-xs text-destructive-foreground">
+                  {failure}
+                </p>
+              ) : null}
+            </AgentFormModal>
+          </div>
+        );
+      }
+      case "Divider":
+        return (
+          <div
+            key={id}
+            role="separator"
+            aria-orientation={n.axis ?? "horizontal"}
+            className={cn(
+              "shrink-0 self-stretch bg-border",
+              n.axis === "vertical" ? "min-h-6 w-px" : "h-px w-full",
+            )}
+          />
         );
       case "Text":
         return (
-          <p key={id} className={id === title ? "text-base font-semibold" : "text-sm"}>
+          <p
+            key={id}
+            className={cn(
+              "min-w-0 wrap-anywhere",
+              id === title
+                ? "text-base font-semibold"
+                : n.variant === "caption"
+                  ? "text-xs text-muted-foreground"
+                  : "text-sm",
+              align === "center" && "text-center",
+              align === "end" && "text-end",
+            )}
+          >
             {display(n, values)}
           </p>
         );
+      case "Icon":
+        return <AgentFormIcon key={id} name={n.name} />;
+      case "Image":
+      case "Video":
+      case "AudioPlayer":
+        return <AgentFormMedia key={id} node={n} />;
+      case "Chart":
+        return <AgentFormChart key={id} chart={n} />;
       case "Button": {
-        const label = display(surface.nodes.get(n.child)!, values);
+        const why = send && status !== "sent" ? reason(n) : undefined;
+        const noteId = why ? `${formId}${id}-why` : undefined;
         return (
-          <Button key={id} type="button" className="self-start" disabled={disabled} onClick={() => submit(n)}>
-            {label}
-          </Button>
-        );
-      }
-      case "TextField": {
-        const k = key(n.value);
-        return (
-          <label key={id} className="flex flex-col gap-1.5 text-sm font-medium">
-            {n.label}
-            <Input
-              maxLength={512}
-              value={String(values[k])}
-              disabled={disabled}
-              onChange={(e) => set({ ...values, [k]: e.target.value })}
-            />
-          </label>
-        );
-      }
-      case "ChoicePicker": {
-        const k = key(n.value),
-          selected = values[k] as string[],
-          multi = n.variant === "multipleSelection";
-        return (
-          <fieldset key={id}>
-            <legend className="text-sm font-medium">{n.label}</legend>
-            {multi ? (
-              <p className="text-xs text-muted-foreground">{gt`Select all that apply`}</p>
+          <div
+            key={id}
+            className={cn(
+              "flex min-w-0 flex-col gap-1",
+              !align && "items-start",
+              align && alignClass[align],
+            )}
+          >
+            <Button
+              type="button"
+              variant={variants[buttonVariant(surface, n)]}
+              disabled={disabled || why !== undefined}
+              aria-describedby={noteId}
+              onClick={() => submit(n)}
+            >
+              {display(surface.nodes.get(n.child)!, values)}
+            </Button>
+            {why ? (
+              <p id={noteId} className="text-xs text-muted-foreground">
+                {why}
+              </p>
             ) : null}
-            <div className="mt-1.5 overflow-hidden rounded-lg border border-border">
-              {n.options.map((o, index) => {
-                const checked = selected.includes(o.value);
-                const toggle = () => set({ ...values, [k]: choose(selected, o.value, multi) });
-                return (
-                  <label
-                    className={cn(
-                      "flex items-center gap-2.5 px-3 py-2 text-sm",
-                      index > 0 && "border-t border-border",
-                      disabled ? "opacity-60" : "cursor-pointer hover:bg-muted/50",
-                      checked && "bg-muted/50",
-                    )}
-                    key={o.value}
-                  >
-                    <input
-                      type={multi ? "checkbox" : "radio"}
-                      className="size-4 shrink-0 accent-primary"
-                      disabled={disabled}
-                      checked={checked}
-                      onChange={toggle}
-                    />
-                    {o.label}
-                  </label>
-                );
-              })}
-            </div>
-          </fieldset>
+          </div>
+        );
+      }
+      case "TextField":
+      case "CheckBox":
+      case "ChoicePicker":
+      case "Slider":
+      case "DateTimeInput": {
+        const path = key(n.value);
+        return (
+          <AgentFormInput
+            key={id}
+            node={n}
+            values={values}
+            touched={touched.has(path)}
+            disabled={disabled}
+            onChange={(value) => change(path, value)}
+          />
         );
       }
       case "Table":
         return (
-          <div key={id} className="overflow-hidden rounded-lg border border-border">
+          <div key={id} className="min-w-0 overflow-hidden rounded-lg border border-border">
             <Table className="text-sm">
               <TableHeader className="bg-muted/50">
                 <TableRow>
@@ -156,22 +322,28 @@ export function AgentForm({
         );
     }
   }
+
   const note = !send
     ? gt`Read only`
     : status === "sent"
       ? gt`Submitted`
       : status === "error"
-        ? gt`Could not send. Try again.`
+        ? failure
         : gt`Agent form · Buttons send answers to this chat`;
   return (
     <div className="my-3 flex max-w-xl flex-col gap-3 rounded-xl border border-border bg-card p-4">
       {draw("root")}
-      <span
-        role="status"
-        className={cn("text-xs", status === "error" ? "text-destructive" : "text-muted-foreground")}
-      >
-        {note}
-      </span>
+      {interactive(surface) ? (
+        <span
+          role="status"
+          className={cn(
+            "text-xs",
+            status === "error" ? "text-destructive-foreground" : "text-muted-foreground",
+          )}
+        >
+          {note}
+        </span>
+      ) : null}
     </div>
   );
 }

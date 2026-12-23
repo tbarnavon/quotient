@@ -1,35 +1,78 @@
 import { useState, type ReactNode, createContext, useContext } from "react";
 import { useGT } from "gt-react-native";
 import {
-  choose,
+  blocked,
+  buttonVariant,
+  childIds,
   display,
+  interactive,
   key,
+  problem,
   reply,
   submission,
   titleId,
-  type Surface,
+  triggerLabel,
+  type Align,
   type Component,
+  type Justify,
+  type Of,
+  type Surface,
+  type Value,
 } from "@t3tools/shared/a2ui";
-import { Pressable, View, ScrollView } from "react-native";
-import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { View, ScrollView } from "react-native";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListSection } from "../../components/ui/ListSection";
 import { cn } from "../../lib/cn";
+import { AgentChart } from "./AgentFormChart";
+import { AgentModal, AgentTable, AgentTabs } from "./AgentFormContainers";
+import { DateTimeField } from "./AgentFormDateTime";
+import { AgentFormIcon } from "./AgentFormIcon";
+import { ChoiceInput, Field, Option, SliderInput, TextFieldInput } from "./AgentFormInputs";
+import { AgentImage, AgentMedia } from "./AgentFormMedia";
 
 export const FormSender = createContext<((text: string) => Promise<unknown>) | undefined>(
   undefined,
 );
 
+const TONES = { primary: "primary", default: "secondary", borderless: "text" } as const;
+const JUSTIFY: Record<Justify, string> = {
+  start: "justify-start",
+  center: "justify-center",
+  end: "justify-end",
+  stretch: "justify-start",
+  spaceBetween: "justify-between",
+  spaceAround: "justify-around",
+  spaceEvenly: "justify-evenly",
+};
+const ALIGN: Record<Align, string> = {
+  start: "items-start",
+  center: "items-center",
+  end: "items-end",
+  stretch: "items-stretch",
+};
+
+/** Text, icons and buttons keep their own size; everything else wants the room it can get. */
+function compact(node: Component) {
+  return (
+    node.component === "Text" ||
+    node.component === "Icon" ||
+    node.component === "Button" ||
+    node.component === "Modal" ||
+    (node.component === "Image" && (node.variant === "icon" || node.variant === "avatar"))
+  );
+}
+
 export function AgentForm({ surface }: { surface: Surface }) {
   const send = useContext(FormSender);
   const gt = useGT();
   const [values, set] = useState(surface.initial);
+  const [touched, touch] = useState<ReadonlySet<string>>(new Set());
   const [once] = useState(submission);
   const [status, mark] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const disabled = !send || status === "sending" || status === "sent";
-  function submit(n: Component & { component: "Button" }) {
-    if (!send || disabled) return;
+  function submit(n: Of<"Button">) {
+    if (!send || disabled || blocked(surface, n, values)) return;
     const dispatch = send;
     void once(() => {
       mark("sending");
@@ -40,162 +83,227 @@ export function AgentForm({ surface }: { surface: Surface }) {
       })
       .catch(() => mark("error"));
   }
+  function change(k: string, value: Value) {
+    set((current) => ({ ...current, [k]: value }));
+    touch((current) => new Set(current).add(k));
+  }
   const title = titleId(surface);
-  function draw(id: string): ReactNode {
+  function input(n: Component & { value: { "@path": string } }, control: ReactNode) {
+    const found = touched.has(key(n.value)) ? problem(n, values) : undefined;
+    return <Field error={found && (found.message ?? gt`Check this answer.`)}>{control}</Field>;
+  }
+  /** One child, sized and aligned for the container it sits in. */
+  function place(id: string, parent: Component): ReactNode {
+    const n = surface.nodes.get(id)!;
+    const vertical = n.component === "Divider" && n.axis === "vertical";
+    if (parent.component === "Row") {
+      return (
+        <View
+          key={id}
+          className={cn(
+            vertical ? "self-stretch" : "min-w-0",
+            !n.weight && !vertical && (compact(n) ? "shrink" : "grow basis-36"),
+          )}
+          style={n.weight ? { flex: n.weight } : undefined}
+        >
+          {draw(id, parent.align === "stretch")}
+        </View>
+      );
+    }
+    const horizontal = parent.component === "List" && parent.direction === "horizontal";
+    return (
+      <View
+        key={id}
+        className={cn(
+          horizontal
+            ? vertical
+              ? "self-stretch"
+              : compact(n)
+                ? "max-w-64"
+                : "w-64"
+            : !compact(n) && "self-stretch",
+        )}
+      >
+        {draw(id, "align" in parent && parent.align === "stretch")}
+      </View>
+    );
+  }
+  function draw(id: string, stretch = false): ReactNode {
     const n = surface.nodes.get(id)!;
     switch (n.component) {
-      case "Card":
       case "Column":
-      case "Row":
         return (
           <View
-            key={id}
-            className={
-              n.component === "Card"
-                ? "rounded-2xl border border-border-subtle p-3"
-                : n.component === "Row"
-                  ? "flex flex-row flex-wrap gap-3"
-                  : "flex flex-col gap-5"
-            }
+            className={cn(
+              "flex-col gap-4",
+              JUSTIFY[n.justify ?? "start"],
+              ALIGN[n.align ?? "stretch"],
+            )}
           >
-            {n.component === "Card" ? draw(n.child) : n.children.map(draw)}
+            {n.children.map((child) => place(child, n))}
           </View>
+        );
+      case "Row": {
+        const small = childIds(n).every((child) => compact(surface.nodes.get(child)!));
+        return (
+          <View
+            className={cn(
+              "flex-row flex-wrap gap-3",
+              JUSTIFY[n.justify ?? "start"],
+              ALIGN[n.align ?? (small ? "center" : "stretch")],
+            )}
+          >
+            {n.children.map((child) => place(child, n))}
+          </View>
+        );
+      }
+      case "List":
+        return n.direction === "horizontal" ? (
+          <ScrollView horizontal>
+            <View className={cn("flex-row gap-3", ALIGN[n.align ?? "stretch"])}>
+              {n.children.map((child) => place(child, n))}
+            </View>
+          </ScrollView>
+        ) : (
+          <View className={cn("flex-col gap-3", ALIGN[n.align ?? "stretch"])}>
+            {n.children.map((child) => place(child, n))}
+          </View>
+        );
+      case "Card":
+        return (
+          <View className="rounded-2xl border border-border-subtle bg-card p-3">
+            {draw(n.child)}
+          </View>
+        );
+      case "Tabs":
+        return <AgentTabs key={id} tabs={n.tabs} draw={draw} />;
+      case "Modal": {
+        const trigger = surface.nodes.get(n.trigger)!;
+        return (
+          <AgentModal
+            key={id}
+            label={triggerLabel(surface, n, values)}
+            tone={TONES[(trigger.component === "Button" && trigger.variant) || "default"]}
+            fullWidth={stretch}
+            content={() => (
+              <>
+                {draw(n.content)}
+                {footer}
+              </>
+            )}
+          />
+        );
+      }
+      case "Divider":
+        return (
+          <View
+            className={
+              n.axis === "vertical"
+                ? "min-h-6 w-px flex-1 self-center bg-border"
+                : "h-px self-stretch bg-border"
+            }
+          />
         );
       case "Text":
         return (
           <Text
-            key={id}
-            textRole={id === title ? "headline" : "body"}
-            className={id === title ? "font-t3-medium" : undefined}
+            textRole={id === title ? "headline" : n.variant === "caption" ? "footnote" : "body"}
+            className={cn(
+              id === title && "font-t3-medium",
+              id !== title && n.variant === "caption" && "text-foreground-secondary",
+            )}
             accessibilityRole={id === title ? "header" : "text"}
           >
             {display(n, values)}
           </Text>
         );
+      case "Icon":
+        return <AgentFormIcon name={n.name} />;
+      case "Image":
+        return <AgentImage key={id} node={n} />;
+      case "Video":
+      case "AudioPlayer":
+        return <AgentMedia key={id} node={n} />;
+      case "Chart":
+        return <AgentChart key={id} node={n} />;
+      case "Table":
+        return <AgentTable node={n} />;
       case "Button": {
-        const label = display(surface.nodes.get(n.child)!, values);
+        const why = send && status !== "sent" ? blocked(surface, n, values) : undefined;
         return (
-          <Button
-            key={id}
-            tone="primary"
-            label={label}
-            loading={status === "sending"}
-            disabled={disabled}
-            onPress={() => submit(n)}
-          />
-        );
-      }
-      case "TextField": {
-        const k = key(n.value);
-        return (
-          <View key={id} className="gap-2">
-            <Text className="font-t3-medium">{n.label}</Text>
-            <AppTextInput
-              accessibilityLabel={n.label}
-              maxLength={512}
-              value={String(values[k])}
-              editable={!disabled}
-              onChangeText={(text) => set({ ...values, [k]: text })}
+          <View className="gap-1">
+            <Button
+              tone={TONES[buttonVariant(surface, n)]}
+              fullWidth={stretch}
+              label={display(surface.nodes.get(n.child)!, values)}
+              loading={status === "sending"}
+              disabled={disabled || Boolean(why)}
+              onPress={() => submit(n)}
             />
-          </View>
-        );
-      }
-      case "ChoicePicker": {
-        const k = key(n.value),
-          selected = values[k] as string[],
-          multi = n.variant === "multipleSelection";
-        return (
-          <View key={id} className="gap-2">
-            <Text className="font-t3-medium">{n.label}</Text>
-            {multi ? (
+            {why ? (
               <Text textRole="footnote" className="text-foreground-secondary">
-                {gt`Select all that apply`}
+                {why.message ?? gt`Check your answers to continue.`}
               </Text>
             ) : null}
-            <ListSection>
-              {n.options.map((o, index) => {
-                const checked = selected.includes(o.value);
-                const toggle = () => set({ ...values, [k]: choose(selected, o.value, multi) });
-                return (
-                  <Pressable
-                    key={o.value}
-                    className={cn(
-                      "min-h-12 flex-row items-center gap-3 px-4 py-2.5 active:bg-subtle",
-                      index > 0 && "border-t border-border-subtle",
-                      disabled && "opacity-45",
-                    )}
-                    accessibilityRole={multi ? "checkbox" : "radio"}
-                    accessibilityState={{ checked, disabled }}
-                    disabled={disabled}
-                    onPress={toggle}
-                  >
-                    <View
-                      className={cn(
-                        "size-6 items-center justify-center border-2",
-                        multi ? "rounded-md" : "rounded-full",
-                        checked ? "border-primary bg-primary" : "border-foreground-muted",
-                      )}
-                    >
-                      {checked ? (
-                        <SymbolView
-                          name="checkmark"
-                          size={14}
-                          tintColorClassName="accent-primary-foreground"
-                          type="monochrome"
-                          weight="semibold"
-                        />
-                      ) : null}
-                    </View>
-                    <Text textRole="body" className="min-w-0 flex-1">
-                      {o.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ListSection>
           </View>
         );
       }
-      case "Table": {
-        // Up to three columns share the width; more would be too narrow, so they scroll.
-        const wide = n.columns.length > 3;
-        const table = (
-          <View className="overflow-hidden rounded-2xl border border-border-subtle">
-            {[n.columns, ...n.rows].map((row, i) => (
-              <View
-                key={i}
-                className={cn(
-                  "flex-row",
-                  i === 0 ? "bg-subtle" : "border-t border-border-subtle",
-                )}
-              >
-                {row.map((cell, j) => (
-                  <Text
-                    key={j}
-                    textRole="footnote"
-                    className={cn(
-                      "px-3 py-2.5",
-                      wide ? "w-36" : "min-w-0 flex-1",
-                      i === 0 && "font-t3-medium text-foreground-secondary",
-                    )}
-                    accessibilityRole={i === 0 ? "header" : "text"}
-                    accessibilityLabel={i === 0 ? cell : n.columns[j] + ", " + cell}
-                  >
-                    {cell}
-                  </Text>
-                ))}
-              </View>
-            ))}
-          </View>
+      case "TextField":
+        return input(
+          n,
+          <TextFieldInput
+            node={n}
+            value={values[key(n.value)]!}
+            disabled={disabled}
+            onChange={(value) => change(key(n.value), value)}
+          />,
         );
-        return wide ? (
-          <ScrollView horizontal key={id}>
-            {table}
-          </ScrollView>
-        ) : (
-          <View key={id}>{table}</View>
+      case "CheckBox":
+        return input(
+          n,
+          <ListSection>
+            <Option
+              first
+              multiple
+              label={n.label}
+              checked={values[key(n.value)] === true}
+              disabled={disabled}
+              onPress={() => change(key(n.value), values[key(n.value)] !== true)}
+            />
+          </ListSection>,
         );
-      }
+      case "ChoicePicker":
+        return input(
+          n,
+          <ChoiceInput
+            key={id}
+            node={n}
+            value={values[key(n.value)]!}
+            disabled={disabled}
+            onChange={(value) => change(key(n.value), value)}
+          />,
+        );
+      case "Slider":
+        return input(
+          n,
+          <SliderInput
+            node={n}
+            value={values[key(n.value)]!}
+            disabled={disabled}
+            onChange={(value) => change(key(n.value), value)}
+          />,
+        );
+      case "DateTimeInput":
+        return input(
+          n,
+          <DateTimeField
+            key={id}
+            node={n}
+            value={String(values[key(n.value)])}
+            disabled={disabled}
+            onChange={(value) => change(key(n.value), value)}
+          />,
+        );
     }
   }
   const note = !send
@@ -205,16 +313,19 @@ export function AgentForm({ surface }: { surface: Surface }) {
       : status === "error"
         ? gt`Could not send. Try again.`
         : gt`Agent form · Buttons send answers to this chat`;
+  const footer = interactive(surface) ? (
+    <Text
+      textRole="footnote"
+      className={status === "error" ? "text-danger-foreground" : "text-foreground-muted"}
+      accessibilityLiveRegion="polite"
+    >
+      {note}
+    </Text>
+  ) : null;
   return (
     <View className="my-3 flex flex-col gap-4 rounded-[20px] border border-border bg-card-alt p-4">
       {draw("root")}
-      <Text
-        textRole="footnote"
-        className={status === "error" ? "text-danger-foreground" : "text-foreground-muted"}
-        accessibilityLiveRegion="polite"
-      >
-        {note}
-      </Text>
+      {footer}
     </View>
   );
 }
