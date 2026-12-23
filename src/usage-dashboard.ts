@@ -80,7 +80,7 @@ export function usageDashboard(store: Store, models: readonly Model[], from: num
     const slash = subscription.indexOf('/');
     const provider = slash < 0 ? subscription : subscription.slice(0, slash);
     const account = slash < 0 ? 'default' : subscription.slice(slash + 1);
-    if (window.window === 'unknown' && window.source === 'recovered') continue;
+    if (window.window === 'unknown' && ['recovered', 'expired'].includes(window.source)) continue;
     accountFor(provider, account).windows.push(window);
   }
   const totals = store.db.prepare(`

@@ -316,7 +316,8 @@ export function quotientUsageLimits(
     // A window past its reset has refilled. Claude reports no new 5-hour window until the next
     // message opens one, so showing it as unused keeps it from vanishing in between.
     const refilled = quota.source === "expired";
-    if (quota.percent === null && !refilled) continue;
+    // "unknown" records a refusal that named no window, so once it has passed nothing is left to show.
+    if (quota.percent === null && (!refilled || quota.window === "unknown")) continue;
     const modelIds = data.models
       .filter(
         (model) =>

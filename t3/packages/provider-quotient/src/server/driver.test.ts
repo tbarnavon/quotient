@@ -679,6 +679,7 @@ it("attributes observed quota windows to configured account models, shows refill
         { ...quota, window: "five_hour" },
         { ...quota, window: "seven_day_opus" },
         { ...quota, window: "unknown", percent: null, limited: true },
+        { ...quota, window: "unknown", percent: null, source: "expired" },
         { ...quota, window: "session", percent: null, resetsAt: 1, source: "expired" },
       ],
     },
