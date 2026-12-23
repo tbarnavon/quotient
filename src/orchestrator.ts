@@ -13,6 +13,7 @@ import { UserSettingsStore, NetworkStore, networkDomain, networkSourceId, projec
 import { accessDomains, networkSources, patternCovered } from './network-rules.js';
 import { sessionIdentity } from './sessions.js';
 import { readUsageSql } from './analytics-query.js';
+import { quotaRates } from './quota-rates.js';
 import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, proposedGuideChange, guideTarget, targetOf, lineDiff, instructionNames, type GuideTarget, type GuideRow } from './prompting.js';
 import { Artifacts } from './artifacts.js';
 import { saveAttachedFile } from './attached-files.js';
@@ -92,6 +93,15 @@ export const toolSchemas = {
   propose_prompt_guide: proposedGuide,
   propose_prompt_guide_change: proposedGuideChange,
 };
+/** Rounded to keep the tool result short. */
+function recentQuotaRates(store: Store) {
+  const now = Date.now();
+  const round = (value: number) => Number(value.toPrecision(3));
+  return quotaRates(store, now - 30 * 86_400_000, now).map(rate => ({ ...rate,
+    percentPerMillion: round(rate.percentPerMillion), percentPerMillionWeighted: round(rate.percentPerMillionWeighted),
+    cacheReadShare: round(rate.cacheReadShare), percentObserved: round(rate.percentObserved) }));
+}
+
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
 export const workerTools = ['exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
@@ -1322,7 +1332,7 @@ export class Orchestrator {
       }
       if (name === 'record_task') { t.taskType = args.task_type; this.store.recordTask(t.id, args.task_type, args.summary); return { recorded: true }; }
       if (name === 'read_sql') return await readUsageSql(this.store.path, args.sql, ctx.signal);
-      if (name === 'get_usage') return { ...this.store.usage() as object, prompt: { tokens: t.tokens, delegations: t.delegations, budget: t.budget }, models: this.catalogForPrompt(t, ctx.role) };
+      if (name === 'get_usage') return { ...this.store.usage() as object, quotaRates: recentQuotaRates(this.store), prompt: { tokens: t.tokens, delegations: t.delegations, budget: t.budget }, models: this.catalogForPrompt(t, ctx.role) };
       if (name === 'record_model_note') {
         const model = this.model(args.model);
         if (args.scope === 'project' && t.chat.workspace_kind !== 'project') throw new HttpError(400, 'This chat has no project; use the global scope');

@@ -89,6 +89,7 @@ import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
+import { QuotientQuotaRates } from "./QuotientQuotaRates";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -351,6 +352,14 @@ export function UsagePage() {
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
+    for (const { environmentId, instanceId } of quotientSources) {
+      appAtomRegistry.refresh(
+        serverEnvironment.quotientUsageDashboard({
+          environmentId,
+          input: { instanceId, window: nextWindow },
+        }),
+      );
+    }
     void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
       setIsRefreshing(false);
@@ -386,6 +395,20 @@ export function UsagePage() {
         (selectedEnvironmentIds === null || selectedEnvironmentIds.has(id)) &&
         (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
     );
+
+  const quotientSources = selectedEnvironments.flatMap((environment) =>
+    environment.canReadDiagnostics
+      ? (
+          presentationsWithProviders.get(environment.environmentId)?.serverConfig?.providers ?? []
+        )
+          .filter((provider) => provider.enabled && provider.driver === "quotient")
+          .map(({ instanceId }) => ({
+            environmentId: environment.environmentId,
+            environmentLabel: environment.label,
+            instanceId,
+          }))
+      : [],
+  );
 
   const windowLabel =
     shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
@@ -591,6 +614,15 @@ export function UsagePage() {
                 onSelectModel={selectUsageModel}
               />
             )}
+            {showingLimits || accessPrompts.length > 0
+              ? null
+              : quotientSources.map((source) => (
+                  <QuotientQuotaRates
+                    key={JSON.stringify([source.environmentId, source.instanceId])}
+                    {...source}
+                    window={window}
+                  />
+                ))}
           </WorkspacePageContainer>
         </ScrollArea>
       </div>

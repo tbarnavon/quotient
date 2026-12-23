@@ -210,6 +210,23 @@ export const QuotientUsageDashboard = Schema.Struct({
       ),
     }),
   ),
+  /** Estimated percent of a quota window used per million tokens. Absent from older servers. */
+  quotaRates: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        subscription: Schema.String,
+        window: Schema.String,
+        model: Schema.String,
+        percentPerMillion: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+        percentPerMillionWeighted: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+        tokens: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+        cacheReadShare: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+        intervals: NonNegativeInt,
+        percentObserved: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+        confidence: Schema.Literals(["low", "medium", "high"]),
+      }),
+    ),
+  ),
 });
 export type QuotientUsageDashboard = typeof QuotientUsageDashboard.Type;
 

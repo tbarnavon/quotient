@@ -1,4 +1,5 @@
 import type { Model } from './config.js';
+import { quotaRates } from './quota-rates.js';
 import type { Store } from './store.js';
 import { orchestratorModes, type OrchestratorMode, type Quota } from './types.js';
 
@@ -96,6 +97,8 @@ export function usageDashboard(store: Store, models: readonly Model[], from: num
   }
   return {
     period: { from, to }, modes,
+    // A short selection rarely holds enough evidence, so rates always cover at least 30 days.
+    quotaRates: quotaRates(store, Math.min(from, to - 30 * usageDayMs), to),
     subscriptions: [...subscriptions.values()].sort((a, b) => a.provider.localeCompare(b.provider) || a.account.localeCompare(b.account)),
   };
 }

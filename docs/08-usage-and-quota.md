@@ -50,6 +50,16 @@ The orchestrator's own usage is logged too (`cli = 'orchestrator'`).
 
 Access: read-only SQL tool for the orchestrator ("what used the most this week?"), optional dashboard page.
 
+### Percent per million tokens (estimate)
+
+`quotaRates` (`src/quota-rates.ts`) fits, for each subscription, window and model, how many percent of the window 1M tokens use. Overlapping calls are merged into busy intervals, the snapshot rise around each is read, and non-negative least squares splits it between models. Tokens are weighted by list-price ratios (input 1, output 5, cache read 0.1, cache write 1.25), an assumption; the raw rate then follows each model's own cache mix. It is in `get_usage` and on the Usage pages (at least the last 30 days).
+
+Limits:
+
+- Use of the subscription outside Quotient raises the percent too and cannot be told apart, so rates can read high.
+- Percents are mostly whole numbers: little data means a rough figure, flagged `low` confidence. Models that always run together in the same proportion cannot be separated.
+- Models without enough evidence are omitted. Qoder tokens are not measured, so Qoder has no rates.
+
 ## Quota awareness: pull + push
 
 Quota is tracked **automatically**, from every source available: the CLIs' usage commands (e.g. `/usage`), rate-limit errors, and token-based estimates in between.

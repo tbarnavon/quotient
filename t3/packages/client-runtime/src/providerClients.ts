@@ -1,4 +1,8 @@
-import { isProviderDriverKind, type ProviderDriverKind } from "@t3tools/contracts";
+import {
+  isProviderDriverKind,
+  type ProviderDriverKind,
+  type QuotientUsageDashboard,
+} from "@t3tools/contracts";
 import { quotientClient, quotientNativeClients } from "@t3tools/provider-quotient/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
@@ -56,4 +60,32 @@ export function resolveModelShortName(
   if (model.shortName) return model.shortName;
   const families = driverKind ? providerClients.get(driverKind)?.modelFamilies : undefined;
   return modelShortName(model.name, families ?? []);
+}
+
+/** Quota rate estimates as one row per subscription and model, for the Usage screens. */
+export function quotaRateRows(dashboard: QuotientUsageDashboard | null) {
+  const rows = new Map<
+    string,
+    {
+      key: string;
+      subscription: string;
+      model: string;
+      fiveHour?: number;
+      weekly?: number;
+      lowConfidence: boolean;
+    }
+  >();
+  for (const rate of dashboard?.quotaRates ?? []) {
+    const key = JSON.stringify([rate.subscription, rate.model]);
+    const row = rows.get(key) ?? {
+      key,
+      subscription: rate.subscription,
+      model: rate.model,
+      lowConfidence: false,
+    };
+    row[rate.window === "five_hour" ? "fiveHour" : "weekly"] = rate.percentPerMillion;
+    row.lowConfidence ||= rate.confidence === "low";
+    rows.set(key, row);
+  }
+  return [...rows.values()];
 }

@@ -175,7 +175,7 @@ function UsageScreen(props: {
     !headerOnly,
   );
   const showingLimits = view === "limits";
-  const showCredits = !headerOnly && !showingLimits && !hiddenProviders.has("qoder");
+  const showCredits = !headerOnly && !showingLimits;
   const providersByEnvironment = useAtomValueWhileVisible(
     environmentPresentations.providersByEnvironmentAtom,
     showCredits,
@@ -400,6 +400,7 @@ function UsageScreen(props: {
                       key={JSON.stringify([source.environmentId, source.instanceId])}
                       {...source}
                       window={window}
+                      showCredits={!hiddenProviders.has("qoder")}
                     />
                   ))}
                   {hiddenProviders.has("codex") ? null : (
