@@ -346,6 +346,14 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
   assert.equal(allLarge.quality.passed, 3);
   // The cap counts cache reads at a tenth, like turn budgets; the measured total keeps all of them.
   assert.ok(allLarge.samples.every(sample => sample.tokens === 9015 && sample.measuredTokens === 90015));
+  const roleBudgetTokens = store.db.prepare(`SELECT DISTINCT parent_budget_tokens,worker_budget_tokens
+    FROM evaluation_samples WHERE run_id=? AND mode=?`);
+  assert.deepEqual(roleBudgetTokens.all(report.runId, 'delegated').map(row => ({ ...row })), [
+    { parent_budget_tokens: 15, worker_budget_tokens: 15 },
+  ]);
+  assert.deepEqual(roleBudgetTokens.all(allLarge.runId, 'standalone').map(row => ({ ...row })), [
+    { parent_budget_tokens: 9015, worker_budget_tokens: 0 },
+  ]);
   const turnTimeout = engine.config.budget.timeout_ms; engine.config.budget.timeout_ms = 1000; stalled = 'numeric-sort';
   const slow = await evaluate(engine, { ...input, orchestrators: ['claude-opus'], cases: ['numeric-sort', 'active-records'], modes: ['standalone'] }, new AbortController().signal);
   engine.config.budget.timeout_ms = turnTimeout; stalled = '';

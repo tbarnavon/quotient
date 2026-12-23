@@ -24,7 +24,7 @@ knowledge/
 - Guide updates come from the cheat sheet's **Research now** run, which reads each provider's official prompting documentation and proposes changes. Proposals stay pending until approved. The old fetch-only updater and its `knowledge_sources` setting were removed; a config that still has the key fails with a message pointing to the tab.
 - Per-model strengths, weaknesses, vision, context size and notes are kept on the [model cheat sheet](14-model-cheat-sheet.md), filled by web research and reviewed in the UI.
 - **`models.md` must reflect real CLI tests**, not marketing pages. Its current capability and cost guidance is provisional; no live model tests have been run. CLIs may expose less than web apps.
-- Cost calibration from **`usage.db`** remains required; current relative weights are configured estimates, not measured savings.
+- Quotient can calibrate relative costs from shared evaluation cases recorded in **`usage.db`**. No pilot has been run, so every model keeps its configured estimate until qualifying evaluations are recorded. See [Evaluation](11-evaluation.md).
 
 ---
 

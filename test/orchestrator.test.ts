@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { configSchema } from '../src/config.js';
-import { Store } from '../src/store.js';
+import { Store, type EvaluationSample } from '../src/store.js';
 import { Orchestrator } from '../src/orchestrator.js';
 import { OrchestratorRunInterrupted } from '../src/orchestrator-run.js';
 import { emptyUsage, orchestratorSelection, type Provider, type ProviderEvent, type RunRequest, type Event } from '../src/types.js';
@@ -808,4 +808,58 @@ test('stale Qoder rates leave the orchestrator instructions unchanged', async t 
   engine.qoderRates = new Map([['x', 0.5]]);
   for (const observedAt of [Date.now(), 0]) { engine.qoderRatesObservedAt = observedAt; assert.equal(await s.engine.turn(s.chat.id, 'hi', () => {}), 'ok'); }
   assert.match(seen[0]!, /"credit_multiplier":0.5/); assert.equal(seen[1], seen[0]);
+});
+
+test('routing snapshots evaluation costs per chat without changing the evaluation fingerprint', t => {
+  const { engine, store, chat } = setup(t, async function* () { yield { type: 'done' }; });
+  const fingerprint = () => engine.evaluationRoutingFingerprint('claude-opus', 'claude-haiku', 'orchestrated');
+  const originalFingerprint = fingerprint();
+  const catalog = (current = chat) => engine['catalogForPrompt']({ chat: current, orchestratorMode: 'efficient' }, 'orchestrator');
+  const initialCatalog = catalog();
+  assert.equal(initialCatalog.find(model => model.id === 'claude-opus')?.relative_cost_basis, 'configured');
+  const explicit = configSchema.parse({
+    workspace_roots: [chat.workspace],
+    orchestrator: { model: 'explicit' },
+    models: [{ id: 'explicit', provider: 'claude', model: 'opus', relative_cost: 5 }],
+  }).models[0];
+  engine.config.models.push(explicit);
+  const comparableFingerprint = fingerprint();
+  assert.notEqual(comparableFingerprint, originalFingerprint);
+  const sample: EvaluationSample = {
+    runId: 'pilot', ts: 1, caseId: 'a', size: 'small', mode: 'standalone',
+    model: 'claude-opus', worker: 'claude-haiku', routingFingerprint: comparableFingerprint, status: 'ok', quality: 'passed',
+    tokens: 150, measuredTokens: 300, estimatedTokens: 0, fullyMeasured: true, parentTokens: 300, workerTokens: 0,
+    delegations: 0, escalations: 0, duration_ms: 20, quotaBefore: [], quotaAfter: [],
+  };
+  for (const caseId of ['a', 'b', 'c']) {
+    store.saveEvaluationSample({ ...sample, caseId }, { parent: 150, worker: 0 });
+    store.saveEvaluationSample({ ...sample, model: 'claude-haiku', caseId }, { parent: 50, worker: 0 });
+  }
+  assert.equal(fingerprint(), comparableFingerprint);
+  assert.equal(catalog().find(model => model.id === 'claude-opus')?.relative_cost, 2);
+  const later = catalog(store.createChat(chat.workspace, orchestratorSelection));
+  const opus = later.find(model => model.id === 'claude-opus');
+  assert.equal(opus?.relative_cost, 3);
+  assert.equal(opus?.relative_cost_basis, 'measured');
+  assert.equal(opus?.relative_cost_cases, 3);
+  const overridden = later.find(model => model.id === 'explicit');
+  assert.equal(overridden?.relative_cost, 5);
+  assert.equal(overridden?.relative_cost_basis, 'configured');
+
+  // Models with a credit rate are copied into the catalog, which must not lose the override.
+  const internals = engine as any;
+  internals.providers.qoder = internals.providers.claude;
+  internals.qoderRates = new Map([['x', 0.5]]);
+  internals.qoderRatesObservedAt = Date.now();
+  engine.config.models.push(configSchema.parse({
+    workspace_roots: [chat.workspace],
+    sessions: { qoder_entry: '/opt/qodercli.js' },
+    orchestrator: { model: 'qoder-x' },
+    models: [{ id: 'qoder-x', provider: 'qoder', model: 'x', relative_cost: 7 }],
+  }).models[0]);
+  for (const caseId of ['a', 'b', 'c']) store.saveEvaluationSample({ ...sample, model: 'qoder-x', caseId }, { parent: 400, worker: 0 });
+  const copied = catalog(store.createChat(chat.workspace, orchestratorSelection)).find(model => model.id === 'qoder-x');
+  assert.equal(copied?.credit_multiplier, 0.5);
+  assert.equal(copied?.relative_cost, 7);
+  assert.equal(copied?.relative_cost_basis, 'configured');
 });

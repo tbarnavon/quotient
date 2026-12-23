@@ -155,7 +155,7 @@ test('migrates a version 13 usage database and groups durable evaluation results
   }
   original.close();
   const oldDatabase = new DatabaseSync(join(directory, 'usage.db'));
-  oldDatabase.exec('DROP TABLE evaluation_samples; ALTER TABLE calls DROP COLUMN credits; PRAGMA user_version=13');
+  oldDatabase.exec('DROP TABLE chat_evaluation_costs; DROP TABLE evaluation_samples; ALTER TABLE calls DROP COLUMN credits; PRAGMA user_version=13');
   oldDatabase.close();
 
   const store = new Store(directory);
@@ -221,4 +221,72 @@ test('cheat-sheet summaries attribute standalone and full-delegation runs to the
       { size: 'medium', samples: 1, gradedSamples: 1, passed: 1, averageTokens: null, averageDurationMs: 20 },
     ],
   });
+});
+
+const calibrationSample: EvaluationSample = {
+  runId: 'pilot', ts: 1, caseId: 'a', size: 'small', mode: 'standalone',
+  model: 'parent', worker: 'worker', routingFingerprint: 'v1', status: 'ok', quality: 'passed',
+  tokens: 1000, measuredTokens: 2000, estimatedTokens: 0, fullyMeasured: true, parentTokens: 2000, workerTokens: 0,
+  delegations: 0, escalations: 0, duration_ms: 20, quotaBefore: [], quotaAfter: [],
+};
+
+test('cost calibration uses measured shared cases and includes failed attempt budget tokens', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'quotient-cost-cases-'));
+  const store = new Store(directory);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const sheet = new ModelCheatSheet(store);
+  const catalog = [
+    { id: 'parent', provider: 'claude', model: 'opus' },
+    { id: 'worker', provider: 'claude', model: 'haiku' },
+    { id: 'unmatched', provider: 'claude', model: 'sonnet' },
+  ];
+  const costs = () => sheet.evaluationCostFactors(catalog);
+  for (const caseId of ['a', 'b', 'c', 'parent-only']) {
+    store.saveEvaluationSample({ ...calibrationSample, caseId }, { parent: 100, worker: 0 });
+  }
+  assert.equal(costs().size, 0);
+  for (const caseId of ['d', 'e', 'f']) {
+    store.saveEvaluationSample({ ...calibrationSample, model: 'unmatched', caseId }, { parent: 300, worker: 0 });
+  }
+  const delegated: EvaluationSample = {
+    ...calibrationSample, mode: 'delegated', delegations: 1, workerTokens: 300, parentTokens: 1700,
+  };
+  for (const caseId of ['a', 'b', 'worker-only']) {
+    store.saveEvaluationSample({ ...delegated, caseId }, { parent: 970, worker: 30 });
+  }
+  store.saveEvaluationSample({ ...delegated, caseId: 'c', runId: 'legacy' });
+  assert.equal(costs().size, 0);
+  store.saveEvaluationSample({ ...delegated, caseId: 'c' }, { parent: 970, worker: 30 });
+  store.saveEvaluationSample({ ...delegated, runId: 'failed', quality: 'failed' }, { parent: 940, worker: 60 });
+  store.saveEvaluationSample({ ...delegated, caseId: 'worker-only', runId: 'estimated', fullyMeasured: false }, { parent: 940, worker: 60 });
+  assert.deepEqual([...costs()].sort(([a], [b]) => a.localeCompare(b)), [
+    ['claude\u0000haiku', { factor: 2 / 3, cases: 3 }],
+    ['claude\u0000opus', { factor: 4 / 3, cases: 3 }],
+  ]);
+  assert.equal(sheet.evaluationCostFactors([{ ...catalog[0], id: 'worker' }, catalog[0]]).size, 0);
+  store.saveEvaluationSample({ ...delegated, caseId: 'b', runId: 'unmeasured-failure', fullyMeasured: false, quality: 'failed' }, { parent: 940, worker: 60 });
+  assert.equal(costs().size, 0);
+});
+
+test('migration keeps version 15 evaluations but leaves their role budget usage unmeasured', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'quotient-cost-migration-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const original = new Store(directory);
+  original.saveEvaluationSample(calibrationSample);
+  original.close();
+  const oldDatabase = new DatabaseSync(join(directory, 'usage.db'));
+  oldDatabase.exec(`
+    DROP TABLE chat_evaluation_costs;
+    ALTER TABLE evaluation_samples DROP COLUMN parent_budget_tokens;
+    ALTER TABLE evaluation_samples DROP COLUMN worker_budget_tokens;
+    PRAGMA user_version=15;
+  `);
+  oldDatabase.close();
+
+  const store = new Store(directory);
+  t.after(() => store.close());
+  assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version, 16);
+  assert.deepEqual({ ...store.db.prepare('SELECT parent_budget_tokens,worker_budget_tokens FROM evaluation_samples').get() },
+    { parent_budget_tokens: null, worker_budget_tokens: null });
+  assert.equal(store.evaluationResults()[0].passed, 1);
 });

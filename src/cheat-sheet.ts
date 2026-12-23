@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { z } from 'zod';
 import { HttpError } from './http.js';
-import type { Store } from './store.js';
+import type { EvaluationCostFactor, Store } from './store.js';
 
 export const noteKinds = ['failure', 'strength', 'quirk', 'cost'] as const;
 export const itemKinds = ['strength', 'weakness', 'vision', 'context_tokens'] as const;
@@ -77,6 +77,16 @@ export function validItemValue(kind: ProfileItem['kind'], text: string): string 
   }
   return text.trim();
 }
+
+// A normal-routing run with workers has a joint grade and cannot be assigned to one model.
+const attributedEvaluations = `
+  SELECT *, CASE WHEN mode='delegated' THEN worker ELSE orchestrator END AS modelId,
+    CASE WHEN mode='delegated' THEN worker_tokens ELSE parent_tokens END AS actor_tokens,
+    CASE WHEN mode='delegated' THEN worker_budget_tokens ELSE parent_budget_tokens END AS actor_budget_tokens
+  FROM evaluation_samples
+  WHERE (mode='delegated' AND delegations=1)
+     OR (mode IN ('standalone','orchestrated') AND delegations=0)
+`;
 
 export class ModelCheatSheet {
   constructor(private store: Store) {}
@@ -226,13 +236,7 @@ export class ModelCheatSheet {
   }
 
   evaluations() {
-    return this.db.prepare(`WITH attributed AS (
-        SELECT *, CASE WHEN mode='delegated' THEN worker ELSE orchestrator END AS modelId,
-          CASE WHEN mode='delegated' THEN worker_tokens ELSE parent_tokens END AS actor_tokens
-        FROM evaluation_samples
-        WHERE (mode='delegated' AND delegations=1)
-           OR (mode IN ('standalone','orchestrated') AND delegations=0)
-      ), samples AS (
+    return this.db.prepare(`WITH attributed AS (${attributedEvaluations}), samples AS (
         SELECT *, CASE WHEN status='ok' AND quality='passed' AND fully_measured=1 AND actor_tokens>0
           THEN actor_tokens END AS successful_tokens
         FROM attributed WHERE modelId IS NOT NULL
@@ -246,6 +250,64 @@ export class ModelCheatSheet {
         modelId: string; size: 'small' | 'medium' | 'large'; samples: number; gradedSamples: number;
         passed: number; measuredSamples: number; measuredTokens: number | null; averageDurationMs: number;
       }[];
+  }
+
+  evaluationCostFactors(catalog: readonly (ModelKey & { id: string })[]): Map<string, EvaluationCostFactor> {
+    const ids = new Map(catalog.map(model => [model.id, modelKeyString(model)]));
+    const byModel = new Map<string, Map<string, { tokens: number; solved: number; measured: boolean }>>();
+    const rows = this.db.prepare(`WITH attributed AS (${attributedEvaluations})
+      SELECT modelId, case_id, SUM(actor_budget_tokens) AS tokens,
+        SUM(status='ok' AND quality='passed' AND fully_measured=1 AND actor_budget_tokens>0) AS solved,
+        MIN(fully_measured) AS measured
+      FROM attributed WHERE actor_budget_tokens IS NOT NULL GROUP BY modelId,case_id`).all();
+    for (const row of rows) {
+      const key = ids.get(String(row.modelId));
+      if (key === undefined) continue;
+      const cases = byModel.get(key) ?? new Map();
+      const caseId = String(row.case_id);
+      const entry = cases.get(caseId) ?? { tokens: 0, solved: 0, measured: true };
+      entry.tokens += Number(row.tokens);
+      entry.solved += Number(row.solved);
+      entry.measured &&= row.measured === 1;
+      cases.set(caseId, entry);
+      byModel.set(key, cases);
+    }
+    const comparable = [...byModel].flatMap(([key, cases]) => {
+      const solved = new Map([...cases].flatMap(([id, entry]) =>
+        entry.measured && entry.solved > 0 ? [[id, entry.tokens / entry.solved] as const] : []));
+      return solved.size >= 3 ? [{ key, solved }] : [];
+    });
+    if (comparable.length < 2) return new Map();
+    const caseIds = [...new Set(comparable.flatMap(model => [...model.solved.keys()]))].sort();
+    const cohorts = new Map<string, { models: typeof comparable; cases: string[] }>();
+    // Every eligible comparison shares at least one triple of cases. Models with disjoint
+    // evidence must not prevent a comparison between models that solved the same cases.
+    for (let first = 0; first < caseIds.length - 2; first++) {
+      for (let second = first + 1; second < caseIds.length - 1; second++) {
+        const pair = comparable.filter(({ solved }) => solved.has(caseIds[first]) && solved.has(caseIds[second]));
+        if (pair.length < 2) continue;
+        for (const third of caseIds.slice(second + 1)) {
+          const models = pair.filter(({ solved }) => solved.has(third));
+          if (models.length < 2) continue;
+          const signature = JSON.stringify(models.map(model => model.key));
+          if (cohorts.has(signature)) continue;
+          const cases = caseIds.filter(id => models.every(({ solved }) => solved.has(id)));
+          cohorts.set(signature, { models, cases });
+        }
+      }
+    }
+    const ranked = [...cohorts.values()].sort((a, b) => b.cases.length - a.cases.length || b.models.length - a.models.length);
+    const factors = new Map<string, EvaluationCostFactor>();
+    for (const { models, cases } of ranked) {
+      const averages = models.map(({ key, solved }) => ({
+        key, tokens: cases.reduce((sum, id) => sum + solved.get(id)!, 0) / cases.length,
+      }));
+      const baseline = averages.reduce((sum, model) => sum + model.tokens, 0) / averages.length;
+      for (const { key, tokens } of averages) {
+        if (!factors.has(key)) factors.set(key, { factor: tokens / baseline, cases: cases.length });
+      }
+    }
+    return factors;
   }
 
   measured(now = Date.now()) {

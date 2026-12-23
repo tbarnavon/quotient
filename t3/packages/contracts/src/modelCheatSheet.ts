@@ -89,6 +89,8 @@ export const ModelCheatSheetCard = Schema.Struct({
   ),
   cost: Schema.Struct({
     relativeCost: Schema.NullOr(Schema.Number),
+    basis: Schema.optional(Schema.Literals(["configured", "measured"])),
+    cases: Schema.optional(Count),
     creditMultiplier: Schema.NullOr(Schema.Number),
   }),
   vision: Schema.NullOr(Schema.Struct({ value: Schema.Boolean, source: ValueSource })),

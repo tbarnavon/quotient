@@ -131,12 +131,15 @@ export async function evaluate(engine: Orchestrator, raw: unknown, signal: Abort
       const sample: Sample = { runId, ts: began, caseId: entry.id, size: entry.size, mode, model, worker: input.worker, routingFingerprint: engine.evaluationRoutingFingerprint(model, input.worker, mode), chatId: chat.id, status: 'error', quality: 'not_run', tokens: 0, measuredTokens: 0, estimatedTokens: 0, fullyMeasured: true, parentTokens: 0, workerTokens: 0, delegations: 0, escalations: 0, duration_ms: 0, quotaBefore: engine.store.quotas(), quotaAfter: [], accounts: {} };
       // Budget units, where cache reads count a tenth, as in the turn's own limit.
       let observed = 0, reported = 0;
+      const budget = { parent: 0, worker: 0 };
       const sink = (event: Event) => {
         if (event.type === 'start') sample.promptId = event.promptId as string;
         if (event.type === 'worker_done' && String(event.status).startsWith('escalated')) sample.escalations++;
         if (event.type === 'call_usage') {
           const usage = totalUsage(event.usage as Usage);
-          reported += budgetUsage(event.usage as Usage);
+          const units = budgetUsage(event.usage as Usage);
+          reported += units;
+          budget[event.role === 'orchestrator' ? 'parent' : 'worker'] += units;
           if (event.actual) sample.measuredTokens += usage;
           else { sample.estimatedTokens += usage; sample.fullyMeasured = false; }
           if (event.role === 'orchestrator') sample.parentTokens += usage; else sample.workerTokens += usage;
@@ -170,7 +173,7 @@ ${entry.size === 'small'
           for (const row of rows) sample.accounts[`${row.cli}/${row.account}`] = Number(row.tokens);
         }
         try { await engine.closeChatRuntime(chat.id); } catch { sample.status = 'error'; status = 'error'; }
-        engine.store.saveEvaluationSample(sample);
+        engine.store.saveEvaluationSample(sample, budget);
         samples.push(sample);
       }
       if (status === 'error') break runs;

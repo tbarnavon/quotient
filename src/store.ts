@@ -20,6 +20,8 @@ export type EvaluationSample = {
   delegations: number; escalations: number; duration_ms: number; quotaBefore: unknown; quotaAfter: unknown;
 };
 
+export type EvaluationCostFactor = { factor: number; cases: number };
+
 export class Store {
   readonly db: DatabaseSync;
   readonly path: string;
@@ -127,6 +129,14 @@ export class Store {
       UPDATE calls SET estimated=1 WHERE input_tokens+output_tokens+cache_read_tokens+cache_write_tokens=0
         AND conversation_id IN (SELECT id FROM conversations WHERE cli='qoder');
       PRAGMA user_version=15; COMMIT;`);
+    if (version < 16) this.db.exec(`BEGIN;
+      ALTER TABLE evaluation_samples ADD COLUMN parent_budget_tokens INTEGER;
+      ALTER TABLE evaluation_samples ADD COLUMN worker_budget_tokens INTEGER;
+      CREATE TABLE chat_evaluation_costs(
+        chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+        factors TEXT NOT NULL
+      );
+      PRAGMA user_version=16; COMMIT;`);
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {
@@ -141,17 +151,29 @@ export class Store {
       throw error;
     }
   }
-  saveEvaluationSample(sample: EvaluationSample): void {
+  saveEvaluationSample(sample: EvaluationSample, budget?: { parent: number; worker: number }): void {
     this.db.prepare(`INSERT INTO evaluation_samples
       (run_id,ts,case_id,size,mode,orchestrator,worker,routing_fingerprint,status,quality,tokens,measured_tokens,
-       estimated_tokens,fully_measured,parent_tokens,worker_tokens,delegations,escalations,duration_ms,quota_before,quota_after)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+       estimated_tokens,fully_measured,parent_tokens,worker_tokens,delegations,escalations,duration_ms,quota_before,quota_after,
+       parent_budget_tokens,worker_budget_tokens)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       sample.runId, sample.ts, sample.caseId, sample.size, sample.mode, sample.model, sample.worker, sample.routingFingerprint,
       sample.status, sample.quality, sample.tokens, sample.measuredTokens, sample.estimatedTokens, Number(sample.fullyMeasured),
       sample.parentTokens, sample.workerTokens, sample.delegations, sample.escalations, sample.duration_ms,
-      JSON.stringify(sample.quotaBefore), JSON.stringify(sample.quotaAfter),
+      JSON.stringify(sample.quotaBefore), JSON.stringify(sample.quotaAfter), budget?.parent ?? null, budget?.worker ?? null,
     );
   }
+  chatEvaluationCosts(chatId: string, compute: () => Map<string, EvaluationCostFactor>): Map<string, EvaluationCostFactor> {
+    const select = this.db.prepare('SELECT factors FROM chat_evaluation_costs WHERE chat_id=?');
+    const saved = select.get(chatId);
+    if (saved) return new Map(JSON.parse(String(saved.factors)) as [string, EvaluationCostFactor][]);
+    const factors = compute();
+    const inserted = this.db.prepare(`INSERT INTO chat_evaluation_costs(chat_id,factors) VALUES(?,?)
+      ON CONFLICT(chat_id) DO NOTHING`).run(chatId, JSON.stringify([...factors]));
+    return inserted.changes ? factors
+      : new Map(JSON.parse(String(select.get(chatId)!.factors)) as [string, EvaluationCostFactor][]);
+  }
+
   evaluationResults() {
     return this.db.prepare(`SELECT size, mode, orchestrator, worker, routing_fingerprint AS routingFingerprint,
       COUNT(DISTINCT run_id) AS runs, COUNT(*) AS samples,

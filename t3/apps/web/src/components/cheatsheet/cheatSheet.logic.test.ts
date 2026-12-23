@@ -1,7 +1,7 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { briefModelName, proposalApproval, providerLabel, statusLabel } from "./cheatSheet.logic";
+import { briefModelName, proposalApproval, providerLabel, relativeCostLabel, statusLabel } from "./cheatSheet.logic";
 
 const proposal = { id: "proposal", proposedText: "Proposed" };
 
@@ -37,4 +37,13 @@ describe("cheat sheet labels", () => {
     expect(statusLabel("new_status", mSource)).toBe("new_status");
     expect(briefModelName([], { provider: "claude", model: "sonnet" })).toBe("sonnet");
   });
+});
+
+it("labels measured relative costs and treats old payloads as estimates", () => {
+  const cost = { relativeCost: 2, creditMultiplier: null };
+  expect(relativeCostLabel(cost, mSource)).toBe("2× cost (estimate)");
+  expect(relativeCostLabel({ ...cost, basis: "measured", cases: 3 }, mSource)).toBe(
+    "2× cost (measured)",
+  );
+  expect(relativeCostLabel({ ...cost, relativeCost: null }, mSource)).toBeUndefined();
 });

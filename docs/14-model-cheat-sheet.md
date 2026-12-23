@@ -15,7 +15,8 @@ A page next to Usage, in the web and mobile clients, with one card per discovere
 | Identity and status: name, provider/account, CLI version, logged in, can orchestrate, "not currently offered" | Discovery, adapters | No |
 | What Quotient can send it: orchestrate, native files vs. MCP, subagents, compaction, image/audio input | Adapter flags | No |
 | What the model can do: vision, context size | Research (Kimi context size: discovery) | Yes |
-| Cost: Qoder credit multiplier (provider), relative cost (Quotient estimate) | Discovery | No |
+| Cost: Qoder credit multiplier and relative cost with its measured or estimate label | Provider, configuration and evaluations | No |
+| Evaluation results, with a breakdown by case size | Graded evaluations | No |
 | Strengths and weaknesses, each with a source link and a *provisional* / *evaluated* label | Research or me | Yes |
 | Measured, last 30 days: success / escalation / failure rate and average tokens per task type, rate-limit hits. Shown only after 3 non-estimated runs | `usage.db` | No |
 | Notes, global or per project | Orchestrator (after approval) or me | Yes |
@@ -140,6 +141,8 @@ Remove `strengths` and `capabilities` from the model schema in `src/config.ts`. 
 6. Config clean-up
 7. Web and mobile clients
 8. Docs: 01, 03, 05, 06, 08, 09, 10, 12, 13
+
+The relative cost label reflects the evidence available for calibration. No pilot has been run, so every model keeps its estimate until qualifying evaluations are recorded. See [Evaluation](11-evaluation.md).
 
 ---
 

@@ -4,6 +4,7 @@
 
 ---
 
+- The relative cost calibration still needs a live evaluation pilot. Every model keeps its configured estimate until qualifying shared-case measurements are recorded. See [Evaluation](11-evaluation.md).
 - Subscriptions: **Claude Pro today, ChatGPT Plus soon.**
 - Default orchestrator on Claude Pro (Opus always vs. **Sonnet, escalating to Opus**): **decided by the eval set**, Opus until then.
   - *Checked 2026-12-18:* Opus 5.5 is included in Pro and is Claude Code's default model on Pro since v2.1.280 (`opus` alias, default effort `medium`). The 5-hour and weekly limits are shared between claude.ai and Claude Code. There is no official Opus/Sonnet quota ratio (docs only say Opus uses more), so measure it in usage.db. There is no automatic usage-based fallback from Opus to Sonnet; `--fallback-model` only applies when a model is overloaded. Sources: [model config](https://code.claude.com/docs/en/model-config), [Pro/Max usage](https://support.claude.com/en/articles/11145838-using-claude-code-with-your-pro-or-max-plan).

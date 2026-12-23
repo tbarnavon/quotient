@@ -23,6 +23,9 @@ export const modelSchema = z.preprocess(value => {
   const { strengths: _strengths, capabilities: _capabilities, ...rest } = value as Record<string, unknown>;
   return rest;
 }, modelFields);
+const explicitCostModels = new WeakSet<z.infer<typeof modelFields>>();
+export const hasExplicitModelCost = (model: Model) => explicitCostModels.has(model);
+
 export const configSchema = z.object({
   data_dir: absolutePath.default(resolve('.quotient')),
   knowledge_dir: absolutePath.default(resolve('knowledge')),
@@ -43,7 +46,10 @@ export const configSchema = z.object({
     parallelism: z.object({ enabled: z.boolean(), max_workers: z.number().int().min(1).max(10), native_subagents: z.boolean() }).strict()
       .default({ enabled: false, max_workers: 1, native_subagents: false }),
   }).strict().default(() => ({ model: 'claude-opus', parallelism: { enabled: false, max_workers: 1, native_subagents: false } })),
-  models: z.array(modelSchema).min(1).default((): z.infer<typeof modelFields>[] => ([
+  models: z.array(modelSchema).min(1).transform(models => {
+    for (const model of models) explicitCostModels.add(model);
+    return models;
+  }).default((): z.infer<typeof modelFields>[] => ([
     { id: 'claude-opus', provider: 'claude', model: 'opus', relative_cost: 2 },
     { id: 'claude-sonnet', provider: 'claude', model: 'sonnet', relative_cost: 1 },
     { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.1 },

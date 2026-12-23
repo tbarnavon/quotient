@@ -1,4 +1,5 @@
 import { quotientProviderAppearance } from "@t3tools/client-runtime/provider-clients";
+import type { ModelCheatSheetCard } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -49,4 +50,15 @@ export function proposalApproval(
       ...(edited ? { text } : {}),
     },
   };
+}
+
+export function relativeCostLabel(
+  cost: ModelCheatSheetCard["cost"],
+  resolve: MessageResolver,
+): string | undefined {
+  if (cost.relativeCost === null) return undefined;
+  const value = cost.relativeCost.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  return cost.basis === "measured"
+    ? resolve(msg`${{ cost: value }}× cost (measured)`)
+    : resolve(msg`${{ cost: value }}× cost (estimate)`);
 }

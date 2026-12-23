@@ -3,7 +3,7 @@ import { checkGithubArgs, GitHub, githubGitSchema, githubSchema } from './github
 import { realpath, mkdir, mkdtemp, chmod, chown, lstat } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { z } from 'zod';
-import { modelSchema, type Config, type Model } from './config.js';
+import { hasExplicitModelCost, modelSchema, type Config, type Model } from './config.js';
 import { claudeRelativeCost, cliVersion, nativeModelId } from './model-discovery.js';
 import { evaluationSummary, cheatSheetAction, cheatSheetLimits, ModelCheatSheet, modelKeyOf, modelKeyString, noteKinds, proposedItem, type CheatSheetAction, type ModelKey, type PromptCheatSheet, type ResearchRun } from './cheat-sheet.js';
 import { budgetAnswerMs, HttpError } from './http.js';
@@ -18,7 +18,7 @@ import { saveAttachedFile } from './attached-files.js';
 import { futureReset } from './provider-limits.js';
 import { qoderAccountWindow, qoderCreditPools } from './usage-lookup.js';
 import { packageList, workspace, protectWorkspace, type Sandbox } from './spawner.js';
-import { Store, QuotaNotes, type Chat, type Approval, type RuntimeMode } from './store.js';
+import { Store, QuotaNotes, type Chat, type EvaluationCostFactor, type Approval, type RuntimeMode } from './store.js';
 import { hasUncertainEffects, interruptedRun, OrchestratorRunInterrupted, orchestratorRunActivity, resumeOrchestratorRun, type OrchestratorRun, type RunWorker } from './orchestrator-run.js';
 import { budgetUsage, emptyUsage, imageLimits, loginRejected, totalUsage, orchestratorSelection, type OrchestratorSummary, type OrchestratorMode, type PromptImage, type Usage, type Event, type Provider, taskTypes, type TaskType, type GenerationOperation } from './types.js';
 
@@ -1386,7 +1386,10 @@ export class Orchestrator {
     return { status: 'allowed', domains: all, note: 'Download only (GET and HEAD over HTTPS). Applies to running sandboxes; retry the command.' };
   }
   /** The model catalog a model sees. Only an orchestrator routing a normal turn gets approved cheat-sheet data. */
-  private catalogForPrompt(t: Pick<Turn, 'orchestratorMode' | 'research' | 'operation'> & { chat: Pick<Chat, 'workspace_kind'> & Partial<Pick<Chat, 'workspace'>> }, role: 'orchestrator' | 'worker') {
+  private catalogForPrompt(t: Pick<Turn, 'orchestratorMode' | 'research' | 'operation' | 'evaluation'> & { chat: Pick<Chat, 'workspace_kind'> & Partial<Pick<Chat, 'workspace' | 'id'>> }, role: 'orchestrator' | 'worker'): (Model & {
+    credit_multiplier?: number; free?: boolean; cheat_sheet?: PromptCheatSheet;
+    relative_cost_basis?: 'configured' | 'measured'; relative_cost_cases?: number;
+  })[] {
     const blocked = this.cheatSheet.blocked();
     const models = this.config.models.filter(candidate => this.providers[candidate.provider] && !blocked.has(modelKeyString(modelKeyOf(candidate))) &&
       this.loginStatus.get(candidate.provider)?.loggedIn !== false)
@@ -1398,11 +1401,29 @@ export class Orchestrator {
       });
     if (role !== 'orchestrator' || !t.orchestratorMode || t.research || t.operation) return models;
     const context = this.cheatSheet.promptContext(models.map(modelKeyOf), t.chat.workspace_kind === 'project' ? t.chat.workspace ?? null : null);
+    // Evaluations use the configured catalog, including when hashing the evaluation instructions.
+    const factors = t.chat.id && !t.evaluation
+      ? this.store.chatEvaluationCosts(t.chat.id, () => this.cheatSheet.evaluationCostFactors(this.config.models))
+      : undefined;
     return models.map(model => {
+      const cost = factors && this.routingCost(model, factors);
       const cheatSheet: PromptCheatSheet | undefined = context.get(modelKeyString(modelKeyOf(model)));
-      return cheatSheet ? { ...model, cheat_sheet: cheatSheet } : model;
+      return {
+        ...model,
+        ...(cost ? { relative_cost: cost.value, relative_cost_basis: cost.basis, relative_cost_cases: cost.cases } : {}),
+        ...(cheatSheet ? { cheat_sheet: cheatSheet } : {}),
+      };
     });
   }
+  private routingCost(model: Model, factors: ReadonlyMap<string, EvaluationCostFactor>) {
+    // Catalog entries can be copies; the marker belongs to the configured entry.
+    const configured = this.config.models.find(entry => entry.id === model.id) ?? model;
+    const evidence = hasExplicitModelCost(configured) ? undefined : factors.get(modelKeyString(model));
+    return evidence
+      ? { value: model.relative_cost * evidence.factor, basis: 'measured' as const, cases: evidence.cases }
+      : { value: model.relative_cost, basis: 'configured' as const, cases: 0 };
+  }
+
   /** Providers whose last run failed on its login, until a run succeeds or the operator signs in again. */
   private readonly rejectedLogins = new Set<Model['provider']>();
   private readonly loginStatus = new Map<string, { loggedIn: boolean | null; expiresAt: number; refresh: Promise<void> }>();
@@ -1445,6 +1466,7 @@ export class Orchestrator {
     const items = this.cheatSheet.items();
     const measured = this.cheatSheet.measured();
     const evaluations = this.cheatSheet.evaluations();
+    const costFactors = this.cheatSheet.evaluationCostFactors(catalog);
     const routing = this.cheatSheet.routing();
     const blocked = this.cheatSheet.blocked();
     const projects = this.cheatSheet.projects();
@@ -1471,6 +1493,7 @@ export class Orchestrator {
       const id = modelKeyString(key);
       const own = (entry: ModelKey) => entry.provider === key.provider && entry.model === key.model;
       const primary = models.find(model => !model.account) ?? models[0];
+      const cost = primary && this.routingCost(primary, costFactors);
       const adapter = this.providers[key.provider]?.capabilities;
       const version = this.cliVersionOf(key.provider as Model['provider']);
       const modelItems = items.filter(own);
@@ -1492,7 +1515,10 @@ export class Orchestrator {
         cliVersion: version, loggedIn: login.get(key.provider as Model['provider']) ?? null,
         canOrchestrate: adapter?.canOrchestrate ?? false,
         adapter: adapter ? { nativeFiles: adapter.nativeFiles, nativeSubagents: adapter.nativeSubagents, compact: adapter.compact, image: adapter.image, audio: adapter.audio, webSearch: adapter.webSearch } : null,
-        cost: { relativeCost: primary?.relative_cost ?? null, creditMultiplier: (primary && this.creditMultiplier(primary)) ?? null },
+        cost: {
+          relativeCost: cost?.value ?? null, creditMultiplier: (primary && this.creditMultiplier(primary)) ?? null,
+          ...(cost ? { basis: cost.basis, cases: cost.cases } : {}),
+        },
         vision: vision ? { value: vision.text === 'yes', source: vision.author } : null,
         contextTokens: context ? { value: Number(context.text), source: context.author } : primary?.context_tokens ? { value: primary.context_tokens, source: 'discovery' as const } : null,
         items: modelItems.map(item => ({ id: item.id, kind: item.kind, text: item.text, sourceUrl: item.source_url, label: item.label, author: item.author, status: item.status, createdAt: item.created_at, reviewedAt: item.reviewed_at })),

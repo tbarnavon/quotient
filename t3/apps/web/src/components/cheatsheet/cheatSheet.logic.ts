@@ -1,5 +1,5 @@
 import { quotientProviderAppearance } from "@t3tools/client-runtime/provider-clients";
-import type { DelegationBrief, PromptGuideProposal, PromptingView } from "@t3tools/contracts";
+import type { ModelCheatSheetCard, DelegationBrief, PromptGuideProposal, PromptingView } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -63,4 +63,15 @@ export function proposalApproval(
       ? ({ action: "proposal.approve", id: proposal.id, text: draft } as const)
       : ({ action: "proposal.approve", id: proposal.id } as const),
   };
+}
+
+export function relativeCostLabel(
+  cost: ModelCheatSheetCard["cost"],
+  resolve: MessageResolver,
+): string | undefined {
+  if (cost.relativeCost === null) return undefined;
+  const value = cost.relativeCost.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  return cost.basis === "measured"
+    ? resolve(msg`${{ cost: value }}× cost (measured)`)
+    : resolve(msg`${{ cost: value }}× cost (estimate)`);
 }

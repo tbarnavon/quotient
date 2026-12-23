@@ -26,7 +26,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
-import { providerLabel, workerStatusLabel } from "./cheatSheetPresentation";
+import { providerLabel, relativeCostLabel, workerStatusLabel } from "./cheatSheetPresentation";
 import { DetailBlock, ExpandRow, type Tag } from "./ExpandRow";
 import { useModelCheatSheetTarget } from "./modelCheatSheetTarget";
 import { BriefsSection, GuideProposals, GuidesSection } from "./PromptingSection";
@@ -377,12 +377,15 @@ function knownLabel(strengths: number, weaknesses: number, notes: number, gt: Gt
   return parts.length > 0 ? parts.join(", ") : gt`nothing known yet`;
 }
 
-function costLabel(card: ModelCheatSheetCard, gt: Gt) {
+function costLabel(
+  card: ModelCheatSheetCard,
+  gt: Gt,
+  resolve: ReturnType<typeof useMessages>,
+) {
   if (card.cost.creditMultiplier === 0) return gt`Free`;
   if (card.cost.creditMultiplier !== null)
     return gt`${{ rate: card.cost.creditMultiplier }}× credits`;
-  if (card.cost.relativeCost !== null) return gt`${{ cost: card.cost.relativeCost }}× cost`;
-  return null;
+  return relativeCostLabel(card.cost, resolve);
 }
 
 function ModelRow({
@@ -401,6 +404,7 @@ function ModelRow({
   readonly apply: Apply;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const approved = card.items.filter((item) => item.status === "approved");
   const strengths = approved.filter((item) => item.kind === "strength").length;
   const weaknesses = approved.filter((item) => item.kind === "weakness").length;
@@ -409,7 +413,7 @@ function ModelRow({
   // Two short lines on a phone: who runs it and its price, then what is known about it.
   const facts = [
     providerLabel(card.provider),
-    costLabel(card, gt),
+    costLabel(card, gt, resolve),
     card.contextTokens ? gt`${{ tokens: compact.format(card.contextTokens.value) }} context` : null,
   ].filter((entry) => entry !== null);
   const tags: Tag[] = [
@@ -475,6 +479,7 @@ function ModelDetail({
   readonly apply: Apply;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const m = useMessages();
   const [starting, setStarting] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
@@ -557,7 +562,10 @@ function ModelDetail({
               : unknown
           }
         />
-        <Fact label={gt`Cost`} value={costLabel(card, gt) ?? unknown} />
+        <Fact label={gt`Cost`} value={costLabel(card, gt, resolve) ?? unknown} />
+        {card.cost.creditMultiplier !== null && card.cost.relativeCost !== null ? (
+          <Fact label={gt`Relative cost`} value={relativeCostLabel(card.cost, resolve) ?? unknown} />
+        ) : null}
         <Fact label={gt`Model ID`} value={card.model} />
         <Fact label={gt`CLI version`} value={card.cliVersion ?? unknown} />
         <Fact

@@ -1,6 +1,7 @@
+import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
-import { proposalApproval, workerStatusLabel } from "./cheatSheetPresentation";
+import { proposalApproval, relativeCostLabel, workerStatusLabel } from "./cheatSheetPresentation";
 
 describe("cheat sheet presentation", () => {
   it("approves the edited text whenever it differs from the proposal", () => {
@@ -23,4 +24,13 @@ describe("cheat sheet presentation", () => {
     expect(workerStatusLabel("escalated:needs_decision")).toBe("Escalated · needs a decision");
     expect(workerStatusLabel("escalated:other")).toBe("Escalated · other");
   });
+});
+
+it("labels measured relative costs and treats old payloads as estimates", () => {
+  const cost = { relativeCost: 2, creditMultiplier: null };
+  expect(relativeCostLabel(cost, mSource)).toBe("2× cost (estimate)");
+  expect(relativeCostLabel({ ...cost, basis: "measured", cases: 3 }, mSource)).toBe(
+    "2× cost (measured)",
+  );
+  expect(relativeCostLabel({ ...cost, relativeCost: null }, mSource)).toBeUndefined();
 });

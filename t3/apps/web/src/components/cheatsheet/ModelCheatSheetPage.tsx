@@ -32,7 +32,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { providerLabel, statusLabel } from "./cheatSheet.logic";
+import { providerLabel, relativeCostLabel, statusLabel } from "./cheatSheet.logic";
 import { DetailBlock, ExpandRow, TabIntro } from "./ExpandRow";
 import { BriefsTab, GuideProposals, GuidesTab } from "./PromptingTab";
 
@@ -527,12 +527,15 @@ function knownLabel(
   return parts.length > 0 ? parts.join(", ") : gt`nothing known yet`;
 }
 
-function costLabel(card: ModelCheatSheetCard, gt: ReturnType<typeof useGT>) {
+function costLabel(
+  card: ModelCheatSheetCard,
+  gt: ReturnType<typeof useGT>,
+  resolve: ReturnType<typeof useMessages>,
+) {
   if (card.cost.creditMultiplier === 0) return gt`Free`;
   if (card.cost.creditMultiplier !== null)
     return gt`${{ rate: card.cost.creditMultiplier }}× credits`;
-  if (card.cost.relativeCost !== null) return gt`${{ cost: card.cost.relativeCost }}× cost`;
-  return null;
+  return relativeCostLabel(card.cost, resolve);
 }
 
 function ModelRow({
@@ -549,12 +552,13 @@ function ModelRow({
   readonly apply: Apply;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const approved = card.items.filter((item) => item.status === "approved");
   const strengths = approved.filter((item) => item.kind === "strength").length;
   const weaknesses = approved.filter((item) => item.kind === "weakness").length;
   const notes = card.notes.filter((note) => note.status === "approved" && visibleNote(note)).length;
   const pending = pendingOf(card);
-  const summary = [costLabel(card, gt), knownLabel(strengths, weaknesses, notes, gt)].filter(
+  const summary = [costLabel(card, gt, resolve), knownLabel(strengths, weaknesses, notes, gt)].filter(
     (entry) => entry !== null,
   );
   return (
@@ -677,6 +681,7 @@ function ModelDetail({
   readonly apply: Apply;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const [showDismissed, setShowDismissed] = useState(false);
   const [adding, setAdding] = useState<"item" | "note" | null>(null);
   const shownItems = card.items.filter(
@@ -690,7 +695,7 @@ function ModelDetail({
   ];
   const yes = gt`Yes`;
   const no = gt`No`;
-  const cost = costLabel(card, gt);
+  const cost = costLabel(card, gt, resolve);
   const addButton = (kind: "item" | "note") =>
     canWrite ? (
       <Button
@@ -705,6 +710,9 @@ function ModelDetail({
   return (
     <>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+        {card.cost.creditMultiplier !== null && card.cost.relativeCost !== null ? (
+          <Fact label={gt`Relative cost`}>{relativeCostLabel(card.cost, resolve)}</Fact>
+        ) : null}
         <Fact label={gt`Can orchestrate`}>{card.canOrchestrate ? yes : no}</Fact>
         <Fact label={gt`Works on files`}>
           {card.adapter

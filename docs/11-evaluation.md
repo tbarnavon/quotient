@@ -29,6 +29,12 @@ The three large cases run on separate copies of Workshop Desk, a dependency-free
 
 `quotient evaluation-results` and authenticated `GET /evaluation-results` read completed samples from `usage.db`, including samples saved before a run was cancelled or reached its budget. Results are grouped by size, mode, orchestrator, configured worker and routing fingerprint. Each group shows distinct run count, sample counts, pass rate among graded samples and mean duration across all samples. Mean measured tokens appear after three passing samples with fully measured usage. Token averages describe recorded tasks. A live evaluation is needed to compare model quality and subscription quota use.
 
+The cheat sheet shows the pass rate among graded samples, mean elapsed time and mean working-model tokens, with a breakdown when multiple case sizes are present. Full-delegation runs count for the worker. Standalone runs and normal-routing runs that completed the task directly count for the orchestrator. Normal-routing runs with workers have a joint grade. The token average requires three passing, fully measured samples.
+
+For routing calibration, Quotient records each role's own budget tokens, including cache reads at a tenth. A model's cost per solved case is the sum of its measured attempt costs, including failed attempts, divided by its successful attempts for that case. The calibration requires at least two models with at least three shared cases solved with fully measured usage. On those shared cases, Quotient multiplies each configured relative cost by the model's mean cost per solved case divided by the compared models' mean. When there is more than one eligible comparison, routing uses the one with the most shared cases, then the most models. Older rows lack role-specific budget measurements and stay unmeasured for calibration.
+
+Explicit costs in the configured model list take precedence. Quotient snapshots evaluation factors when a chat first uses the routing catalog, and the evaluation fingerprint continues to use the configured catalog. Ordinary chat averages remain task evidence. Both configured and measured costs are provisional. No pilot has been run, so every model keeps its estimate until qualifying evaluations are recorded.
+
 ---
 
 [← Security](10-security.md) · [Index](../README.md) · [Roadmap →](12-roadmap.md)
