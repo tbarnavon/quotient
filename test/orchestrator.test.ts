@@ -334,13 +334,29 @@ test('runtime idle expiry closes owned resources before the next turn', async t 
   assert.deepEqual(s.calls, ['create', 'work', 'stop', 'create', 'work']);
 });
 
-test('repeated execution failures are detected across changed commands', async t => {
+test('repeated execution failures warn the orchestrator before they stop the turn', async t => {
+  const failing = { create: async () => {}, exec: async () => ({ stdout: '', stderr: 'Cannot find module /workspace/test.ts at line 12', exitCode: 1, timedOut: false, truncated: false }), stop: async () => {} };
+  const run = async (attempts: number) => {
+    const results: any[] = [], events: Event[] = [];
+    let s: ReturnType<typeof setup>; s = setup(t, async function* (r) {
+      for (let i = 0; i < attempts; i++) results.push(await s.engine.tool(r.mcpToken, 'exec', { command: `npm test -- ${i}` }));
+      r.signal.throwIfAborted(); yield { type: 'done' };
+    }, {}, {}, failing);
+    return { status: await s.engine.turn(s.chat.id, 'work', event => events.push(event)), results, alerted: events.some(event => event.type === 'execution_alert' && event.kind === 'repeated_failure') };
+  };
+  const warned = await run(3);
+  assert.equal(warned.status, 'ok'); assert.equal(warned.alerted, false);
+  assert.equal(warned.results[1].notice, undefined); assert.match(warned.results[2].notice, /Change approach/);
+  const stopped = await run(8);
+  assert.equal(stopped.status, 'error'); assert.equal(stopped.alerted, true);
+});
+
+test('a search without matches is not a repeated failure', async t => {
   let s: ReturnType<typeof setup>; s = setup(t, async function* (r) {
-    for (const command of ['npm test', 'npm test -- --run', 'npm test -- --verbose']) await s.engine.tool(r.mcpToken, 'exec', { command });
+    for (let i = 0; i < 9; i++) await s.engine.tool(r.mcpToken, 'exec', { command: `grep word${i} file` });
     r.signal.throwIfAborted(); yield { type: 'done' };
-  }, {}, {}, { create: async () => {}, exec: async () => ({ stdout: '', stderr: 'Cannot find module /workspace/test.ts at line 12', exitCode: 1, timedOut: false, truncated: false }), stop: async () => {} });
-  const events: Event[] = []; assert.equal(await s.engine.turn(s.chat.id, 'work', event => events.push(event)), 'error');
-  assert.ok(events.some(event => event.type === 'execution_alert' && event.kind === 'repeated_failure'));
+  }, {}, {}, { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 1, timedOut: false, truncated: false }), stop: async () => {} });
+  assert.equal(await s.engine.turn(s.chat.id, 'work', () => {}), 'ok');
 });
 
 test('scratch chats are isolated, persistent and need no git repository', async t => {

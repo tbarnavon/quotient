@@ -59,6 +59,8 @@ const budgetNames: Record<BudgetKey, { label: string; unit: string; setting: str
 };
 type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined>; work: CoordinatorWork; failover?: Failover };
 type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
+/** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
+const orchestratorFailureLimit = 8;
 type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; settled?: Promise<void>; native?: string; nativeWrite?: boolean; failures: Map<string, number> };
 
 export const toolSchemas = {
@@ -1531,16 +1533,21 @@ export class Orchestrator {
       }
       this.markEffect(ctx, undefined, result.exitCode !== 0 || result.timedOut || ctx.signal.aborted);
       if (result.timedOut) await this.discardRuntime(t, runtimeId);
-      const failed = result.exitCode !== 0 || result.timedOut;
+      // A silent exit 1 is how grep, diff and test answer "no".
+      const answeredNo = result.exitCode === 1 && !result.timedOut && !result.stderr.trim();
+      const failed = (result.exitCode !== 0 || result.timedOut) && !answeredNo;
       if (failed) {
         const signature = `exec:${result.timedOut ? 'timeout' : result.stderr.replace(/(?:\/[\w.:-]+)+|\b\d+\b/g, '*').trim().slice(0, 500) || `exit:${result.exitCode}`}`;
         const count = (ctx.failures.get(signature) ?? 0) + 1; ctx.failures.set(signature, count);
         if (count > 1) t.retries++;
         if (ctx.worker) ctx.worker.snapshot.failures++;
+        if (count >= 3 && !ctx.worker && count < orchestratorFailureLimit) {
+          return { ...result, notice: `This is failure ${count} in a row with the same problem. Change approach or explain the blocker to the user; the chat stops at ${orchestratorFailureLimit}.` };
+        }
         if (count >= 3) {
           this.emit(t, { type: ctx.worker ? 'worker_alert' : 'execution_alert', ...(ctx.worker ? { workerId: ctx.worker.snapshot.id } : {}), kind: 'repeated_failure', failures: count });
           if (ctx.worker) { ctx.worker.snapshot.status = 'escalated:blocked'; ctx.worker.snapshot.summary = 'Same execution problem failed three times'; ctx.worker.controller.abort(new Error('Same execution problem failed three times')); }
-          else { t.status = 'error'; t.controller.abort(new Error('Same execution problem failed three times')); }
+          else { t.status = 'error'; t.controller.abort(new Error(`The same command problem happened ${count} times in a row, so this turn was stopped`)); }
         }
       } else for (const key of ctx.failures.keys()) if (key.startsWith('exec:')) ctx.failures.delete(key);
       if (ctx.worker) this.progress(t, ctx.worker, 'exec');
