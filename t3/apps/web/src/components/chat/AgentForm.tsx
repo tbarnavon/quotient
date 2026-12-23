@@ -6,11 +6,14 @@ import {
   key,
   reply,
   submission,
+  titleId,
   type Surface,
   type Component,
 } from "@t3tools/shared/a2ui";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { cn } from "~/lib/utils";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 
 export function AgentForm({
   surface,
@@ -36,6 +39,7 @@ export function AgentForm({
       })
       .catch(() => mark("error"));
   }
+  const title = titleId(surface);
   function draw(id: string): ReactNode {
     const n = surface.nodes.get(id)!;
     switch (n.component) {
@@ -50,18 +54,22 @@ export function AgentForm({
                 ? "rounded-xl border border-border p-3"
                 : n.component === "Row"
                   ? "flex flex-row flex-wrap gap-3"
-                  : "flex flex-col gap-3"
+                  : "flex flex-col gap-4"
             }
           >
             {n.component === "Card" ? draw(n.child) : n.children.map(draw)}
           </div>
         );
       case "Text":
-        return <span key={id}>{display(n, values)}</span>;
+        return (
+          <p key={id} className={id === title ? "text-base font-semibold" : "text-sm"}>
+            {display(n, values)}
+          </p>
+        );
       case "Button": {
         const label = display(surface.nodes.get(n.child)!, values);
         return (
-          <Button key={id} type="button" disabled={disabled} onClick={() => submit(n)}>
+          <Button key={id} type="button" className="self-start" disabled={disabled} onClick={() => submit(n)}>
             {label}
           </Button>
         );
@@ -69,7 +77,7 @@ export function AgentForm({
       case "TextField": {
         const k = key(n.value);
         return (
-          <label key={id}>
+          <label key={id} className="flex flex-col gap-1.5 text-sm font-medium">
             {n.label}
             <Input
               maxLength={512}
@@ -86,50 +94,64 @@ export function AgentForm({
           multi = n.variant === "multipleSelection";
         return (
           <fieldset key={id}>
-            <legend>{n.label}</legend>
-            {n.options.map((o) => {
-              const checked = selected.includes(o.value);
-              const toggle = () => set({ ...values, [k]: choose(selected, o.value, multi) });
-              return (
-                <label className="block" key={o.value}>
-                  <input
-                    type={multi ? "checkbox" : "radio"}
-                    disabled={disabled}
-                    checked={checked}
-                    onChange={toggle}
-                  />{" "}
-                  {o.label}
-                </label>
-              );
-            })}
+            <legend className="text-sm font-medium">{n.label}</legend>
+            {multi ? (
+              <p className="text-xs text-muted-foreground">{gt`Select all that apply`}</p>
+            ) : null}
+            <div className="mt-1.5 overflow-hidden rounded-lg border border-border">
+              {n.options.map((o, index) => {
+                const checked = selected.includes(o.value);
+                const toggle = () => set({ ...values, [k]: choose(selected, o.value, multi) });
+                return (
+                  <label
+                    className={cn(
+                      "flex items-center gap-2.5 px-3 py-2 text-sm",
+                      index > 0 && "border-t border-border",
+                      disabled ? "opacity-60" : "cursor-pointer hover:bg-muted/50",
+                      checked && "bg-muted/50",
+                    )}
+                    key={o.value}
+                  >
+                    <input
+                      type={multi ? "checkbox" : "radio"}
+                      className="size-4 shrink-0 accent-primary"
+                      disabled={disabled}
+                      checked={checked}
+                      onChange={toggle}
+                    />
+                    {o.label}
+                  </label>
+                );
+              })}
+            </div>
           </fieldset>
         );
       }
       case "Table":
         return (
-          <div key={id} className="overflow-x-auto">
-            <table>
-              <thead>
-                <tr>
+          <div key={id} className="overflow-hidden rounded-lg border border-border">
+            <Table className="text-sm">
+              <TableHeader className="bg-muted/50">
+                <TableRow>
                   {n.columns.map((c, i) => (
-                    <th className="p-2" key={i}>
+                    <TableHead className="px-3" key={i}>
                       {c}
-                    </th>
+                    </TableHead>
                   ))}
-                </tr>
-              </thead>
-              <tbody>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {n.rows.map((r, i) => (
-                  <tr key={i}>
+                  <TableRow key={i}>
                     {r.map((c, j) => (
-                      <td className="p-2" key={j}>
+                      <TableCell className="px-3 whitespace-normal" key={j}>
                         {c}
-                      </td>
+                      </TableCell>
                     ))}
-                  </tr>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         );
     }
@@ -142,9 +164,14 @@ export function AgentForm({
         ? gt`Could not send. Try again.`
         : gt`Agent form · Buttons send answers to this chat`;
   return (
-    <div className="my-3 flex flex-col gap-2 rounded-xl border border-border p-3">
-      <span role="status">{note}</span>
+    <div className="my-3 flex max-w-xl flex-col gap-3 rounded-xl border border-border bg-card p-4">
       {draw("root")}
+      <span
+        role="status"
+        className={cn("text-xs", status === "error" ? "text-destructive" : "text-muted-foreground")}
+      >
+        {note}
+      </span>
     </div>
   );
 }

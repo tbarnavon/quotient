@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { basic, choose, display, parseSurface, splitSurfaces, submission, tables } from '../t3/packages/shared/src/a2ui.js';
+import { basic, choose, display, parseSurface, splitSurfaces, submission, tables, titleId } from '../t3/packages/shared/src/a2ui.js';
 import { showUiExample } from '../src/mcp-tools.js';
 
 const wrap = (components: unknown[], dataModel = {}) => JSON.stringify({
@@ -46,4 +46,13 @@ test('submission retries failures and locks synchronously', async () => {
 
 test('the example in the show_ui description is valid', () => {
   assert.doesNotThrow(() => parseSurface(showUiExample));
+});
+
+test('the text that opens a form is its title', () => {
+  const send = [{ id: 'send', component: 'Button', child: 'caption', action: { event: { name: 'go' } } }, { id: 'caption', component: 'Text', text: 'Go' }];
+  const column = (children: string[]) => ({ id: 'root', component: 'Column', children });
+  const intro = { id: 'intro', component: 'Text', text: 'Trip' };
+  assert.equal(titleId(parseSurface(wrap([column(['intro', 'send']), intro, ...send]))), 'intro');
+  assert.equal(titleId(parseSurface(wrap([column(['send', 'intro']), intro, ...send]))), undefined);
+  assert.equal(titleId(parseSurface(wrap([text]))), undefined);
 });

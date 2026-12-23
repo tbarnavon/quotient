@@ -242,3 +242,10 @@ export function submission() {
     }
   };
 }
+/** The text that opens a form, which the clients draw as its title. */
+export function titleId(surface: Surface): string | undefined {
+  let node = surface.nodes.get("root");
+  while (node && (node.component === "Card" || node.component === "Column"))
+    node = surface.nodes.get(node.component === "Card" ? node.child : node.children[0]!);
+  return node?.component === "Text" && node.id !== "root" ? node.id : undefined;
+}

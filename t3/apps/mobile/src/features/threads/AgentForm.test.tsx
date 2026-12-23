@@ -23,6 +23,10 @@ vi.mock("../../components/ui/Button", () => ({
     <button onClick={onPress}>{label}</button>
   ),
 }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => <i data-checked /> }));
+vi.mock("../../components/ui/ListSection", () => ({
+  ListSection: ({ children }: import("react").PropsWithChildren) => <div>{children}</div>,
+}));
 it("renders native content and submits selected values once on explicit press", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const send = vi.fn(async (_text: string) => {});
@@ -66,7 +70,9 @@ it("renders native content and submits selected values once on explicit press", 
   );
   expect(host.textContent).toContain("Paris");
   expect(send).not.toHaveBeenCalled();
+  expect(host.querySelector("[data-checked]")).toBeNull();
   await act(async () => host.querySelector("button")!.click());
+  expect(host.querySelector("[data-checked]")).not.toBeNull();
   const submit = Array.from(host.querySelectorAll("button")).find(
     (el) => el.textContent === "Send",
   )!;

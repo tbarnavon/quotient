@@ -4,7 +4,10 @@ import { basic, parseSurface, tables } from "@t3tools/shared/a2ui";
 import { AgentForm } from "./AgentForm";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-vi.mock("gt-react", () => ({ useGT: () => (parts: TemplateStringsArray) => parts[0] }));
+vi.mock("gt-react", async (original) => ({
+  ...(await original<typeof import("gt-react")>()),
+  useGT: () => (parts: TemplateStringsArray) => parts[0],
+}));
 vi.mock("../ui/button", () => ({ Button: "button" }));
 vi.mock("../ui/input", () => ({ Input: "input" }));
 it("renders native content and submits selected values once on explicit press", async () => {
