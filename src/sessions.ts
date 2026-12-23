@@ -6,6 +6,7 @@ import { cliToolMs } from './http.js';
 import { capture } from './process.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { workspace, protectWorkspace } from './spawner.js';
+import type { ClaudeLogins } from './claude-login.js';
 import type { Store } from './store.js';
 import type { RunRequest } from './types.js';
 import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
@@ -78,7 +79,7 @@ async function copyLoginFile(home: string, credentialHome: string, name: string,
   }
 }
 
-const claudeCredential = '.claude/.credentials.json';
+export const claudeCredential = '.claude/.credentials.json';
 /** The access-token expiry of a well-formed Claude login, or undefined when the text is not one. */
 export function claudeLoginExpiry(text: string): number | undefined {
   try {
@@ -136,7 +137,7 @@ async function checkCodexLogin(path: string, uid: number): Promise<void> {
 }
 
 export class LinuxSessions implements SessionRuntime {
-  constructor(private config: Config, private store: Store) {}
+  constructor(private config: Config, private store: Store, private logins?: ClaudeLogins) {}
   async check(): Promise<void> {
     if (process.platform !== 'linux' || process.getuid?.() !== 0) throw new Error('Isolated CLI sessions require the privileged Linux container runtime; no same-user fallback');
     const s = await lstat(this.config.sessions.launcher);
@@ -184,6 +185,7 @@ export class LinuxSessions implements SessionRuntime {
     const kimi = provider === 'kimi' ? await kimiSessionConfig(credentialHome, r.model) : undefined;
     const loginFiles = kimi ? [kimi.credential, '.kimi-code/device_id'] : provider === 'qoder'
       ? ['.qoder/.auth/user', '.qoder/.auth/machine_id'] : codex ? ['.codex/auth.json'] : ['.claude/.credentials.json', '.claude.json'];
+    if (claude) await this.logins?.fresh(credentialHome);
     for (const name of loginFiles) await copyLoginFile(home, credentialHome, name, uid, claude);
     if (claude) await syncClaudeLogin(home, credentialHome, uid);
     const env = sessionEnv(home);
@@ -221,7 +223,7 @@ export class LinuxSessions implements SessionRuntime {
     return { command: this.config.sessions.launcher, args: [...launcherArgs, ...(nodeCli
       ? ['--node-cli', executable, nodeCli.root, '--permission', '--allow-fs-read=*', `--allow-fs-write=${home}`, nodeCli.entry]
       : helper ? ['--with-helper', executable, helper] : [codex ? '--single-executable' : '--', executable]), ...providerArgs], env, home, cwd, model: kimi?.model,
-      ...(claude ? { finish: () => syncClaudeLogin(home, credentialHome, uid) } : {}),
+      ...(claude ? { finish: this.logins?.track(home, credentialHome, uid) ?? (() => syncClaudeLogin(home, credentialHome, uid)) } : {}),
       ...(imagePaths.length ? { finish: async () => { for (const file of imagePaths) await unlink(file).catch(() => undefined); } } : {}) };
   }
 }

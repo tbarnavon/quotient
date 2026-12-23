@@ -2,6 +2,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { claudeLogins } from './claude-login.js';
 import type { Config, Model } from './config.js';
 import { hasCodexLogin } from './native-auth.js';
 import { kimiSessionConfig, nodeProviderEntry, providerPackages } from './node-provider-sessions.js';
@@ -85,6 +86,7 @@ async function copyState(source: string, home: string, names: string[]) {
 export async function discoverNativeModels(config: Config, provider: Model['provider']): Promise<DiscoveredModel[]> {
   const { credential_home, codex_binary, qoder_entry } = config.sessions;
   if (provider === 'kimi') return (await kimiSessionConfig(credential_home)).models;
+  if (provider === 'claude') await claudeLogins.fresh(credential_home);
   const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-models-'));
   // Qoder authenticates the SDK daemon before fetching the live account catalog.
   const signal = AbortSignal.timeout(provider === 'qoder' ? 30_000 : 8_000);
@@ -214,6 +216,7 @@ export async function discoverNativeLimits(config: Config, provider: 'claude' | 
   const { credential_home, codex_binary } = config.sessions;
   const credential = provider === 'claude' ? '.claude/.credentials.json' : '.codex/auth.json';
   if (!(await lstat(join(credential_home, credential)).catch(() => undefined))?.isFile()) return [];
+  if (provider === 'claude') await claudeLogins.fresh(credential_home);
   const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-limits-'));
   const signal = AbortSignal.timeout(10_000);
   const env = {

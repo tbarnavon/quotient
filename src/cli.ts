@@ -15,6 +15,7 @@ import { startGateway } from './gateway.js';
 import { AcpBridge, acpScope } from './acp.js';
 import { configureFork, launchFork, readBridgeConnection } from './t3.js';
 import { UsageLookup } from './usage-lookup.js';
+import { claudeLogins } from './claude-login.js';
 import { LinuxSessions } from './sessions.js';
 import { evaluationSchema } from './evaluation.js';
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
@@ -109,7 +110,7 @@ async function main(): Promise<void> {
   }
   if (command === 'serve') {
     const store = new Store(config.data_dir);
-    const sessions = new LinuxSessions(config, store);
+    const sessions = new LinuxSessions(config, store, claudeLogins);
     try { await sessions.check(); } catch (error) { console.error(`Native model execution unavailable: ${(error as Error).message}. Usage lookup remains available.`); }
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
     const engine = new Orchestrator(config, store, providers(config, sessions, usageLookup), new SpawnerClient(config.spawner.url, secret('QUOTIENT_SPAWNER_TOKEN')), `${url}/tools`);
@@ -117,6 +118,7 @@ async function main(): Promise<void> {
     const githubAuth = new GitHubAuth();
     const server = apiServer(engine, token, usageLookup, nativeAuth, githubAuth);
     await listen(server, config.server.port, config.server.host);
+    claudeLogins.start(config);
     usageLookup.startQoderRefresh();
     engine.startNativeModelRefresh();
     engine.startAutomaticModelResearch();
@@ -124,7 +126,7 @@ async function main(): Promise<void> {
     let closing = false;
     const shutdown = async () => {
       if (closing) return; closing = true;
-      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close()]); server.closeAllConnections(); store.close();
+      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close(), claudeLogins.close()]); server.closeAllConnections(); store.close();
     };
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
     return;
