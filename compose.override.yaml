@@ -1,0 +1,14 @@
+# Loaded by `docker compose` on a plain Docker host. Coolify reads only compose.yaml, and some
+# versions reject the `:+` below.
+services:
+  client:
+    environment:
+      # Direct Firebase notifications, off until a key is given: docs/16-android-notifications.md
+      QUOTIENT_FCM_CREDENTIALS_FILE: ${QUOTIENT_FCM_KEY_FILE:+/run/secrets/fcm.json}
+    volumes:
+      - type: bind
+        source: ${QUOTIENT_FCM_KEY_FILE:-/dev/null}
+        target: /run/secrets/fcm.json
+        read_only: true
+        bind:
+          create_host_path: false
