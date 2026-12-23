@@ -497,6 +497,10 @@ test('a client with worker sessions gets one card per worker and its activity in
       sink({ type: 'tool', role: 'orchestrator', name, call: name, input: { id: worker } });
       sink({ type: 'tool_result', role: 'orchestrator', call: name, error: false });
     }
+    for (const status of ['quota_hit', 'escalated']) {
+      sink({ type: 'worker_started', id: status, model: 'third', brief: { task: 'Check' } });
+      sink({ type: 'worker_done', id: status, status });
+    }
     sink({ type: 'worker_done', id: 'other', status: 'error', error: 'failed' });
     sink({ type: 'text', role: 'worker', workerId: worker, text: 'All ported.' });
     sink({ type: 'worker_done', id: worker, status: 'ok', summary: 'Looking.All ported.', changedFiles: ['a', 'b'], worker_tokens: 500_000 });
@@ -517,6 +521,7 @@ test('a client with worker sessions gets one card per worker and its activity in
     const moment = update._meta?.['quotient/worker']?.moment;
     return moment ? [[update.toolCallId, moment.action, moment.tokens]] : [];
   }), [[worker, 'started', null], [worker, 'started', 412000], [worker, 'redirect', 412000], ['other', 'started', null],
+    ['quota_hit', 'started', null], ['quota_hit', 'quota_hit', null], ['escalated', 'started', null], ['escalated', 'escalated', null],
     ['other', 'failed', null], [worker, 'finished', 500000], [`${worker}:2`, 'question', 500000],
     [`${worker}:2`, 'stop', 500000], [`${worker}:2`, 'cancelled', 600000]]);
   assert.equal(inSession(f.id).some(update => update.title === 'Run npm test' || update.rawInput?.id === worker), false);
@@ -615,18 +620,25 @@ test('cancellation is concurrent with prompt dispatch and settles tools and the 
 
 test('ACP forwards genuine permission requests and preserves approval or denial', async t => {
   const f = await fixture(t);
+  const turn = f.engine.turn.bind(f.engine);
+  f.engine.turn = async (...args) => {
+    const sink = args[2];
+    sink({ type: 'worker_started', id: 'review', model: 'Fixture', title: 'Review', brief: { task: 'Review' } });
+    args[2] = event => sink(event.type === 'approval_required' ? { ...event, workerId: 'review' } : event);
+    return turn(...args);
+  };
   let bridge: AcpBridge, allowed = true;
   const messages: any[] = [];
   bridge = new AcpBridge(f.config, f.url, token, m => {
     messages.push(m);
     if (m.method === 'session/request_permission') void bridge.dispatch({ jsonrpc: '2.0', id: m.id, result: { outcome: { outcome: 'selected', optionId: allowed ? 'approve' : 'deny' } } });
   });
-  await bridge.dispatch({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1 } });
+  await bridge.dispatch({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } } });
   await bridge.dispatch({ jsonrpc: '2.0', id: 2, method: 'session/load', params: { sessionId: f.id, cwd: f.path, mcpServers: [] } });
   await bridge.dispatch({ jsonrpc: '2.0', id: 3, method: 'session/prompt', params: { sessionId: f.id, prompt: [{ type: 'text', text: 'permission' }] } });
   assert.equal(messages.find(m => m.id === 3).result.stopReason, 'end_turn');
   const asked = messages.find(m => m.method === 'session/request_permission').params.toolCall;
-  assert.deepEqual([asked.title, asked.kind, asked.rawInput], ['Write this file?', 'edit', { command: 'Write this file?\n\nPath: new.txt' }]);
+  assert.deepEqual([asked.title, asked.kind, asked.rawInput], ['Worker · Fixture · Review · Write this file?', 'edit', { command: 'Worker · Fixture · Review · Write this file?\n\nPath: new.txt' }]);
   assert.equal(asked.content[0].content.text, 'Path: new.txt');
   allowed = false;
   await bridge.dispatch({ jsonrpc: '2.0', id: 4, method: 'session/prompt', params: { sessionId: f.id, prompt: [{ type: 'text', text: 'permission' }] } });

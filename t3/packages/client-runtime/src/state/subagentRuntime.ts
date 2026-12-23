@@ -25,6 +25,7 @@ const workerActions = {
   failed: msg`Failed`,
   cancelled: msg`Cancelled`,
   escalated: msg`Escalated`,
+  quota_hit: msg`Quota reached`,
 };
 
 export function workerMomentLabel(moment: WorkerMoment, title: string, resolve: M) {

@@ -2443,6 +2443,7 @@ export const WorkerMoment = Schema.Struct({
     "failed",
     "cancelled",
     "escalated",
+    "quota_hit",
   ]),
   tokens: Schema.NullOr(Schema.Number),
   model: Schema.String,

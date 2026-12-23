@@ -337,7 +337,7 @@ export class AcpBridge {
       clearTimeout(view.timer); view.timer = undefined; view.sentAt = Date.now(); view.done = status !== 'running';
       if (view.done) {
         view.sequence++;
-        view.action = status === 'completed' ? 'finished' : status === 'cancelled' ? 'cancelled' : view.action === 'escalated' ? 'escalated' : 'failed';
+        view.action = status === 'completed' ? 'finished' : status === 'cancelled' ? 'cancelled' : ['escalated', 'quota_hit'].includes(view.action) ? view.action : 'failed';
         view.instruction = undefined;
       }
       const stats = workerStats(view);
@@ -422,6 +422,7 @@ export class AcpBridge {
             const status = String(e.status), ok = status === 'ok';
             if (typeof e.worker_tokens === 'number') view.tokens = e.worker_tokens;
             view.current = '';
+            if (status === 'quota_hit') view.action = 'quota_hit';
             if (status.startsWith('escalated')) view.action = 'escalated';
             const report = view.action === 'escalated' ? String(e.summary || status) : ok ? view.text.trim() || String(e.summary ?? '') : String(e.error || e.summary || status);
             const stats = workerStats({ ...view, files: Array.isArray(e.changedFiles) ? e.changedFiles.length : 0 });
