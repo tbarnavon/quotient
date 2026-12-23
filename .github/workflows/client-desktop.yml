@@ -28,6 +28,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The build refuses binaries that need a glibc newer than 2.39, which is this image's version.
+          - runner: ubuntu-24.04
+            platform: linux
+            arch: x64
+            target: AppImage
+            rust-target: x86_64-unknown-linux-gnu
+            extension: AppImage
           - runner: windows-2022
             platform: win
             arch: x64
@@ -78,6 +85,12 @@ jobs:
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: '26.3'
+      - name: Install Linux build prerequisites
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential libsecret-1-dev pkg-config \
+            imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1
       - name: Set up Rust native helper target
         run: |
           rustup toolchain install stable --profile minimal
@@ -94,6 +107,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: quotient-${{ matrix.platform }}-${{ matrix.arch }}-unsigned
-          path: t3/release/ci/*.${{ matrix.extension }}
+          # The Linux build also makes a .deb; the other platforms have none.
+          path: |
+            t3/release/ci/*.${{ matrix.extension }}
+            t3/release/ci/*.deb
           if-no-files-found: error
           retention-days: 14
