@@ -8,7 +8,7 @@ type ModeTotals = TokenTotals & {
   cancelled: number; elapsedSamples: number; averageElapsedMs: number | null;
 };
 type Subscription = TokenTotals & {
-  provider: string; account: string; windows: Omit<Quota, 'subscription'>[];
+  provider: string; account: string; credits: number | null; windows: Omit<Quota, 'subscription'>[];
 };
 export const usageDayMs = 86_400_000;
 
@@ -70,7 +70,7 @@ export function usageDashboard(store: Store, models: readonly Model[], from: num
     const key = JSON.stringify([provider, account]);
     let subscription = subscriptions.get(key);
     if (!subscription) {
-      subscription = { provider, account, windows: [], measuredTokens: 0, estimatedTokens: 0 };
+      subscription = { provider, account, windows: [], credits: null, measuredTokens: 0, estimatedTokens: 0 };
       subscriptions.set(key, subscription);
     }
     return subscription;
@@ -86,12 +86,13 @@ export function usageDashboard(store: Store, models: readonly Model[], from: num
   const totals = store.db.prepare(`
     SELECT v.cli AS provider, v.account,
       SUM(CASE WHEN c.estimated=0 THEN c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens ELSE 0 END) AS measuredTokens,
-      SUM(CASE WHEN c.estimated=1 THEN c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens ELSE 0 END) AS estimatedTokens
+      SUM(CASE WHEN c.estimated=1 THEN c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens ELSE 0 END) AS estimatedTokens,
+      SUM(c.credits) AS credits
     FROM calls c JOIN conversations v ON v.id = c.conversation_id
     WHERE c.ts >= ? AND c.ts < ? GROUP BY v.cli, v.account
-  `).all(from, to) as (TokenTotals & { provider: string; account: string })[];
-  for (const { provider, account, measuredTokens, estimatedTokens } of totals) {
-    Object.assign(accountFor(provider, account), { measuredTokens, estimatedTokens });
+  `).all(from, to) as (TokenTotals & { provider: string; account: string; credits: number | null })[];
+  for (const { provider, account, credits, measuredTokens, estimatedTokens } of totals) {
+    Object.assign(accountFor(provider, account), { credits, measuredTokens, estimatedTokens });
   }
   return {
     period: { from, to }, modes,

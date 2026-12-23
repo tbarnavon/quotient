@@ -54,6 +54,30 @@ test('Qoder streams a resumed session and retains quota diagnostics after a nonz
   assert.ok(failure.type === 'error' && failure.rateLimited && failure.resetAt && failure.resetAt > Date.now());
 });
 
+test('Qoder credits are counted once per request, and its hidden token counts leave the estimate in place', async t => {
+  const cwd = dir(t), entry = join(cwd, 'qoder.mjs');
+  // Shapes from Qoder CLI 1.2.1: zeroed token counts, credits repeated on each block, a session total on the result.
+  writeFileSync(entry, `
+    const usage = (credits, billable = true) => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, credits, billable });
+    const say = (id, text, use) => console.log(JSON.stringify({ type: 'assistant', message: { id, content: [{ type: 'text', text }], usage: use } }));
+    console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'prior-session' }));
+    say('one', 'first ', usage(0.25)); say('one', 'second ', usage(0.25)); say('two', 'third', usage(0.5)); say('free', '!', usage(0, false));
+    console.log(JSON.stringify({ type: 'result', is_error: false, result: 'ok', total_credits: 40, usage: usage(undefined) }));
+  `);
+  const runtime: SessionRuntime = { prepare: async (r, script, args) => ({ command: process.execPath, args: [script, ...args({ ...r, isolatedHome: cwd })], env: {}, home: cwd, cwd }) };
+  const store = new Store(join(cwd, 'state')); t.after(() => store.close());
+  const project = join(cwd, 'project'); await mkdir(project);
+  const config = configSchema.parse({ workspace_roots: [project], models: [{ id: 'qoder-auto', provider: 'qoder', model: 'auto', relative_cost: 1 }],
+    orchestrator: { model: 'qoder-auto' }, sessions: { qoder_entry: entry } });
+  const provider = new QoderProvider(entry, runtime, () => cwd); provider.auth = async () => ({ loggedIn: true, detail: 'fixture' });
+  const engine = new Orchestrator(config, store, { qoder: provider }, { create: async () => {}, exec: async () => { throw new Error('unused'); }, stop: async () => {} });
+  t.after(() => engine.close());
+  const chat = await engine.createChat(project, 'qoder-auto');
+  assert.equal(await engine.turn(chat.id, 'work', () => {}), 'ok');
+  const call = store.db.prepare('SELECT output_tokens,estimated,credits FROM calls').get();
+  assert.deepEqual({ ...call }, { output_tokens: 5, estimated: 1, credits: 0.75 });
+});
+
 test('Kimi resumes with fresh scoped MCP credentials and rejects native permission requests', async t => {
   const cwd = dir(t), entry = join(cwd, 'kimi.mjs');
   writeFileSync(entry, `

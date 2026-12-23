@@ -147,15 +147,23 @@ test('migrates a version 13 usage database and groups durable evaluation results
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const original = new Store(directory);
   const oldChat = original.createChat('/existing', 'opus');
+  const oldPrompt = original.prompt(oldChat.id, 'old', 'code');
+  for (const [cli, input] of [['qoder', 0], ['claude', 7]] as const) {
+    original.db.prepare("INSERT INTO conversations(id,prompt_id,cli,model,role,created_at,status) VALUES(?,?,?,'m','worker',1,'ok')").run(cli, oldPrompt, cli);
+    original.db.prepare("INSERT INTO calls VALUES(?,?,1,1,?,0,0,0,0,'ok',NULL)").run(cli, cli, input);
+  }
   original.close();
   const oldDatabase = new DatabaseSync(join(directory, 'usage.db'));
-  oldDatabase.exec('DROP TABLE evaluation_samples; PRAGMA user_version=13');
+  oldDatabase.exec('DROP TABLE evaluation_samples; ALTER TABLE calls DROP COLUMN credits; PRAGMA user_version=13');
   oldDatabase.close();
 
   const store = new Store(directory);
   t.after(() => store.close());
   assert.deepEqual({ ...store.chat(oldChat.id) }, oldChat);
   assert.deepEqual(store.evaluationResults(), []);
+  // Counts the Qoder CLI hid were never a measurement.
+  assert.deepEqual(store.db.prepare('SELECT id,estimated,credits FROM calls ORDER BY id').all().map(row => ({ ...row })),
+    [{ id: 'claude', estimated: 0, credits: null }, { id: 'qoder', estimated: 1, credits: null }]);
   const sample: EvaluationSample = {
     runId: 'run-1', ts: 1, caseId: 'shipment-zones', size: 'medium', mode: 'standalone',
     model: 'opus', worker: 'haiku', routingFingerprint: 'v1', status: 'ok', quality: 'passed',

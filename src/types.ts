@@ -22,6 +22,8 @@ export type ProviderEvent =
   | { type: 'tool'; name: string; input: unknown; call?: string }
   | { type: 'tool_result'; error: boolean; call?: string; detail?: string; exec?: ExecOutput }
   | { type: 'usage'; usage: Usage }
+  /** Subscription credits one model request used, for providers that bill in credits. */
+  | { type: 'credits'; credits: number }
   | { type: 'quota'; quota: Quota }
   | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number }
   | { type: 'done' };

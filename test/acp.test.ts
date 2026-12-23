@@ -256,7 +256,7 @@ test('usage dashboard requires authentication and reports persisted Orchestrator
   assert.deepEqual((await read(0, call.ts)).records, [], 'the window end is exclusive');
   const conversation = f.store.db.prepare('SELECT conversation_id AS id FROM calls').get()!.id as string;
   const quarter = Math.floor(call.ts / 900_000) * 900_000 - 900_000;
-  const add = f.store.db.prepare("INSERT INTO calls VALUES(?,?,?,1,10,1,0,0,?,'ok')");
+  const add = f.store.db.prepare("INSERT INTO calls VALUES(?,?,?,1,10,1,0,0,?,'ok',NULL)");
   add.run('a', conversation, quarter, 0); add.run('b', conversation, quarter + 899_999, 1); add.run('c', conversation, quarter - 1, 0);
   const grouped = await read(0, Date.now() + 1);
   assert.equal(grouped.source, recorded.source);

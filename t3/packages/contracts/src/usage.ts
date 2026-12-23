@@ -193,6 +193,10 @@ export const QuotientUsageDashboard = Schema.Struct({
       ...QuotientTokenTotals,
       provider: Schema.String,
       account: Schema.String,
+      /** Subscription credits spent in the period, for providers that bill in them. */
+      credits: Schema.optional(
+        Schema.NullOr(Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))),
+      ),
       windows: Schema.Array(
         Schema.Struct({
           window: Schema.String,

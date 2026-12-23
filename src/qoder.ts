@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { lines } from './process.js';
 import type { SessionRuntime } from './sessions.js';
-import { emptyUsage, type Provider, type ProviderEvent, type RunRequest } from './types.js';
+import { emptyUsage, totalUsage, type Provider, type ProviderEvent, type RunRequest } from './types.js';
 import { assistantBlock, claudeEvents, parseUsage, userMessage } from './providers.js';
 import { savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
@@ -26,19 +26,29 @@ export class QoderProvider implements Provider {
     if (!this.sessions) { yield { type: 'error', message: 'Isolated Qoder session runtime unavailable' }; return; }
     let done = false;
     let failed = false;
-    const accounted = emptyUsage();
+    const accounted = emptyUsage(), credited = new Map<string, number>();
     const messages = new Set<string>(), execCalls = new Set<unknown>();
     try {
       const launch = await this.sessions.prepare({ ...r, provider: 'qoder' }, this.entry, qoderArgs);
       for await (const line of lines(launch.command, launch.args, { cwd: launch.cwd ?? r.cwd, env: launch.env, signal: r.signal }, userMessage(r))) {
-        const event = assistantBlock(JSON.parse(line), messages);
+        const parsed = JSON.parse(line);
+        // Every block of a message repeats its request's credits. The result's total_credits covers the whole
+        // session, including turns before a resume, so requests are added up instead.
+        const request = parsed.type === 'assistant' ? parsed.message : undefined, spent = request?.usage?.credits;
+        if (typeof request?.id === 'string' && typeof spent === 'number' && Number.isFinite(spent) && request.usage.billable !== false) {
+          const more = spent - (credited.get(request.id) ?? 0);
+          if (more > 0) { credited.set(request.id, spent); yield { type: 'credits', credits: more }; }
+        }
+        const event = assistantBlock(parsed, messages);
         if (!event) continue;
         if (event.type === 'result' && event.usage && typeof event.usage.input_tokens === 'number') {
           const total = parseUsage(event.usage);
-          yield { type: 'usage', usage: { input: Math.max(0, total.input - accounted.input), output: Math.max(0, total.output - accounted.output), cacheRead: Math.max(0, total.cacheRead - accounted.cacheRead), cacheWrite: Math.max(0, total.cacheWrite - accounted.cacheWrite), estimated: false } };
+          if (totalUsage(total) > 0) yield { type: 'usage', usage: { input: Math.max(0, total.input - accounted.input), output: Math.max(0, total.output - accounted.output), cacheRead: Math.max(0, total.cacheRead - accounted.cacheRead), cacheWrite: Math.max(0, total.cacheWrite - accounted.cacheWrite), estimated: false } };
         }
         for (const normalized of claudeEvents(event.type === 'result' ? { ...event, usage: undefined } : event, execCalls)) {
           if (normalized.type === 'usage') {
+            // The CLI replaces token counts with zeros. Leave those calls to the core's estimate.
+            if (totalUsage(normalized.usage) === 0) continue;
             for (const key of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) accounted[key] += normalized.usage[key];
           }
           if (normalized.type === 'error') {

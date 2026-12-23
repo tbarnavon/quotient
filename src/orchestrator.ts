@@ -784,7 +784,7 @@ export class Orchestrator {
     const context: Context = { id, uid, turn: t, provider: model.provider, nativeFiles: provider.capabilities.nativeFiles, role, signal, ...(interrupt ? { interrupt } : {}), worker, busy: false, failures: new Map() };
     this.contexts.set(token, context);
     const subscription = model.account ? `${model.provider}/${model.account}` : model.provider;
-    let usage: Usage = emptyUsage(), hasUsage = false, session: string | undefined, status = 'ok', output = '';
+    let usage: Usage = emptyUsage(), hasUsage = false, credits: number | undefined, session: string | undefined, status = 'ok', output = '';
     let rejectedByProvider = false;
     const started = Date.now();
     usage = { ...emptyUsage(), input: Math.ceil((prompt.length + guidance.length) / 4), estimated: true };
@@ -827,6 +827,7 @@ export class Orchestrator {
             ...(worker && !usage.estimated ? { workerId: worker.snapshot.id, worker_tokens: this.workerTokens(t, worker) + totalUsage(usage) } : {}) });
           if (t.tokens > t.budget.max_tokens) await this.budget(t, signal);
         }
+        if (event.type === 'credits') { credits = (credits ?? 0) + event.credits; continue; }
         if (event.type === 'quota') {
           const quota = { ...event.quota, subscription };
           if (quota.limited && this.quotaApplies(model, quota.window)) rejectedByProvider = true;
@@ -879,7 +880,7 @@ export class Orchestrator {
       this.contexts.delete(token);
       if (t.status === 'budget_exhausted') status = 'budget_exhausted';
       if (!hasUsage) this.emit(t, { type: 'usage_total', tokens: t.tokens, budget: t.budget, estimated: true });
-      this.store.finishConversation(id, status, session, usage, Date.now() - started, hasUsage);
+      this.store.finishConversation(id, status, session, usage, Date.now() - started, hasUsage, credits);
       const routeKey = worker?.snapshot.id ?? 'coordinator';
       const routeUsage = t.routeUsage.get(routeKey) ?? { tokens: 0, estimatedTokens: 0 };
       routeUsage.tokens += totalUsage(usage);

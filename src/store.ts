@@ -121,6 +121,12 @@ export class Store {
         PRIMARY KEY(run_id,case_id,mode,orchestrator)
       );
       PRAGMA user_version=14; COMMIT;`);
+    // Qoder calls recorded before this were saved as measured zeros, though its CLI only hides the counts.
+    if (version < 15) this.db.exec(`BEGIN;
+      ALTER TABLE calls ADD COLUMN credits REAL;
+      UPDATE calls SET estimated=1 WHERE input_tokens+output_tokens+cache_read_tokens+cache_write_tokens=0
+        AND conversation_id IN (SELECT id FROM conversations WHERE cli='qoder');
+      PRAGMA user_version=15; COMMIT;`);
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {
@@ -214,11 +220,11 @@ export class Store {
     this.db.prepare('INSERT INTO conversations(id,prompt_id,cli,model,role,created_at,status,account,task_type,model_id) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, prompt, cli, model, role, Date.now(), 'running', account, taskType, modelId ?? null);
     return id;
   }
-  finishConversation(id: string, status: string, session: string | undefined, usage: Usage, duration: number, hasUsage: boolean): void {
+  finishConversation(id: string, status: string, session: string | undefined, usage: Usage, duration: number, hasUsage: boolean, credits?: number): void {
     this.db.exec('BEGIN');
     try {
       this.db.prepare('UPDATE conversations SET status=?,closed_at=?,session_id=? WHERE id=?').run(status, Date.now(), session ?? null, id);
-      this.db.prepare('INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), id, Date.now(), duration, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, Number(usage.estimated || !hasUsage), status);
+      this.db.prepare('INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), id, Date.now(), duration, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, Number(usage.estimated || !hasUsage), status, credits ?? null);
       this.db.prepare('UPDATE prompts SET total_tokens=total_tokens+? WHERE id=(SELECT prompt_id FROM conversations WHERE id=?)').run(totalUsage(usage), id);
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
