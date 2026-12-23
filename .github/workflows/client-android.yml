@@ -121,5 +121,17 @@ jobs:
         working-directory: t3/apps/mobile/android
         # Android Gradle Plugin 9 creates only debug unit tests by default; release reuses the APK's build.
         run: |
-          ./gradlew :t3-agent-notifications:testReleaseUnitTest --no-daemon --max-workers=2 --build-cache \
-            -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false
+          for wait in 60 180 0; do
+            ./gradlew :t3-agent-notifications:testReleaseUnitTest --no-daemon --max-workers=2 --build-cache \
+              -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false 2>&1 | tee "$RUNNER_TEMP/native-tests.log" && exit 0
+            # Maven Central sometimes refuses GitHub's shared addresses for a while. Real failures are not retried.
+            grep -qE 'Received status code (429|5[0-9][0-9])' "$RUNNER_TEMP/native-tests.log" || break
+            sleep "$wait"
+          done
+          # Repeat the cause as an annotation, which is readable without the long log.
+          cause="$(grep -E '^e: | FAILED$|^    [A-Za-z.]+(Error|Exception)' "$RUNNER_TEMP/native-tests.log" | head -n 30 || true
+            sed -n '/^\* What went wrong:/,/^\* Try:/p' "$RUNNER_TEMP/native-tests.log" | head -n 40)"
+          cause="${cause:0:3500}"
+          cause="${cause//'%'/%25}"
+          echo "::error title=Native notification tests::${cause//$'\n'/%0A}"
+          exit 1
