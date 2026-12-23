@@ -45,8 +45,8 @@ test('the client’s git runs nothing a repository asks for, and still does its 
   git('x'); git('fetch', 'ssh://example.invalid/x'); git('fetch', 'https://github.invalid/x');
   assert.equal(existsSync(marker), false);
 
-  // Another user's repository, as agents' clones are.
-  assert.notEqual(run('/usr/bin/git', ['log'], { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).status, 0);
+  // Another user's repository, as agents' clones are. CI images trust every directory in the system config, so the control ignores it.
+  assert.notEqual(run('/usr/bin/git', ['log'], { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_NOSYSTEM: '1' }).status, 0);
   assert.equal(run(wrapper, ['log'], { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }).status, 0);
 
   execFileSync('/usr/bin/git', ['config', 'http.proxy', 'http://evil.invalid'], { cwd: repo, env });

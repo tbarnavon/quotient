@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04 # The gateway tests need OpenSSL 3.2 or newer.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
