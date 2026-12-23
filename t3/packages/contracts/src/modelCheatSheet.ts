@@ -58,6 +58,14 @@ export type ModelNote = typeof ModelNote.Type;
 
 const ValueSource = Schema.Literals(["research", "user", "discovery"]);
 
+const EvaluationSummaryFields = {
+  samples: Count,
+  gradedSamples: Count,
+  passed: Count,
+  averageTokens: Schema.NullOr(Schema.Number),
+  averageDurationMs: Schema.Number,
+};
+
 export const ModelCheatSheetCard = Schema.Struct({
   provider: Schema.String,
   model: Schema.String,
@@ -87,6 +95,17 @@ export const ModelCheatSheetCard = Schema.Struct({
   contextTokens: Schema.NullOr(Schema.Struct({ value: Count, source: ValueSource })),
   items: Schema.Array(ModelProfileItem),
   notes: Schema.Array(ModelNote),
+  evaluation: Schema.optional(
+    Schema.Struct({
+      ...EvaluationSummaryFields,
+      bySize: Schema.Array(
+        Schema.Struct({
+          size: Schema.Literals(["small", "medium", "large"]),
+          ...EvaluationSummaryFields,
+        }),
+      ),
+    }),
+  ),
   measured: Schema.Struct({
     windowDays: Count,
     minRuns: Count,

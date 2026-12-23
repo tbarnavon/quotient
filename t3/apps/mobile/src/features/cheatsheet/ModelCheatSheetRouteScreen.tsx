@@ -596,6 +596,7 @@ function ModelDetail({
         ) : null}
       </DetailBlock>
 
+      <EvaluationResults card={card} />
       <Measured card={card} />
       {card.routing.length > 0 ? (
         <DetailBlock title={gt`Why the orchestrator picked it`}>
@@ -1144,6 +1145,48 @@ function CopyFrom({
       ))}
       <Button size="compact" tone="text" label={gt`Cancel`} onPress={() => setOpen(false)} />
     </View>
+  );
+}
+
+function EvaluationResults({ card }: { readonly card: ModelCheatSheetCard }) {
+  const gt = useGT();
+  const result = card.evaluation;
+  const sizes = { small: gt`Small`, medium: gt`Medium`, large: gt`Large` };
+  const line = (key: string, message: string) => (
+    <Muted key={key}>{message}</Muted>
+  );
+  const summary = (row: Omit<NonNullable<ModelCheatSheetCard["evaluation"]>, "bySize">) => {
+    const rate = row.gradedSamples > 0
+      ? (row.passed / row.gradedSamples).toLocaleString(undefined, {
+          style: "percent",
+          maximumFractionDigits: 1,
+        })
+      : null;
+    const pass = rate === null
+      ? gt`No graded evaluations`
+      : gt`${{ rate }} passed (${{ passed: row.passed }}/${{ graded: row.gradedSamples }})`;
+    const tokens = row.averageTokens === null
+      ? gt`Average tokens not measured yet`
+      : gt`${{ tokens: Math.round(row.averageTokens).toLocaleString() }} average tokens`;
+    const seconds = (row.averageDurationMs / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    return gt`${{ pass }} · ${{ tokens }} · ${{ seconds }} s average time`;
+  };
+  const content = result
+    ? [
+        line("overall", summary(result)),
+        ...(result.bySize.length > 1
+          ? result.bySize.map((row) => {
+              const metrics = summary(row);
+              return line(row.size, gt`${{ size: sizes[row.size] }}: ${{ metrics }}`);
+            })
+          : []),
+      ]
+    : line("empty", gt`No evaluations yet.`);
+  return (
+    <>
+      <Heading>{gt`Evaluation results`}</Heading>
+      {content}
+    </>
   );
 }
 

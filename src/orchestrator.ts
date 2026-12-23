@@ -5,7 +5,7 @@ import { dirname, isAbsolute, relative, resolve, join } from 'node:path';
 import { z } from 'zod';
 import { modelSchema, type Config, type Model } from './config.js';
 import { claudeRelativeCost, cliVersion, nativeModelId } from './model-discovery.js';
-import { cheatSheetAction, cheatSheetLimits, ModelCheatSheet, modelKeyOf, modelKeyString, noteKinds, proposedItem, type CheatSheetAction, type ModelKey, type PromptCheatSheet, type ResearchRun } from './cheat-sheet.js';
+import { evaluationSummary, cheatSheetAction, cheatSheetLimits, ModelCheatSheet, modelKeyOf, modelKeyString, noteKinds, proposedItem, type CheatSheetAction, type ModelKey, type PromptCheatSheet, type ResearchRun } from './cheat-sheet.js';
 import { budgetAnswerMs, HttpError } from './http.js';
 import { brief, originalForWorker, instructions } from './prompts.js';
 import { UserSettingsStore, NetworkStore, networkDomain, networkSourceId, projectKey } from './settings.js';
@@ -1444,6 +1444,7 @@ export class Orchestrator {
     const notes = this.cheatSheet.notes();
     const items = this.cheatSheet.items();
     const measured = this.cheatSheet.measured();
+    const evaluations = this.cheatSheet.evaluations();
     const routing = this.cheatSheet.routing();
     const blocked = this.cheatSheet.blocked();
     const projects = this.cheatSheet.projects();
@@ -1501,6 +1502,7 @@ export class Orchestrator {
           cliVersion: note.cli_version, outdated: Boolean(note.cli_version && version && note.cli_version !== version),
           edited: Boolean(note.edited), createdAt: note.created_at, reviewedAt: note.reviewed_at,
         })),
+        evaluation: evaluationSummary(evaluations.filter(row => idToKey.get(row.modelId) === id)),
         measured: { windowDays: cheatSheetLimits.measuredDays, minRuns: cheatSheetLimits.measuredMinRuns, byTask, rateLimitHits: byTask.reduce((sum, row) => sum + row.rateLimited, 0) },
         routing: routing.filter(entry => idToKey.get(entry.model) === id).slice(0, cheatSheetLimits.routingPerModel)
           .map(entry => ({ at: entry.at, promptId: entry.promptId, reason: entry.reason, status: entry.status })),

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { evaluationCases, evaluationCheck, evaluationSchema } from '../src/evaluation.js';
 import { boundaryReference, invoiceReference, migrationReference } from './evaluation-references.js';
+import { evaluationSummary, ModelCheatSheet } from '../src/cheat-sheet.js';
 import { Store, type EvaluationSample } from '../src/store.js';
 
 const references: Record<string, (files: Readonly<Record<string, string>>) => Record<string, string>> = {
@@ -187,4 +188,37 @@ test('migrates a version 13 usage database and groups durable evaluation results
   });
   assert.equal(second.routingFingerprint, 'v2');
   assert.equal(second.averageTokens, null);
+});
+
+test('cheat-sheet summaries attribute standalone and full-delegation runs to the working model', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'quotient-evaluation-model-'));
+  const store = new Store(directory);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const sheet = new ModelCheatSheet(store);
+  const summary = (id: string) => evaluationSummary(sheet.evaluations().filter(row => row.modelId === id));
+  assert.equal(summary('parent'), undefined);
+  const sample: EvaluationSample = {
+    runId: 'direct', ts: 1, caseId: 'a', size: 'small', mode: 'standalone',
+    model: 'parent', worker: 'worker', routingFingerprint: 'v1', status: 'ok', quality: 'passed',
+    tokens: 100, measuredTokens: 100, estimatedTokens: 0, fullyMeasured: true, parentTokens: 100, workerTokens: 0,
+    delegations: 0, escalations: 0, duration_ms: 20, quotaBefore: [], quotaAfter: [],
+  };
+  store.saveEvaluationSample(sample);
+  const delegated: EvaluationSample = { ...sample, mode: 'delegated', delegations: 1, parentTokens: 80, workerTokens: 20 };
+  store.saveEvaluationSample(delegated);
+  store.saveEvaluationSample({ ...delegated, runId: 'estimated', fullyMeasured: false });
+  store.saveEvaluationSample({ ...delegated, runId: 'failed', quality: 'failed', duration_ms: 40 });
+  store.saveEvaluationSample({ ...delegated, runId: 'hybrid', mode: 'orchestrated' });
+  assert.equal(summary('parent')?.passed, 1);
+  assert.equal(summary('worker')?.averageTokens, null);
+  store.saveEvaluationSample({ ...delegated, runId: 'measured', workerTokens: 40 });
+  assert.equal(summary('worker')?.averageTokens, null);
+  store.saveEvaluationSample({ ...delegated, runId: 'third', size: 'medium', workerTokens: 60 });
+  assert.deepEqual(summary('worker'), {
+    samples: 5, gradedSamples: 5, passed: 4, averageTokens: 40, averageDurationMs: 24,
+    bySize: [
+      { size: 'small', samples: 4, gradedSamples: 4, passed: 3, averageTokens: null, averageDurationMs: 25 },
+      { size: 'medium', samples: 1, gradedSamples: 1, passed: 1, averageTokens: null, averageDurationMs: 20 },
+    ],
+  });
 });

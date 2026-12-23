@@ -225,6 +225,29 @@ export class ModelCheatSheet {
     this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('model_research_run',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(run));
   }
 
+  evaluations() {
+    return this.db.prepare(`WITH attributed AS (
+        SELECT *, CASE WHEN mode='delegated' THEN worker ELSE orchestrator END AS modelId,
+          CASE WHEN mode='delegated' THEN worker_tokens ELSE parent_tokens END AS actor_tokens
+        FROM evaluation_samples
+        WHERE (mode='delegated' AND delegations=1)
+           OR (mode IN ('standalone','orchestrated') AND delegations=0)
+      ), samples AS (
+        SELECT *, CASE WHEN status='ok' AND quality='passed' AND fully_measured=1 AND actor_tokens>0
+          THEN actor_tokens END AS successful_tokens
+        FROM attributed WHERE modelId IS NOT NULL
+      )
+      SELECT modelId, size, COUNT(*) AS samples,
+        SUM(quality IN ('passed','failed')) AS gradedSamples, SUM(quality='passed') AS passed,
+        COUNT(successful_tokens) AS measuredSamples,
+        SUM(successful_tokens) AS measuredTokens, AVG(duration_ms) AS averageDurationMs
+      FROM samples GROUP BY modelId,size
+      ORDER BY CASE size WHEN 'small' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END`).all() as {
+        modelId: string; size: 'small' | 'medium' | 'large'; samples: number; gradedSamples: number;
+        passed: number; measuredSamples: number; measuredTokens: number | null; averageDurationMs: number;
+      }[];
+  }
+
   measured(now = Date.now()) {
     const from = now - cheatSheetLimits.measuredDays * 24 * 60 * 60 * 1000;
     return this.db.prepare(`SELECT v.cli AS provider,v.model,v.task_type AS taskType,COUNT(*) AS runs,
@@ -299,6 +322,24 @@ export class ModelCheatSheet {
     }
     return context;
   }
+}
+
+export function evaluationSummary(rows: ReturnType<ModelCheatSheet['evaluations']>) {
+  if (!rows.length) return undefined;
+  const summarize = (group: typeof rows) => {
+    const samples = group.reduce((sum, row) => sum + row.samples, 0);
+    const gradedSamples = group.reduce((sum, row) => sum + row.gradedSamples, 0);
+    const passed = group.reduce((sum, row) => sum + row.passed, 0);
+    const measuredSamples = group.reduce((sum, row) => sum + row.measuredSamples, 0);
+    return {
+      samples, gradedSamples, passed,
+      averageTokens: measuredSamples >= cheatSheetLimits.measuredMinRuns
+        ? group.reduce((sum, row) => sum + (row.measuredTokens ?? 0), 0) / measuredSamples : null,
+      averageDurationMs: group.reduce((sum, row) => sum + row.averageDurationMs * row.samples, 0) / samples,
+    };
+  };
+  const sizes = [...new Set(rows.map(row => row.size))];
+  return { ...summarize(rows), bySize: sizes.map(size => ({ size, ...summarize(rows.filter(row => row.size === size)) })) };
 }
 
 export type PromptCheatSheet = {
