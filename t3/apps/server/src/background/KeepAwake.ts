@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -133,7 +134,7 @@ export const holdWhileWanted = <E, R>(
   );
 
 // Reads, the event subscription and the inhibitor retry until they succeed; the cap keeps a
-// host without an inhibitor (e.g. no logind) from retrying and warning constantly.
+// host whose inhibitor fails (e.g. no logind) from retrying and warning constantly.
 const backoff = Schedule.exponential("5 seconds").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
@@ -156,6 +157,31 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
     return `sleep inhibitor exited with code ${this.exitCode}${this.stderr ? `: ${this.stderr}` : ""}`;
   }
 }
+
+const isMissingProgram = (error: unknown) =>
+  PlatformError.isPlatformError(error) && error.reason._tag === "NotFound";
+
+/**
+ * Retries a lost hold. A host without the inhibitor program, such as a container, will not gain
+ * one while the server runs, so that is logged once and never tried again.
+ */
+export const superviseHold = <E>(holdOnce: Effect.Effect<void, E>) =>
+  Effect.map(Ref.make(false), (missing) =>
+    Effect.gen(function* () {
+      if (yield* Ref.get(missing)) return;
+      yield* holdOnce.pipe(
+        Effect.catchIf(isMissingProgram, () =>
+          Ref.set(missing, true).pipe(
+            Effect.andThen(
+              Effect.logInfo("keep-awake is unavailable: this host has no sleep inhibitor"),
+            ),
+          ),
+        ),
+        retryWithBackoff("keep-awake sleep inhibitor stopped"),
+        Effect.ignore,
+      );
+    }),
+  );
 
 // Background work `backgroundWorkHoldsCompletion` holds a thread for.
 const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
@@ -345,10 +371,7 @@ export const layer = Layer.effectDiscard(
       }
       return yield* holdSubprocess;
     });
-    const hold = holdOnce.pipe(
-      retryWithBackoff("keep-awake sleep inhibitor stopped"),
-      Effect.ignore,
-    );
+    const hold = yield* superviseHold(holdOnce);
 
     yield* forkParked(
       holdWhileWanted(

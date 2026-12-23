@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -43,6 +44,40 @@ describe("KeepAwake.holdWhileWanted", () => {
       yield* TestClock.adjust("120 seconds");
       expect(yield* Queue.take(transitions)).toBe("released");
       expect(yield* Queue.size(transitions)).toBe(0);
+    }),
+  );
+});
+
+describe("KeepAwake.superviseHold", () => {
+  it.effect("gives up for good when the program is missing, but retries other failures", () =>
+    Effect.gen(function* () {
+      let missingCalls = 0;
+      const missing = yield* KeepAwake.superviseHold(
+        Effect.suspend(() => {
+          missingCalls++;
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+            }),
+          );
+        }),
+      );
+      yield* missing;
+      yield* missing;
+      expect(missingCalls).toBe(1);
+
+      let failedCalls = 0;
+      const failing = yield* KeepAwake.superviseHold(
+        Effect.suspend(() => {
+          failedCalls++;
+          return Effect.fail("no logind");
+        }),
+      );
+      yield* Effect.forkScoped(failing);
+      yield* TestClock.adjust("1 minute");
+      expect(failedCalls).toBeGreaterThan(1);
     }),
   );
 });
