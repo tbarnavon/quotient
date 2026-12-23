@@ -364,14 +364,18 @@ export function extractQuotientWorker(
   };
 }
 
-// Only forward metadata. A Quotient worker must use the core's sandbox for files and commands.
+// Only forward the worker session flag. A Quotient worker must use the core's sandbox for files and commands.
 export function quotientRuntimeInput(runtime: AcpAdapterRuntimeInput) {
   return {
     ...runtime,
     mcpServers: [],
     acpMcpServers: [],
     httpMcpServers: [],
-    clientCapabilities: { _meta: runtime.clientCapabilities?._meta ?? {} },
+    clientCapabilities: {
+      _meta: {
+        "quotient/workerSessions": runtime.clientCapabilities?._meta?.["quotient/workerSessions"] === true,
+      },
+    },
   };
 }
 

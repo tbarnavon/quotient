@@ -788,9 +788,11 @@ it.effect("projects live worker updates and reloadable milestones into one child
   Effect.gen(function* () {
     const driver = fixtureDriver(
       Effect.fnUntraced(function* (_, __, controller) {
-        expect(
-          controller.attachedInput().clientCapabilities?._meta?.["quotient/workerSessions"],
-        ).toBe(true);
+        const input = controller.attachedInput();
+        expect(input.clientCapabilities).toEqual({ _meta: { "quotient/workerSessions": true } });
+        expect(input.mcpServers).toEqual([]);
+        expect(input.acpMcpServers).toEqual([]);
+        expect(input.httpMcpServers).toEqual([]);
         for (const [sequence, action, tokens] of [
           [0, "started", null],
           [0, "started", 12],
