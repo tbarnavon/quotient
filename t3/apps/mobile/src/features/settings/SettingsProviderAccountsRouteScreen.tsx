@@ -96,11 +96,16 @@ export function SettingsProviderAccountsRouteScreen() {
                 {orchestrators.length > 0 ? (
                   <SettingsSection title={sectionTitle(gt`Orchestrator model`)}>
                     {orchestrators.map((provider) => (
-                      <OrchestratorModelSetting
-                        key={provider.instanceId}
-                        environment={environment}
-                        provider={provider}
-                      />
+                      <Fragment key={provider.instanceId}>
+                        <OrchestratorModelSetting environment={environment} provider={provider} />
+                        {provider.backupOrchestratorModel !== undefined ? (
+                          <OrchestratorModelSetting
+                            backup
+                            environment={environment}
+                            provider={provider}
+                          />
+                        ) : null}
+                      </Fragment>
                     ))}
                   </SettingsSection>
                 ) : null}
@@ -329,51 +334,69 @@ function RemoveNativeProvider({ environment }: { readonly environment: SettingsT
   );
 }
 
+/** Stands for "no backup" among the menu actions, whose IDs are model slugs. */
+const NONE = "none:";
+
 function OrchestratorModelSetting({
   environment,
   provider,
+  backup = false,
 }: {
+  readonly backup?: boolean;
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
 }) {
   const gt = useGT();
-  const label = gt`Orchestrator model`;
+  const label = backup ? gt`Backup orchestrator` : gt`Orchestrator model`;
   const command = serverEnvironment.setOrchestratorModel;
   const canWrite = useAtomValue(command.permissionAtom(environment.environmentId));
   const save = useAtomCommand(command);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const models =
+  // The two orchestrators must differ, so each list leaves out the other one's model.
+  const other = backup ? provider.orchestratorModel : provider.backupOrchestratorModel;
+  const models = (
     provider.textGenerationModels ??
-    provider.models.filter((model) => model.supportsTextGeneration === true);
-  const active = models.find((model) => model.slug === provider.orchestratorModel);
+    provider.models.filter((model) => model.supportsTextGeneration === true)
+  ).filter((model) => model.slug !== other);
+  const selected = backup ? (provider.backupOrchestratorModel ?? NONE) : provider.orchestratorModel;
+  const active = models.find((model) => model.slug === selected);
   async function select(model: string) {
-    if (!canWrite || pending || model === provider.orchestratorModel) return;
+    if (!canWrite || pending || model === selected) return;
     setPending(true);
     setFailed(false);
     try {
       const result = await save({
         environmentId: environment.environmentId,
-        input: { instanceId: provider.instanceId, model },
+        input: {
+          instanceId: provider.instanceId,
+          model: model === NONE ? null : model,
+          ...(backup ? { backup } : {}),
+        },
       });
       setFailed(result._tag === "Failure" && !isAtomCommandInterrupted(result));
     } finally {
       setPending(false);
     }
   }
-  const value = active?.name ?? provider.orchestratorModel ?? label;
+  const value = selected === NONE ? gt`None` : (active?.name ?? selected ?? label);
   return (
     <View className="gap-2 p-4">
       <Text className="text-sm text-foreground-muted">
-        {gt`The model that plans work and delegates it. Applies from your next message.`}
+        {backup
+          ? gt`Takes over when the Orchestrator model cannot run. Applies from your next message.`
+          : gt`The model that plans work and delegates it. Applies from your next message.`}
       </Text>
       {canWrite && !pending && models.length > 0 ? (
         <Menu
           title={label}
-          actions={models.map((model) => ({
+          actions={[
+            ...(backup ? [{ slug: NONE, name: gt`None` }] : []),
+            ...models,
+          ].map((model) => ({
             id: model.slug,
             title: model.name,
-            state: model.slug === provider.orchestratorModel ? "on" : "off",
+            state: model.slug === selected ? "on" : "off",
           }))}
           onPressAction={({ nativeEvent }) => void select(nativeEvent.event)}
         >
@@ -387,6 +410,11 @@ function OrchestratorModelSetting({
           accessibilityRole="alert"
           className="text-sm text-foreground"
         >{gt`Could not save the Orchestrator model.`}</Text>
+      ) : null}
+      {backup && provider.backupOrchestratorSharesAccount ? (
+        <Text className="text-sm text-foreground-muted">
+          {gt`Both models use the same provider account, so they can fail together.`}
+        </Text>
       ) : null}
     </View>
   );

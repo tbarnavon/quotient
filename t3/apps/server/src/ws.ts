@@ -2508,7 +2508,7 @@ export const layerServerConfigWsRpc = (options: {
             return yield* error("This provider does not expose an Orchestrator model setting.");
           }
           yield* instance
-            .setOrchestratorModel(input.model)
+            .setOrchestratorModel(input.model, input.backup)
             .pipe(Effect.mapError((failure) => error(failure.detail)));
         }),
         [WS_METHODS.serverGetQuotientUsageDashboard]: Effect.fnUntraced(function* ({

@@ -882,7 +882,12 @@ const WsServerGetConfigRpc = Rpc.make(WS_METHODS.serverGetConfig, {
 });
 
 const WsServerSetOrchestratorModelRpc = Rpc.make(WS_METHODS.serverSetOrchestratorModel, {
-  payload: Schema.Struct({ instanceId: ProviderInstanceId, model: TrimmedNonEmptyString }),
+  payload: Schema.Struct({
+    instanceId: ProviderInstanceId,
+    // Null clears the backup orchestrator.
+    model: Schema.NullOr(TrimmedNonEmptyString),
+    backup: Schema.optionalKey(Schema.Boolean),
+  }),
   success: Schema.Void,
   error: Schema.Union([EnvironmentAuthorizationError, ProviderSetupError]),
 });

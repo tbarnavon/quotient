@@ -1454,6 +1454,16 @@ export function ProviderInstanceCard({
             readOnly={readOnly || !canWriteSettings}
           />
         ) : null}
+        {environmentId &&
+        liveProvider?.orchestratorModel &&
+        liveProvider.backupOrchestratorModel !== undefined ? (
+          <OrchestratorModelSetting
+            backup
+            environmentId={environmentId}
+            provider={liveProvider}
+            readOnly={readOnly || !canWriteSettings}
+          />
+        ) : null}
         <SettingsRow
           title={gt`Display name`}
           control={

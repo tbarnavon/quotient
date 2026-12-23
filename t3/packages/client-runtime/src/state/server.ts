@@ -1889,7 +1889,8 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverSetOrchestratorModel,
       concurrency: {
         mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.instanceId, input.backup ?? false]),
       },
     }),
     modelCheatSheet,

@@ -297,6 +297,9 @@ export const ServerProvider = Schema.Struct({
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
   orchestratorModel: Schema.optionalKey(TrimmedNonEmptyString),
+  // Absent from servers without a backup orchestrator; null means none is set.
+  backupOrchestratorModel: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  backupOrchestratorSharesAccount: Schema.optionalKey(Schema.Boolean),
   textGenerationModels: Schema.optionalKey(Schema.Array(ServerProviderModel)),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
   supportsConversationRollback: Schema.optional(Schema.Boolean),

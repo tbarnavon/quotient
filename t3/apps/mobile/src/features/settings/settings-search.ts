@@ -177,6 +177,8 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsProviderAccounts: [
     msg({ context: "settings search keyword" })`provider accounts`,
+    msg({ context: "settings search keyword" })`orchestrator model`,
+    msg({ context: "settings search keyword" })`backup orchestrator`,
     "codex",
     "claude",
     "cursor",

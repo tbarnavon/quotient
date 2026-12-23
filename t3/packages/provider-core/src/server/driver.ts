@@ -85,7 +85,10 @@ export interface ProviderInstance {
    */
   readonly workspaceRescans?: Stream.Stream<string>;
   readonly refreshModels?: () => Effect.Effect<void, ProviderDriverError>;
-  readonly setOrchestratorModel?: (model: string) => Effect.Effect<void, ProviderDriverError>;
+  readonly setOrchestratorModel?: (
+    model: string | null,
+    backup?: boolean,
+  ) => Effect.Effect<void, ProviderDriverError>;
   readonly readQuotientUsageDashboard?: (
     window: QuotientUsageWindow,
   ) => Effect.Effect<QuotientUsageDashboard, UsageReadError>;

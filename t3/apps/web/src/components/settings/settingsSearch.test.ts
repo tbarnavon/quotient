@@ -119,6 +119,7 @@ describe("searchSettings", () => {
       expect(ids.includes("quotient-github")).toBe(hasQuotientProvider);
       expect(ids.includes("quotient-network")).toBe(hasQuotientProvider);
       expect(ids.includes("quotient-orchestrator-model")).toBe(hasQuotientProvider);
+      expect(ids.includes("quotient-backup-orchestrator")).toBe(hasQuotientProvider);
     }
   });
 
@@ -165,6 +166,7 @@ describe("searchSettings", () => {
       "provider-health-check-interval",
       "source-control-writer-model",
       "quotient-orchestrator-model",
+      "quotient-backup-orchestrator",
       "quotient-orchestrator-settings",
       "quotient-github",
       "quotient-network",

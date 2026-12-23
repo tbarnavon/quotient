@@ -63,6 +63,7 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     generationBody: undefined as unknown,
     orchestratorModes: ["efficient"] as readonly ("efficient" | "fast")[],
     orchestratorModel: undefined as string | undefined,
+    backupModel: undefined as string | null | undefined,
     registration: undefined as { provider: string; model?: string } | undefined,
     nativeAuthAction: undefined as string | undefined,
     usageWindow: undefined as { from: number; to: number } | undefined,
@@ -154,8 +155,17 @@ const core = Effect.fn("QuotientTest.core")(function* () {
         }
         if (request.url === "/settings/orchestrator") {
           expect(request.method).toBe("PATCH");
-          state.orchestratorModel = JSON.parse(body).model;
-          response.end(JSON.stringify({ model: state.orchestratorModel }));
+          const update = JSON.parse(body);
+          if (update.backup === undefined) state.orchestratorModel = update.model;
+          else state.backupModel = update.backup;
+          response.end(
+            JSON.stringify({
+              model: state.orchestratorModel,
+              ...(state.backupModel === undefined
+                ? {}
+                : { backup: state.backupModel, backupSharesAccount: state.backupModel !== null }),
+            }),
+          );
           return;
         }
         state.generationBody = JSON.parse(body);
@@ -171,6 +181,7 @@ const core = Effect.fn("QuotientTest.core")(function* () {
         JSON.stringify({
           defaultModel: state.orchestratorModes ? "quotient-orchestrator" : model.id,
           orchestratorModel: state.orchestratorModel,
+          backupOrchestratorModel: state.backupModel,
           models: [
             ...(state.orchestratorModes
               ? [
@@ -450,6 +461,42 @@ it.effect("offers orchestration settings only on the Orchestrator picker entry",
     expect(yield* instance.snapshot.getSnapshot).toMatchObject({
       orchestratorModel: "another-model",
     });
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("sets and clears a backup orchestrator only on a core that has one", () =>
+  Effect.gen(function* () {
+    const { config, state } = yield* core();
+    state.orchestratorModel = model.id;
+    const create = (name: string) =>
+      QuotientDriver.create({
+        instanceId: ProviderInstanceId.make(name),
+        displayName: undefined,
+        enabled: true,
+        environment: [],
+        config,
+      });
+    const older = yield* create("quotient-older-core");
+    expect((yield* older.snapshot.getSnapshot).backupOrchestratorModel).toBeUndefined();
+    expect(
+      Exit.isFailure(yield* Effect.exit(older.setOrchestratorModel!("another-model", true))),
+    ).toBe(true);
+    state.backupModel = null;
+    const instance = yield* create("quotient-backup");
+    expect(yield* instance.snapshot.getSnapshot).toMatchObject({
+      backupOrchestratorModel: null,
+      backupOrchestratorSharesAccount: false,
+    });
+    expect(Exit.isFailure(yield* Effect.exit(instance.setOrchestratorModel!(null)))).toBe(true);
+    yield* instance.setOrchestratorModel!("another-model", true);
+    expect(state.orchestratorModel).toBe(model.id);
+    expect(yield* instance.snapshot.getSnapshot).toMatchObject({
+      orchestratorModel: model.id,
+      backupOrchestratorModel: "another-model",
+      backupOrchestratorSharesAccount: true,
+    });
+    yield* instance.setOrchestratorModel!(null, true);
+    expect((yield* instance.snapshot.getSnapshot).backupOrchestratorModel).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 

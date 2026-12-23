@@ -1271,6 +1271,14 @@ const SETTINGS_SEARCH_ITEMS = [
     quotientProviderOnly: true,
   },
   {
+    id: "quotient-backup-orchestrator",
+    title: msg("Backup orchestrator"),
+    to: "/settings/providers",
+    searchTerms: [msg("quotient backup orchestrator fallback unavailable takes over")],
+    providerSettingsOnly: true,
+    quotientProviderOnly: true,
+  },
+  {
     id: "quotient-orchestrator-settings",
     title: msg("Orchestrator settings"),
     to: "/settings/providers",

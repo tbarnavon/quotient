@@ -109,6 +109,8 @@ const FailureData = Schema.Struct({
 const Catalog = Schema.Struct({
   defaultModel: Schema.String,
   orchestratorModel: Schema.optionalKey(Schema.String),
+  backupOrchestratorModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  backupSharesAccount: Schema.optionalKey(Schema.Boolean),
   pendingNativeModels: Schema.optionalKey(Schema.Array(Schema.String)),
   models: Schema.Array(
     Schema.Struct({
@@ -157,7 +159,13 @@ const decodeWorkerCard = Schema.decodeUnknownOption(
   }),
 );
 const decodeCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(Catalog));
-const decodeOrchestratorModel = Schema.decodeUnknownEffect(Schema.Struct({ model: Schema.String }));
+const decodeOrchestratorModel = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    model: Schema.String,
+    backup: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    backupSharesAccount: Schema.optionalKey(Schema.Boolean),
+  }),
+);
 const decodeUsageDashboard = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientUsageDashboard),
 );
@@ -640,6 +648,12 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       supportsConversationRollback: false,
       supportsTextGeneration: !native,
       ...(!native && data?.orchestratorModel ? { orchestratorModel: data.orchestratorModel } : {}),
+      ...(!native && data?.orchestratorModel && data.backupOrchestratorModel !== undefined
+        ? {
+            backupOrchestratorModel: data.backupOrchestratorModel,
+            backupOrchestratorSharesAccount: data.backupSharesAccount ?? false,
+          }
+        : {}),
       ...(!native && data
         ? {
             textGenerationModels: direct.map((model) => ({
@@ -864,11 +878,16 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       }),
     );
   const setOrchestratorModel = Effect.fn("QuotientDriver.setOrchestratorModel")(
-    function* (model: string) {
+    function* (model: string | null, backup?: boolean) {
       const currentProvider = yield* SubscriptionRef.get(current);
+      const configured =
+        model !== null &&
+        currentProvider.textGenerationModels?.some((candidate) => candidate.slug === model);
       if (
         !currentProvider.orchestratorModel ||
-        !currentProvider.textGenerationModels?.some((candidate) => candidate.slug === model)
+        (backup
+          ? currentProvider.backupOrchestratorModel === undefined || (model !== null && !configured)
+          : !configured)
       ) {
         return yield* new ProviderDriverError({
           driver: DRIVER,
@@ -884,7 +903,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
         `${connection.url}/settings/orchestrator`,
       ).pipe(
         HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`),
-        HttpClientRequest.bodyJson({ model }),
+        HttpClientRequest.bodyJson(backup ? { backup: model } : { model }),
       );
       const response = yield* HttpClient.execute(request).pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -893,6 +912,12 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       yield* SubscriptionRef.update(current, (previous) => ({
         ...previous,
         orchestratorModel: saved.model,
+        ...(saved.backup !== undefined
+          ? {
+              backupOrchestratorModel: saved.backup,
+              backupOrchestratorSharesAccount: saved.backupSharesAccount ?? false,
+            }
+          : {}),
       }));
     },
     Effect.timeout("4 seconds"),
