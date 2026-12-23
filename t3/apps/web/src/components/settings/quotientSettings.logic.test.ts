@@ -17,9 +17,9 @@ const saved: QuotientSettingsValues = {
   budget: { max_tokens: 100_000, max_delegations: 3, timeout_ms: 600_000, max_tool_calls: 50 },
   quota: { step_percent: 10, switch_percent: 90, budget_thresholds: [50, 80] },
   parallelism: { enabled: true, max_workers: 3, native_subagents: false },
-  workers: { idle_timeout_ms: 90_500, max_messages: 10 },
+  workers: { idle_timeout_ms: 90_500, max_messages: 10, cpus: 1, memory_gb: 1 },
   permissions: { default_mode: "supervised", approval_timeout_ms: 120_000 },
-  runtime: { idle_timeout_ms: 1_800_000 },
+  runtime: { idle_timeout_ms: 1_800_000, cpus: 1, memory_gb: 1 },
 };
 
 describe("Quotient settings drafts", () => {

@@ -282,6 +282,18 @@ export function QuotientSettings(props: {
           gt`Worker idle timeout`,
           gt`A worker waiting for follow-ups closes after this long.`,
         )}
+        {number(
+          "workerCpus",
+          gt`CPU cores per worker`,
+          gt`CPU cores per worker`,
+          gt`CPU cores each worker's commands may use. New workers get the change; the host's own count is the limit.`,
+        )}
+        {number(
+          "workerMemory",
+          gt`Memory per worker (GB)`,
+          gt`Memory per worker`,
+          gt`Memory each worker's commands may use. Workers running at once each get this much, so leave room for them all.`,
+        )}
       </SettingsSection>
       <SettingsSection title={sectionTitle(gt`Limits`)}>
         {number(
@@ -325,6 +337,18 @@ export function QuotientSettings(props: {
         {canWrite && thresholdsInvalid
           ? errorRow("thresholds", gt`Not saved. Enter up to five whole numbers from 1 to 99.`)
           : null}
+        {number(
+          "orchestratorCpus",
+          gt`Orchestrator CPU cores`,
+          gt`Orchestrator CPU cores`,
+          gt`CPU cores for commands the orchestrator runs itself, and for chats with one model. Applies when a chat's sandbox next starts.`,
+        )}
+        {number(
+          "orchestratorMemory",
+          gt`Orchestrator memory (GB)`,
+          gt`Orchestrator memory`,
+          gt`Memory for commands the orchestrator runs itself, and for chats with one model. Applies when a chat's sandbox next starts.`,
+        )}
       </SettingsSection>
       <SettingsSection title={sectionTitle(gt`Advanced`)}>
         {number(

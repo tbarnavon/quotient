@@ -105,13 +105,17 @@ export function gatewaySource(directory: string, id: string, volume?: string): s
   if (/[,\n]/.test(directory)) throw new Error('Unsafe gateway directory');
   return `type=bind,src=${join(directory, id)},dst=${gatewayMount},readonly`;
 }
-export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, string>, image = config.spawner.image, gateway?: string): string[] {
+/** What one sandbox may use. The operator sets it in Settings, apart for workers and the chat's own sandbox. */
+export type SandboxResources = { cpus: number; memory_gb: number };
+const defaultResources: SandboxResources = { cpus: 1, memory_gb: 1 };
+export type SandboxOwner = { chatId: string; role: 'orchestrator' | 'worker'; uid: number; resources?: SandboxResources };
+export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, string>, image = config.spawner.image, gateway?: string, { cpus, memory_gb }: SandboxResources = defaultResources): string[] {
   const env = gateway ? networkEnv() : { HOME: '/tmp/home', NPM_CONFIG_PREFIX: '/tmp/home/.local', PYTHONUSERBASE: '/tmp/home/.local', XDG_CACHE_HOME: '/tmp/home/.cache', PATH: '/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin' };
   // --init reaps finished background processes. Left as zombies, they would use up the process limit.
   return ['run', '--detach', '--init', '--name', containerName(installation, id), '--label', 'quotient.managed=true', '--label', `quotient.installation=${installation}`,
-    '--network', config.spawner.network, '--cpus', '1', '--memory', '1g', '--memory-swap', '1g', '--pids-limit', '128',
+    '--network', config.spawner.network, '--cpus', String(cpus), '--memory', `${memory_gb}g`, '--memory-swap', `${memory_gb}g`, '--pids-limit', String(128 * cpus),
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
-    '--user', `${uid}:${config.spawner.gid}`, '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m',
+    '--user', `${uid}:${config.spawner.gid}`, '--tmpfs', `/tmp:rw,nosuid,nodev,size=${256 * memory_gb}m`,
     '--mount', workspaceMount(path, volumes), '--workdir', path,
     // The cache volume is anonymous, so `rm -v` deletes it with the sandbox.
     ...(gateway ? ['--mount', gateway, '--mount', `type=volume,dst=${cache}`] : []),
@@ -136,7 +140,8 @@ export type InstallResult = { status: 'installed'; packages: string[] } | { stat
 export type PackageStatus = { installed: string[]; pending?: string[] };
 const samePackages = (a: string[], b: string[]) => a.length === b.length && a.every(name => b.includes(name));
 const requestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), id: z.uuid(), chat_id: z.uuid(), role: z.enum(['orchestrator', 'worker']), workspace: z.string(), uid: z.number().int().min(200001).max(265535) }).strict(),
+  z.object({ action: z.literal('create'), id: z.uuid(), chat_id: z.uuid(), role: z.enum(['orchestrator', 'worker']), workspace: z.string(), uid: z.number().int().min(200001).max(265535),
+    resources: z.object({ cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict().optional() }).strict(),
   z.object({ action: z.literal('exec'), id: z.uuid(), command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000) }).strict(),
   z.object({ action: z.literal('stop'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('packages'), workspace: z.string() }).strict(),
@@ -184,6 +189,14 @@ export class DockerSpawner {
     if (result.exitCode !== 0 || result.timedOut) throw new Error(`Cannot inspect sandbox image: ${result.stderr}`);
     const image = z.object({ id: z.string().min(1), labels: z.record(z.string(), z.string()).nullable() }).parse(JSON.parse(result.stdout));
     return { id: image.id, labels: image.labels ?? {} };
+  }
+  /** Docker refuses more CPUs than the host has, so a setting above that means all of them. */
+  private async resources(requested: SandboxResources = defaultResources): Promise<SandboxResources> {
+    if (requested.cpus === 1 && requested.memory_gb === 1) return requested;
+    const result = await this.run(['info', '--format', '{"cpus":{{.NCPU}},"memory":{{.MemTotal}}}'], 10000);
+    if (result.exitCode !== 0 || result.timedOut) throw new Error(`Cannot read the CPUs and memory of the Docker host: ${result.stderr}`);
+    const host = z.object({ cpus: z.number().int().min(1), memory: z.number().positive() }).parse(JSON.parse(result.stdout));
+    return { cpus: Math.min(requested.cpus, host.cpus), memory_gb: Math.min(requested.memory_gb, Math.max(1, Math.floor(host.memory / 1024 ** 3))) };
   }
   /** Each project has its own image. Scratch chats, which have no project, share one. */
   private async projectKey(path: string): Promise<string> {
@@ -282,10 +295,11 @@ export class DockerSpawner {
         try {
           const tag = await this.projectImage(path);
           const image = await this.image(tag) ? tag : this.config.spawner.image;
+          const resources = await this.resources(r.resources);
           // Without a gateway that answers, the sandbox starts with no way out at all.
           container.network = await this.syncGateway();
           const mount = container.network ? gatewaySource(this.config.gateway?.directory ?? '', r.id, this.gatewayVolume) : undefined;
-          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image, mount), 30000, signal);
+          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image, mount, resources), 30000, signal);
           if (result.exitCode !== 0 || result.timedOut) throw new Error(`Sandbox create failed: ${result.stderr}`);
           if (container.network) {
             // A new volume belongs to root unless the image has the folder; older project images do not.
@@ -370,7 +384,7 @@ export class DockerSpawner {
   }
 }
 export interface Sandbox {
-  create(id: string, path: string, owner: { chatId: string; role: 'orchestrator' | 'worker'; uid: number }, signal?: AbortSignal): Promise<void>;
+  create(id: string, path: string, owner: SandboxOwner, signal?: AbortSignal): Promise<void>;
   exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult>;
   stop(id: string): Promise<void>;
   packages?(path: string, signal?: AbortSignal): Promise<PackageStatus>;
@@ -389,7 +403,7 @@ export class SpawnerClient implements Sandbox {
       }
     }
   }
-  async create(id: string, path: string, owner: { chatId: string; role: 'orchestrator' | 'worker'; uid: number }, signal?: AbortSignal): Promise<void> { await this.send({ action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid }, signal); }
+  async create(id: string, path: string, owner: SandboxOwner, signal?: AbortSignal): Promise<void> { await this.send({ action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid, ...(owner.resources ? { resources: owner.resources } : {}) }, signal); }
   exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return this.send({ action: 'exec', id, command, timeout_ms: timeout }, signal); }
   packages(path: string, signal?: AbortSignal): Promise<PackageStatus> { return post(this.url, this.token, { action: 'packages', workspace: path }, signal); }
   install(path: string, packages: string[], signal?: AbortSignal): Promise<InstallResult> { return post(this.url, this.token, { action: 'install', workspace: path, packages, wait_ms: 120000 }, signal); }

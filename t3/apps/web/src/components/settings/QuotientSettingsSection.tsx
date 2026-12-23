@@ -323,6 +323,18 @@ export function QuotientSettingsSection(props: {
         gt`How many follow-ups one worker can take.`,
         gt`Messages per worker`,
       )}
+      {numberRow(
+        "worker_cpus",
+        gt`CPU cores per worker`,
+        gt`CPU cores each worker's commands may use. New workers get the change; the host's own count is the limit.`,
+        gt`CPU cores per worker`,
+      )}
+      {numberRow(
+        "worker_memory_gb",
+        gt`Memory per worker (GB)`,
+        gt`Memory each worker's commands may use. Workers running at once each get this much, so leave room for them all.`,
+        gt`Memory per worker`,
+      )}
       <GroupHeading>
         <T>Limits</T>
       </GroupHeading>
@@ -363,6 +375,18 @@ export function QuotientSettingsSection(props: {
         invalid.has("budget_thresholds")
           ? gt`Enter up to five whole numbers from 1 to 99. Not saved.`
           : undefined,
+      )}
+      {numberRow(
+        "orchestrator_cpus",
+        gt`Orchestrator CPU cores`,
+        gt`CPU cores for commands the orchestrator runs itself, and for chats with one model. Applies when a chat's sandbox next starts.`,
+        gt`Orchestrator CPU cores`,
+      )}
+      {numberRow(
+        "orchestrator_memory_gb",
+        gt`Orchestrator memory (GB)`,
+        gt`Memory for commands the orchestrator runs itself, and for chats with one model. Applies when a chat's sandbox next starts.`,
+        gt`Orchestrator memory`,
       )}
       <GroupHeading>
         <T>Advanced</T>

@@ -114,6 +114,11 @@ export class Orchestrator {
   }
   /** Sandboxes that started before a package install. Each is replaced just before its next command, never during one. */
   private staleRuntimes = new Set<string>();
+  /** Settings size worker sandboxes apart from a chat's own, which the orchestrator or a directly chosen model uses. */
+  private sandboxResources(role: 'orchestrator' | 'worker') {
+    const { cpus, memory_gb } = role === 'worker' ? this.config.workers : this.config.runtime;
+    return { cpus, memory_gb };
+  }
   private async openRuntime(ctx: Context): Promise<string> {
     const t = ctx.turn, runtimeId = ctx.worker?.snapshot.id ?? t.chat.id;
     if (this.staleRuntimes.has(runtimeId)) { await this.closeRuntime(runtimeId); this.staleRuntimes.delete(runtimeId); }
@@ -121,7 +126,8 @@ export class Orchestrator {
     const checkpoint = ctx.worker?.checkpoint ?? t.run;
     if (checkpoint) { checkpoint.sandboxUsed = true; this.saveRun(t, false); }
     this.runtimes.set(runtimeId, ctx.uid); t.sandboxes.add(runtimeId);
-    try { await this.pushNetwork(); await this.sandbox.create(runtimeId, t.chat.workspace, { chatId: t.chat.id, role: ctx.role, uid: ctx.uid }, ctx.signal); }
+    try { await this.pushNetwork(); await this.sandbox.create(runtimeId, t.chat.workspace, { chatId: t.chat.id, role: ctx.role, uid: ctx.uid,
+      resources: this.sandboxResources(ctx.role) }, ctx.signal); }
     catch (error) { await this.closeRuntime(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
     return runtimeId;
   }
@@ -561,7 +567,7 @@ export class Orchestrator {
     const uid = this.store.sessionIdentity(sessionIdentity(chatId, model.provider, model.account), path, model.provider, model.account);
     if (this.runtimes.has(chatId) && this.runtimes.get(chatId) !== uid) await this.closeRuntime(chatId);
     this.runtimes.set(chatId, uid);
-    await this.sandbox.create(chatId, path, { chatId, role: 'orchestrator', uid }, signal);
+    await this.sandbox.create(chatId, path, { chatId, role: 'orchestrator', uid, resources: this.sandboxResources('orchestrator') }, signal);
     return await this.sandbox.exec(chatId, `node --input-type=module -e '${script.replace(/'/g, "'\\''")}'`, 5000, signal);
   }
   async generate(path: string | undefined, modelId: string, prompt: string, operation: GenerationOperation, signal: AbortSignal) {

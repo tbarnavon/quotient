@@ -20,6 +20,8 @@ export const QUOTIENT_NUMBER_FIELDS = {
   max_workers: { kind: "integer", min: 1, max: 10 },
   worker_idle_timeout_ms: { kind: "duration", min: 1000, max: 3_600_000 },
   max_messages: { kind: "integer", min: 1, max: 100 },
+  worker_cpus: { kind: "integer", min: 1, max: 64 },
+  worker_memory_gb: { kind: "integer", min: 1, max: 256 },
   max_delegations: { kind: "integer", min: 0, max: 10 },
   max_tokens: { kind: "tokens", min: 100, max: 100_000_000 },
   max_tool_calls: { kind: "integer", min: 1, max: 1000 },
@@ -27,6 +29,8 @@ export const QUOTIENT_NUMBER_FIELDS = {
   switch_percent: { kind: "decimal", min: 1, max: 100 },
   step_percent: { kind: "integer", min: 1, max: 100 },
   session_idle_timeout_ms: { kind: "duration", min: 1000, max: 3_600_000 },
+  orchestrator_cpus: { kind: "integer", min: 1, max: 64 },
+  orchestrator_memory_gb: { kind: "integer", min: 1, max: 256 },
 } as const satisfies Record<string, NumberSpec>;
 
 export type QuotientNumberFieldId = keyof typeof QUOTIENT_NUMBER_FIELDS;
@@ -50,6 +54,10 @@ export function readQuotientNumber(values: Values, id: QuotientNumberFieldId): n
       return values.workers.idle_timeout_ms;
     case "max_messages":
       return values.workers.max_messages;
+    case "worker_cpus":
+      return values.workers.cpus;
+    case "worker_memory_gb":
+      return values.workers.memory_gb;
     case "max_delegations":
       return values.budget.max_delegations;
     case "max_tokens":
@@ -64,6 +72,10 @@ export function readQuotientNumber(values: Values, id: QuotientNumberFieldId): n
       return values.quota.step_percent;
     case "session_idle_timeout_ms":
       return values.runtime.idle_timeout_ms;
+    case "orchestrator_cpus":
+      return values.runtime.cpus;
+    case "orchestrator_memory_gb":
+      return values.runtime.memory_gb;
   }
 }
 
@@ -91,6 +103,10 @@ function writeQuotientField(values: Values, id: QuotientFieldId, value: unknown)
       return { ...values, workers: { ...workers, idle_timeout_ms: number } };
     case "max_messages":
       return { ...values, workers: { ...workers, max_messages: number } };
+    case "worker_cpus":
+      return { ...values, workers: { ...workers, cpus: number } };
+    case "worker_memory_gb":
+      return { ...values, workers: { ...workers, memory_gb: number } };
     case "max_delegations":
       return { ...values, budget: { ...budget, max_delegations: number } };
     case "max_tokens":
@@ -107,6 +123,10 @@ function writeQuotientField(values: Values, id: QuotientFieldId, value: unknown)
       return { ...values, quota: { ...quota, budget_thresholds: value as number[] } };
     case "session_idle_timeout_ms":
       return { ...values, runtime: { ...runtime, idle_timeout_ms: number } };
+    case "orchestrator_cpus":
+      return { ...values, runtime: { ...runtime, cpus: number } };
+    case "orchestrator_memory_gb":
+      return { ...values, runtime: { ...runtime, memory_gb: number } };
   }
 }
 

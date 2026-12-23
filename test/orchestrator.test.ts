@@ -154,10 +154,15 @@ test('opt-in workers run concurrently within their cap and own separate conversa
     await s.engine.tool(r.mcpToken, 'exec', { command: 'parent-check' });
     yield { type: 'done' };
   }, {}, { parallelism: { enabled: true, max_workers: 2, native_subagents: false } }, {
-    create: async (id, _path, owner) => { assert.equal(owner.chatId, s.chat.id); creations.push(id); },
+    create: async (id, _path, owner) => {
+      assert.equal(owner.chatId, s.chat.id); creations.push(id);
+      assert.deepEqual(owner.resources, owner.role === 'worker' ? { cpus: 4, memory_gb: 8 } : { cpus: 2, memory_gb: 3 });
+    },
     exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }),
     stop: async id => { stops.push(id); },
   });
+  s.engine.config.workers.cpus = 4; s.engine.config.workers.memory_gb = 8;
+  s.engine.config.runtime.cpus = 2; s.engine.config.runtime.memory_gb = 3;
   s.engine.setOrchestratorMode(s.chat.id, 'fast');
   assert.equal(await s.engine.turn(s.chat.id, 'work', () => {}), 'ok');
   assert.equal(creations.length, 3); assert.equal(new Set(creations).size, 3);

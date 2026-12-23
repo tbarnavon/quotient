@@ -29,7 +29,9 @@ export const configSchema = z.object({
   // Prompting guides are edited in the Prompting tab now; say so instead of a bare "unrecognized key".
   knowledge_sources: z.never({ error: 'knowledge_sources was removed: prompting guides are managed in the Prompting tab of the model cheat sheet. Delete this key.' }).optional(),
   scratch_root: absolutePath.default(resolve('.quotient-scratch')),
-  runtime: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(300000) }).strict().default({ idle_timeout_ms: 300000 }),
+  runtime: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(300000),
+    cpus: z.number().int().min(1).max(64).default(1), memory_gb: z.number().int().min(1).max(256).default(1) }).strict()
+    .default({ idle_timeout_ms: 300000, cpus: 1, memory_gb: 1 }),
   workspace_roots: z.array(absolutePath).min(1),
   server: z.object({
     host: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
@@ -47,7 +49,9 @@ export const configSchema = z.object({
     { id: 'claude-haiku', provider: 'claude', model: 'haiku', relative_cost: 0.1 },
   ])),
   accounts: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9._-]+$/), provider: executionProvider, credential_home: absolutePath }).strict()).default([]),
-  workers: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(60000), max_messages: z.number().int().min(1).max(100).default(10) }).strict().default({ idle_timeout_ms: 60000, max_messages: 10 }),
+  workers: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000).default(60000), max_messages: z.number().int().min(1).max(100).default(10),
+    cpus: z.number().int().min(1).max(64).default(1), memory_gb: z.number().int().min(1).max(256).default(1) }).strict()
+    .default({ idle_timeout_ms: 60000, max_messages: 10, cpus: 1, memory_gb: 1 }),
   permissions: z.object({
     default_mode: z.enum(['supervised', 'auto-edits', 'full-access']).default('supervised'),
     approval_timeout_ms: z.number().int().min(1000).max(600000).default(60000),

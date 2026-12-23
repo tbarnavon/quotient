@@ -24,12 +24,14 @@ export const userSettingsSchema = z.object({
     budget_thresholds: z.array(z.number().int().min(1).max(99)).max(5),
   }).strict(),
   parallelism: z.object({ enabled: z.boolean(), max_workers: z.number().int().min(1).max(10), native_subagents: z.boolean() }).strict(),
-  workers: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000), max_messages: z.number().int().min(1).max(100) }).strict(),
+  workers: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000), max_messages: z.number().int().min(1).max(100),
+    cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict(),
   permissions: z.object({
     default_mode: z.enum(['supervised', 'auto-edits', 'full-access']),
     approval_timeout_ms: z.number().int().min(1000).max(600000),
   }).strict(),
-  runtime: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000) }).strict(),
+  runtime: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000),
+    cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict(),
 }).strict();
 export type UserSettings = z.infer<typeof userSettingsSchema>;
 

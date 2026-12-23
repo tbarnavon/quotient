@@ -28,6 +28,13 @@ test('settings saved in the UI override the file, survive a restart and reset to
   assert.equal(restarted.budget.max_delegations, 6);
   assert.equal(again.view().defaults.budget.max_delegations, 3);
   assert.equal(again.view().customized, true);
+  // Settings saved before CPU and memory options existed keep their other values.
+  const { cpus: _cpus, memory_gb: _memory, ...workers } = values.workers;
+  store.db.prepare("UPDATE server_preferences SET value=? WHERE key='user_settings'").run(JSON.stringify({ ...values, workers, runtime: { idle_timeout_ms: 120000 } }));
+  const upgraded = fileConfig(); new UserSettingsStore(store, upgraded);
+  assert.equal(upgraded.budget.max_delegations, 6);
+  assert.deepEqual([upgraded.workers.cpus, upgraded.workers.memory_gb], [1, 1]);
+  assert.deepEqual(upgraded.runtime, { idle_timeout_ms: 120000, cpus: 1, memory_gb: 1 });
   again.reset();
   assert.equal(restarted.budget.max_delegations, 3);
   assert.equal(again.view().customized, false);

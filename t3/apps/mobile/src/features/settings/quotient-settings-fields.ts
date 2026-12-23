@@ -40,7 +40,11 @@ export const NUMBER_FIELDS = {
   step: field("quota", "step_percent", "count", 1, 100),
   workerIdle: field("workers", "idle_timeout_ms", "minutes", 1000, 3_600_000),
   messages: field("workers", "max_messages", "count", 1, 100),
+  workerCpus: field("workers", "cpus", "count", 1, 64),
+  workerMemory: field("workers", "memory_gb", "count", 1, 256),
   sessionIdle: field("runtime", "idle_timeout_ms", "minutes", 1000, 3_600_000),
+  orchestratorCpus: field("runtime", "cpus", "count", 1, 64),
+  orchestratorMemory: field("runtime", "memory_gb", "count", 1, 256),
 };
 export type NumberKey = keyof typeof NUMBER_FIELDS;
 

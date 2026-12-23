@@ -41,6 +41,27 @@ test('container policy is unprivileged, networkless, bounded and credential-free
   assert.doesNotMatch(args.join(' '), /docker.sock|\.claude|ANTHROPIC|QUOTIENT_TOKEN/);
 });
 
+test('sandboxes get the CPU and memory from Settings, up to what the host has, and nothing else changes', async t => {
+  const dir = await root(t), calls: string[][] = [];
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => {
+    calls.push(args);
+    if (args[0] === 'info') return { ...ok, stdout: `{"cpus":8,"memory":${15.5 * 1024 ** 3}}` };
+    return args[0] === 'image' ? noImage : ok;
+  });
+  const limits = async (uid: number, resources?: object) => {
+    const id = randomUUID();
+    await spawner.action({ action: 'create', uid, id, chat_id: randomUUID(), role: 'worker', workspace: dir, ...(resources ? { resources } : {}) });
+    const args = calls.findLast(args => args[0] === 'run')!;
+    return [...['--cpus', '--memory', '--memory-swap', '--pids-limit', '--tmpfs'].map(flag => args[args.indexOf(flag) + 1])];
+  };
+  assert.deepEqual(await limits(200001), ['1', '1g', '1g', '128', '/tmp:rw,nosuid,nodev,size=256m']);
+  assert.ok(!calls.some(args => args[0] === 'info'));
+  assert.deepEqual(await limits(200002, { cpus: 4, memory_gb: 8 }), ['4', '8g', '8g', '512', '/tmp:rw,nosuid,nodev,size=2048m']);
+  assert.deepEqual(await limits(200003, { cpus: 64, memory_gb: 256 }), ['8', '15g', '15g', '1024', '/tmp:rw,nosuid,nodev,size=3840m']);
+  await assert.rejects(limits(200004, { cpus: 0, memory_gb: 1 }));
+  await spawner.close();
+});
+
 test('spawner uses Docker-assigned volume names and mounts only the selected directory', async t => {
   const dir = await root(t);
   const projects = join(dir, 'projects'), scratch = join(dir, 'scratch');

@@ -24,12 +24,18 @@ export const QuotientSettingsValues = Schema.Struct({
   workers: Schema.Struct({
     idle_timeout_ms: Int(1000, 3_600_000),
     max_messages: Int(1, 100),
+    cpus: Int(1, 64),
+    memory_gb: Int(1, 256),
   }),
   permissions: Schema.Struct({
     default_mode: Schema.Literals(["supervised", "auto-edits", "full-access"]),
     approval_timeout_ms: Int(1000, 600_000),
   }),
-  runtime: Schema.Struct({ idle_timeout_ms: Int(1000, 3_600_000) }),
+  runtime: Schema.Struct({
+    idle_timeout_ms: Int(1000, 3_600_000),
+    cpus: Int(1, 64),
+    memory_gb: Int(1, 256),
+  }),
 });
 export type QuotientSettingsValues = typeof QuotientSettingsValues.Type;
 
