@@ -491,10 +491,18 @@ test('a client with worker sessions gets one card per worker and its activity in
     sink({ type: 'tool', role: 'worker', workerId: worker, name: 'mcp__quotient__exec', input: { command: 'npm test' }, call: 'x' });
     sink({ type: 'tool_result', role: 'worker', workerId: worker, call: 'x', error: false });
     sink({ type: 'usage_total', tokens: 9, workerId: worker, worker_tokens: 412_000 });
+    sink({ type: 'worker_message_queued', workerId: worker, kind: 'redirect', text: 'Run checks' });
+    sink({ type: 'worker_started', id: 'other', model: 'second', brief: { task: 'Review' } });
+    for (const name of ['get_worker_status', 'wait_worker']) {
+      sink({ type: 'tool', role: 'orchestrator', name, call: name, input: { id: worker } });
+      sink({ type: 'tool_result', role: 'orchestrator', call: name, error: false });
+    }
+    sink({ type: 'worker_done', id: 'other', status: 'error', error: 'failed' });
     sink({ type: 'text', role: 'worker', workerId: worker, text: 'All ported.' });
     sink({ type: 'worker_done', id: worker, status: 'ok', summary: 'Looking.All ported.', changedFiles: ['a', 'b'], worker_tokens: 500_000 });
     sink({ type: 'worker_message_delivered', workerId: worker, kind: 'question', text: 'Which files?' });
     sink({ type: 'text', role: 'worker', workerId: worker, text: 'a and b' });
+    sink({ type: 'worker_stop_requested', workerId: worker });
     sink({ type: 'worker_done', id: worker, status: 'cancelled', error: 'Worker stopped', changedFiles: [], worker_tokens: 600_000 });
     sink({ type: 'done', status: 'ok' });
   }) as any;
@@ -505,8 +513,15 @@ test('a client with worker sessions gets one card per worker and its activity in
   const inSession = (id: string) => updates.filter(item => item.sessionId === id).map(item => item.update);
   const cards = (id: string) => inSession(f.id).filter(update => update.toolCallId === id);
   const [first, ...later] = cards(worker);
+  assert.deepEqual(inSession(f.id).flatMap(update => {
+    const moment = update._meta?.['quotient/worker']?.moment;
+    return moment ? [[update.toolCallId, moment.action, moment.tokens]] : [];
+  }), [[worker, 'started', null], [worker, 'started', 412000], [worker, 'redirect', 412000], ['other', 'started', null],
+    ['other', 'failed', null], [worker, 'finished', 500000], [`${worker}:2`, 'question', 500000],
+    [`${worker}:2`, 'stop', 500000], [`${worker}:2`, 'cancelled', 600000]]);
+  assert.equal(inSession(f.id).some(update => update.title === 'Run npm test' || update.rawInput?.id === worker), false);
   assert.equal(first.sessionUpdate, 'tool_call');
-  assert.deepEqual(first._meta['quotient/worker'], { title: 'Port the arenas', model: 'Sonnet 5.6', status: 'running', progress: '0 steps', prompt: 'Port them\n\nContext\nThree files' });
+  assert.deepEqual(first._meta['quotient/worker'], { moment: { sequence: 0, action: 'started', model: 'Sonnet 5.6', tokens: null }, title: 'Port the arenas', model: 'Sonnet 5.6', status: 'running', progress: '0 steps', prompt: 'Port them\n\nContext\nThree files' });
   assert.equal(later.at(-1).status, 'completed');
   assert.equal(later.at(-1)._meta['quotient/worker'].result, '500k tokens · 1 step · 2 files changed\n\nAll ported.');
   const child = inSession(worker);

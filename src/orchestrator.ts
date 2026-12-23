@@ -199,7 +199,7 @@ export class Orchestrator {
       const timer = setTimeout(() => finish(false, 'expired'), kind === 'budget' ? budgetAnswerMs : this.config.permissions.approval_timeout_ms);
       this.approvals.set(approval.id, { turn: t, finish });
       signal.addEventListener('abort', abort, { once: true });
-      this.emit(t, { type: 'approval_required', id: approval.id, kind, detail });
+      this.emit(t, { type: 'approval_required', ...checkpoint, detail });
     });
   }
   approve(chatId: string, id: string, allowed: boolean): void {
@@ -1280,13 +1280,17 @@ export class Orchestrator {
         if (!t.active.has(w) && t.active.size >= t.maxWorkers) throw new HttpError(409, 'Per-chat worker limit reached');
         const message: WorkerMessage = { id: randomUUID(), kind: name === 'ask_worker' ? 'question' : 'redirect', text: args.question ?? args.instruction };
         w.queue.push(message); w.messages++;
-        this.emit(t, { type: 'worker_message_queued', workerId: w.snapshot.id, messageId: message.id, kind: message.kind });
+        this.emit(t, { type: 'worker_message_queued', workerId: w.snapshot.id, messageId: message.id, kind: message.kind, text: message.text });
         if (!t.active.has(w)) { w.snapshot.status = 'ok'; this.driveWorker(t, w, this.model(w.snapshot.model)); }
         return { messageId: message.id, queued: true };
       }
       if (['get_worker_status', 'wait_worker', 'stop_worker'].includes(name)) {
         const w = this.worker(t, args.id);
-        if (name === 'stop_worker') { w.controller.abort(new Error('Worker stopped')); await w.done; }
+        if (name === 'stop_worker') {
+          if (t.active.has(w)) this.emit(t, { type: 'worker_stop_requested', workerId: w.snapshot.id });
+          w.controller.abort(new Error('Worker stopped'));
+          await w.done;
+        }
         // Every check makes the model reread its conversation, so repeated status checks wait as well.
         const polling = name === 'get_worker_status' && w.checkedAt !== undefined && Date.now() - w.checkedAt < this.workerWaitMs;
         if (t.active.has(w) && (name === 'wait_worker' || polling)) {

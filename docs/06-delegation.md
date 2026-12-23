@@ -57,7 +57,7 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 - `redirect_worker(id, instruction)`: new instruction delivered at the next turn boundary.
 - `stop_worker(id)`: stop it; files stay as they are and the snapshot is kept for the report.
 
-**What the user sees.** In T3 each worker is one card with its title, model, tokens, steps and current action. Opening it shows the worker's own conversation: the brief, its tool calls and its text. The bridge does this only for a client that announces `quotient/workerSessions` in its ACP capabilities; others get the worker's rows in the main chat. A question to a finished worker opens a follow-up card. Codex reports tokens only at the end of a call and Qoder reports none, so those cards show steps until then.
+**What the user sees.** In T3 the chat records each worker launch, question, redirect, stop request and outcome. Each line shows the task, model, action, status and measured tokens (— until reported). The latest line updates while the worker runs. Earlier lines keep their recorded values. Open a line to read the brief, messages, tools and report in the worker’s own thread. Waiting and polling add no lines. The bridge does this only for a client that announces `quotient/workerSessions` in its ACP capabilities; others get the worker's rows in the main chat. A question to a finished worker opens a follow-up card. Codex reports tokens only at the end of a call and Qoder reports none, so their token counts can remain unknown.
 
 **Automatic alerts** (pushed like usage notes): no progress for N minutes, the same command failing repeatedly, or the worker's tokens passing its share of the budget. The orchestrator hears about a stuck worker without having to ask.
 

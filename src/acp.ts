@@ -36,7 +36,7 @@ const promptBlocks = z.array(z.discriminatedUnion('type', [
 ])).min(1);
 type AttachedFile = { path: string; name: string };
 /** A worker as T3 shows it: a card in the chat, and its text and tools in a session of their own named by `card`. */
-type WorkerView = { card: string; title: string; model: string; prompt: string; tokens: number; steps: number; current: string; text: string; message: number; round: number; done: boolean; sentAt: number; timer?: NodeJS.Timeout | undefined };
+type WorkerView = { sequence: number; action: string; instruction?: string | undefined; card: string; title: string; model: string; prompt: string; tokens: number; steps: number; current: string; text: string; message: number; round: number; done: boolean; sentAt: number; timer?: NodeJS.Timeout | undefined };
 const workerCardMs = 1500;
 /** A prompt's text, its attached files and the images that fit the limits; `omitted` counts the other images. */
 function promptParts(blocks: z.infer<typeof promptBlocks>): { text: string; images: PromptImage[]; omitted: number; files: AttachedFile[] } {
@@ -77,8 +77,9 @@ export class AcpBridge {
       this.responses.set(id, finish); this.permissionIds.set(String(event.id), id); signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) { abort(); return; }
       const view = approvalView(event.kind, event.detail);
+      const owner = event.workerName ? `Worker · ${event.workerName} · ` : '';
       this.send({ jsonrpc: '2.0', id, method: 'session/request_permission', params: {
-        sessionId, toolCall: { toolCallId: String(event.id), title: view.title, kind: view.kind, status: 'pending', rawInput: { command: view.text }, content: [{ type: 'content', content: { type: 'text', text: view.content } }] },
+        sessionId, toolCall: { toolCallId: String(event.id), title: owner + view.title, kind: view.kind, status: 'pending', rawInput: { command: owner + view.text }, content: [{ type: 'content', content: { type: 'text', text: view.content } }] },
         options: [{ optionId: 'approve', name: 'Approve once', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
       } });
     });
@@ -334,12 +335,20 @@ export class AcpBridge {
     const workerUpdate = (worker: string, status: string, text: string) => toolUpdate(worker, status, `${briefs.get(worker) ?? ''}${text}`);
     const card = (view: WorkerView, status: 'running' | 'completed' | 'failed' | 'cancelled', extra: { initial?: boolean; result?: string } = {}) => {
       clearTimeout(view.timer); view.timer = undefined; view.sentAt = Date.now(); view.done = status !== 'running';
+      if (view.done) {
+        view.sequence++;
+        view.action = status === 'completed' ? 'finished' : status === 'cancelled' ? 'cancelled' : view.action === 'escalated' ? 'escalated' : 'failed';
+        view.instruction = undefined;
+      }
       const stats = workerStats(view);
       this.update(id, {
         sessionUpdate: extra.initial ? 'tool_call' : 'tool_call_update', toolCallId: view.card,
         ...(extra.initial ? { title: view.title, kind: 'other' } : {}),
         status: status === 'running' ? 'in_progress' : status === 'completed' ? 'completed' : 'failed',
-        _meta: { 'quotient/worker': { title: view.title, model: view.model, status, progress: view.current ? `${stats} · ${view.current}` : stats,
+        _meta: { 'quotient/worker': { title: view.title, model: view.model, status,
+          moment: { sequence: view.sequence, action: view.action, tokens: view.tokens || null, model: view.model,
+            ...(view.instruction ? { instruction: view.instruction } : {}) },
+          progress: view.current ? `${stats} · ${view.current}` : stats,
           ...(extra.initial ? { prompt: view.prompt } : {}), ...(extra.result === undefined ? {} : { result: extra.result }) } },
       });
     };
@@ -376,7 +385,8 @@ export class AcpBridge {
           this.showOrchestratorRun(id, run, !runs.has(run.id)); runs.add(run.id);
         }
         if (e.type === 'approval_required') {
-          const task = this.permission(id, e, signal);
+          const owner = views.get(String(e.workerId));
+          const task = this.permission(id, owner ? { ...e, workerName: `${owner.model} · ${owner.title}` } : e, signal);
           permissionTasks.add(task);
           void task.then(() => permissionTasks.delete(task), () => { this.turns.get(id)?.abort(new Error('Permission delivery failed')); });
         }
@@ -386,7 +396,16 @@ export class AcpBridge {
         if (e.type === 'quota_note') this.update(id, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: e.text } });
         const view = views.get(String(e.workerId ?? e.id));
         if (view) {
+          if (!view.done && (e.type === 'worker_message_queued' || e.type === 'worker_stop_requested')) {
+            // Flush throttled usage into the previous row before opening another one.
+            if (view.timer) card(view, 'running');
+            view.sequence++;
+            view.action = e.type === 'worker_stop_requested' ? 'stop' : e.kind === 'question' ? 'question' : 'redirect';
+            view.instruction = typeof e.text === 'string' ? e.text : undefined;
+            card(view, 'running');
+          }
           if (e.type === 'worker_message_delivered' && view.done) {
+            view.sequence = 0; view.action = e.kind === 'question' ? 'question' : 'redirect';
             // A client ignores further updates of a finished card, so follow-up work gets a new one.
             view.round++; view.card = `${String(e.workerId)}:${view.round}`; view.prompt = String(e.text ?? ''); view.current = ''; view.text = ''; view.message = 0;
             if (view.round === 2) view.title += ' · follow-up';
@@ -403,14 +422,15 @@ export class AcpBridge {
             const status = String(e.status), ok = status === 'ok';
             if (typeof e.worker_tokens === 'number') view.tokens = e.worker_tokens;
             view.current = '';
-            const report = ok ? view.text.trim() || String(e.summary ?? '') : String(e.error || e.summary || status);
+            if (status.startsWith('escalated')) view.action = 'escalated';
+            const report = view.action === 'escalated' ? String(e.summary || status) : ok ? view.text.trim() || String(e.summary ?? '') : String(e.error || e.summary || status);
             const stats = workerStats({ ...view, files: Array.isArray(e.changedFiles) ? e.changedFiles.length : 0 });
             card(view, ok ? 'completed' : ['cancelled', 'interrupted'].includes(status) ? 'cancelled' : 'failed', { result: `${stats}\n\n${report}`.trim() });
           }
         }
         if (e.type === 'worker_started' && this.workerSessions) {
           const worker = String(e.id), { task, context } = (e.brief ?? {}) as { task?: unknown; context?: unknown };
-          const started: WorkerView = { card: worker, title: workerTitle(e.title, task), model: String(e.model_name ?? e.model),
+          const started: WorkerView = { sequence: 0, action: 'started', card: worker, title: workerTitle(e.title, task), model: String(e.model_name ?? e.model),
             prompt: `${String(task ?? '')}${context ? `\n\nContext\n${String(context)}` : ''}`, tokens: 0, steps: 0, current: '', text: '', message: 0, round: 1, done: false, sentAt: 0 };
           views.set(worker, started); card(started, 'running', { initial: true });
         } else if (e.type === 'worker_started') {
@@ -430,8 +450,8 @@ export class AcpBridge {
           const calls = tools.get(scope) ?? []; tools.set(scope, calls);
           // Waiting gets no row: the worker's own rows show progress. Nor do a started worker that has a card and the recording of the task.
           // All stay listed so results still match; the last two get a row if they fail.
-          const own = ownToolName(String(e.name)), quiet = own === 'record_task' || (this.workerSessions && /(?:^|__)start_worker$/.test(String(e.name)));
-          const tool = quiet || /(?:^|__)wait_worker$/.test(String(e.name)) ? undefined : randomUUID();
+          const own = ownToolName(String(e.name)), quiet = own === 'record_task' || (this.workerSessions && /(?:^|__)(?:start|ask|redirect|stop)_worker$/.test(String(e.name)));
+          const tool = quiet || /(?:^|__)(?:wait_worker|get_worker_status)$/.test(String(e.name)) ? undefined : randomUUID();
           const named = toolTitle(String(e.name), e.input), title = e.role === 'worker' && !view ? `Worker: ${named}` : named, session = view?.card ?? id;
           calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(quiet ? { hidden: { title, input: e.input } } : {}) });
           if (tool) this.update(session, { sessionUpdate: 'tool_call', toolCallId: tool, title, kind: toolKind(String(e.name), e.input), status: 'in_progress', rawInput: e.input });
