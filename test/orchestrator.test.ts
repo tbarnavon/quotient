@@ -863,3 +863,22 @@ test('routing snapshots evaluation costs per chat without changing the evaluatio
   assert.equal(copied?.relative_cost, 7);
   assert.equal(copied?.relative_cost_basis, 'configured');
 });
+
+test('show_ui persists only validated orchestrator surfaces as replayable text', async t => {
+  const events: Event[] = [];
+  const json = JSON.stringify({ version: '1.0', createSurface: { surfaceId: 'demo',
+    catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+    components: [{ id: 'root', component: 'Text', text: 'Ready' }] } });
+  const s = setup(t, async function* (r) {
+    const show = (json: string) => s.engine.tool(r.mcpToken, 'show_ui', { json });
+    await assert.rejects(show(json.replace('Ready', '<script>')), /plain text/);
+    await assert.rejects(show('x'.repeat(16385)));
+    await show(json);
+    yield { type: 'done' };
+  });
+  await s.engine.turn(s.chat.id, 'show', e => events.push(e));
+  const rendered = events.filter(e => e.type === 'text' && e.role === 'orchestrator');
+  assert.equal(rendered.length, 1);
+  assert.equal(rendered[0].text, '\n\n```a2ui\n' + json + '\n```\n\n');
+  assert.ok(s.store.db.prepare('SELECT 1 FROM events WHERE payload=?').get(JSON.stringify(rendered[0])));
+});

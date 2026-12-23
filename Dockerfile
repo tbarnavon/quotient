@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json ./
 COPY src ./src
+COPY t3/packages/shared/src/a2ui.ts ./t3/packages/shared/src/a2ui.ts
 COPY native ./native
 COPY scripts ./scripts
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev linux-libc-dev && cc -O2 -Wall -Wextra -Werror native/session.c -o /app/quotient-session && cc -O2 -Wall -Wextra -Werror native/git.c -o /app/quotient-git

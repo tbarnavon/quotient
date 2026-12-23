@@ -1,3 +1,4 @@
+import { parseSurface } from "../t3/packages/shared/src/a2ui.js";
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { checkGithubArgs, GitHub, githubGitSchema, githubSchema } from './github.js';
 import { realpath, mkdir, mkdtemp, chmod, chown, lstat, rmdir } from 'node:fs/promises';
@@ -52,6 +53,7 @@ type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string)
 type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; native?: string; nativeWrite?: boolean; failures: Map<string, number> };
 
 export const toolSchemas = {
+  show_ui: z.object({ json: z.string().max(16384) }).strict(),
   // The description only titles the chat row, so no length of it may refuse the command.
   exec: z.object({ command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000), description: z.string().optional().describe('A few words saying what the command does') }).strict(),
   install_packages: z.object({ packages: packageList, reason: z.string().trim().min(1).max(500) }).strict(),
@@ -82,7 +84,7 @@ export const toolSchemas = {
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
 export const workerTools = ['exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
-export const directTools = ['exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
+export const directTools = ['show_ui', 'exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
 /** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image or network access. */
 const evaluationTools = (names: string[]) => names.filter(name => !['github', 'github_git', 'install_packages', 'request_network'].includes(name));
 export const orchestratorTools = [...directTools, 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
@@ -1146,6 +1148,13 @@ export class Orchestrator {
       }
       if (++t.tools > t.budget.max_tool_calls) await this.budget(t, ctx.signal, 'max_tool_calls');
       if (t.tokens >= t.budget.max_tokens) await this.budget(t, ctx.signal);
+      if (name === 'show_ui') {
+        try { parseSurface(args.json); }
+        catch (error) { throw new HttpError(400, (error as Error).message); }
+        const json = JSON.stringify(JSON.parse(args.json));
+        this.emit(t, { type: 'text', role: 'orchestrator', text: '\n\n```a2ui\n' + json + '\n```\n\n' });
+        return { displayed: true };
+      }
       if (name === 'publish_artifact') {
         const artifact = await new Artifacts(this.store).publish(t.chat.id, args.path, ctx.uid);
         this.emit(t, { type: 'artifact', artifact, ...(ctx.worker ? { workerId: ctx.worker.snapshot.id } : {}) });
