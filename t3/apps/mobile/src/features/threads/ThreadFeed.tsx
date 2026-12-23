@@ -1,3 +1,5 @@
+import { AgentForm } from "./AgentForm";
+import { splitSurfaces } from "@t3tools/shared/a2ui";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
@@ -2204,7 +2206,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   }
 
   // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
-  const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+  const hasWideBlock =
+    renderedText.includes("```a2ui") || hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
   const enterAnimated = isFreshTimestamp(message.createdAt);
   const content = (
@@ -2217,20 +2220,29 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     >
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-          <AssistantMarkdownContent
-            markdown={renderedText}
-            environmentId={props.environmentId}
-            citationSource={{ threadId: props.threadId, messageId: message.id }}
-            onCiteAssistantText={props.onCiteAssistantText}
-            markdownStyles={props.markdownStyles}
-            linkHandlers={props.markdownLinkHandlers}
-            reply={message.projectedItem}
-            onUseArtifactTemplate={props.onUseArtifactTemplate}
-            renderImage={props.renderMarkdownImage}
-            skills={props.skills}
-            readAloudId={readAloudId}
-            readAloudReadable={showAssistantMeta}
-          />
+          {splitSurfaces(renderedText).map((part, i) =>
+            typeof part === "string" ? (
+              part ? (
+                <AssistantMarkdownContent
+                  key={i}
+                  markdown={part}
+                  environmentId={props.environmentId}
+                  citationSource={{ threadId: props.threadId, messageId: message.id }}
+                  onCiteAssistantText={props.onCiteAssistantText}
+                  markdownStyles={props.markdownStyles}
+                  linkHandlers={props.markdownLinkHandlers}
+                  reply={message.projectedItem}
+                  onUseArtifactTemplate={props.onUseArtifactTemplate}
+                  renderImage={props.renderMarkdownImage}
+                  skills={props.skills}
+                  readAloudId={readAloudId}
+                  readAloudReadable={showAssistantMeta}
+                />
+              ) : null
+            ) : (
+              <AgentForm key={message.id + ":" + i + ":" + part.surfaceId} surface={part} />
+            ),
+          )}
         </MarkdownImageAvailableWidthContext>
       ) : null}
       <MessageAttachmentList

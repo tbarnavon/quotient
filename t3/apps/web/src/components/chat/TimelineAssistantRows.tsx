@@ -1,3 +1,5 @@
+import { AgentForm } from "./AgentForm";
+import { splitSurfaces } from "@t3tools/shared/a2ui";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -72,42 +74,55 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
           >
-            <ChatMarkdown
-              text={messageText}
-              renderInsights
-              previewMarkdownFences
-              cwd={ctx.markdownCwd}
-              agentDirectories={() => {
-                const { threadRef, markdownCwd } = ctx;
-                const reply = row.projectedItem;
-                if (!threadRef || !reply || !markdownCwd) return [];
-                const items = readThreadTurnItems(threadRef);
-                const visited = agentWorkingDirectories(items, reply, markdownCwd);
-                return [
-                  () => visited,
-                  async () =>
-                    agentDelegateWorktrees(
-                      items,
-                      reply,
-                      [markdownCwd, ...visited],
-                      await readEnvironmentThreadsWithFamily(
-                        threadRef.environmentId,
-                        reply.sourceThreadId,
-                      ),
-                    ),
-                ];
-              }}
-              threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
-              streamingId={row.message.id}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-              skills={ctx.skills}
-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-              onRunShellCommand={ctx.onRunShellCommand}
-              onImageExpand={ctx.onImageExpand}
-              mediaSizes={row.message.mediaSizes}
-            />
+            {splitSurfaces(messageText).map((part, i) =>
+              typeof part === "string" ? (
+                part ? (
+                  <ChatMarkdown
+                    key={i}
+                    text={part}
+                    renderInsights
+                    previewMarkdownFences
+                    cwd={ctx.markdownCwd}
+                    agentDirectories={() => {
+                      const { threadRef, markdownCwd } = ctx;
+                      const reply = row.projectedItem;
+                      if (!threadRef || !reply || !markdownCwd) return [];
+                      const items = readThreadTurnItems(threadRef);
+                      const visited = agentWorkingDirectories(items, reply, markdownCwd);
+                      return [
+                        () => visited,
+                        async () =>
+                          agentDelegateWorktrees(
+                            items,
+                            reply,
+                            [markdownCwd, ...visited],
+                            await readEnvironmentThreadsWithFamily(
+                              threadRef.environmentId,
+                              reply.sourceThreadId,
+                            ),
+                          ),
+                      ];
+                    }}
+                    threadRef={ctx.threadRef ?? undefined}
+                    isStreaming={Boolean(row.message.streaming)}
+                    streamingId={row.message.id}
+                    lineBreaks={shouldPreserveAssistantLineBreaks(part)}
+                    skills={ctx.skills}
+                    headingLevelOffset={MESSAGE_HEADING_LEVEL}
+                    onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+                    onRunShellCommand={ctx.onRunShellCommand}
+                    onImageExpand={ctx.onImageExpand}
+                    mediaSizes={row.message.mediaSizes}
+                  />
+                ) : null
+              ) : (
+                <AgentForm
+                  key={row.message.id + ":" + i + ":" + part.surfaceId}
+                  surface={part}
+                  send={ctx.onSendAppMessage}
+                />
+              ),
+            )}
           </AssistantCitationSource>
         </div>
         {!row.showAssistantMeta &&
