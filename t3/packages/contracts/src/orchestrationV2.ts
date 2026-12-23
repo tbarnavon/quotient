@@ -2406,6 +2406,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("subagent"),
       subagentId: NodeId,
+      workerMoment: Schema.optionalKey(WorkerMoment),
       origin: Schema.Literals(["provider_native", "app_owned"]),
       driver: ProviderDriverKind,
       providerInstanceId: ProviderInstanceId,
@@ -2430,6 +2431,23 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     }),
   ]);
 }
+
+export const WorkerMoment = Schema.Struct({
+  sequence: Schema.Number,
+  action: Schema.Literals([
+    "started",
+    "question",
+    "redirect",
+    "stop",
+    "finished",
+    "failed",
+    "cancelled",
+    "escalated",
+  ]),
+  tokens: Schema.NullOr(Schema.Number),
+  model: Schema.String,
+});
+export type WorkerMoment = typeof WorkerMoment.Type;
 
 export const OrchestrationV2TurnItem = turnItemSchema(Schema.DateTimeUtc);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;

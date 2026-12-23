@@ -1,5 +1,7 @@
+import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  workerMomentLabel,
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -7,6 +9,16 @@ import { type OrchestrationV2SubagentWorkflow } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { resolveSubagentRowPresentation, workflowRail } from "./threadAgentsPresentation";
+
+it("labels worker moments with their recorded status and token count", () => {
+  const moment = { sequence: 0, model: "fixture", tokens: null, action: "started" } as const;
+  expect(workerMomentLabel(moment, "Run checks", mSource)).toBe(
+    "Worker · fixture · Run checks · — tokens · Started · Running",
+  );
+  expect(
+    workerMomentLabel({ ...moment, action: "escalated", tokens: 42 }, "Run checks", mSource),
+  ).toBe("Worker · fixture · Run checks · 42 tokens · Escalated");
+});
 
 const base = {
   title: null,

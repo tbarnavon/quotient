@@ -1988,6 +1988,8 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
           activity.workEntry.questionAnswer !== undefined ||
           (activity.projectedItem.item.type === "notification" && entry.activities.length === 1) ||
           activity.projectedItem.item.type === "handoff" ||
+          (activity.projectedItem.item.type === "subagent" &&
+            activity.projectedItem.item.workerMoment !== undefined) ||
           // A child still working outlives its settled launching run;
           // its group stays visible while any member is live.
           isLiveSubagentTurnItem(activity.projectedItem.item),
@@ -2312,6 +2314,7 @@ function mobileAgentRows(
     if (item.type !== "subagent") continue;
     const live = isLiveSubagentTurnItem(item);
     if (
+      item.workerMoment ||
       item.status === "failed" ||
       item.status === "waiting" ||
       display.childThreadInputs?.some(

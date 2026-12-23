@@ -1,6 +1,7 @@
 import { groupBy } from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import type {
+  WorkerMoment,
   ModelSelection,
   NodeId,
   OrchestrationV2AppThread,
@@ -14,6 +15,31 @@ import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+const workerActions = {
+  started: msg`Started`,
+  question: msg`Question`,
+  redirect: msg`New instructions`,
+  stop: msg`Stop requested`,
+  finished: msg`Finished`,
+  failed: msg`Failed`,
+  cancelled: msg`Cancelled`,
+  escalated: msg`Escalated`,
+};
+
+export function workerMomentLabel(moment: WorkerMoment, title: string, resolve: M) {
+  const tokens = resolve(msg`${{ count: moment.tokens ?? "—" }} tokens`);
+  const action = resolve(workerActions[moment.action]);
+  const running = ["started", "question", "redirect", "stop"].includes(moment.action);
+  return [
+    resolve(msg`Worker`),
+    moment.model,
+    title,
+    tokens,
+    action,
+    ...(running ? [resolve(msg`Running`)] : []),
+  ].join(" · ");
+}
 
 export type RuntimeSubagentStatus =
   | "pending"

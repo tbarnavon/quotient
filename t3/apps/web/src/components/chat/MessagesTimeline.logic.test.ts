@@ -3914,6 +3914,25 @@ describe("live subagents after their parent turn settles", () => {
     },
   );
 
+  it("keeps worker history in order outside a settled turn fold", () => {
+    const rows = rowsFor(
+      (["started", "question", "finished"] as const).map((action, sequence) => ({
+        ...child(action, sequence + 3, "completed", "provider_native"),
+        subagentId: NodeId.make("worker"),
+        childThreadId: ThreadId.make("worker-thread"),
+        workerMoment: { action, sequence, tokens: sequence * 100, model: "fixture" },
+      })),
+    );
+    expect(rows.map((row) => row.id)).toEqual([
+      "user",
+      `turn-fold:${runId}`,
+      "started",
+      "question",
+      "finished",
+      "assistant",
+    ]);
+  });
+
   it("keeps a launch batch visible while any member is still running", () => {
     const rows = rowsFor([child("done", 3, "completed"), child("live", 4, "running")]);
     expect(rows.map((row) => row.id)).toEqual(["user", `turn-fold:${runId}`, "done", "assistant"]);

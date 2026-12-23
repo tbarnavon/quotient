@@ -2108,6 +2108,7 @@ export function deriveMessagesTimelineRows(
       items.push(item);
       const isLive = isLiveSubagentTurnItem(item);
       if (
+        item.workerMoment ||
         item.status === "failed" ||
         item.status === "waiting" ||
         (item.childThreadId && input.subagentRequests?.has(item.childThreadId))
@@ -2745,6 +2746,8 @@ export function deriveMessagesTimelineRows(
         timelineEntry.projectedItem.item.type === "subagent" &&
         previous?.kind === "event" &&
         previous.projectedItem.item.type === "subagent" &&
+        !previous.projectedItem.item.workerMoment &&
+        !timelineEntry.projectedItem.item.workerMoment &&
         previous.projectedItem.item.runId === timelineEntry.projectedItem.item.runId &&
         previous.projectedItem.item.providerTurnId ===
           timelineEntry.projectedItem.item.providerTurnId

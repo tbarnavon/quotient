@@ -1477,7 +1477,7 @@ describe("buildThreadFeed", () => {
       startedAt: "2026-06-20T00:00:01.000Z",
       completedAt: "2026-06-20T00:00:05.000Z",
     };
-    const present = (children: ReadonlyArray<OrchestrationV2TurnItem>) =>
+    const present = (children: ReadonlyArray<OrchestrationV2TurnItem>, hasSubagents = false) =>
       deriveThreadFeedPresentation(
         buildThreadFeed([
           projected(userMessage(), 0),
@@ -1487,6 +1487,11 @@ describe("buildThreadFeed", () => {
         ]),
         latestRun,
         new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        { hasSubagents, toolCallVisibility: "showAll", revealedMessageId: null },
       );
     const visibleSubagentIds = (presented: ReadonlyArray<ThreadFeedEntry>) =>
       presented.flatMap((entry) =>
@@ -1498,6 +1503,15 @@ describe("buildThreadFeed", () => {
             )
           : [],
       );
+
+    const history = (["started", "redirect", "cancelled"] as const).map((action, sequence) => ({
+      ...subagent(action, "2026-06-20T00:00:03.000Z", sequence + 2, "completed"),
+      subagentId: NodeId.make("worker"),
+      workerMoment: { action, sequence, model: "fixture", tokens: sequence * 100 },
+    }));
+    expect(visibleSubagentIds(present(history))).toEqual(["started", "redirect", "cancelled"]);
+
+    expect(visibleSubagentIds(present(history, true))).toEqual(["started", "redirect", "cancelled"]);
 
     const live = present([subagent("item-live", "2026-06-20T00:00:03.000Z", 2, "running")]);
     expect(live.map((entry) => entry.type)).toEqual([

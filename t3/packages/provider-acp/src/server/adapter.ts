@@ -17,6 +17,7 @@ import {
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
+  type WorkerMoment,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
@@ -1007,6 +1008,7 @@ export type AcpSubagentSessionEvent =
     };
 
 export interface AcpAdapterSubagentUpdate {
+  readonly workerMoment?: WorkerMoment & { readonly instruction?: string };
   readonly nativeTaskId: string;
   readonly prompt: string;
   readonly title: string | null;
@@ -2368,6 +2370,7 @@ function acpCompletedTurnShouldTerminalizeTool(
 }
 
 interface ActiveAcpSubagent {
+  workerRow?: Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
   task: OrchestrationV2Subagent;
   readonly rootSessionId: string;
   readonly childThreadId: ThreadId;
@@ -5639,6 +5642,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const turnItemId = existing?.turnItemId ?? providerTurnItemId(nativeTaskId);
           const turnItemOrdinal =
             existing?.turnItemOrdinal ?? (yield* resolveItemOrdinal(context, nativeTaskId));
+          // A worker has one child thread, but each interaction owns a timeline slot.
+          const previous = existing?.workerRow;
+          const moment = update.workerMoment;
+          const changed = moment && previous && previous.workerMoment?.sequence !== moment.sequence;
+          if (changed) {
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver,
+              turnItem: { ...previous, status: "completed", completedAt: now, updatedAt: now },
+            });
+          }
           const taskStatus = update.status;
           const task: OrchestrationV2Subagent = withSubagentParked(
             {
@@ -5806,6 +5820,41 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
 
           yield* flushSubagentAssistant(subagent);
+          if (changed && moment.instruction) {
+            const key = `${nativeTaskId}:instruction:${moment.sequence}`;
+            const instruction = makeSubagentConversationArtifacts({
+              senderThreadId: context.input.threadId,
+              messageId: providerMessageId(key),
+              turnItemId: providerTurnItemId(key),
+              threadId: childThreadId,
+              rootNodeId: childRootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: { driver, nativeId: key, strength: "weak" },
+              role: "user",
+              text: moment.instruction,
+              ordinal: resolveSubagentChildOrdinal(subagent, key),
+              now,
+            });
+            yield* emitProviderEvent({
+              type: "message.updated",
+              driver,
+              message: instruction.message,
+            });
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver,
+              turnItem: instruction.turnItem,
+            });
+          }
+          if (
+            moment &&
+            updateIsTerminal &&
+            update.result &&
+            (!subagent.assistantText || !update.result.endsWith(subagent.assistantText.trim()))
+          ) {
+            yield* emitSubagentAssistant(subagent, update.result, "replace", "report");
+          }
           // A failed child's result explains the failure; it is not the child's reply.
           if (
             taskStatus !== "running" &&
@@ -5867,35 +5916,44 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               completedAt: subagent.task.completedAt,
             },
           });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
+          const key = moment?.sequence ? `${nativeTaskId}:moment:${moment.sequence}` : nativeTaskId;
+          const row: Extract<OrchestrationV2TurnItem, { type: "subagent" }> = {
+            id: moment?.sequence ? providerTurnItemId(key) : turnItemId,
+            ...(moment
+              ? {
+                  workerMoment: {
+                    action: moment.action,
+                    sequence: moment.sequence,
+                    model: moment.model,
+                    tokens: moment.tokens,
+                  },
+                }
+              : {}),
+            threadId: context.input.threadId,
+            runId: subagent.task.runId,
+            nodeId,
+            providerThreadId: context.input.providerThread.id,
+            providerTurnId: subagent.providerTurnId,
+            nativeItemRef: moment ? { ...nativeItemRef, nativeId: key } : nativeItemRef,
+            parentItemId: null,
+            ordinal: moment?.sequence ? yield* resolveItemOrdinal(context, key) : turnItemOrdinal,
+            status: taskStatus,
+            title: subagent.task.title,
+            startedAt: changed ? now : (previous?.startedAt ?? subagent.task.startedAt),
+            completedAt: subagent.task.completedAt,
+            updatedAt: now,
+            type: "subagent",
+            subagentId: subagent.task.id,
+            origin: "provider_native",
             driver,
-            turnItem: {
-              id: turnItemId,
-              threadId: context.input.threadId,
-              runId: subagent.task.runId,
-              nodeId,
-              providerThreadId: context.input.providerThread.id,
-              providerTurnId: subagent.providerTurnId,
-              nativeItemRef,
-              parentItemId: null,
-              ordinal: turnItemOrdinal,
-              status: taskStatus,
-              title: subagent.task.title,
-              startedAt: subagent.task.startedAt,
-              completedAt: subagent.task.completedAt,
-              updatedAt: now,
-              type: "subagent",
-              subagentId: subagent.task.id,
-              origin: "provider_native",
-              driver,
-              providerInstanceId: context.input.modelSelection.instanceId,
-              childThreadId,
-              prompt: subagent.task.prompt,
-              ...(subagent.task.progress === undefined ? {} : { progress: subagent.task.progress }),
-              result,
-            },
-          });
+            providerInstanceId: context.input.modelSelection.instanceId,
+            childThreadId,
+            prompt: subagent.task.prompt,
+            ...(subagent.task.progress === undefined ? {} : { progress: subagent.task.progress }),
+            result,
+          };
+          if (moment) subagent.workerRow = row;
+          yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem: row });
           if (flavor.subagentsOutlivingPrompt !== undefined) {
             const sessionIdle = idleOutlivingSubagents.get(subagent.rootSessionId);
             if (taskStatus === "idle") {

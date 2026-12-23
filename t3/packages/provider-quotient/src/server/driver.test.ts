@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import {
+  OrchestrationV2TurnItemJson,
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -12,7 +13,7 @@ import {
   UsageDay,
 } from "@t3tools/contracts";
 import { makeAcpAdapter } from "@t3tools/provider-acp/server/adapter";
-import { makeAcpContractDriver } from "@t3tools/provider-acp/testing";
+import { makeAcpContractDriver, type FakeAcpRuntimeOptions } from "@t3tools/provider-acp/testing";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -25,6 +26,7 @@ import { QuotientSettings } from "../settings.ts";
 import {
   extractQuotientWorker,
   makeQuotientFlavor,
+  quotientRuntimeInput,
   QuotientDriver,
   QuotientNativeDrivers,
   quotientUsageLimits,
@@ -737,12 +739,12 @@ it("reads a worker card and leaves ordinary tools alone", () => {
   expect(extractQuotientWorker({ toolCallId: "tool-2", data: {} })).toBeUndefined();
 });
 
-AdapterContract.suite(
-  "QuotientAdapter",
+const fixtureDriver = (onPrompt?: FakeAcpRuntimeOptions["onPrompt"]) =>
   makeAcpContractDriver({
     driver: ProviderDriverKind.make("quotient"),
     defaultModel: "fixture-model",
     runtimeDefaults: {
+      ...(onPrompt ? { onPrompt } : {}),
       configOptions: [
         {
           id: "model",
@@ -772,8 +774,104 @@ AdapterContract.suite(
         instanceId: ProviderInstanceId.make("quotient-contract"),
         selfInvocation,
         clientTerminals: { shellCommands: false },
-        flavor: { ...makeQuotientFlavor(), makeRuntime: (input) => Effect.succeed(attach(input)) },
+        flavor: {
+          ...makeQuotientFlavor(),
+          makeRuntime: (input) => Effect.succeed(attach(quotientRuntimeInput(input))),
+        },
       });
     }),
-  }),
+  });
+
+AdapterContract.suite("QuotientAdapter", fixtureDriver());
+
+it.effect("projects live worker updates and reloadable milestones into one child thread", () =>
+  Effect.gen(function* () {
+    const driver = fixtureDriver(
+      Effect.fnUntraced(function* (_, __, controller) {
+        expect(
+          controller.attachedInput().clientCapabilities?._meta?.["quotient/workerSessions"],
+        ).toBe(true);
+        for (const [sequence, action, tokens] of [
+          [0, "started", null],
+          [0, "started", 12],
+          [1, "question", 20],
+          [2, "failed", 31],
+        ] as const) {
+          const failed = action === "failed";
+          yield* controller.emitSessionUpdate({
+            sessionUpdate: tokens === null ? "tool_call" : "tool_call_update",
+            toolCallId: "worker",
+            title: "Check tests",
+            kind: "other",
+            status: failed ? "failed" : "in_progress",
+            _meta: {
+              "quotient/worker": {
+                title: "Check tests",
+                model: "fixture-model",
+                progress: "Checking",
+                status: failed ? "failed" : "running",
+                prompt: "Run tests",
+                moment: {
+                  sequence,
+                  action,
+                  tokens,
+                  model: "fixture-model",
+                  ...(sequence === 1 ? { instruction: "Which tests?" } : {}),
+                },
+                ...(failed ? { result: "Failed checks" } : {}),
+              },
+            },
+          });
+          if (tokens === 12) {
+            yield* controller.emitSessionUpdate(
+              {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Child only" },
+              },
+              "worker",
+            );
+            yield* controller.emitSessionUpdate(
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "check",
+                title: "Inspect file",
+                kind: "read",
+                status: "completed",
+              },
+              "worker",
+            );
+          }
+        }
+        yield* controller.emitText("Parent only");
+        return { stopReason: "end_turn" as const };
+      }),
+    );
+    const { adapter } = yield* driver.basicTurn({ cwd: process.cwd(), model: driver.defaultModel });
+    const harness = yield* AdapterHarness.open(adapter, { model: driver.defaultModel });
+    const thread = yield* harness.ensureThread();
+    const { turn } = yield* thread.turn("Delegate");
+    const items = harness.eventsOf("turn_item.updated").map((event) => event.turnItem);
+    const latest = [...new Map(items.map((item) => [item.id, item])).values()];
+    const rows = latest.flatMap((item) => (item.type === "subagent" ? [item] : []));
+    expect(rows.map((item) => item.workerMoment?.tokens)).toEqual([12, 20, 31]);
+    expect(new Set(rows.map((item) => item.childThreadId)).size).toBe(1);
+    expect(rows.map((item) => item.status)).toEqual(["completed", "completed", "failed"]);
+    const stored = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+    const reload = Schema.decodeUnknownSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+    expect(rows.map((row) => reload(stored(row)))).toEqual(rows);
+    const child = JSON.stringify(latest.filter((item) => item.threadId === rows[0]?.childThreadId));
+    for (const text of [
+      "Run tests",
+      "Child only",
+      "Which tests?",
+      "Failed checks",
+      "worker:tool:check",
+    ]) {
+      expect(child).toContain(text);
+    }
+    expect(harness.assistantText(turn)).toBe("Parent only");
+    expect(
+      latest.filter((item) => item.threadId === turn.threadId).map((item) => item.type),
+    ).toEqual(["subagent", "subagent", "subagent", "assistant_message"]);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );

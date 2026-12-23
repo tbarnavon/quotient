@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
+  WorkerMoment,
   ProviderAuthState,
   ProviderDriverKind,
   ProviderSetupError,
@@ -36,6 +37,7 @@ import {
 import {
   AcpProviderCapabilities,
   makeAcpAdapter,
+  type AcpAdapterRuntimeInput,
   type AcpAdapterFlavor,
   type AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
@@ -139,6 +141,12 @@ const decodeConnection = Schema.decodeUnknownSync(Connection);
 const decodeWorkerCard = Schema.decodeUnknownOption(
   Schema.Struct({
     "quotient/worker": Schema.Struct({
+      moment: Schema.optionalKey(
+        Schema.Struct({
+          ...WorkerMoment.fields,
+          instruction: Schema.optionalKey(Schema.String),
+        }),
+      ),
       title: Schema.String,
       model: Schema.String,
       status: Schema.Literals(["running", "completed", "failed", "cancelled"]),
@@ -337,11 +345,14 @@ export function quotientUsageLimits(
 }
 
 /** The bridge describes each worker on its card and sends the worker's own activity to a session named by the card. */
-export function extractQuotientWorker(tool: AcpToolCallState): AcpAdapterSubagentUpdate | undefined {
+export function extractQuotientWorker(
+  tool: AcpToolCallState,
+): AcpAdapterSubagentUpdate | undefined {
   const card = decodeWorkerCard(tool.data.meta);
   if (Option.isNone(card)) return undefined;
-  const { title, model, status, progress, prompt, result } = card.value["quotient/worker"];
+  const { title, model, status, progress, prompt, result, moment } = card.value["quotient/worker"];
   return {
+    ...(moment ? { workerMoment: moment } : {}),
     nativeTaskId: tool.toolCallId,
     childSessionId: tool.toolCallId,
     prompt: prompt ?? "",
@@ -350,6 +361,17 @@ export function extractQuotientWorker(tool: AcpToolCallState): AcpAdapterSubagen
     status,
     progress,
     result: result ?? null,
+  };
+}
+
+// Only forward metadata. A Quotient worker must use the core's sandbox for files and commands.
+export function quotientRuntimeInput(runtime: AcpAdapterRuntimeInput) {
+  return {
+    ...runtime,
+    mcpServers: [],
+    acpMcpServers: [],
+    httpMcpServers: [],
+    clientCapabilities: { _meta: runtime.clientCapabilities?._meta ?? {} },
   };
 }
 
@@ -809,11 +831,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           ...makeQuotientFlavor(driver),
           makeRuntime: (runtime) =>
             AcpSessionRuntime.make({
-              ...runtime,
-              mcpServers: [],
-              acpMcpServers: [],
-              httpMcpServers: [],
-              clientCapabilities: {},
+              ...quotientRuntimeInput(runtime),
               authenticateOnAuthRequired: false,
               spawn: {
                 command: config.nodePath,

@@ -3,7 +3,10 @@ import { textDirection } from "~/textDirection";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
-import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  projectedSubagentsToRuntime,
+  workerMomentLabel,
+} from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -470,6 +473,7 @@ export function SubagentTurnItemLink({
   return (
     <SubagentTimelineLink
       parentRef={parentRef}
+      workerMoment={background ? undefined : item.workerMoment}
       subagentId={item.subagentId}
       providerInstanceId={item.providerInstanceId}
       origin={item.origin}
@@ -491,6 +495,7 @@ export function SubagentTurnItemLink({
 const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
 function SubagentTimelineLink(props: {
+  readonly workerMoment?: Extract<OrchestrationV2TurnItem, { type: "subagent" }>["workerMoment"];
   readonly background?:
     | {
         readonly prompt: string;
@@ -542,6 +547,23 @@ function SubagentTimelineLink(props: {
       : (remoteOpener?.open ?? null);
   // A task on a connected linked environment opens there, on the main screen only.
   const panel = threadId !== null || remoteOpener?.mode === "linked";
+  if (props.workerMoment) {
+    const label = workerMomentLabel(props.workerMoment, props.title, m);
+    const content = (
+      <span className="whitespace-normal break-words text-xs tabular-nums">{label}</span>
+    );
+    return open ? (
+      <button
+        type="button"
+        className="block w-full py-1 text-start hover:underline focus-visible:outline"
+        {...trigger(open, { panel })}
+      >
+        {content}
+      </button>
+    ) : (
+      content
+    );
+  }
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
   const requests = use(TimelineRowCtx)?.subagentRequests;
