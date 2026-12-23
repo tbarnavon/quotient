@@ -119,6 +119,7 @@ async function main(): Promise<void> {
     await listen(server, config.server.port, config.server.host);
     usageLookup.startQoderRefresh();
     engine.startNativeModelRefresh();
+    engine.startAutomaticModelResearch();
     console.log(`Quotient v0 listening on ${config.server.host}:${config.server.port}`);
     let closing = false;
     const shutdown = async () => {

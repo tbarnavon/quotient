@@ -73,7 +73,7 @@ Each card has a **Block** button. A blocked model leaves the orchestrator's cata
 
 Fills strengths, weaknesses, vision and context size from online sources.
 
-- **Trigger:** no unattended run. When a model is new or was last researched more than 7 days ago, the page shows "research due" and counts it in the badge. I press **Research**. A run covers only what is due; when nothing is, the button is off.
+- **Trigger:** when a model or guide is new or was last researched at least 7 days ago, it counts as due. **Research** runs one due batch. **Automatic model research** in Quotient settings is off by default. When enabled, it uses subscription quota for at most one start every 7 days, even after a failure, cancellation or restart. The server waits if a turn is active or the selected orchestrator subscription is known to be limited. Remaining batches can wait for the next week or be started with **Research**.
 - **One model:** each model row has its own **Research** button. It researches only that model, even if it was researched recently, and leaves guides for a full run.
 - **Recently researched:** a model counts as researched as soon as research proposes findings for it, and a guide as soon as a change is proposed, so a run that fails partway does not redo them.
 - **Who researches:** the button starts an orchestrator run with a research task. The orchestrator chooses the researcher model, because a fixed model may be unavailable or rate-limited. It only chooses among adapters that declare a new `webSearch` capability.
@@ -84,7 +84,7 @@ Fills strengths, weaknesses, vision and context size from online sources.
 
 Docs to update:
 
-- `01` non-goals: "runs only when I ask" still holds; research is started by me.
+- Automatic research is the opt-in exception to the default of running on request.
 - `09`: the weekly knowledge updater stays non-model. Model research is a separate, model-run job that only proposes.
 
 ## Web search (re-enabled)

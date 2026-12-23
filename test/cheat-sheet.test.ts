@@ -20,7 +20,7 @@ function setup(t: any, run: (r: RunRequest) => AsyncIterable<ProviderEvent>, web
   const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch }, run, auth: async () => ({ loggedIn: true, detail: 'test' }) };
   const engine = new Orchestrator(config, store, { claude: provider }, sandbox, 'http://localhost/tools');
   t.after(async () => { await engine.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
-  return { engine, store, dir, root, chat: store.createChat(dir, orchestratorSelection) };
+  return { engine, store, dir, root, config, sandbox, provider, chat: store.createChat(dir, orchestratorSelection) };
 }
 const sonnet = { provider: 'claude', model: 'sonnet' };
 
@@ -236,4 +236,98 @@ test('a research run can hand each model to its own worker, past the chat turn d
   while (s.engine.cheatSheet.lastResearch()?.status === 'running') await new Promise(resolve => setImmediate(resolve));
   assert.equal(started.length, 4);
   assert.equal(s.engine.cheatSheet.lastResearch()?.status, 'ok');
+});
+
+function enableAutomaticResearch(engine: Orchestrator): void {
+  engine.settings.update({ ...engine.settings.view().values, auto_model_research: true });
+}
+
+async function waitForResearch(engine: Orchestrator): Promise<void> {
+  while (engine.cheatSheet.lastResearch()?.status === 'running') {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
+test('automatic research is off by default and starts a due batch when enabled', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23) });
+  const s = setup(t, async function* () { yield { type: 'done' }; });
+  assert.equal(s.engine.settings.view().values.auto_model_research, false);
+  assert.equal(await s.engine.checkAutomaticModelResearch(), false);
+  assert.equal(s.engine.cheatSheet.lastResearch(), undefined);
+
+  enableAutomaticResearch(s.engine);
+  const checks = await Promise.all([s.engine.checkAutomaticModelResearch(), s.engine.checkAutomaticModelResearch()]);
+  assert.deepEqual(checks, [true, false]);
+  await waitForResearch(s.engine);
+  assert.equal(s.engine.cheatSheet.lastResearch()?.status, 'ok');
+});
+
+test('automatic research does not start or claim the week when nothing is due', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23) });
+  const s = setup(t, async function* () { yield { type: 'done' }; });
+  enableAutomaticResearch(s.engine);
+  await s.engine.startResearch();
+  await waitForResearch(s.engine);
+  const last = s.engine.cheatSheet.lastResearch();
+  assert.equal(last?.status, 'ok');
+  assert.equal(await s.engine.checkAutomaticModelResearch(), false);
+  assert.deepEqual(s.engine.cheatSheet.lastResearch(), last);
+  assert.equal(s.engine.cheatSheet.automaticResearchDue(Date.now()), true);
+});
+
+test('a failed automatic start consumes the weekly slot across a restart', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23) });
+  const s = setup(t, async function* () { throw new Error('researcher crashed'); });
+  enableAutomaticResearch(s.engine);
+  assert.equal(await s.engine.checkAutomaticModelResearch(), true);
+  await waitForResearch(s.engine);
+  assert.equal(s.engine.cheatSheet.lastResearch()?.status, 'error');
+  assert.equal(await s.engine.checkAutomaticModelResearch(), false);
+  await s.engine.close();
+
+  const store = new Store(join(s.root, 'state'));
+  const config = { ...s.config, auto_model_research: false };
+  const restarted = new Orchestrator(config, store, { claude: s.provider }, s.sandbox, 'http://localhost/tools');
+  try {
+    assert.equal(restarted.settings.view().values.auto_model_research, true);
+    t.mock.timers.tick(cheatSheetLimits.researchDueMs - 1);
+    assert.equal(await restarted.checkAutomaticModelResearch(), false);
+    t.mock.timers.tick(1);
+    assert.equal(await restarted.checkAutomaticModelResearch(), true);
+    await waitForResearch(restarted);
+  } finally {
+    await restarted.close();
+    store.close();
+  }
+});
+
+test('automatic research waits for user turns and known subscription limits without claiming the week', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 23) });
+  let enter!: () => void, finish!: () => void;
+  const entered = new Promise<void>(resolve => { enter = resolve; });
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  let firstCall = true;
+  const s = setup(t, async function* () {
+    if (firstCall) {
+      firstCall = false;
+      enter();
+      await finished;
+    }
+    yield { type: 'done' };
+  });
+  enableAutomaticResearch(s.engine);
+  const turn = s.engine.turn(s.chat.id, 'user turn', () => {});
+  try {
+    await entered;
+    assert.equal(await s.engine.checkAutomaticModelResearch(), false);
+  } finally {
+    finish();
+    await turn;
+  }
+  s.store.quota({ subscription: 'claude', window: 'five_hour', percent: null, resetsAt: Date.now() + 1000, limited: true, source: 'cli' });
+  assert.equal(await s.engine.checkAutomaticModelResearch(), false);
+  assert.equal(s.engine.cheatSheet.lastResearch(), undefined);
+  t.mock.timers.tick(1001);
+  assert.equal(await s.engine.checkAutomaticModelResearch(), true);
+  await waitForResearch(s.engine);
 });

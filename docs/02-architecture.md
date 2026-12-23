@@ -56,7 +56,7 @@ Based on a feature inventory of T3 Code at commit `fd984a5` (2026-12-18).
 | T3's `delegate_task`, native subagents, `@model` delegation | Replaced by Quotient's orchestrator and worker tools |
 | Multi-model runs (same prompt on several models) | Spends quota several times over |
 | Text generation through API keys (titles, commits, PR text) | Subscription-only: the CLIs do it |
-| Scheduled tasks, Workflows | Spend quota unattended |
+| Scheduled tasks, Workflows | General scheduling is out of scope because it spends quota unattended. Weekly model research is an explicit opt-in and its proposals require approval. |
 | iOS app, Live Activities, iOS Simulator streaming | No iOS |
 | `apps/mobile-nitro`, marketing site, relay/iOS CI | Not needed |
 | Guest links, managed policy, SnapShot, device streaming, outside-agent MCP control (`/mcp`), extra providers (OpenCode, Kiro, Pi, Muse, fx, Grok, Antigravity, ACP), Jira/Linear, 1Password secrets | Not needed for a personal setup |

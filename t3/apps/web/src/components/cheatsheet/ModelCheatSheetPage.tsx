@@ -150,6 +150,11 @@ export function ModelCheatSheetPage() {
           <AppRouteModalClose />
         </header>
         {data ? <ResearchUnavailable sheet={data} canWrite={canWrite} /> : null}
+        {data?.research.automatic ? (
+          <p className="px-4 pb-2 text-muted-foreground text-sm">
+            <T>Automatic model research is on.</T>
+          </p>
+        ) : null}
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
             {target === null ? (

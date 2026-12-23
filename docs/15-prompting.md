@@ -22,7 +22,7 @@ A second tab on the model cheat sheet: **Models | Prompting**. It shows and edit
 | Where | A tab on the cheat sheet page. One sidebar entry, one badge for both tabs |
 | Granularity | One guide per discovered provider, plus an optional addition per model |
 | Scope | Global only. Project specifics stay in cheat-sheet notes |
-| Updates | The cheat-sheet **Research now** run also proposes guide changes. `knowledge_sources` and the fetch updater are removed |
+| Updates | Cheat-sheet research also proposes guide changes, whether started manually or by the opt-in weekly setting. `knowledge_sources` and the fetch updater are removed |
 | Editable | Provider guides, model additions, and `rewrite.md`, `delegate.md`, `routing.md` |
 | Proposals | Research and the orchestrator can propose. Everything they propose stays pending until I approve it, without pausing the chat. My own edits apply at once |
 | User prompt | Unchanged: my prompt reaches the orchestrator as typed. Only worker briefs are rewritten |
@@ -70,7 +70,7 @@ Migration v13. Guides are keyed by provider and native model ID, like the cheat 
 
 ### From research
 
-`research.start` (cheat sheet) also checks guides. A provider guide is **due** when it is new or was last researched more than 7 days ago. Due guides count in the badge.
+`research.start` (cheat sheet) also checks guides. A provider guide is **due** when it is new or was last researched more than 7 days ago. Due guides count in the badge. The opt-in **Automatic model research** setting uses subscription quota and shares the same weekly start limit with model profiles. Guide proposals still wait for approval.
 
 - The researcher gets a second tool, `propose_prompt_guide`.
   - Input: provider, optional model, the full proposed text, at least one https source URL, and the fetch date.

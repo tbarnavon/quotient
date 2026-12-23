@@ -194,7 +194,7 @@ export function QuotientSettingsSection(props: {
     );
   };
   const switchRow = (
-    id: "parallel_enabled" | "native_subagents",
+    id: "parallel_enabled" | "native_subagents" | "auto_model_research",
     title: string,
     description: ReactNode,
     checked: boolean,
@@ -391,6 +391,12 @@ export function QuotientSettingsSection(props: {
       <GroupHeading>
         <T>Advanced</T>
       </GroupHeading>
+      {switchRow(
+        "auto_model_research",
+        gt`Automatic model research`,
+        gt`Research due models and prompting guides automatically, at most once a week. Uses subscription quota.`,
+        values.auto_model_research ?? false,
+      )}
       {numberRow(
         "switch_percent",
         gt`Switch models at (% used)`,

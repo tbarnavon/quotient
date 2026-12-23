@@ -38,6 +38,7 @@ export type QuotientFieldId =
   | QuotientNumberFieldId
   | "default_mode"
   | "parallel_enabled"
+  | "auto_model_research"
   | "native_subagents"
   | "budget_thresholds";
 export type QuotientDrafts = Partial<Record<QuotientFieldId, QuotientDraft>>;
@@ -95,6 +96,8 @@ function writeQuotientField(values: Values, id: QuotientFieldId, value: unknown)
       return { ...values, permissions: { ...permissions, approval_timeout_ms: number } };
     case "parallel_enabled":
       return { ...values, parallelism: { ...parallelism, enabled: value === "true" } };
+    case "auto_model_research":
+      return { ...values, auto_model_research: value === "true" };
     case "native_subagents":
       return { ...values, parallelism: { ...parallelism, native_subagents: value === "true" } };
     case "max_workers":

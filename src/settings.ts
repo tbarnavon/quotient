@@ -12,6 +12,7 @@ import { accessDomains, domainError, networkSources, type NetworkAccess, type Ne
  * here, the database wins. Deployment wiring (paths, ports, binaries, credential folders) stays in the file.
  */
 export const userSettingsSchema = z.object({
+  auto_model_research: z.boolean().optional(),
   budget: z.object({
     max_tokens: z.number().int().min(100).max(100_000_000),
     max_delegations: z.number().int().min(0).max(10),
@@ -37,12 +38,14 @@ export type UserSettings = z.infer<typeof userSettingsSchema>;
 
 export function settingsOf(config: Config): UserSettings {
   return structuredClone({
+    auto_model_research: config.auto_model_research,
     budget: config.budget, quota: config.quota, parallelism: config.orchestrator.parallelism,
     workers: config.workers, permissions: config.permissions, runtime: config.runtime,
   });
 }
 function apply(config: Config, settings: UserSettings): void {
   const next = structuredClone(settings);
+  config.auto_model_research = next.auto_model_research ?? config.auto_model_research;
   config.budget = next.budget; config.quota = next.quota; config.orchestrator.parallelism = next.parallelism;
   config.workers = next.workers; config.permissions = next.permissions; config.runtime = next.runtime;
 }
@@ -67,8 +70,9 @@ export class UserSettingsStore {
   update(raw: unknown) {
     const parsed = userSettingsSchema.safeParse(raw);
     if (!parsed.success) throw new HttpError(400, `Invalid settings: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`);
-    this.store.db.prepare('INSERT INTO server_preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(parsed.data));
-    apply(this.config, parsed.data);
+    const settings = { ...parsed.data, auto_model_research: parsed.data.auto_model_research ?? this.config.auto_model_research };
+    this.store.db.prepare('INSERT INTO server_preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(settings));
+    apply(this.config, settings);
     return this.view();
   }
   reset() {

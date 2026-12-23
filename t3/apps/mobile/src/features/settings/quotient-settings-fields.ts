@@ -102,6 +102,7 @@ export type SettingsChanges = Readonly<
       mode: Mode;
       parallel: boolean;
       subagents: boolean;
+      auto_model_research: boolean;
     }
   >
 >;
@@ -119,6 +120,8 @@ export function applySettingsChanges(saved: Values, changes: SettingsChanges) {
     } else if (key === "parallel" || key === "subagents") {
       const name = key === "parallel" ? "enabled" : "native_subagents";
       values = { ...values, parallelism: { ...values.parallelism, [name]: change } };
+    } else if (key === "auto_model_research") {
+      values = { ...values, auto_model_research: change === true };
     } else if (key === "thresholds") {
       const parsed = parseThresholds(change as string);
       if (parsed === null) continue;

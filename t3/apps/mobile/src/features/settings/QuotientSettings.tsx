@@ -191,7 +191,11 @@ export function QuotientSettings(props: {
       </View>
     );
   };
-  const toggle = (label: string, value: boolean, key: "parallel" | "subagents") => (
+  const toggle = (
+    label: string,
+    value: boolean,
+    key: "parallel" | "subagents" | "auto_model_research",
+  ) => (
     <ThemedSwitch
       accessibilityLabel={label}
       disabled={disabled}
@@ -351,12 +355,22 @@ export function QuotientSettings(props: {
         )}
       </SettingsSection>
       <SettingsSection title={sectionTitle(gt`Advanced`)}>
+        <Row
+          first
+          title={gt`Automatic model research`}
+          description={gt`Research due models and prompting guides automatically, at most once a week. Uses subscription quota.`}
+        >
+          {toggle(
+            gt`Automatic model research`,
+            values.auto_model_research ?? false,
+            "auto_model_research",
+          )}
+        </Row>
         {number(
           "switch",
           gt`Switch models at (% used)`,
           gt`Switch models at`,
           gt`Paid models whose quota is used past this are skipped. Free models are never skipped for credits.`,
-          { first: true },
         )}
         {number(
           "step",

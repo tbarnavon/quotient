@@ -40,6 +40,7 @@ export const configSchema = z.object({
     host: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
     port: z.number().int().min(1).max(65535).default(4317),
   }).strict().default({ host: '127.0.0.1', port: 4317 }),
+  auto_model_research: z.boolean().default(false),
   orchestrator: z.object({
     provider: executionProvider.optional(),
     model: z.string().default('claude-opus'),

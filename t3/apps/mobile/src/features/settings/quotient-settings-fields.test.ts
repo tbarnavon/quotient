@@ -22,6 +22,14 @@ const saved: QuotientSettingsValues = {
 const isValid = Schema.is(QuotientSettingsValues);
 
 describe("quotient settings fields", () => {
+  it("saves the optional automatic research setting", () => {
+    expect(isValid(saved)).toBe(true);
+    const { values, included } = applySettingsChanges(saved, { auto_model_research: true });
+    expect(values.auto_model_research).toBe(true);
+    expect(included).toEqual({ auto_model_research: true });
+    expect(applySettingsChanges(values, { auto_model_research: false }).values.auto_model_research).toBe(false);
+  });
+
   it("keeps each field's bounds equal to the schema's", () => {
     for (const key of Object.keys(NUMBER_FIELDS) as NumberKey[]) {
       const { min, max, set } = NUMBER_FIELDS[key];

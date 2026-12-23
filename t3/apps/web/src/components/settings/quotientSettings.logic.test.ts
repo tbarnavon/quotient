@@ -23,6 +23,13 @@ const saved: QuotientSettingsValues = {
 };
 
 describe("Quotient settings drafts", () => {
+  it("saves the optional automatic research setting", () => {
+    expect(Schema.is(QuotientSettingsValues)(saved)).toBe(true);
+    const enabled = applyQuotientDrafts(saved, { auto_model_research: { text: "true" } }).values;
+    expect(enabled.auto_model_research).toBe(true);
+    expect(applyQuotientDrafts(enabled, { auto_model_research: { text: "false" } }).values.auto_model_research).toBe(false);
+  });
+
   it("saves valid fields with the saved value for invalid ones", () => {
     const result = applyQuotientDrafts(saved, {
       max_workers: { text: "40" },

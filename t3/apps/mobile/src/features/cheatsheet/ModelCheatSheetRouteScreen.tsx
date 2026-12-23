@@ -145,6 +145,9 @@ function Research({
   const failed = !research.running && last !== null && last.status !== "ok";
   return (
     <View className="gap-2">
+      {research.automatic ? (
+        <Text className="text-muted-foreground">{gt`Automatic model research is on.`}</Text>
+      ) : null}
       <Text className="font-t3-medium text-foreground">
         {research.running
           ? gt`Research is running. Findings will appear here.`

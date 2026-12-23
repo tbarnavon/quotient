@@ -153,6 +153,7 @@ export const ModelCheatSheet = Schema.Struct({
     researchDueDays: Count,
   }),
   research: Schema.Struct({
+    automatic: Schema.optionalKey(Schema.Boolean),
     dueModels: Count,
     running: Schema.Boolean,
     blockedReason: Schema.NullOr(Schema.String),

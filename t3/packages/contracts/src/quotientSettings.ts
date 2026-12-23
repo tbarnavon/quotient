@@ -5,6 +5,7 @@ const Int = (minimum: number, maximum: number) =>
 
 /** Behaviour the Quotient core lets the operator tune; deployment wiring stays in quotient.yaml. */
 export const QuotientSettingsValues = Schema.Struct({
+  auto_model_research: Schema.optionalKey(Schema.Boolean),
   budget: Schema.Struct({
     max_tokens: Int(100, 100_000_000),
     max_delegations: Int(0, 10),

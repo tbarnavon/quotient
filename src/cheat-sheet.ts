@@ -227,6 +227,16 @@ export class ModelCheatSheet {
       ON CONFLICT(provider,model) DO UPDATE SET researched_at=excluded.researched_at`);
     for (const key of keys) statement.run(key.provider, key.model, at);
   }
+  automaticResearchDue(now: number): boolean {
+    const row = this.db.prepare("SELECT value FROM server_preferences WHERE key='automatic_model_research_started_at'").get();
+    return !row || now - Number(row.value) >= cheatSheetLimits.researchDueMs;
+  }
+  claimAutomaticResearch(now: number): boolean {
+    const result = this.db.prepare(`INSERT INTO server_preferences(key,value) VALUES('automatic_model_research_started_at',?)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(server_preferences.value AS INTEGER)<=?`)
+      .run(String(now), now - cheatSheetLimits.researchDueMs);
+    return result.changes === 1;
+  }
   lastResearch(): ResearchRun | undefined {
     const value = this.db.prepare("SELECT value FROM server_preferences WHERE key='model_research_run'").get()?.value;
     try { return typeof value === 'string' ? JSON.parse(value) as ResearchRun : undefined; } catch { return undefined; }
