@@ -13,7 +13,11 @@ import {
   savedConnectionsByIdAtom,
 } from "../../state/use-remote-environment-registry";
 import { configurePrivateAndroidPush, supportsPrivateAndroidPush } from "./androidNotifications";
-import { registerPrivateAndroidPush } from "./privatePushRegistration";
+import {
+  registerPrivateAndroidPush,
+  removePrivatePushRelay,
+  syncPrivatePushRelay,
+} from "./privatePushRegistration";
 
 const channelId = "quotient-private-runs";
 
@@ -52,19 +56,20 @@ const connectedAtom = Atom.make((get) =>
 export function installPrivateAndroidPush(): () => void {
   if (!supportsPrivateAndroidPush()) return () => {};
   let disposed = false;
+  let initialized = false;
   let connected = new Set<EnvironmentId>();
   let saved = new Set<EnvironmentId>();
   const sync = async (ids: Iterable<EnvironmentId>, observedToken?: string) => {
     const environments = [...ids];
-    if (!environments.length) return;
     try {
       const { granted } = await Notifications.getPermissionsAsync();
       const token = granted
         ? (observedToken ?? (await Notifications.getDevicePushTokenAsync()).data)
         : null;
       if (disposed || (granted && typeof token !== "string")) return;
-      await Promise.all(
-        environments
+      await Promise.all([
+        ...(typeof token === "string" ? [syncPrivatePushRelay(token, [...connected], saved)] : []),
+        ...environments
           .filter((id) => saved.has(id))
           .map((id) =>
             registerPrivateAndroidPush(
@@ -72,7 +77,7 @@ export function installPrivateAndroidPush(): () => void {
               typeof token === "string" ? { action: "refresh", token } : { action: "disable" },
             ),
           ),
-      );
+      ]);
     } catch {
       // Registration can retry on reconnect, token rotation, or the next foreground return.
     }
@@ -84,13 +89,17 @@ export function installPrivateAndroidPush(): () => void {
       ),
     );
     for (const id of saved) {
-      if (!currentSaved.has(id)) configurePrivateAndroidPush(id, false);
+      if (!currentSaved.has(id)) {
+        configurePrivateAndroidPush(id, false);
+        void removePrivatePushRelay(id);
+      }
     }
     saved = currentSaved;
     const currentConnected = new Set(appAtomRegistry.get(connectedAtom));
     const added = [...currentConnected].filter((id) => !connected.has(id));
     connected = currentConnected;
-    if (AppState.currentState === "active") void sync(added);
+    if (AppState.currentState === "active" && (!initialized || added.length)) void sync(added);
+    initialized = true;
   };
   const stopConnected = appAtomRegistry.subscribe(connectedAtom, update);
   const stopSaved = appAtomRegistry.subscribe(savedConnectionsByIdAtom, update);

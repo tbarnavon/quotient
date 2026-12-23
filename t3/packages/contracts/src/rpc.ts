@@ -1497,6 +1497,12 @@ export const PrivateAndroidPushInput = Schema.Union([
     action: Schema.Literals(["enable", "refresh"]),
     token: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
   }),
+  Schema.Struct({
+    action: Schema.Literal("enableRelay"),
+    senderId: Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)),
+    senderKey: Schema.String.check(Schema.isPattern(/^qrs_[A-Za-z0-9_-]{43}$/)),
+    alertKey: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)),
+  }),
 ]);
 export type PrivateAndroidPushInput = typeof PrivateAndroidPushInput.Type;
 
@@ -1507,7 +1513,11 @@ export class PrivateAndroidPushError extends Schema.TaggedError<PrivateAndroidPu
 
 const WsServerPrivateAndroidPushRpc = Rpc.make(WS_METHODS.serverPrivateAndroidPush, {
   payload: PrivateAndroidPushInput,
-  success: Schema.Struct({ available: Schema.Boolean, enabled: Schema.Boolean }),
+  success: Schema.Struct({
+    available: Schema.Boolean,
+    enabled: Schema.Boolean,
+    relayUrl: Schema.optional(Schema.String),
+  }),
   error: Schema.Union([PrivateAndroidPushError, EnvironmentAuthorizationError]),
 });
 

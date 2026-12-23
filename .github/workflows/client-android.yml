@@ -28,6 +28,9 @@ concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}-${{ inputs.architectures || 'arm64-v8a' }}
   cancel-in-progress: true
 
+env:
+  QUOTIENT_PUSH_RELAY_URL: ${{ vars.QUOTIENT_PUSH_RELAY_URL }}
+
 jobs:
   build:
     name: Android test APK
@@ -114,3 +117,6 @@ jobs:
           path: t3/apps/mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Test the native notification code
+        working-directory: t3/apps/mobile/android
+        run: ./gradlew :t3-agent-notifications:testReleaseUnitTest --no-daemon --max-workers=2 --build-cache

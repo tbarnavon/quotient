@@ -38,6 +38,14 @@ class T3AgentNotificationsModule : Module() {
       appContext.reactContext?.let { AgentNotifications.configurePrivatePush(it, environment, scheme) }
     }
 
+    Function("relayPushRegistrations") {
+      RelayAlertStore.registrations(requireNotNull(appContext.reactContext))
+    }
+
+    Function("setRelayPushRegistration") { environment: String, sender: String?, device: String?, key: String? ->
+      RelayAlertStore.set(requireNotNull(appContext.reactContext), environment, sender, device, key)
+    }
+
     Function("openLiveUpdateSettings") {
       val context = appContext.reactContext
       if (context == null || Build.VERSION.SDK_INT < 36) {

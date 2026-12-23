@@ -6,23 +6,17 @@
 
 The phone gets an alert when a run needs approval, finishes or is blocked, and when a quota that needs a manual resume resets. It is off until you set it up. Not yet tested on a real device.
 
-## How it works
+## Use a push relay
 
-1. The app asks Google for a device token and gives it to the paired server.
-2. The server watches its own events and queues an alert, which survives a restart.
-3. It sends the alert through Firebase Cloud Messaging (FCM), in your own Firebase project.
-4. The app shows its own text and opens the thread over its normal connection.
+With a maintainer-published APK built for a relay, set `QUOTIENT_PUSH_RELAY_URL` in your server's Compose `.env` to the same HTTPS URL and restart the client service with `docker compose up --detach client`. In the app, open **Settings → Notifications**, switch on the environment, and allow notifications. This setup needs Google Play services on the phone and uses the relay operator's Firebase project.
 
-Google sees the kind of alert and the thread, environment and request IDs. It never sees prompts, replies or project names. An alert is dropped when it is no longer useful: 5 minutes for an approval, 15 for a finished or blocked run, an hour for a quota reset. Unpairing a device stops its alerts.
+No hosted relay exists yet. To run your own relay, configure its Firebase project and build the APK with that project's `google-services.json`. Set the Android workflow's repository variable `QUOTIENT_PUSH_RELAY_URL` to the relay URL, or set that environment variable when building locally.
 
-Two files connect the pieces, both from the same Firebase project:
+The paired server queues alerts and encrypts the event kind and routing IDs for the phone. The relay forwards ciphertext through Firebase Cloud Messaging (FCM). The phone supplies the notification text and opens the thread over its paired connection. Prompts, replies, and project names stay within the paired environment. Alerts expire after 5 minutes for an approval, 15 minutes for a finished or blocked run, and an hour for a quota reset.
 
-| File | Used by | Secret? |
-|---|---|---|
-| `google-services.json` | The Android build | No, it ships inside the APK |
-| Service-account key | The server | **Yes**, it can send messages in your project |
+## Alternative: Use your own Firebase project directly
 
-## Setup
+If the relay addresses do not match or no relay is configured, the app can register directly with a server that has an FCM service-account key. Google receives the event kind and routing IDs on this route.
 
 **1. Firebase project.** In the [Firebase console](https://console.firebase.google.com/), create a project (Analytics is not needed). Add an Android app with the package name `dev.quotient.app` and download `google-services.json`.
 
@@ -54,7 +48,7 @@ Only the `client` service mounts it, read-only. Sandboxes and the orchestrator n
 | The app or log says | Cause |
 |---|---|
 | Private Android push is unavailable in this build | The APK was built without `google-services.json` |
-| Private push is unavailable on this server | `QUOTIENT_FCM_KEY_FILE` is not set, or the key cannot be read |
+| Private push is unavailable on this server | The relay URL does not match the APK and the server has no readable FCM key |
 | `Could not load private Android push credentials` in the `client` log | The file is not a service-account key |
 | Compose says the bind source path does not exist | The path in `QUOTIENT_FCM_KEY_FILE` is wrong |
 | Switched on, but nothing arrives | The two files are from different projects, or the phone has no Google Play services |

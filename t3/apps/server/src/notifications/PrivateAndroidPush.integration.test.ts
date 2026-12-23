@@ -1,3 +1,4 @@
+import { createDecipheriv } from "node:crypto";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -42,6 +43,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PrivateAndroidPush from "./PrivateAndroidPush.ts";
+import { encryptRelayAlert } from "./PrivatePushRelay.ts";
 
 const persistence = makePersistenceLayers();
 const environmentId = EnvironmentId.make("push-environment");
@@ -151,6 +153,36 @@ it.effect(
         expect(
           yield* push.registration(client.sessionId, { action: "enable", token: "device-token" }),
         ).toEqual({ available: true, enabled: true });
+        const dualConfig = Layer.mergeAll(
+          Layer.succeed(HttpClient.HttpClient, http),
+          Layer.succeed(PrivateAndroidPush.FirebaseAccessToken, () =>
+            Effect.succeed("fixture-access-token"),
+          ),
+          ConfigProvider.layer(ConfigProvider.fromUnknown({
+            QUOTIENT_FCM_CREDENTIALS_FILE: credentials,
+            QUOTIENT_PUSH_RELAY_URL: "https://relay.example",
+          })),
+        );
+        const dual = Context.get(
+          yield* Layer.build(PrivateAndroidPush.layerService.pipe(Layer.provide(dualConfig))),
+          PrivateAndroidPush.PrivateAndroidPush,
+        );
+        const senderId = "e764837b-5ddd-4db4-bd52-a55afacf4a18";
+        expect((yield* dual.registration(client.sessionId, {
+          action: "enableRelay",
+          senderId,
+          senderKey: "qrs_" + "A".repeat(43),
+          alertKey: "A".repeat(43),
+        })).enabled).toBe(true);
+        yield* dual.registration(client.sessionId, { action: "refresh", token: "device-token" });
+        expect(yield* sql`SELECT token, sender_id FROM quotient_push_devices`).toEqual([
+          { token: null, sender_id: senderId },
+        ]);
+        yield* dual.registration(client.sessionId, { action: "enable", token: "device-token" });
+        expect(yield* sql`SELECT token, sender_id, sender_key, alert_key FROM quotient_push_devices`).toEqual([
+          { token: "device-token", sender_id: null, sender_key: null, alert_key: null },
+        ]);
+
         yield* sink.write({
           events: [
             threadCreatedEvent("push-approval-thread-created", makeThread(approvalThread, now)),
@@ -298,3 +330,123 @@ it.effect(
       }).pipe(Effect.scoped);
     }).pipe(Effect.provide(dependencies)),
 );
+
+it.effect("uses relay-only registrations and applies relay retry and removal responses", () =>
+  Effect.gen(function* () {
+    const start = Date.parse("2026-01-01T10:00:00Z");
+    yield* TestClock.setTime(start);
+    const sessions = yield* SessionStore.SessionStore;
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const client = yield* sessions.issue({
+      scopes: [AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
+    });
+    const relayUrl = "http://127.0.0.1:8080";
+    const key = Buffer.alloc(32, 7);
+    const relay = {
+      action: "enableRelay",
+      senderId: "e764837b-5ddd-4db4-bd52-a55afacf4a18",
+      senderKey: "qrs_" + "A".repeat(43),
+      alertKey: key.toString("base64url"),
+    } as const;
+    const delivered: Record<string, unknown>[] = [];
+    let status = 503;
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        expect(request.url).toBe(relayUrl + "/v1/messages");
+        expect(request.headers.authorization).toBe("Bearer " + relay.senderKey);
+        if (request.body._tag !== "Uint8Array") throw new Error("Missing relay message");
+        const message = JSON.parse(new TextDecoder().decode(request.body.body));
+        expect(Object.keys(message).sort()).toEqual(["payload", "ttl", "urgent"]);
+        expect(message.urgent).toBe(true);
+        const encrypted = Buffer.from(message.payload, "base64url");
+        expect((encrypted.length - 28) % 512).toBe(0);
+        const decipher = createDecipheriv("aes-256-gcm", key, encrypted.subarray(0, 12));
+        decipher.setAAD(Buffer.from(relay.senderId));
+        decipher.setAuthTag(encrypted.subarray(-16));
+        const json = Buffer.concat([decipher.update(encrypted.subarray(12, -16)), decipher.final()]);
+        delivered.push(JSON.parse(json.toString()));
+        return HttpClientResponse.fromWeb(request, new Response(null, {
+          status, headers: { "Retry-After": "90" },
+        }));
+      }),
+    );
+    const useRelay = Layer.mergeAll(
+      ConfigProvider.layer(ConfigProvider.fromUnknown({ QUOTIENT_PUSH_RELAY_URL: relayUrl })),
+      Layer.succeed(HttpClient.HttpClient, http),
+    );
+    const push = Context.get(
+      yield* Layer.build(PrivateAndroidPush.layerService.pipe(Layer.provide(useRelay))),
+      PrivateAndroidPush.PrivateAndroidPush,
+    );
+    const job = (name: string) => Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const thread = ThreadId.make(`thread-${name}`);
+      yield* sink.write({ events: [
+        threadCreatedEvent(`create-${name}`, makeThread(thread, now)),
+        runEvent(`finish-${name}`, "run.updated", makeRun(thread, RunId.make(name), now)),
+      ] });
+    });
+    expect(push.available).toBe(true);
+    expect(yield* push.registration(client.sessionId, { action: "status" })).toEqual({
+      available: false, enabled: false, relayUrl,
+    });
+    expect((yield* push.registration(client.sessionId, relay)).enabled).toBe(true);
+    yield* job("first");
+    yield* push.sweep;
+    expect(delivered).toEqual([{
+      t3_kind: "quotient_private_push",
+      eventId: "run:first",
+      kind: "completed",
+      environmentId,
+      threadId: "thread-first",
+      expiresAt: start + 900_000,
+    }]);
+    expect(yield* sql`SELECT retry_at FROM quotient_push_deliveries`).toEqual([{ retry_at: start + 90_000 }]);
+    yield* TestClock.adjust("89 seconds");
+    yield* push.sweep;
+    expect(delivered).toHaveLength(1);
+    // A proxy's answer while the relay restarts.
+    status = 502;
+    yield* TestClock.adjust("1 seconds");
+    yield* push.sweep;
+    expect(delivered).toHaveLength(2);
+    status = 400;
+    yield* TestClock.adjust("90 seconds");
+    yield* push.sweep;
+    expect(delivered).toHaveLength(3);
+    yield* TestClock.adjust("90 seconds");
+    yield* push.sweep;
+    expect(delivered).toHaveLength(3);
+    for (const rejection of [401, 410]) {
+      status = rejection;
+      yield* push.registration(client.sessionId, relay);
+      yield* job(`rejection-${rejection}`);
+      yield* push.sweep;
+      expect((yield* push.registration(client.sessionId, { action: "status" })).enabled).toBe(false);
+      yield* TestClock.adjust("16 minutes");
+    }
+    yield* push.registration(client.sessionId, relay);
+    yield* job("revoked");
+    yield* sessions.revoke(client.sessionId);
+    yield* push.sweep;
+    expect(yield* sql`SELECT session_id FROM quotient_push_devices`).toEqual([]);
+    expect(delivered).toHaveLength(5);
+  }).pipe(Effect.provide(dependencies)),
+);
+
+it("matches the Android relay AES-GCM test vector", () => {
+  const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
+  const nonce = Buffer.from(Array.from({ length: 12 }, (_, i) => i));
+  const data = { eventId: "run:vector", expiresAt: 1767262500000 };
+  expect(encryptRelayAlert(data, "00000000-0000-0000-0000-000000000001", key, nonce)).toBe(
+    "AAECAwQFBgcICQoLPCCzbaCLtlLpY62pw5wWV_Wz5ECfCX1QGgKd9XQbZcFAZIzGnvYkr0aSTdi4txgI3iRArXr2g_of" +
+    "two5OMPVztAc5lrz8QZBPHSKTs-vLsgYqulCVkNzSN3dvuxY0Jmt69h5xoRh6Dq-PB6SaFUBX5pHQovD5QW6bd937aLG" +
+    "Ti6bciDmlPfrcyjBaIEd-mziFtTDFRUxs2qsf8hX2vLJzrO3vjXJ3-xeh0P92v-gppu97uoCq4tTnEX_4OdR5ZfTM2yq" +
+    "2i399ukXdvPGmmH5pMFe2FYdIJrRUbG652For9pjA_SPxgAjBXJnmCiVMVxxiLOZVb0QqYU3S0dTq7xioTTx0rC9-mge" +
+    "V_9SJ5cNGir6lOrtoKuhj1EPTXEq1JprISP-aJrl7jeyHBp6KrWA87jqe35ptO83uBE9NrcdZcnptV8Kq0BYyYPAWwB9" +
+    "8z1Cszr3pLw0pShpg1hGrZFo33kP2fmldFLrAI-EA7eVQgik3T9ZztEg4b_FFPz8d3kShaPg-acn8_yBUN5fHmAyp8Ir" +
+    "TJu_AHL0HTD-Zm3Gm3Y5WndL4_FxUoCY_HLf2JCFfUtkMjyjAMXHmcPNpos_WFpajv2Od59dyzrAd9G09XFJqkty47o-" +
+    "HGPlmpAx36aUOc8JIbez_-5xiiStyIzNoLCM8bodjsEAlyKxfefIczw0QRocQDmQ_mouwDMNO9Wb",
+  );
+});

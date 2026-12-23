@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -31,6 +32,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
+import { encryptRelayAlert, pushRelayUrl } from "./PrivatePushRelay.ts";
 
 const credentials = Schema.fromJsonString(
   Schema.Struct({
@@ -90,7 +92,14 @@ type Job = {
   readonly due_at: number;
   readonly expires_at: number;
 };
-type Device = { readonly session_id: AuthSessionId; readonly token: string };
+type Device = {
+  readonly session_id: AuthSessionId;
+  readonly token: string | null;
+  readonly relay_url: string | null;
+  readonly sender_id: string | null;
+  readonly sender_key: string | null;
+  readonly alert_key: string | null;
+};
 
 export function privatePushJob(event: OrchestrationV2DomainEvent): Job | null {
   if (event.cleanup) return null;
@@ -183,7 +192,7 @@ export class PrivateAndroidPush extends Context.Service<
     readonly registration: (
       session: AuthSessionId,
       input: PrivateAndroidPushInput,
-    ) => Effect.Effect<{ available: boolean; enabled: boolean }, PrivateAndroidPushError>;
+    ) => Effect.Effect<{ available: boolean; enabled: boolean; relayUrl?: string }, PrivateAndroidPushError>;
     readonly sweep: Effect.Effect<void, PrivateAndroidPushError>;
   }
 >()("quotient-t3/notifications/PrivateAndroidPush") {}
@@ -217,36 +226,69 @@ const make = Effect.gen(function* () {
   const authorize = yield* FirebaseAccessToken;
   const accessToken = account ? authorize(account) : null;
 
+  const configuredRelay = yield* Config.String("QUOTIENT_PUSH_RELAY_URL").pipe(
+    Config.withDefault(""),
+  );
+  const relayUrl = pushRelayUrl(configuredRelay);
+  if (configuredRelay.trim() && !relayUrl)
+    yield* Effect.logWarning("QUOTIENT_PUSH_RELAY_URL is not an HTTPS address; the relay is off");
+  // Keep the legacy availability flag tied to direct delivery.
+  const status = (enabled: boolean) => ({
+    available: accessToken !== null,
+    enabled,
+    ...(relayUrl ? { relayUrl } : {}),
+  });
+
   const registration = Effect.fn("PrivateAndroidPush.registration")(
     function* (session: AuthSessionId, input: PrivateAndroidPushInput) {
       if (input.action === "disable") {
         yield* sql`DELETE FROM quotient_push_devices WHERE session_id = ${session}`;
-        return { available: accessToken !== null, enabled: false };
+        return status(false);
       }
-      if (!accessToken) return { available: false, enabled: false };
-      if (input.action === "enable" || input.action === "refresh") {
+      if (input.action === "enableRelay") {
+        if (!relayUrl) return status(false);
         const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
         const latest = yield* store.latestAgentSequence();
-        return yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const [current] = yield* sql<{
-              token: string | null;
-            }>`SELECT token FROM quotient_push_devices WHERE session_id = ${session}`;
-            if (!current && input.action === "refresh") return { available: true, enabled: false };
-            if (current?.token === input.token) return { available: true, enabled: true };
-            yield* sql`INSERT OR IGNORE INTO quotient_push_cursor VALUES (1, ${latest})`;
-            yield* sql`DELETE FROM quotient_push_devices WHERE token = ${input.token} AND session_id <> ${session}`;
-            yield* sql`
-            INSERT INTO quotient_push_devices VALUES (${session}, ${input.token}, ${now})
-            ON CONFLICT(session_id) DO UPDATE SET token = excluded.token
+        yield* sql.withTransaction(Effect.gen(function* () {
+          yield* sql`INSERT OR IGNORE INTO quotient_push_cursor VALUES (1, ${latest})`;
+          yield* sql`
+            INSERT INTO quotient_push_devices
+              (session_id, token, enabled_at, relay_url, sender_id, sender_key, alert_key)
+            VALUES (${session}, NULL, ${now}, ${relayUrl}, ${input.senderId}, ${input.senderKey}, ${input.alertKey})
+            ON CONFLICT(session_id) DO UPDATE SET token = NULL, relay_url = excluded.relay_url,
+              sender_id = excluded.sender_id, sender_key = excluded.sender_key, alert_key = excluded.alert_key
           `;
-            return { available: true, enabled: true };
-          }),
+        }));
+        return status(true);
+      }
+      if (input.action !== "enable" && input.action !== "refresh") {
+        if (!accessToken && !relayUrl) return status(false);
+        const [device] = yield* sql<Device>`SELECT * FROM quotient_push_devices WHERE session_id = ${session}`;
+        return status(
+          !!device && (device.sender_id ? !!relayUrl && device.relay_url === relayUrl : !!accessToken),
         );
       }
-      const devices =
-        yield* sql<Device>`SELECT session_id, token FROM quotient_push_devices WHERE session_id = ${session}`;
-      return { available: true, enabled: devices.length !== 0 };
+      if (!accessToken) return status(false);
+      const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+      const latest = yield* store.latestAgentSequence();
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const [current] = yield* sql<Device>`SELECT * FROM quotient_push_devices WHERE session_id = ${session}`;
+          if (input.action === "refresh" && (!current || current.sender_id)) {
+            return status(!!current && !!relayUrl && current.relay_url === relayUrl);
+          }
+          if (current?.token === input.token) return status(true);
+          yield* sql`INSERT OR IGNORE INTO quotient_push_cursor VALUES (1, ${latest})`;
+          yield* sql`DELETE FROM quotient_push_devices WHERE token = ${input.token} AND session_id <> ${session}`;
+          yield* sql`
+            INSERT INTO quotient_push_devices (session_id, token, enabled_at)
+            VALUES (${session}, ${input.token}, ${now})
+            ON CONFLICT(session_id) DO UPDATE SET token = excluded.token, relay_url = NULL,
+              sender_id = NULL, sender_key = NULL, alert_key = NULL
+          `;
+          return status(true);
+        }),
+      );
     },
     Effect.tapError(() =>
       Effect.logWarning("Private Android push registration could not be saved"),
@@ -254,7 +296,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(() => registrationFailure),
   );
 
-  if (!accessToken || !account)
+  if (!accessToken && !relayUrl)
     return PrivateAndroidPush.of({ available: false, registration, sweep: Effect.void });
   const environmentId = yield* environment.getEnvironmentId;
   const send = Effect.fn("PrivateAndroidPush.send")(function* (
@@ -263,6 +305,39 @@ const make = Effect.gen(function* () {
     now: number,
   ) {
     return yield* Effect.gen(function* () {
+      if (device.sender_id && device.sender_key && device.alert_key && relayUrl === device.relay_url) {
+        const sentAt = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+        if (job.expires_at <= sentAt) return "sent" as const;
+        const payload = encryptRelayAlert(
+          { ...privatePushData(job, environmentId), expiresAt: job.expires_at },
+          device.sender_id,
+          Buffer.from(device.alert_key, "base64url"),
+        );
+        if (payload.length > 3000) return "sent" as const;
+        const response = yield* HttpClientRequest.post(relayUrl + "/v1/messages").pipe(
+          HttpClientRequest.bearerToken(device.sender_key),
+          HttpClientRequest.bodyJson({
+            payload,
+            ttl: Math.min(86400, Math.ceil((job.expires_at - sentAt) / 1000)),
+            urgent: true,
+          }),
+          Effect.flatMap(http.execute),
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        );
+        if (response.status === 401 || response.status === 410) return "unregistered" as const;
+        // Other 5xx answers come from a proxy while the relay restarts.
+        if (response.status === 429 || response.status >= 500) {
+          const retryAfter = response.headers["retry-after"];
+          if (retryAfter && /^\d+$/.test(retryAfter)) {
+            const receivedAt = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+            return Math.min(job.expires_at, receivedAt + Number(retryAfter) * 1000);
+          }
+          return "retry" as const;
+        }
+        // Every other response is terminal, including redirects.
+        return "sent" as const;
+      }
+      if (!accessToken || !account || !device.token) return "sent" as const;
       const token = yield* accessToken;
       if (!token) return "retry" as const;
       const response = yield* HttpClientRequest.post(
@@ -337,10 +412,7 @@ const make = Effect.gen(function* () {
   const sweep = Effect.fn("PrivateAndroidPush.sweep")(function* () {
     const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
     yield* sql`DELETE FROM quotient_push_jobs WHERE expires_at <= ${now}`;
-    const devices = yield* sql<{
-      session_id: AuthSessionId;
-      token: string | null;
-    }>`SELECT session_id, token FROM quotient_push_devices`;
+    const devices = yield* sql<Device>`SELECT * FROM quotient_push_devices`;
     if (devices.length === 0) {
       yield* sql`DELETE FROM quotient_push_cursor WHERE id = 1
         AND NOT EXISTS (SELECT 1 FROM quotient_push_devices)`;
@@ -359,14 +431,14 @@ const make = Effect.gen(function* () {
     );
     for (const device of devices) {
       if (!active.has(device.session_id)) {
-        yield* sql`DELETE FROM quotient_push_devices WHERE session_id = ${device.session_id} AND token IS ${device.token}`;
+        yield* sql`DELETE FROM quotient_push_devices WHERE session_id = ${device.session_id} AND token IS ${device.token} AND sender_id IS ${device.sender_id}`;
       }
     }
     yield* capture(now);
     const eligible = (job: Job) => sql<Device>`
-      SELECT device.session_id, device.token FROM quotient_push_devices device
+      SELECT device.* FROM quotient_push_devices device
       LEFT JOIN quotient_push_deliveries delivery ON delivery.session_id = device.session_id AND delivery.job_id = ${job.id}
-      WHERE device.token IS NOT NULL AND device.enabled_at <= ${job.due_at}
+      WHERE ((${accessToken ? 1 : 0} = 1 AND device.token IS NOT NULL) OR device.relay_url = ${relayUrl ?? null}) AND device.enabled_at <= ${job.due_at}
         AND (delivery.job_id IS NULL OR delivery.retry_at <= ${now})
     `;
     const jobs = yield* sql<Job>`
@@ -374,7 +446,7 @@ const make = Effect.gen(function* () {
       WHERE job.due_at <= ${now} AND EXISTS (
         SELECT 1 FROM quotient_push_devices device
         LEFT JOIN quotient_push_deliveries delivery ON delivery.session_id = device.session_id AND delivery.job_id = job.id
-        WHERE device.token IS NOT NULL AND device.enabled_at <= job.due_at AND (delivery.job_id IS NULL OR delivery.retry_at <= ${now})
+        WHERE ((${accessToken ? 1 : 0} = 1 AND device.token IS NOT NULL) OR device.relay_url = ${relayUrl ?? null}) AND device.enabled_at <= job.due_at AND (delivery.job_id IS NULL OR delivery.retry_at <= ${now})
       )
       ORDER BY job.due_at LIMIT 50
     `;
@@ -422,12 +494,16 @@ const make = Effect.gen(function* () {
         if (!active.has(device.session_id)) continue;
         const result = yield* send(job, device, now);
         if (result === "unregistered") {
-          yield* sql`UPDATE quotient_push_devices SET token = NULL WHERE session_id = ${device.session_id} AND token = ${device.token}`;
+          if (device.sender_id) {
+            yield* sql`DELETE FROM quotient_push_devices WHERE session_id = ${device.session_id} AND sender_id = ${device.sender_id}`;
+          } else {
+            yield* sql`UPDATE quotient_push_devices SET token = NULL WHERE session_id = ${device.session_id} AND token = ${device.token}`;
+          }
         } else {
           yield* sql`
             INSERT INTO quotient_push_deliveries
-            SELECT ${job.id}, session_id, ${result === "retry" ? now + minute : null}
-            FROM quotient_push_devices WHERE session_id = ${device.session_id} AND token = ${device.token}
+            SELECT ${job.id}, session_id, ${typeof result === "number" ? result : result === "retry" ? now + minute : null}
+            FROM quotient_push_devices WHERE session_id = ${device.session_id} AND token IS ${device.token} AND sender_id IS ${device.sender_id}
             ON CONFLICT(job_id, session_id) DO UPDATE SET retry_at = excluded.retry_at
           `;
         }

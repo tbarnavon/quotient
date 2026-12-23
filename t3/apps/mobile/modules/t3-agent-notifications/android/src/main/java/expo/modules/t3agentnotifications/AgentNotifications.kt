@@ -21,6 +21,10 @@ import java.security.MessageDigest
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
+    if (remoteMessage.data["quotient_relay"] == "1") {
+      RelayAlertStore.receive(this, remoteMessage.data)
+      return
+    }
     when (remoteMessage.data["t3_kind"]) {
       "agent_activity" -> AgentNotifications.receive(this, remoteMessage.data)
       "quotient_private_push" -> AgentNotifications.receivePrivatePush(this, remoteMessage.data)

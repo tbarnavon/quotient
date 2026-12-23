@@ -57,6 +57,7 @@ services:
     environment:
       QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
       # Android notifications, off until a key is given: docs/16-android-notifications.md
+      QUOTIENT_PUSH_RELAY_URL: ${QUOTIENT_PUSH_RELAY_URL:-}
       QUOTIENT_FCM_CREDENTIALS_FILE: ${QUOTIENT_FCM_KEY_FILE:+/run/secrets/fcm.json}
     volumes:
       - type: bind

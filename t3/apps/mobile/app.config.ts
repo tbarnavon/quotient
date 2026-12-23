@@ -10,6 +10,25 @@ if (!["development", "preview", "production"].includes(variant))
 const suffix = variant === "production" ? "" : `.${variant}`;
 const googleServicesFile = process.env.QUOTIENT_ANDROID_GOOGLE_SERVICES_FILE?.trim();
 const microphonePermission = "Allow Quotient to use your microphone for voice input.";
+function pushRelayUrl(value: string | undefined): string | undefined {
+  if (!value?.trim()) return;
+  try {
+    const url = new URL(value.trim());
+    if (url.username || url.password || url.search || url.hash) return;
+    if (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+    ) {
+      return url.href.replace(/\/+$/, "");
+    }
+  } catch {
+    return;
+  }
+}
+
+const relayUrl = pushRelayUrl(process.env.QUOTIENT_PUSH_RELAY_URL);
+if (process.env.QUOTIENT_PUSH_RELAY_URL?.trim() && !relayUrl)
+  throw new Error("QUOTIENT_PUSH_RELAY_URL must be an HTTPS address");
 const config: ExpoConfig = {
   name: variant === "production" ? "Quotient" : `Quotient ${variant}`,
   slug: "quotient",
@@ -138,6 +157,7 @@ const config: ExpoConfig = {
   extra: {
     appVariant: variant,
     privateAndroidPush: Boolean(googleServicesFile),
+    pushRelayUrl: relayUrl,
     relay: { url: null },
     clerk: { publishableKey: null, jwtTemplate: null },
     observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },

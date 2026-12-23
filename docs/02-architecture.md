@@ -86,17 +86,11 @@ The fork includes its **own builds of the desktop and mobile apps** (`apps/deskt
 
 ## Push notifications
 
-Quotient sends Android push directly from the paired T3 server. Alerts cover pending approvals, completed or blocked runs, and quota resets that require a manual resume. Worker results appear in the run activity.
+The paired T3 server queues Android alerts for approvals, completed or blocked runs, and quota resets that require a manual resume. The queue is stored against the pairing session so it survives restarts and stops sending to revoked sessions.
 
-| Option | How | Trade-off |
-|---|---|---|
-| **FCM, own Firebase project (chosen)** | The server sends directly to Firebase Cloud Messaging using a service-account key stored on the VM. The app registers its FCM token with the server. | Free and reliable. The Expo app already supports it. Needs Google Play services, which Android delivers through Google anyway. |
-| UnifiedPush + self-hosted ntfy (possible later, for other users) | ntfy runs on the VM behind the same proxy; the app registers as a UnifiedPush client. | No Google at all, good for de-Googled phones. React Native support needs checking, and the ntfy app (or an embedded distributor) must stay running. |
-| Desktop | OS notifications from the desktop app while it's connected. | Already in T3; no change. |
+When the APK and server have the same configured push relay URL, the server sends AES-256-GCM ciphertext through the relay to Firebase Cloud Messaging. Each paired environment has a separate sender and alert key. With an FCM service-account key on the server, direct delivery is also available. The direct message includes routing identifiers and the event kind. The app supplies the notification text and opens the thread over its authenticated connection.
 
-[Android notifications](16-android-notifications.md) has the setup steps.
-
-FCM data contains routing identifiers and the event kind. The Android app supplies the notification text and opens the paired thread over its authenticated connection. The server stores its delivery queue and registration against the pairing session so it can recover pending sends after restart and stop sending to revoked sessions.
+No hosted relay exists yet. Setup and build instructions are in [Android notifications](16-android-notifications.md). Android push has yet to be tested on a device.
 
 ## Rules for the fork
 

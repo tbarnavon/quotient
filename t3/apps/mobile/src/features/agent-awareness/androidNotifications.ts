@@ -7,6 +7,8 @@ interface AndroidAgentNotifications {
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
   configurePrivatePush?(environment: string, scheme: string | null): void;
+  relayPushRegistrations?(): Record<string, { senderId: string; deviceId: string }>;
+  setRelayPushRegistration?(environment: string, sender: string | null, device: string | null, key: string | null): void;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
 }
@@ -29,6 +31,26 @@ export function supportsPrivateAndroidPush(): boolean {
   return (
     Constants.expoConfig?.extra?.privateAndroidPush === true &&
     typeof native?.configurePrivatePush === "function"
+  );
+}
+
+export const privatePushRelayUrl =
+  native?.relayPushRegistrations && native.setRelayPushRegistration &&
+  typeof Constants.expoConfig?.extra?.pushRelayUrl === "string"
+    ? Constants.expoConfig.extra.pushRelayUrl as string
+    : undefined;
+
+export function relayPushRegistrations() {
+  return native?.relayPushRegistrations?.() ?? {};
+}
+
+export function setRelayPushRegistration(
+  environment: string,
+  registration: { senderId: string; deviceId: string } | null,
+  key: string | null,
+) {
+  native?.setRelayPushRegistration?.(
+    environment, registration?.senderId ?? null, registration?.deviceId ?? null, key,
   );
 }
 
