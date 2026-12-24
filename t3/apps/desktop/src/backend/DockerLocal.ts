@@ -1,12 +1,13 @@
 // The local environment: the Quotient stack of compose.local.yaml, run by the Docker of this computer.
 // The app ships the sources, builds the images here and connects to the published loopback port.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 
 export type Runner = (
   args: string[],
@@ -56,6 +57,16 @@ function probe(port: number): Promise<number> {
   });
 }
 
+/** Every system Docker runs on has tar; on Windows the one of Git may come first on the PATH and misread "C:". */
+async function unpack(archive: string, dir: string, signal: AbortSignal) {
+  const tar =
+    process.platform === "win32"
+      ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+      : "tar";
+  await mkdir(dir, { recursive: true });
+  await promisify(execFile)(tar, ["-xzf", archive, "-C", dir], { signal, windowsHide: true });
+}
+
 /** Apps started from the Dock or a menu do not get the login shell's PATH. */
 function dockerEnvironment(): NodeJS.ProcessEnv {
   const windows = process.platform === "win32";
@@ -88,6 +99,7 @@ function dockerEnvironment(): NodeJS.ProcessEnv {
 interface Options {
   home?: string;
   root: string;
+  /** The folder with `stack.tar.gz` and `stack-version`. */
   source: string;
   version?: string;
   pick: (folder: string) => Promise<string | null>;
@@ -284,7 +296,7 @@ export class DockerLocal {
       const upgraded = config.built !== stackVersion;
       if (upgraded) {
         this.phase = "building";
-        await cp(options.source, dir, { recursive: true });
+        await unpack(join(options.source, "stack.tar.gz"), dir, signal);
         await save();
         failure = "build";
         await compose("build");

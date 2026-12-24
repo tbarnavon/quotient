@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { it, expect, vi } from "vite-plus/test";
@@ -9,6 +10,8 @@ async function setup(run: Runner, cleanup: (fn: () => Promise<void>) => void) {
   cleanup(() => rm(root, { recursive: true, force: true }));
   const source = join(root, "source");
   await mkdir(source);
+  await writeFile(join(root, "compose.local.yaml"), "services: {}\n");
+  execFileSync("tar", ["-czf", "source/stack.tar.gz", "compose.local.yaml"], { cwd: root });
   const folder = join(root, "My Projects");
   const options = {
     root,
@@ -108,6 +111,8 @@ it("handles spaces, port conflict, stop, restart and upgrades", async ({ onTestF
   }, onTestFinished);
   await docker.change(options, true);
   expect(docker.session?.url).toBe("http://127.0.0.1:4567");
+  const compose = join(options.root, "stacks", "1", "compose.local.yaml");
+  expect(await readFile(compose, "utf8")).toBe("services: {}\n");
   await docker.change(options, false);
   expect(docker.session).toBeUndefined();
   expect(calls.some((args) => args.includes("stop"))).toBe(true);

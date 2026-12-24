@@ -4063,7 +4063,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
 
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
-  const stackDir = path.join(stageAppDir, "quotient-local");
+  const stackDir = path.join(stageRoot, "quotient-local");
   yield* runCommand(
     ChildProcess.make(process.execPath, ["scripts/local-stack.mjs", stackDir], {
       cwd: path.dirname(repoRoot),
@@ -4085,8 +4085,27 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
           .digest(),
       );
   }
+  // One archive instead of thousands of files, which would slow down installing and updating on Windows.
+  const stackResourceDir = path.join(stageAppDir, "quotient-local");
+  yield* fs.makeDirectory(stackResourceDir, { recursive: true });
+  yield* runCommand(
+    ChildProcess.make(
+      // Git Bash puts a tar on the PATH that reads "C:" as the name of another computer.
+      hostPlatform === "win32"
+        ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+        : "tar",
+      ["-czf", path.join(stackResourceDir, "stack.tar.gz"), "-C", stackDir, "."],
+      {
+        // Keeps macOS from adding "._" files.
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    ),
+    { label: "Archive local Docker stack", verbose: options.verbose },
+  );
   yield* fs.writeFileString(
-    path.join(stackDir, "stack-version"),
+    path.join(stackResourceDir, "stack-version"),
     stackHash.digest("hex").slice(0, 20),
   );
   if (options.platform !== "win") {
