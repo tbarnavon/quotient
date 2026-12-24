@@ -33,6 +33,21 @@
 | Quota bursts from fan-out | Parallelism off by default; when on, capped by `max_workers` and still bound by the per-prompt budget |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |
 
+## Links between environments
+
+Two environments can pair and exchange encrypted messages through a relay (protocol: `docs/link.md` in the relay's repository). Only the library exists (`src/link.ts`): nothing in Quotient uses it yet, and **remote work is not built**.
+
+| Risk | Mitigation |
+|---|---|
+| The relay reads or forges messages | End-to-end Noise channels between keys the two environments exchanged at pairing. The relay knows addresses only |
+| The relay pairs in someone's place | Pairing needs a key that travels in the link and never reaches the relay |
+| The relay drops, delays or repeats messages, or cuts connections | Accepted risk: it can always deny service. A repeated or missing message ends the channel, which is set up again; delivery is never confirmed |
+| The relay learns who talks to whom | Accepted risk: it sees addresses, IP addresses, when and how much |
+| A hostile relay sends huge or malformed data | Every message is validated and size-bounded, and compression is refused. Accepted risk: Node's WebSocket buffers a whole message before its size can be checked |
+| Someone else gets the pairing link | It pairs once and expires after 10 minutes. Handle it like a password |
+| The identity keys are stolen | Kept in `link.json`, mode 0600. Accepted risk: whoever can read the file can act as this environment until the others forget it |
+| A paired environment turns hostile | Forgetting it ends the channel at once. Messages are opaque bytes; whatever uses them must treat them as untrusted |
+
 ---
 
 [← Knowledge layer](09-knowledge.md) · [Index](../README.md) · [Evaluation →](11-evaluation.md)
