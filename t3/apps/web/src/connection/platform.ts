@@ -729,7 +729,10 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
 const layerPlatformConnectionSource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
   Effect.gen(function* () {
-    if (isHostedStaticApp() || isLocalEnvironmentDisabled()) {
+    if (
+      isHostedStaticApp() ||
+      (isLocalEnvironmentDisabled() && !window.desktopBridge?.getLocalEnvironmentStatus)
+    ) {
       return PlatformConnectionSource.PlatformConnectionSource.of({
         registrations: Stream.empty,
       });

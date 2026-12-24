@@ -1,3 +1,4 @@
+import { dockerLocal } from "../../backend/DockerLocal.ts";
 import {
   ContextMenuItemSchema,
   ContextMenuSource,
@@ -209,6 +210,17 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
     const instances = yield* pool.list;
+    const session = dockerLocal.session;
+    if (session)
+      return [
+        {
+          id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+          label: "Quotient",
+          runningDistro: null,
+          httpBaseUrl: session.url,
+          wsBaseUrl: toWebSocketBaseUrl(new URL(session.url)),
+        },
+      ];
     const bootstraps: DesktopEnvironmentBootstrap[] = [];
     for (const instance of instances) {
       const isPrimary = instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID;
@@ -269,6 +281,7 @@ export const getLocalEnvironmentBearerToken = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.String,
   handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBearerToken")(function* () {
+    if (dockerLocal.session) return dockerLocal.session.token;
     const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
     return yield* localAuth.getBearerToken;
   }),
@@ -318,7 +331,7 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
     const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
     const settings = yield* appSettings.get;
     // A picked path only means something to a backend on this machine.
-    if (!settings.localEnvironmentEnabled) {
+    if (!DesktopAppSettings.nativeBackendEnabled) {
       return null;
     }
     const targetId = options?.targetEnvironmentId;
@@ -389,8 +402,7 @@ export const pickProjectFavicon = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.pickProjectFavicon")(function* (initialPath) {
     const dialog = yield* ElectronDialog.ElectronDialog;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    if (!(yield* appSettings.get).localEnvironmentEnabled) {
+    if (!DesktopAppSettings.nativeBackendEnabled) {
       return null;
     }
     const paths = yield* dialog.pickFiles({

@@ -90,7 +90,8 @@ export function useAvailableSettingsSearchItems() {
     cloudLinkState?.linkRevoked !== true &&
     (cloudLinkState?.managedTunnelActive ?? cloudLinkState?.linked ?? false) === true;
   const localEnvironmentDisabled = isLocalEnvironmentDisabled() === true;
-  const canManageLocalBackend = !localEnvironmentDisabled && canMaintain;
+  const canManageLocalBackend =
+    !window.desktopBridge?.getLocalEnvironmentStatus && !localEnvironmentDisabled && canMaintain;
   const desktopWsl = useEnvironmentQuery(
     isElectron && canManageLocalBackend ? desktopWslStateAtom : null,
     useMessages(),

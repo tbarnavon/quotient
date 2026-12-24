@@ -39,6 +39,14 @@ Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); 
 
 **Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes need no CLI (one general-purpose image), usage logging is centralised.
 
+**On the user's computer** (`compose.local.yaml`), the projects root is a folder of the host instead of a volume. The spawner allows that only for the root named in `QUOTIENT_BIND_WORKSPACE`, takes the host path from `docker inspect` of itself (Docker Desktop reports a path inside its VM) and still mounts only the chat's folder.
+
+File ownership depends on the host:
+
+- **Linux, Docker Engine:** agents run in the user's own group, so agent files are the user's to edit and the reverse, where permissions include the group (`664`/`775`, the usual default for a user's own group). Only the projects folder itself is made group-writable and setgid; existing files are never changed. Agents can read but not edit files without group write (`644`); `chmod -R g+rwX` on a project gives them that. Git on the host may call a repository an agent or T3 created unsafe until it is listed in `safe.directory`.
+- **Windows and macOS, Docker Desktop:** ownership and modes come from Docker's file sharing and may be ignored. Not yet tried on those systems.
+- **Linux, Docker Desktop or rootless Docker:** both map container users to subordinate ids, so agents are expected **not** to be able to write. The desktop app refuses them and asks for Docker Engine.
+
 ## Network access
 
 ```

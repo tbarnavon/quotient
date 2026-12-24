@@ -96,7 +96,7 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
 }
 
 describe("DesktopSettings", () => {
-  it.effect("keeps local execution disabled without clearing other settings", () =>
+  it.effect("persists Docker activation without clearing other settings", () =>
     withSettings(
       Effect.gen(function* () {
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
@@ -108,7 +108,7 @@ describe("DesktopSettings", () => {
         assert.deepEqual(yield* settings.load, { ...before, localEnvironmentEnabled: false });
         assert.isFalse((yield* settings.setLocalEnvironmentEnabled(false)).changed);
         yield* settings.setLocalEnvironmentEnabled(true);
-        assert.deepEqual(yield* settings.load, before);
+        assert.deepEqual(yield* settings.load, { ...before, localEnvironmentEnabled: true });
       }),
     ),
   );

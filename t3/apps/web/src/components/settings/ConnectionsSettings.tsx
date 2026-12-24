@@ -451,7 +451,11 @@ function ConnectionsSettingsContent({
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
-  const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
+  const canManageLocalBackend =
+    isPrimaryAccess &&
+    !desktopBridge?.getLocalEnvironmentStatus &&
+    !isLocalEnvironmentDisabled() &&
+    canMaintain;
   const showsAccess = view === "access";
   const authAccessChanges = useEnvironmentQuery(
     showsAccess && canReadAccess && accessEnvironmentId !== null

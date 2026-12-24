@@ -1,0 +1,134 @@
+# The whole stack on the user's own computer (Docker Desktop or Docker Engine), working on a folder of that computer.
+# The desktop app runs it as project `quotient-local`; compose.yaml stays the server stack. Only the app's port is
+# published, on loopback, so both can run side by side.
+services:
+  sandbox-image:
+    image: quotient-sandbox:0.0.1
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    user: "0:0"
+    restart: "no"
+    environment:
+      QUOTIENT_LOCAL_GID: ${QUOTIENT_LOCAL_GID:-}
+    # Agents run in group 1000, or in the user's own group where the app passes it (Linux). Only then is the projects
+    # folder itself, never what it holds, shared with that group.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        gid=1000
+        if [ "$${QUOTIENT_LOCAL_GID:-0}" -ge 100 ]; then gid="$$QUOTIENT_LOCAL_GID"; fi
+        install -d -g "$$gid" -m 2775 /scratch
+        if [ -n "$$QUOTIENT_LOCAL_GID" ]; then
+          { chgrp "$$gid" /projects && chmod g+rwxs /projects; } || echo "Agents may be unable to write in the projects folder" >&2
+        fi
+    volumes:
+      - &projects
+        type: bind
+        source: ${QUOTIENT_LOCAL_PROJECTS:?Set QUOTIENT_LOCAL_PROJECTS to the absolute path of the projects folder}
+        target: /projects
+        bind:
+          create_host_path: false
+      - scratch:/scratch
+  gateway:
+    build:
+      context: .
+      target: gateway
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - gateway:/gateway
+    # Its own network: it reaches the internet, but no other Quotient service.
+    networks: [egress]
+  orchestrator:
+    build:
+      context: .
+      target: orchestrator
+    init: true
+    restart: unless-stopped
+    # Root as usual; the group makes what it creates in the projects folder the user's too.
+    user: "0:${QUOTIENT_LOCAL_GID:-0}"
+    environment:
+      QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
+      QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set a different spawner token}
+      QUOTIENT_WORKSPACE_GID: ${QUOTIENT_LOCAL_GID:-}
+      QUOTIENT_BIND_WORKSPACE: /projects
+    volumes:
+      - *projects
+      - scratch:/scratch
+      - data:/data
+      - claude-home:/home/node
+      - sessions:/sessions
+      - github:/github
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health',{headers:{authorization:'Bearer '+process.env.QUOTIENT_TOKEN},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on: [spawner]
+    networks: [default, client]
+  client:
+    build:
+      context: .
+      target: client
+    init: true
+    restart: unless-stopped
+    user: "0:${QUOTIENT_LOCAL_GID:-0}"
+    ports: ["127.0.0.1:${QUOTIENT_LOCAL_PORT:?Set QUOTIENT_LOCAL_PORT to a free port}:4319"]
+    environment:
+      QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
+    volumes:
+      - *projects
+      - scratch:/scratch
+      - fork-state:/fork-state
+      - github:/github
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4319/.well-known/t3/environment',{signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+    networks: [client]
+  spawner:
+    build:
+      context: .
+      target: spawner
+    init: true
+    restart: unless-stopped
+    depends_on:
+      sandbox-image:
+        condition: service_completed_successfully
+    environment:
+      QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set QUOTIENT_SPAWNER_TOKEN}
+      QUOTIENT_INSTALLATION: ${COMPOSE_PROJECT_NAME}
+      QUOTIENT_VOLUME_WORKSPACES: "1"
+      # The one workspace root that may be a folder of this computer instead of a volume.
+      QUOTIENT_BIND_WORKSPACE: /projects
+      QUOTIENT_WORKSPACE_GID: ${QUOTIENT_LOCAL_GID:-}
+    volumes:
+      - *projects
+      - scratch:/scratch
+      - gateway:/gateway
+      - ${QUOTIENT_LOCAL_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    networks: [default]
+volumes:
+  scratch:
+  data:
+  claude-home:
+  sessions:
+  fork-state:
+  github:
+  gateway:
+networks:
+  client:
+  egress:

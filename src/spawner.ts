@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { realpath, stat } from 'node:fs/promises';
+import { realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { relative, isAbsolute, resolve, dirname, basename, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -69,13 +69,25 @@ export function installationId(config: Config, namespace = process.env.QUOTIENT_
   return createHash('sha256').update(JSON.stringify([namespace ?? null, config.data_dir])).digest('hex');
 }
 function containerName(installation: string, id: string): string { return `quotient-${id}-${installation.slice(0, 16)}`; }
-function workspaceMount(path: string, volumes?: ReadonlyMap<string, string>): string {
+/** `--mount` takes CSV: a field with a comma or a quote must be quoted, and spaces need nothing. */
+function mountField(key: string, value: string): string {
+  if (/[\r\n]/.test(value)) throw new Error('Unsafe mount path');
+  return /[,"]/.test(value) ? `"${key}=${value.replaceAll('"', '""')}"` : `${key}=${value}`;
+}
+/** Docker Desktop on Windows may report the folder as `C:\\Users\\...`, which must not end up with mixed separators. */
+function belowBind(bind: string, subpath: string): string {
+  return /^[A-Za-z]:\\/.test(bind) ? `${bind.replace(/\\+$/, '')}\\${subpath.replaceAll('/', '\\')}` : `${bind.replace(/\/+$/, '')}/${subpath}`;
+}
+/** A Docker volume by name, or the host folder behind an opted-in bind mount, as `docker inspect` reports it. */
+export type WorkspaceSource = string | { bind: string };
+function workspaceMount(path: string, volumes?: ReadonlyMap<string, WorkspaceSource>): string {
   if (!volumes) return `type=bind,src=${path},dst=${path}`;
   // Prefer the deepest configured root when one root contains another.
-  for (const [root, name] of volumes) {
+  for (const [root, source] of volumes) {
     const subpath = relative(root, path);
     if (subpath === '..' || subpath.startsWith('../') || isAbsolute(subpath)) continue;
-    return `type=volume,src=${name},dst=${path},volume-nocopy${subpath ? `,volume-subpath=${subpath}` : ''}`;
+    if (typeof source !== 'string') return ['type=bind', mountField('src', subpath ? belowBind(source.bind, subpath) : source.bind), mountField('dst', path)].join(',');
+    return `type=volume,src=${source},dst=${path},volume-nocopy${subpath ? `,volume-subpath=${subpath}` : ''}`;
   }
   throw new Error('Workspace is outside the configured Docker volumes');
 }
@@ -109,7 +121,7 @@ export function gatewaySource(directory: string, id: string, volume?: string): s
 export type SandboxResources = { cpus: number; memory_gb: number };
 const defaultResources: SandboxResources = { cpus: 1, memory_gb: 1 };
 export type SandboxOwner = { chatId: string; role: 'orchestrator' | 'worker'; uid: number; resources?: SandboxResources };
-export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, string>, image = config.spawner.image, gateway?: string, { cpus, memory_gb }: SandboxResources = defaultResources): string[] {
+export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, WorkspaceSource>, image = config.spawner.image, gateway?: string, { cpus, memory_gb }: SandboxResources = defaultResources): string[] {
   const env = gateway ? networkEnv() : { HOME: '/tmp/home', NPM_CONFIG_PREFIX: '/tmp/home/.local', PYTHONUSERBASE: '/tmp/home/.local', XDG_CACHE_HOME: '/tmp/home/.cache', PATH: '/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin' };
   // --init reaps finished background processes. Left as zombies, they would use up the process limit.
   return ['run', '--detach', '--init', '--name', containerName(installation, id), '--label', 'quotient.managed=true', '--label', `quotient.installation=${installation}`,
@@ -156,12 +168,13 @@ export class DockerSpawner {
   private synced: Promise<unknown> = Promise.resolve();
   private resync?: NodeJS.Timeout;
   private busy = new Set<string>();
-  private workspaceVolumes?: ReadonlyMap<string, string>;
+  private workspaceVolumes?: ReadonlyMap<string, WorkspaceSource>;
   private installs = new Map<string, { packages: string[]; settled: boolean; done: Promise<InstallResult> }>();
   private closing = new AbortController();
   constructor(private config: Config, private run: DockerRunner = dockerRun, private installation = installationId(config),
     private volumeContainer = process.env.QUOTIENT_VOLUME_WORKSPACES === '1' ? hostname() : undefined,
-    private gateway: GatewayControl | undefined = config.gateway && gatewayControl(config.gateway.directory, 5000)) {}
+    private gateway: GatewayControl | undefined = config.gateway && gatewayControl(config.gateway.directory, 5000),
+    private bindRoot = process.env.QUOTIENT_BIND_WORKSPACE || undefined) {}
   /** Sends the gateway everything it should know; false when there is none or it does not answer. */
   private syncGateway(): Promise<boolean> {
     const { gateway } = this;
@@ -170,6 +183,14 @@ export class DockerSpawner {
       .then(() => true, () => false);
     this.synced = next;
     return next;
+  }
+  private isBelowBind(path: string): boolean {
+    for (const [root, source] of this.workspaceVolumes ?? []) {
+      const subpath = relative(root, path);
+      if (subpath === '..' || subpath.startsWith('../') || isAbsolute(subpath)) continue;
+      return typeof source !== 'string' && subpath !== '';
+    }
+    return false;
   }
   private async remove(id: string): Promise<void> {
     // A busy host can take long to remove a container, and Docker refuses a second removal while the first still runs.
@@ -299,8 +320,18 @@ export class DockerSpawner {
           // Without a gateway that answers, the sandbox starts with no way out at all.
           container.network = await this.syncGateway();
           const mount = container.network ? gatewaySource(this.config.gateway?.directory ?? '', r.id, this.gatewayVolume) : undefined;
-          const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image, mount, resources), 30000, signal);
-          if (result.exitCode !== 0 || result.timedOut) throw new Error(`Sandbox create failed: ${result.stderr}`);
+          // Docker follows links in a bind source on the host, and an agent working in a parent folder could put one there
+          // after the checks above. A fresh file that only the checked folder holds shows the right one was mounted.
+          const marker = this.isBelowBind(path) ? `.quotient-mount-${randomUUID()}` : undefined;
+          if (marker) await writeFile(join(path, marker), '', { flag: 'wx' });
+          try {
+            const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image, mount, resources), 30000, signal);
+            if (result.exitCode !== 0 || result.timedOut) throw new Error(`Sandbox create failed: ${result.stderr}`);
+            if (marker) {
+              const found = await this.run(['exec', containerName(this.installation, r.id), 'test', '-f', join(path, marker)], 10000, signal);
+              if (found.exitCode !== 0 || found.timedOut) throw new Error('Sandbox create failed: agents cannot read the chat’s folder, or another folder was mounted');
+            }
+          } finally { if (marker) await rm(join(path, marker), { force: true }); }
           if (container.network) {
             // A new volume belongs to root unless the image has the folder; older project images do not.
             const writable = await this.run(['exec', '--user', '0:0', containerName(this.installation, r.id), 'chmod', '1777', cache], 10000, signal);
@@ -342,11 +373,17 @@ export class DockerSpawner {
       if (!/^[a-f0-9]{12,64}$/.test(this.volumeContainer)) throw new Error('Volume-backed spawner requires Docker’s default container hostname');
       const mounts = await this.run(['inspect', '--type', 'container', '--format', '{{json .Mounts}}', this.volumeContainer], 10000);
       if (mounts.exitCode !== 0 || mounts.timedOut || mounts.truncated) throw new Error('Cannot inspect the spawner’s workspace volume mounts');
-      const entries = z.array(z.object({ Type: z.string(), Destination: z.string(), Name: z.string().optional(), RW: z.boolean() })).parse(JSON.parse(mounts.stdout));
+      const entries = z.array(z.object({ Type: z.string(), Destination: z.string(), Name: z.string().optional(), Source: z.string().optional(), RW: z.boolean() })).parse(JSON.parse(mounts.stdout));
       const roots = [...new Set([this.config.scratch_root, ...this.config.workspace_roots])].sort((a, b) => b.length - a.length);
-      const volumes = new Map<string, string>();
+      const volumes = new Map<string, WorkspaceSource>();
       for (const root of roots) {
         const mount = entries.find(entry => entry.Destination === root);
+        // Only a project root the operator names may be a folder of the host; scratch is always a volume.
+        if (root === this.bindRoot && root !== this.config.scratch_root && mount?.Type === 'bind') {
+          if (!mount.RW || !mount.Source || /[\r\n]/.test(mount.Source)) throw new Error(`Expected a writable bind mount at ${root}`);
+          volumes.set(await realpath(root), { bind: mount.Source });
+          continue;
+        }
         if (mount?.Type !== 'volume' || !mount.RW || !mount.Name || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(mount.Name)) {
           throw new Error(`Expected a writable Docker volume at ${root}`);
         }

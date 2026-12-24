@@ -15,7 +15,7 @@ import {
   resolveRuntimeModeOptions,
   runtimeModeDenial,
 } from "./runtimeModeConfig";
-import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { areHostFoldersUnavailable } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -3590,7 +3590,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const resolveFolderTarget = (trustSavedLoopback = true) =>
     folderDropTarget({
       trustSavedLoopback,
-      localEnvironmentDisabled: isLocalEnvironmentDisabled(),
+      localEnvironmentDisabled: areHostFoldersUnavailable(),
       environmentId,
       primaryEnvironmentId,
       hostEnvironmentId: readHostEnvironmentId(),
@@ -3873,7 +3873,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const addComposerFoldersStable = useStableCallback(addComposerFolders);
 
   // A synchronous IPC read on desktop; the setting only changes with a restart, so read it once.
-  const [localEnvironmentDisabledAtMount] = useState(isLocalEnvironmentDisabled);
+  const [localEnvironmentDisabledAtMount] = useState(areHostFoldersUnavailable);
   const preparedConnection = usePreparedConnection(environmentId);
   const pickFolder = window.desktopBridge?.pickFolder;
   // The picker returns a path on this computer, so it is offered under the same rule as dropped

@@ -13,7 +13,7 @@ import { Orchestrator } from './orchestrator.js';
 import { post, postTool } from './http.js';
 import { startGateway } from './gateway.js';
 import { AcpBridge, acpScope } from './acp.js';
-import { configureFork, launchFork, readBridgeConnection } from './t3.js';
+import { configureFork, launchFork, localCredential, readBridgeConnection } from './t3.js';
 import { UsageLookup } from './usage-lookup.js';
 import { claudeLogins } from './claude-login.js';
 import { LinuxSessions } from './sessions.js';
@@ -46,6 +46,8 @@ npm start -- <command> [options]
   t3-setup                Configure the isolated T3-derived client
   t3 [--dev]              Run the configured fork
                           Use --fork-home PATH to persist isolated client state
+  local-credential        Print a one-time owner pairing credential of the running fork as JSON
+                          (--fork-home PATH, default /fork-state)
 
 Options: --config PATH (default quotient.yaml), --url URL, --model ID, --orchestrator-mode efficient|fast
 Tokens: QUOTIENT_TOKEN and QUOTIENT_SPAWNER_TOKEN (32+ characters each).
@@ -72,6 +74,10 @@ async function main(): Promise<void> {
     const stop = () => { process.stdin.destroy(); void bridge.close(); };
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     await bridge.run(process.stdin); return;
+  }
+  if (command === 'local-credential') {
+    // Before the configuration: it needs only the running server's state, and stdout is the credential alone.
+    console.log(JSON.stringify({ credential: await localCredential(values['fork-home'] ?? '/fork-state') })); return;
   }
   const config = loadConfig(values.config);
   if (command === 'gateway') {

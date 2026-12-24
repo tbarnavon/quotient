@@ -9,6 +9,7 @@ export function readDesktopPrimaryBearerToken(): Promise<string | null> {
     return Promise.resolve(null);
   }
 
+  if (bridge.getLocalEnvironmentStatus) return bridge.getLocalEnvironmentBearerToken();
   desktopBearerTokenPromise ??= bridge.getLocalEnvironmentBearerToken().catch((error) => {
     desktopBearerTokenPromise = null;
     throw error;

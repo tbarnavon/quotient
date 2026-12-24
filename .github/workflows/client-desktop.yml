@@ -5,10 +5,26 @@ on:
     branches: [main]
     paths:
       - 't3/**'
+      - 'src/**'
+      - 'native/**'
+      - 'knowledge/**'
+      - '.dockerignore'
+      - 'scripts/**'
+      - 'compose.local.yaml'
+      - 'Dockerfile*'
+      - 'package*.json'
       - '.github/workflows/client-desktop.yml'
   pull_request:
     paths:
       - 't3/**'
+      - 'src/**'
+      - 'native/**'
+      - 'knowledge/**'
+      - '.dockerignore'
+      - 'scripts/**'
+      - 'compose.local.yaml'
+      - 'Dockerfile*'
+      - 'package*.json'
       - '.github/workflows/client-desktop.yml'
   workflow_dispatch:
 
@@ -20,6 +36,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The only place the stack behind the desktop app's "Local environment" switch runs for real before a release.
+  local-stack:
+    name: local environment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Build, start and sign in
+        run: |
+          mkdir -p "$RUNNER_TEMP/Quotient projects"
+          {
+            echo "QUOTIENT_TOKEN=$(openssl rand -hex 32)"
+            echo "QUOTIENT_SPAWNER_TOKEN=$(openssl rand -hex 32)"
+            echo "QUOTIENT_LOCAL_PROJECTS=$RUNNER_TEMP/Quotient projects"
+            echo "QUOTIENT_LOCAL_PORT=3773"
+            echo "QUOTIENT_LOCAL_UID=$(id -u)"
+            echo "QUOTIENT_LOCAL_GID=$(id -g)"
+          } >> "$GITHUB_ENV"
+          set -a; . <(sed 's/=\(.*\)/="\1"/' "$GITHUB_ENV"); set +a
+          node scripts/local-stack.mjs "$RUNNER_TEMP/stack"
+          compose() { docker compose --project-name quotient-local --file "$RUNNER_TEMP/stack/compose.local.yaml" "$@"; }
+          compose build
+          compose up --detach --no-build --wait
+          compose exec -T client node dist/src/cli.js local-credential | jq --exit-status '.credential | length > 0'
+          curl --fail --silent --show-error http://127.0.0.1:3773/.well-known/t3/environment > /dev/null
+      - name: Logs
+        if: failure()
+        run: docker compose --project-name quotient-local --file "$RUNNER_TEMP/stack/compose.local.yaml" logs --no-color --tail 200
   build:
     name: ${{ matrix.platform }}-${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}

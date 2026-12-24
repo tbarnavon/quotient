@@ -236,7 +236,7 @@ function normalizeDesktopSettingsDocument(
 
   return {
     customFrontend: parsed.customFrontend ?? null,
-    localEnvironmentEnabled: false,
+    localEnvironmentEnabled: parsed.localEnvironmentEnabled ?? false,
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
@@ -383,10 +383,9 @@ function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSetting
 }
 
 function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean): DesktopSettings {
-  void enabled;
-  return settings.localEnvironmentEnabled
-    ? { ...settings, localEnvironmentEnabled: false }
-    : settings;
+  return settings.localEnvironmentEnabled === enabled
+    ? settings
+    : { ...settings, localEnvironmentEnabled: enabled };
 }
 
 function applyWslWindowsFallback(settings: DesktopSettings): DesktopSettings {
@@ -680,3 +679,6 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
       });
     }),
   );
+
+// Docker activation never enables native server, WSL or host path operations.
+export const nativeBackendEnabled = false;

@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chmodSync, closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -100,9 +101,39 @@ export function forkEnvironment(home: string): NodeJS.ProcessEnv {
   // otherwise add that folder as a project, with an empty thread, on startup.
   return { ...env, T3CODE_HOME: home, T3CODE_TELEMETRY_ENABLED: 'false', T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: '0', DO_NOT_TRACK: '1' };
 }
-export async function launchFork(home: string, args: string[], development: boolean, workspace: string): Promise<void> {
+/** `AuthAdministrativeClientScopes` of t3/packages/contracts/src/auth.ts: everything an environment's owner may do. */
+export const ownerScopes = ['orchestration:read', 'orchestration:operate', 'settings:write', 'providers:manage', 'environment:maintain', 'preview:operate',
+  'diagnostics:read', 'terminal:read', 'terminal:operate', 'source-control:write', 'filesystem:read', 'filesystem:write', 'relay:read', 'access:read', 'access:write', 'relay:write', 'relay:configure'];
+export type PairRunner = (home: string, args: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number | null }>;
+function forkExecutable(): string {
   const node = join(projectRoot, '.quotient/toolchain/node_modules/node/bin/node');
-  const executable = existsSync(node) ? node : process.execPath;
+  return existsSync(node) ? node : process.execPath;
+}
+const runPair: PairRunner = (home, args) => new Promise(resolve => {
+  execFile(forkExecutable(), [join(projectRoot, 't3/apps/server/dist/bin.mjs'), ...args], { env: forkEnvironment(home), timeout: 30000, killSignal: 'SIGKILL' },
+    (error, stdout, stderr) => resolve({ stdout, stderr: stderr || (error?.message ?? ''), exitCode: error ? 1 : 0 }));
+});
+/**
+ * A one-time pairing credential of the fork already running on `home`, made by its own `pair` command. It is returned,
+ * never logged: errors repeat the command's output only with its token and pairing links removed.
+ */
+export async function localCredential(home: string, run: PairRunner = runPair, attempts = 10, wait = 1000): Promise<string> {
+  const args = ['pair', '--base-dir', resolve(home), '--ttl', '2m', '--label', 'Quotient desktop', ...ownerScopes.flatMap(scope => ['--scope', scope])];
+  for (let attempt = 1; ; attempt++) {
+    const result = await run(resolve(home), args);
+    if (result.exitCode === 0) {
+      const credential = /^Token: (\S+)\r?$/m.exec(result.stdout)?.[1];
+      if (!credential) throw new Error('The pairing command printed no token');
+      return credential;
+    }
+    const output = `${result.stderr}\n${result.stdout}`.replace(/^.*(Token|token=|Pairing URL|App link).*$/gm, '').trim();
+    // A server that has only just started may not have recorded where it listens yet.
+    if (attempt >= attempts || !output.includes('No running Quotient server')) throw new Error(`Pairing failed: ${output.slice(-2000)}`);
+    await delay(wait);
+  }
+}
+export async function launchFork(home: string, args: string[], development: boolean, workspace: string): Promise<void> {
+  const executable = forkExecutable();
   const entry = join(projectRoot, 't3', development ? 'scripts/dev-runner.ts' : 'apps/server/dist/bin.mjs');
   if (!existsSync(entry)) throw new Error('Build the fork first with npm run fork:build');
   // Agents run as other users in the same group; without this they could not edit projects T3 creates.

@@ -29,6 +29,14 @@ VM (Docker)
 └── updater (cron, weekly)           proposes diffs to knowledge/ → I approve
 ```
 
+## Local environment
+
+The desktop app can run the same stack on its own computer, on Windows, macOS (Docker Desktop) and Linux (Docker Engine; Docker Desktop and rootless Docker are refused there, see [file ownership](04-execution-model.md)). Docker is required; without it the switch is refused with the reason. The stack keeps running when the app is closed, until the switch is turned off.
+
+- `compose.local.yaml`, project `quotient-local`: the services above, with `projects` being a **folder of that computer** (`QUOTIENT_LOCAL_PROJECTS`, mounted at `/projects`). Everything else stays in volumes. Only the app's port is published, on `127.0.0.1`.
+- Images are built on that computer from sources shipped with the app (`scripts/local-stack.mjs`); nothing is pulled from a registry of ours.
+- The app pairs with the server through `quotient local-credential`: a one-time owner credential, valid for two minutes, made by T3's own `pair` command inside the client container.
+
 ## Fork scope
 
 Based on a feature inventory of T3 Code at commit `fd984a5` (2026-12-18).
@@ -42,7 +50,7 @@ Based on a feature inventory of T3 Code at commit `fd984a5` (2026-12-18).
 - **Preview browser and HTML render**: used to show generated files inline in chat.
 - Providers: Claude Code and Codex (existing code, wrapped by the adapter layer). Others come back as adapters.
 - Remote routes: LAN pairing and Tailscale (optional, for other users).
-- Clients: desktop app (**Linux, Windows, macOS**) and the Android app, all as remote clients.
+- Clients: desktop app (**Linux, Windows, macOS**) and the Android app, as remote clients. The desktop app can also run the stack on its own computer (see [Local environment](#local-environment)).
 
 **Remove**
 
@@ -51,7 +59,7 @@ Based on a feature inventory of T3 Code at commit `fd984a5` (2026-12-18).
 | T3 Connect: Clerk accounts, Cloudflare relay, host tiers | Own domain + proxy instead; see below |
 | Push notifications through Connect | Replaced; see [Push notifications](#push-notifications) |
 | Telemetry to T3's servers | Not wanted |
-| Desktop local server, SSH environments, WSL | The desktop is a remote client only |
+| Desktop's in-process local server, SSH environments, WSL | The desktop never runs the server or CLIs on the host; a [local environment](#local-environment) runs them in Docker |
 | Linked environments (peer machines, load balancing) | Single VM |
 | T3's `delegate_task`, native subagents, `@model` delegation | Replaced by Quotient's orchestrator and worker tools |
 | Multi-model runs (same prompt on several models) | Spends quota several times over |

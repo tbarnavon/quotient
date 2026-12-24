@@ -18,7 +18,7 @@ The upstream internal documentation remains for reference; it is not a separate 
 - External API text generators and their settings and RPC were removed. Titles require a user request. Retained source-control writing and voice cleanup use a recorded Quotient turn.
 - The server registers the dedicated `Quotient` provider driver. It uses ACP for chat sessions and the authenticated core API for auxiliary generation and usage limits. Legacy third-party ACP registry requests are refused without contacting the registry or launching an agent.
 - The web and desktop composer sends each message to one selected model. Quotient workers remain the path for delegated model work.
-- Desktop local/WSL backends and auto-updates are disabled. Desktop is a remote client; build its native installer yourself when ready.
+- Desktop's in-process local and WSL backends and auto-updates are disabled. Desktop is a client; on Windows, macOS and Linux it can also run a local Quotient stack in Docker (required; `compose.local.yaml`). Build its native installer yourself when ready.
 - Android has its own name, package and deep-link scheme. Upstream EAS project IDs, account ownership and OTA updates are removed. iOS is not a configured build target, though shared platform helpers remain.
 - Visible client branding and generated application artwork use Quotient's original Q mark. Internal package names and historical attribution remain upstream names.
 

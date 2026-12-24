@@ -131,7 +131,20 @@ export function loadConfig(path = process.env.QUOTIENT_CONFIG ?? 'quotient.yaml'
     if ((error as NodeJS.ErrnoException).code === 'EISDIR') throw new Error(`Quotient configuration path ${path} is a directory. Mount a YAML file at that path or remove the mount to use the image configuration.`, { cause: error });
     throw error;
   }
-  return configSchema.parse(parse(contents));
+  const config = configSchema.parse(parse(contents));
+  config.spawner.gid = workspaceGid(process.env.QUOTIENT_WORKSPACE_GID, config.spawner.gid);
+  return config;
+}
+/**
+ * The group agents run in. A local stack passes the group of the user who owns the projects folder, so both can edit
+ * each other's files. System groups (and root) are refused; the launcher takes ids up to 265535.
+ */
+export function workspaceGid(value: string | undefined, fallback: number): number {
+  if (!value) return fallback;
+  const gid = Number(value);
+  if (Number.isInteger(gid) && gid >= 100 && gid <= 265535) return gid;
+  console.error(`Agents keep group ${fallback}: group ${value} cannot be used`);
+  return fallback;
 }
 export function secret(name: string): string {
   const value = process.env[name];

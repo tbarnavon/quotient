@@ -16,6 +16,9 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
+vi.mock("../ipc/methods/localEnvironment.ts", () => ({
+  changeDockerLocal: vi.fn(() => Effect.void),
+}));
 vi.mock("electron", () => ({}));
 vi.mock("@clerk/electron", () => ({ createClerkBridge: vi.fn() }));
 vi.mock("@clerk/electron/storage", () => ({ storage: vi.fn() }));
@@ -320,13 +323,8 @@ it.effect.each([false])(
       // Window creation must not wait on capture shortcut registration.
       yield* Deferred.await(windowStarted);
       yield* Deferred.succeed(releaseSnapShot, undefined);
-      yield* Deferred.await(tokenRequested);
-      // The backend spawns before menus, and its token is minted without waiting for the renderer.
-      assert.deepEqual(
-        events.filter((event) => event !== "token"),
-        ["identity", "ready", "identity", "backend", "menu", "window"],
-      );
-      assert.isAbove(events.indexOf("token"), events.indexOf("backend"));
+      assert.deepEqual(events, ["identity", "ready", "identity", "menu", "window"]);
+      assert.isFalse(yield* Deferred.isDone(tokenRequested));
       assert.isFalse(yield* Deferred.isDone(registrationStopped));
       const shutdown = yield* DesktopShutdown.DesktopShutdown;
       yield* shutdown.request;

@@ -130,8 +130,7 @@ type DesktopWindowRuntimeServices =
   | PreviewManager.PreviewManager;
 
 export type DesktopWindowError =
-  | ElectronWindow.ElectronWindowCreateError
-  | PreviewManager.PreviewManagerError;
+  ElectronWindow.ElectronWindowCreateError | PreviewManager.PreviewManagerError;
 
 export type MainWindowZoomDirection = "in" | "out" | "reset";
 export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevTools";
@@ -1269,10 +1268,8 @@ export const make = Effect.gen(function* () {
     return window;
   }).pipe(Effect.withSpan("desktop.window.revealOrCreateMain"));
 
-  const waitingForBackend = Effect.gen(function* () {
-    if (yield* Ref.get(backendReadyRef)) return false;
-    return (yield* desktopSettings.get).localEnvironmentEnabled;
-  });
+  // The local environment is a Docker stack that starts behind the window, which never waits for it.
+  const waitingForBackend = Effect.succeed(false);
 
   const createMainIfBackendReady = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return;

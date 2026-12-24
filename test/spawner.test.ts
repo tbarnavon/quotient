@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, mkdir, symlink, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readdir, symlink, rm, writeFile } from 'node:fs/promises';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -91,6 +91,52 @@ test('spawner uses Docker-assigned volume names and mounts only the selected dir
   await spawner.close();
   mounts[1].Type = 'bind';
   await assert.rejects(spawner.recover(), /Expected a writable Docker volume at .*scratch/);
+});
+
+test('a bind-mounted project root needs the opt-in, and only the chat’s folder of it is mounted', async t => {
+  const dir = await root(t), projects = join(dir, 'projects'), scratch = join(dir, 'scratch'), project = join(projects, 'my team', 'repo');
+  await mkdir(project, { recursive: true }); await mkdir(scratch);
+  const config = configSchema.parse({ workspace_roots: [projects], scratch_root: scratch });
+  const calls: string[][] = [];
+  let source = '/run/desktop/mnt/host/c/Users/Jean Dupont/Quotient', readable = true;
+  const mounts = () => [{ Type: 'bind', Destination: projects, Source: source, RW: true }, { Type: 'volume', Destination: scratch, Name: 's', RW: true }];
+  const make = (bind?: string) => new DockerSpawner(config, async args => {
+    calls.push(args);
+    if (args[0] === 'exec' && args.includes('test')) {
+      // The marker exists while Docker is asked for it.
+      assert.ok(statSync(args.at(-1)!).isFile());
+      return readable ? ok : { ...ok, exitCode: 1 };
+    }
+    return args[0] === 'image' ? noImage : args[0] === 'inspect' ? { ...ok, stdout: JSON.stringify(mounts()) } : ok;
+  }, 'test', 'abcdef123456', undefined, bind);
+  await assert.rejects(make().recover(), /Expected a writable Docker volume at .*projects/);
+  await assert.rejects(make(join(dir, 'elsewhere')).recover(), /Expected a writable Docker volume/);
+  const mounted = async (path: string) => {
+    calls.length = 0;
+    const spawner = make(projects), id = randomUUID();
+    await spawner.recover();
+    await spawner.action({ action: 'create', id, chat_id: id, role: 'orchestrator', workspace: path, uid: 200001 });
+    const args = calls.find(args => args[0] === 'run')!;
+    await spawner.close();
+    return args[args.indexOf('--mount') + 1];
+  };
+  assert.equal(await mounted(project), `type=bind,src=${source}/my team/repo,dst=${project}`);
+  assert.deepEqual(await readdir(project), []);
+  assert.equal(await mounted(projects), `type=bind,src=${source},dst=${projects}`);
+  assert.ok(!calls.some(args => args[0] === 'exec'));
+  source = '/host_mnt/Users/Dupont, "JD"/Quotient';
+  assert.equal(await mounted(project), `type=bind,"src=/host_mnt/Users/Dupont, ""JD""/Quotient/my team/repo",dst=${project}`);
+  source = 'C:\\Users\\me\\Quotient';
+  assert.equal(await mounted(project), `type=bind,src=C:\\Users\\me\\Quotient\\my team\\repo,dst=${project}`);
+  readable = false;
+  await assert.rejects(mounted(project), /another folder was mounted/);
+  assert.ok(calls.some(args => args[0] === 'rm'));
+  assert.deepEqual(await readdir(project), []);
+  // Scratch is always a volume, even when it is the folder named.
+  const bound = [{ Type: 'bind', Destination: projects, Source: source, RW: true }, { Type: 'bind', Destination: scratch, Source: '/x', RW: true }];
+  await assert.rejects(new DockerSpawner(config, async () => ({ ...ok, stdout: JSON.stringify(bound) }), 'test', 'abcdef123456', undefined, scratch).recover(), /volume at .*(scratch|projects)/);
+  const readonly = [{ Type: 'bind', Destination: projects, Source: source, RW: false }, { Type: 'volume', Destination: scratch, Name: 's', RW: true }];
+  await assert.rejects(new DockerSpawner(config, async () => ({ ...ok, stdout: JSON.stringify(readonly) }), 'test', 'abcdef123456', undefined, projects).recover(), /writable bind mount/);
 });
 
 test('spawner accepts only whitelisted operations and rejects concurrent exec', async t => {

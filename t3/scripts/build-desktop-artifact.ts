@@ -2959,6 +2959,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           ],
         }),
     extraResources: [
+      { from: "quotient-local", to: "quotient-local" },
       ...DESKTOP_EXTRA_RESOURCES,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
@@ -4062,6 +4063,32 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
 
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
+  const stackDir = path.join(stageAppDir, "quotient-local");
+  yield* runCommand(
+    ChildProcess.make(process.execPath, ["scripts/local-stack.mjs", stackDir], {
+      cwd: path.dirname(repoRoot),
+      stdout: "pipe",
+      stderr: "pipe",
+    }),
+    { label: "Package local Docker stack", verbose: options.verbose },
+  );
+  const stackHash = NodeCrypto.createHash("sha256");
+  for (const entry of (yield* fs.readDirectory(stackDir, { recursive: true })).toSorted()) {
+    const file = path.join(stackDir, entry);
+    if ((yield* fs.stat(file)).type !== "File") continue;
+    stackHash
+      .update(entry.replaceAll("\\", "/"))
+      .update("\0")
+      .update(
+        NodeCrypto.createHash("sha256")
+          .update(yield* fs.readFile(file))
+          .digest(),
+      );
+  }
+  yield* fs.writeFileString(
+    path.join(stackDir, "stack-version"),
+    stackHash.digest("hex").slice(0, 20),
+  );
   if (options.platform !== "win") {
     yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
   }

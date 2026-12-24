@@ -161,11 +161,7 @@ describe("getLocalEnvironmentBootstraps", () => {
 });
 
 describe("pickFolder", () => {
-  const pick = (
-    targetEnvironmentId: string,
-    selectedFolder: string,
-    { wslOnly = false, instances = [defaultWslInstance] } = {},
-  ) =>
+  const pick = (targetEnvironmentId: string, selectedFolder: string) =>
     pickFolder.handler({ targetEnvironmentId }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -176,12 +172,11 @@ describe("pickFolder", () => {
             pickFolder: () => Effect.succeedSome(selectedFolder),
           }),
           Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
-          DesktopBackendPool.layerTest(instances),
+          DesktopBackendPool.layerTest([defaultWslInstance]),
           DesktopAppSettings.layerTest({
             ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
             localEnvironmentEnabled: true,
             wslBackendEnabled: true,
-            wslOnly,
           }),
           // Debian became the Windows default after wsl:default started on Ubuntu.
           DesktopWslEnvironment.layerTest({
@@ -195,30 +190,11 @@ describe("pickFolder", () => {
       ),
     );
 
-  it.effect("converts a WSL folder only for the distro the target backend runs", () =>
+  // The local environment runs in Docker, where a path of this computer does not exist.
+  it.effect("returns no folder of this computer even with the local environment on", () =>
     Effect.gen(function* () {
-      const debian = "\\\\wsl$\\Debian\\tmp\\demo";
-      const spaced = "\\\\wsl$\\Debian Dev\\tmp\\demo";
-      assert.strictEqual(yield* pick("wsl:default", debian), debian);
-      assert.strictEqual(yield* pick("wsl:default", spaced), spaced);
-      assert.strictEqual(
-        yield* pick("wsl:default", "\\\\wsl.localhost\\ubuntu\\tmp\\demo"),
-        "/tmp/demo",
-      );
-      // An unpooled target has no known distro, so the renderer routes the folder.
-      assert.strictEqual(yield* pick("wsl:Arch", debian), debian);
-      // WSL-only mode runs the WSL backend as the primary instance.
-      const primaryOnly = {
-        wslOnly: true,
-        instances: [
-          { ...defaultWslInstance, id: DesktopBackendManager.BackendInstanceId("primary") },
-        ],
-      };
-      assert.strictEqual(yield* pick("wsl:Ubuntu", debian, primaryOnly), debian);
-      assert.strictEqual(
-        yield* pick("wsl:Ubuntu", "\\\\wsl$\\Ubuntu\\tmp\\demo", primaryOnly),
-        "/tmp/demo",
-      );
+      assert.strictEqual(yield* pick("primary", "C:\\Users\\me\\project"), null);
+      assert.strictEqual(yield* pick("wsl:default", "\\\\wsl$\\Ubuntu\\tmp\\demo"), null);
     }),
   );
 });
