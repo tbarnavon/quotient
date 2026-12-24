@@ -25,6 +25,7 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
+import { SendLaterButton } from "./SendLater";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -67,6 +68,9 @@ interface ComposerPrimaryActionsProps {
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
+  /** Sends the other way while a turn runs: queues when Send steers, steers when Send queues. */
+  onSubmitAlternate?: () => void;
+  onSendLater?: ((runAt: string) => void) | null;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
@@ -291,6 +295,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   preserveComposerFocusOnPointerDown = false,
   isEditingQueuedMessage = false,
   onSubmitMessage,
+  onSubmitAlternate,
+  onSendLater = null,
   onResume,
   onPreviousPendingQuestion,
   onInterrupt,
@@ -533,6 +539,42 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     </button>
   );
 
+  const canSendContent =
+    hasSendableContent && !isBusyOrHeld && !isSendDisabled && !isEnvironmentUnavailable;
+  const alternateLabel =
+    alternateAction === "queue"
+      ? gt`Send after the current work`
+      : gt`Send now, into the current work`;
+  const extraSendActions =
+    isEditingQueuedMessage || !hasSendableContent ? null : (
+      <>
+        {onSendLater ? (
+          <SendLaterButton disabled={!canSendContent} onSendLater={onSendLater} />
+        ) : null}
+        {isRunning && canSteer && onSubmitAlternate ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="outline"
+                className="rounded-full"
+                {...pointerFocusProps}
+                disabled={!canSendContent}
+                aria-label={alternateLabel}
+                onClick={() => {
+                  if (stopPhase !== "landed") onSubmitAlternate();
+                }}
+              />
+            }
+            label={alternateLabel}
+          >
+            {alternateAction === "queue" ? <ListPlusIcon /> : <CornerUpRightIcon />}
+          </SharedTooltipTrigger>
+        ) : null}
+      </>
+    );
+
   const submit = (
     <Tooltip key="submit">
       <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
@@ -543,6 +585,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return withStopButton(
       <>
         {children}
+        {extraSendActions}
         {submit}
       </>,
     );
@@ -584,6 +627,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <span className="text-muted-foreground">{compactTokens}</span>
       </SharedTooltipTrigger>
       {children}
+      {extraSendActions}
       {submit}
     </div>,
   );

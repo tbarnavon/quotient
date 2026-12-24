@@ -97,7 +97,7 @@ function repeatLabel(
   );
 }
 
-/** Quotient runs no scheduled tasks, so this only lists stored ones and deletes them. */
+/** Quotient only runs send-later messages, so this lists stored tasks and deletes them. */
 export function SettingsScheduledTasksRouteScreen() {
   const gt = useGT();
   const { availableTargets, selectedTargets, selectedProjectKey, projectGroups } =
@@ -120,7 +120,7 @@ export function SettingsScheduledTasksRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <Text className="px-2 text-base text-foreground-muted">
-          <T>Quotient does not run scheduled tasks.</T>
+          <T>Quotient only runs messages you chose to send later.</T>
         </Text>
         {visibleEnvironments.length > 0 ? (
           visibleEnvironments.map((environment) => (

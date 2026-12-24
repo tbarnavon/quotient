@@ -290,7 +290,7 @@ export function ComposerActionButton(props: {
   readonly disabled?: boolean;
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly onPress: () => void;
-  readonly variant?: "primary" | "danger";
+  readonly variant?: "primary" | "secondary" | "danger";
   // Menu injects onLongPress on Android and onTouchStart/onPress on iOS.
   readonly onLongPress?: PressableProps["onLongPress"];
   readonly onTouchStart?: PressableProps["onTouchStart"];
@@ -318,7 +318,9 @@ export function ComposerActionButton(props: {
             ? "bg-danger"
             : props.disabled
               ? "bg-foreground/12"
-              : "bg-primary",
+              : props.variant === "secondary"
+                ? "bg-subtle-strong"
+                : "bg-primary",
         )}
       >
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
@@ -334,7 +336,7 @@ export function ComposerActionButton(props: {
             tintColorClassName={
               props.variant === "danger"
                 ? "accent-danger-foreground"
-                : props.disabled
+                : props.disabled || props.variant === "secondary"
                   ? "accent-foreground"
                   : "accent-primary-foreground"
             }

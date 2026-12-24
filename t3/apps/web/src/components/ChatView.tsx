@@ -404,6 +404,7 @@ import {
   isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
+import { SendLaterList } from "./chat/SendLater";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
@@ -3820,6 +3821,13 @@ export default function ChatView(props: ChatViewProps) {
       : undefined) ??
     steerShortcuts[0] ??
     null;
+  const sendLaterAvailable =
+    isServerThread && serverConfig?.environment.capabilities.sendLater === true;
+  const restoreCancelledMessage = (text: string) => {
+    const store = useComposerDraftStore.getState();
+    const current = store.getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    store.setPrompt(composerDraftTarget, current.trim() === "" ? text : `${current}\n\n${text}`);
+  };
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -3930,10 +3938,7 @@ export default function ChatView(props: ChatViewProps) {
       <>
         {pendingHandoff}
         {threadRecap === null ? null : (
-          <ThreadRecapCard
-            recap={threadRecap}
-            onDismiss={() => setDismissedRecap(threadOpening)}
-          />
+          <ThreadRecapCard recap={threadRecap} onDismiss={() => setDismissedRecap(threadOpening)} />
         )}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
         {threadStatusLine}
@@ -4431,6 +4436,14 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {sendLaterAvailable && activeThread ? (
+                      <SendLaterList
+                        environmentId={activeThread.environmentId}
+                        threadId={activeThread.id}
+                        canOperateThread={canOperateThread}
+                        onCancelled={restoreCancelledMessage}
+                      />
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4464,6 +4477,7 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                sendLaterAvailable={sendLaterAvailable}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 composerRef={composerRef}

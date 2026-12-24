@@ -11,11 +11,7 @@ import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 export interface ComposerSendPresentation {
   readonly label: string;
   readonly icon:
-    | "arrow.up"
-    | "tray.and.arrow.up"
-    | "checkmark"
-    | "list.number"
-    | "arrow.turn.left.up";
+    "arrow.up" | "tray.and.arrow.up" | "checkmark" | "list.number" | "arrow.turn.left.up";
   readonly action: ActiveTurnComposerAction | null;
   readonly alternate: ActiveTurnComposerAction | null;
   readonly offersFollowUpChoice: boolean;
@@ -26,6 +22,10 @@ const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
   steer: msg({ context: "verb, sends the message into the running turn" })`Steer`,
   restart: msg({ context: "verb, restarts the turn with the message" })`Restart`,
 };
+
+export function composerSendActionIcon(action: ActiveTurnComposerAction) {
+  return action === "steer" ? "arrow.turn.left.up" : "list.number";
+}
 
 export function resolveComposerSendPresentation(
   input: {
@@ -61,7 +61,7 @@ export function resolveComposerSendPresentation(
   const alternate = alternateComposerDispatchAction(action);
   return {
     label: resolve(ACTION_LABEL[action]),
-    icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
+    icon: composerSendActionIcon(action),
     action,
     alternate: input.canSteer ? alternate : null,
     offersFollowUpChoice: input.canSteer,

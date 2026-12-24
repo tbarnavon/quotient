@@ -121,7 +121,7 @@ const insertRow = (
     run_count: 0,
   })}`;
 
-it.effect("reads saved tasks in Quotient without registering or allowing dispatch", () =>
+it.effect("keeps saved tasks in Quotient readable but never runs them", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const now = "2026-09-09T12:00:00.000Z";
@@ -133,7 +133,7 @@ it.effect("reads saved tasks in Quotient without registering or allowing dispatc
       assert.equal((yield* tasks.find(id))?.id, id);
       const failure = yield* tasks.runNow({ id }).pipe(Effect.flip);
       assert.match(failure.message, /unavailable in Quotient/);
-      assert.deepEqual(yield* Ref.get(registrations), []);
+      assert.deepEqual(yield* Ref.get(registrations), ["send-later"]);
     }).pipe(
       Effect.provide(
         makeScheduledTaskServiceLayer(
@@ -147,6 +147,108 @@ it.effect("reads saved tasks in Quotient without registering or allowing dispatc
         ),
       ),
     );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("Quotient sends a message the user scheduled, once, and runs no other schedule", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:send-later");
+    const projectId = ProjectId.make("project:send-later");
+    const past = "1970-01-01T00:00:00.000Z";
+    const once = JSON.stringify({ type: "once", runAt: past });
+    yield* insertRow(sql, { id: "old-interval", next: past, enabled: 1, status: "never" }, past);
+    yield* insertRow(
+      sql,
+      { id: "old-once", next: past, enabled: 1, status: "never", scheduleJson: once },
+      past,
+    );
+    yield* insertRow(sql, { id: "send-later:loop", next: past, enabled: 1, status: "never" }, past);
+    const sends = yield* Ref.make<ReadonlyArray<{ text: string; mode: unknown; task: unknown }>>(
+      [],
+    );
+    const sent = yield* Deferred.make<void>();
+    const dueWork = yield* Ref.make<Effect.Effect<void> | null>(null);
+    const layer = makeScheduledTaskServiceLayer(
+      {
+        sql,
+        scheduler: {
+          register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+            Effect.context<R>().pipe(
+              Effect.flatMap((context) =>
+                Ref.set(dueWork, work.pipe(Effect.orDie, Effect.provideContext(context))),
+              ),
+            ),
+        },
+        decorateThreadManagement: (real) => ({
+          ...real,
+          sendToThread: (input) =>
+            Ref.update(sends, (all) => [
+              ...all,
+              { text: input.text, mode: input.mode, task: input.scheduledTaskId },
+            ]).pipe(
+              Effect.andThen(real.sendToThread(input)),
+              Effect.tap(() => Deferred.succeed(sent, undefined)),
+            ),
+        }),
+      },
+      ScheduledTaskService.layerArchive,
+    );
+    yield* Effect.gen(function* () {
+      yield* seedThread(threadId, projectId);
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const input = {
+        id: ScheduledTaskId.make("send-later:one"),
+        title: "Run the tests",
+        prompt: "Run the tests",
+        enabled: true,
+        schedule: { type: "once" as const, runAt: "1970-01-01T00:10:00.000Z" },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+      };
+      for (const refused of [
+        { ...input, schedule: { type: "interval" as const, everyMs: 60_000 } },
+        { ...input, id: ScheduledTaskId.make("scheduled-task:one") },
+        { ...input, threadId: null },
+        { ...input, createdBy: "agent" as const },
+        { ...input, gateScript: "true" },
+        { ...input, threadMode: "fresh_session" as const },
+      ]) {
+        const failure = yield* service.upsert(refused).pipe(Effect.flip);
+        assert.match(failure.message, /unavailable in Quotient/);
+      }
+      yield* service.upsert(input);
+      const work = (yield* Ref.get(dueWork))!;
+      yield* TestClock.adjust("9 minutes");
+      yield* work;
+      assert.deepEqual(yield* Ref.get(sends), []);
+
+      yield* TestClock.adjust("2 minutes");
+      const removed = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks.every((task) => task.id !== input.id)),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* work;
+      yield* Deferred.await(sent);
+      yield* Fiber.join(removed);
+      yield* TestClock.adjust("1 hour");
+      yield* work;
+      assert.deepEqual(yield* Ref.get(sends), [
+        { text: "Run the tests", mode: "queue", task: undefined },
+      ]);
+      const kept = (yield* service.list()).tasks;
+      assert.deepEqual(kept.map((task) => task.id).toSorted(), [
+        "old-interval",
+        "old-once",
+        "send-later:loop",
+      ]);
+      assert.isTrue(kept.every((task) => task.lastRunStatus === "never"));
+    }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

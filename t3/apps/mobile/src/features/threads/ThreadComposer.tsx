@@ -29,7 +29,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import {
   use,
@@ -120,20 +120,19 @@ import {
 } from "../../lib/modelOptions";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
-import { Menu } from "../../components/ui/Menu";
 import {
   composerRunsDraftLocally,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
-import {
-  resolveComposerSendPresentation,
-  type ComposerSendPresentation,
-} from "./composerSendPresentation";
+import { resolveComposerSendPresentation } from "./composerSendPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
+import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { FOLLOW_UP_ACTION_LABEL, SendActionButton } from "./SendActionButton";
+import { useSendLater } from "./SendLater";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -230,63 +229,6 @@ const COMPOSER_ATTACHMENT_ENTERING =
   Platform.OS === "android"
     ? FadeIn.duration(160)
     : FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS).duration(160).reduceMotion(ReduceMotion.System);
-
-const FOLLOW_UP_ACTION_LABEL = {
-  queue: msg({ context: "verb, send after the current turn" })`Queue`,
-  steer: msg("Steer now"),
-  restart: msg("Restart turn"),
-} as const;
-
-const FOLLOW_UP_ACTION_SUBTITLE = {
-  queue: msg("Run after the current turn"),
-  steer: msg("Interrupt what the agent is doing"),
-  restart: msg("Start the turn over with this message"),
-} as const;
-
-function SendActionButton(props: {
-  readonly size?: "regular" | "large";
-  readonly accessibilityLabel: string;
-  readonly presentation: ComposerSendPresentation;
-  readonly disabled: boolean;
-  readonly onSend: (followUp?: ActiveTurnComposerAction) => void;
-}) {
-  const { presentation } = props;
-  const gt = useGT();
-  const m = useMessages();
-  const button = (
-    <ComposerActionButton
-      accessibilityLabel={props.accessibilityLabel}
-      size={props.size}
-      icon={presentation.icon}
-      variant="primary"
-      disabled={props.disabled}
-      onPress={() => props.onSend()}
-    />
-  );
-  if (!presentation.offersFollowUpChoice || presentation.action === null || props.disabled) {
-    return button;
-  }
-  const actions = [presentation.action, presentation.alternate].filter(
-    (action): action is ActiveTurnComposerAction => action !== null,
-  );
-  return (
-    <Menu
-      accessibilityLabel={gt`Choose how to send this message`}
-      shouldOpenOnLongPress
-      actions={actions.map((action) => ({
-        id: action,
-        title: m(FOLLOW_UP_ACTION_LABEL[action]),
-        subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]),
-        state: action === presentation.action ? ("on" as const) : ("off" as const),
-      }))}
-      onPressAction={({ nativeEvent }) =>
-        props.onSend(nativeEvent.event as ActiveTurnComposerAction)
-      }
-    >
-      {button}
-    </Menu>
-  );
-}
 
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const gt = useGT();
@@ -766,6 +708,41 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
     voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
+  };
+  const saveForLater = useSendLater(props.environmentId, props.selectedThread);
+  const [pickingSendTime, setPickingSendTime] = useState(false);
+  const sendLaterAvailable =
+    !props.isDraft &&
+    !props.redirectsApproval &&
+    !draftRunsLocally &&
+    !isRecordingDictation &&
+    queuedEdit === null &&
+    props.connectionState === "connected" &&
+    props.serverConfig?.environment.capabilities.sendLater === true;
+  const handleSendLater = async (runAt: string) => {
+    if (!canSend) return;
+    const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+    if (inFlightThreadIdsRef.current.has(threadKey)) return;
+    inFlightThreadIdsRef.current.add(threadKey);
+    const flushed = await inputRef.current?.flushPendingInput();
+    const draft = getComposerDraftSnapshot(composerDraftKey);
+    const text = draft.text;
+    if (flushed && ownsActiveDraft() && !nativePasteSubmit.isPending()) {
+      if (draft.attachments.length > 0 || draft.context !== undefined) {
+        Dialog.alert(
+          gt`Only text can be sent later`,
+          gt`Remove the attachments and context first.`,
+        );
+      } else if (
+        text.trim().length > 0 &&
+        (await saveForLater(text, runAt)) &&
+        // Text typed while the server was saving is a new message, so it stays.
+        getComposerDraftSnapshot(composerDraftKey).text === text
+      ) {
+        setComposerDraftText(composerDraftKey, "");
+      }
+    }
+    inFlightThreadIdsRef.current.delete(threadKey);
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
 
@@ -1277,6 +1254,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     presentation={sendPresentation}
                     disabled={!canTapSend}
                     onSend={submitDraft}
+                    onSendLater={
+                      sendLaterAvailable
+                        ? (choice) => {
+                            if (choice === "pick") setPickingSendTime(true);
+                            else void handleSendLater(choice.runAt);
+                          }
+                        : undefined
+                    }
                   />
                 )}
               </View>
@@ -1291,6 +1276,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
       </Animated.View>
 
+      {pickingSendTime ? (
+        <CustomSnoozeSheet
+          purpose="send"
+          onClose={() => setPickingSendTime(false)}
+          onSnooze={(runAt) => void handleSendLater(runAt)}
+        />
+      ) : null}
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
       <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
     </Animated.View>

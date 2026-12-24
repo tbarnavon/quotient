@@ -305,6 +305,7 @@ import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
+import { useSendLater } from "./SendLater";
 
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -495,6 +496,8 @@ export interface ChatComposerProps {
   supportsQuestionAttachments: boolean;
   maxFileAttachmentBytes: number | null;
   routeKind: "server" | "draft";
+  /** The server can hold this chat's message until a chosen time. */
+  sendLaterAvailable: boolean;
   routeThreadRef: ScopedThreadRef;
   draftId: DraftId | null;
   activeThreadId: ThreadId | null;
@@ -582,8 +585,7 @@ export interface ChatComposerProps {
   onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
   canMoveEditingQueuedMessageToStash?: boolean | undefined;
   onMoveEditingQueuedMessageToStash?:
-    | ((move: QueuedMessageStashMove) => Promise<boolean>)
-    | undefined;
+    ((move: QueuedMessageStashMove) => Promise<boolean>) | undefined;
 
   onCompactContext: () => void;
   onSend: (
@@ -3041,6 +3043,40 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
+  const submitAlternateStable = useStableCallback(() => {
+    submitComposer(
+      undefined,
+      resolveComposerDispatchMode({
+        running: phase === "running" || phase === "connecting",
+        alternateModifier: true,
+        activeTurnDefault: followUpBehavior,
+        canSteer,
+      }),
+      "alternate",
+    );
+  });
+  const saveForLater = useSendLater(environmentId, activeThread);
+  const sendingLaterRef = useRef(false);
+  const sendLaterStable = useStableCallback(async (runAt: string) => {
+    if (sendingLaterRef.current || notifyIfDraftWorkPending(attachmentTargetKey, m)) return;
+    const text = promptRef.current;
+    if (composerDraftHasNonPromptContent(getComposerDraft(composerDraftTarget))) {
+      toastManager.add({
+        type: "info",
+        title: gt`Only text can be sent later. Remove the attachments and context first.`,
+      });
+      return;
+    }
+    if (text.trim().length === 0) return;
+    sendingLaterRef.current = true;
+    const target = composerDraftTarget;
+    const saved = await saveForLater(text, runAt);
+    sendingLaterRef.current = false;
+    // Text typed while the server was saving is a new message, so it stays.
+    if (!saved || (getComposerDraft(target)?.prompt ?? "") !== text) return;
+    setComposerDraftPrompt(target, "");
+    if (attachmentTargetKeyRef.current === attachmentTargetKey) promptRef.current = "";
+  });
   const submitCitationAndSend = () => {
     return submitComposer(
       undefined,
@@ -5275,6 +5311,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}
                     onSubmitMessage={handleSubmitMessageStable}
+                    onSubmitAlternate={submitAlternateStable}
+                    onSendLater={
+                      props.sendLaterAvailable &&
+                      !draftRunsLocally &&
+                      !voiceInputActive &&
+                      keys.length === 0
+                        ? sendLaterStable
+                        : null
+                    }
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}

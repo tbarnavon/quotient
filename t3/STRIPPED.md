@@ -22,7 +22,7 @@ The upstream internal documentation remains for reference; it is not a separate 
 - Android has its own name, package and deep-link scheme. Upstream EAS project IDs, account ownership and OTA updates are removed. iOS is not a configured build target, though shared platform helpers remain.
 - Visible client branding and generated application artwork use Quotient's original Q mark. Internal package names and historical attribution remain upstream names.
 
-The production server keeps saved scheduled tasks available for inspection and deletion and does not register schedule or webhook dispatch. The workflow engine is disabled regardless of stored settings. Upstream code and some client controls for retired features remain. Android push uses the operator’s Firebase project through direct pairing.
+The production server keeps saved scheduled tasks available for inspection and deletion and does not run them or register webhook dispatch. It only sends messages a user scheduled from the composer (task ids starting with `send-later:`): once, as text, to an existing chat. The workflow engine is disabled regardless of stored settings. Upstream code and some client controls for retired features remain. Android push uses the operator’s Firebase project through direct pairing.
 
 ## Trust boundaries
 

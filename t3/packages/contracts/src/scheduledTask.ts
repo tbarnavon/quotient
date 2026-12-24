@@ -312,6 +312,14 @@ export const reportedScheduledRunStatus = (
         ? "running"
         : "succeeded";
 
+/** Ids of messages a user wrote to be sent once, later, to an existing chat. */
+export const SEND_LATER_TASK_ID_PREFIX = "send-later:";
+
+export const isSendLaterTask = (task: {
+  readonly id: ScheduledTaskId;
+  readonly schedule: { readonly type: ScheduledTaskSchedule["type"] };
+}): boolean => task.id.startsWith(SEND_LATER_TASK_ID_PREFIX) && task.schedule.type === "once";
+
 export const ScheduledTaskListInput = Schema.Struct({});
 export type ScheduledTaskListInput = typeof ScheduledTaskListInput.Type;
 

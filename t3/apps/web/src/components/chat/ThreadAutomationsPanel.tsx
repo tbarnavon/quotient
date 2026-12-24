@@ -7,6 +7,7 @@ import {
   type EnvironmentId,
   type ScheduledTask,
   type ThreadId,
+  isSendLaterTask,
   reportedScheduledRunStatus,
 } from "@t3tools/contracts";
 
@@ -44,19 +45,13 @@ export function ThreadAutomationsPanel(props: {
   const m = useMessages();
 
   const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
-    (task) => task.threadId === props.threadId,
+    (task) => task.threadId === props.threadId && !isSendLaterTask(task),
   );
 
   if (tasksQuery.error === null && boundTasks.length === 0) return null;
 
   const scheduleLine = (task: ScheduledTask) =>
-    scheduleLabel(
-      task.schedule,
-      timestampFormat,
-      tasksQuery.data?.timeZone,
-      task.nextRunAt,
-      m,
-    );
+    scheduleLabel(task.schedule, timestampFormat, tasksQuery.data?.timeZone, task.nextRunAt, m);
 
   return (
     <ThreadDetailsSection
@@ -120,9 +115,7 @@ export function ThreadAutomationsPanel(props: {
                   <p className="font-medium" dir={textDirection(task.title)}>
                     {task.title}
                   </p>
-                  <p className="text-muted-foreground">
-                    {scheduleLine(task)}
-                  </p>
+                  <p className="text-muted-foreground">{scheduleLine(task)}</p>
                 </>
               }
               side="left"
@@ -133,9 +126,7 @@ export function ThreadAutomationsPanel(props: {
               >
                 {task.title}
               </span>
-              <p className="truncate text-2xs text-muted-foreground">
-                {scheduleLine(task)}
-              </p>
+              <p className="truncate text-2xs text-muted-foreground">{scheduleLine(task)}</p>
             </SharedTooltipTrigger>
           </li>
         ))}

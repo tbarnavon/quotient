@@ -104,9 +104,12 @@ afterEach(() => {
 });
 describe("retired scheduled tasks", () => {
   it("lists a stored task with delete as its only action", () => {
-    expect(container.textContent).toContain("Quotient does not run scheduled tasks.");
+    expect(container.textContent).toContain("Quotient only runs messages you chose to send later.");
     expect(container.textContent).toContain("Task");
-    const actions = Array.from(container.querySelectorAll("button"), (button) => button.textContent);
+    const actions = Array.from(
+      container.querySelectorAll("button"),
+      (button) => button.textContent,
+    );
     expect(actions).toEqual(["Delete"]);
   });
 });

@@ -1,15 +1,24 @@
 import { create } from "zustand";
 
 export type SnoozeChoice = { readonly snoozedUntil: string };
-type Request = { readonly resolve: (choice: SnoozeChoice | null) => void };
+/** What the picked time is for, which only changes the dialog's words. */
+export type SnoozePurpose = "snooze" | "send";
+type Request = {
+  readonly purpose: SnoozePurpose;
+  readonly resolve: (choice: SnoozeChoice | null) => void;
+};
 
 export const useCustomSnoozeRequest = create<{ request: Request | null }>(() => ({
   request: null,
 }));
 
-export function requestCustomSnooze(): Promise<SnoozeChoice | null> {
+export function requestCustomSnooze(
+  purpose: SnoozePurpose = "snooze",
+): Promise<SnoozeChoice | null> {
   useCustomSnoozeRequest.getState().request?.resolve(null);
-  return new Promise((resolve) => useCustomSnoozeRequest.setState({ request: { resolve } }));
+  return new Promise((resolve) =>
+    useCustomSnoozeRequest.setState({ request: { purpose, resolve } }),
+  );
 }
 
 export function finishCustomSnooze(choice: SnoozeChoice | null) {

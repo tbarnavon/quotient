@@ -47,6 +47,8 @@ const units = [
 ] as const;
 
 export function CustomSnoozeSheet(props: {
+  /** The same picker chooses when to send a message; only its words change. */
+  readonly purpose?: "send";
   readonly onClose: () => void;
   readonly onSnooze: (snoozedUntil: string) => void;
 }) {
@@ -107,6 +109,7 @@ export function CustomSnoozeSheet(props: {
             height={popoverHeight}
             onClose={props.onClose}
             onSubmit={submit}
+            sending={props.purpose === "send"}
           >
             <Host
               matchContents={{ vertical: true }}
@@ -221,6 +224,7 @@ function SnoozePopoverNavigation(props: {
   readonly height: number;
   readonly onClose: () => void;
   readonly onSubmit: () => void;
+  readonly sending: boolean;
   readonly children: ReactNode;
 }) {
   const gt = useGT();
@@ -230,11 +234,13 @@ function SnoozePopoverNavigation(props: {
         <View style={{ width: props.width, height: props.height }}>
           <StandaloneStack>
             <SheetHeader
-              title={gt`Custom snooze`}
+              title={props.sending ? gt`Send later` : gt`Custom snooze`}
               onCancel={props.onClose}
-              accessibilityLabel={gt`Cancel custom snooze`}
+              accessibilityLabel={props.sending ? gt`Cancel` : gt`Cancel custom snooze`}
               confirm={{
-                label: gt({ context: "verb, confirm button" })`Snooze`,
+                label: props.sending
+                  ? gt({ context: "verb, confirm button" })`Schedule`
+                  : gt({ context: "verb, confirm button" })`Snooze`,
                 onPress: props.onSubmit,
               }}
             />

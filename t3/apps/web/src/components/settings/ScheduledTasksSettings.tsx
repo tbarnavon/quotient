@@ -131,7 +131,7 @@ export function ScheduledTasksSettings(target: {
       <SettingsSection
         {...setting("scheduled-tasks")}
         variant="plain"
-        description={gt`Quotient does not run scheduled tasks. You can still delete existing ones.`}
+        description={gt`Quotient only runs messages you chose to send later. You can still delete older tasks.`}
       >
         {scope.kind === "unavailable" ? (
           <SettingsSection title={gt`Unavailable selection`}>

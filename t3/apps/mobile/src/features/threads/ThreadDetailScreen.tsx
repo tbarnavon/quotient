@@ -150,6 +150,7 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
+  setComposerDraftText,
   setFreshSessionPending,
   insertComposerDraftText,
 } from "../../state/use-composer-drafts";
@@ -255,6 +256,7 @@ import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
+import { SendLaterList } from "./SendLater";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
@@ -2060,6 +2062,23 @@ function ThreadDetailBody(
                     >
                       <ThreadHandoffCard thread={props.selectedThread} />
                     </View>
+                    {!props.draftMode &&
+                    props.serverConfig?.environment.capabilities.sendLater === true ? (
+                      <SendLaterList
+                        environmentId={props.environmentId}
+                        threadId={props.selectedThread.id}
+                        canOperateThread={props.canOperateThread}
+                        onCancelled={(text) => {
+                          const draftKey = props.composerDraftKey;
+                          if (draftKey === null) return;
+                          const { text: current } = getComposerDraftSnapshot(draftKey);
+                          setComposerDraftText(
+                            draftKey,
+                            current.trim() === "" ? text : `${current}\n\n${text}`,
+                          );
+                        }}
+                      />
+                    ) : null}
                     <UsageLimitRecoveryCard
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}

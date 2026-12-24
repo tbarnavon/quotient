@@ -5,7 +5,9 @@ import {
   type ProjectId,
   ScheduledTask,
   ScheduledTaskError,
+  isSendLaterTask,
   ScheduledTaskId,
+  SEND_LATER_TASK_ID_PREFIX,
   ThreadId,
   ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskDeleteInput,
@@ -509,11 +511,13 @@ const decodeRow = Effect.fnUntraced(
 
 export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(function* (
   now: DateTime.DateTime,
+  sendLaterOnly = false,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<ScheduledTaskRow>`
     SELECT * FROM scheduled_tasks
     WHERE enabled = 1 AND next_run_at IS NOT NULL
+      ${sendLaterOnly ? sql`AND task_id LIKE ${`${SEND_LATER_TASK_ID_PREFIX}%`}` : sql``}
       AND next_run_at <= ${iso(now)} AND last_run_status <> 'running'
     ORDER BY next_run_at ASC, task_id ASC
   `.pipe(NodeSqliteClient.readOnly);
@@ -522,7 +526,7 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
     const decoded = yield* Effect.result(decodeRow(row));
     if (Result.isSuccess(decoded)) {
       const task = decoded.success;
-      if (task.nextRunAt === null) continue;
+      if (task.nextRunAt === null || (sendLaterOnly && !isSendLaterTask(task))) continue;
       const dueAt = DateTime.make(task.nextRunAt);
       if (Option.isNone(dueAt)) {
         yield* Effect.logWarning("Skipping schedule task row with invalid next_run_at", {
@@ -1550,7 +1554,8 @@ export const layer = Layer.effect(
               commandId,
               threadId,
               messageId,
-              scheduledTaskId: active.id,
+              // The user wrote a send-later message for this chat, so it reads as their own.
+              ...(isSendLaterTask(active) ? {} : { scheduledTaskId: active.id }),
               text: prompt,
               attachments: [],
               mode: boundMode,
@@ -1698,6 +1703,12 @@ export const layer = Layer.effect(
                   ),
             ),
           );
+        // Once accepted, a send-later message lives in the chat, which shows how its turn goes.
+        if (written && runSucceeded && isSendLaterTask(active)) {
+          yield* deleteRow(active.id);
+          yield* notifyChanged;
+          return { task: recorded, threadId, dispatchFailed: false };
+        }
         if (written) yield* notifyChanged;
         if (written && threadId !== null) {
           yield* watchRunOutcome(active.id, startedAtIso, threadId, messageId);
@@ -1791,6 +1802,7 @@ export const layer = Layer.effect(
         const [next] = yield* sql<{ next_run_at: string | null }>`
         SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
         WHERE enabled = 1 AND next_run_at IS NOT NULL AND last_run_status <> 'running'
+          ${enableDispatch ? sql`` : sql`AND task_id LIKE ${`${SEND_LATER_TASK_ID_PREFIX}%`}`}
       `.pipe(
           NodeSqliteClient.readOnly,
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
@@ -1807,7 +1819,7 @@ export const layer = Layer.effect(
           }
           return;
         }
-        const tasks = yield* listDueTasks(now).pipe(
+        const tasks = yield* listDueTasks(now, !enableDispatch).pipe(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
         );
         const due = tasks.flatMap((task) =>
@@ -1917,6 +1929,11 @@ export const layer = Layer.effect(
                   Effect.map((rows) => rows.map((row) => row.command_id)),
                   Effect.orElseSucceed(() => false as const),
                 ));
+              // The chat already has this message; keeping the row would report it as not sent.
+              if (accepted !== false && accepted.length > 0 && isSendLaterTask(task)) {
+                yield* deleteRow(task.id);
+                return;
+              }
               const retry = accepted !== false && accepted.length === 0;
               // A dispatched scheduled run keeps the cadence of its slot, as when it finishes.
               const keepCadence =
@@ -1991,7 +2008,7 @@ export const layer = Layer.effect(
       ),
     );
 
-    if (enableDispatch) yield* scheduler.register("scheduled-tasks", runDueTasks());
+    yield* scheduler.register(enableDispatch ? "scheduled-tasks" : "send-later", runDueTasks());
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -3273,12 +3290,23 @@ export const layer = Layer.effect(
     if (enableDispatch) yield* scheduler.register("webhook-coalescing", dispatchPending());
 
     const retired = Effect.fail(taskError("Scheduled tasks are unavailable in Quotient."));
+    /** The one kind of schedule Quotient runs: a message the user wrote, sent once to a chat. */
+    const upsertSendLater: ScheduledTaskService["Service"]["upsert"] = (input) =>
+      input.id !== undefined &&
+      isSendLaterTask({ id: input.id, schedule: input.schedule }) &&
+      input.enabled &&
+      input.threadId != null &&
+      (input.threadMode ?? "continue") === "continue" &&
+      input.gateScript == null &&
+      (input.createdBy ?? "user") === "user"
+        ? upsert({ ...input, threadMode: "continue", createdBy: "user" })
+        : retired;
     return ScheduledTaskService.of({
       list,
       find: findTask,
       findSettled,
       subscribeList,
-      upsert: enableDispatch ? upsert : () => retired,
+      upsert: enableDispatch ? upsert : upsertSendLater,
       setEnabled: enableDispatch ? setEnabled : () => retired,
       delete: deleteTask,
       deleteForThread,
