@@ -1,5 +1,5 @@
 import { AgentForm } from "./AgentForm";
-import { splitSurfaces } from "@t3tools/shared/a2ui";
+import { visibleParts } from "@t3tools/shared/a2ui";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -25,7 +25,11 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import {
+  readResponseSubagents,
+  useAssistantMessageText,
+  useThreadSurfaces,
+} from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -51,6 +55,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
+  const parts = visibleParts(row.message.id, messageText, useThreadSurfaces(ctx.threadRef ?? null));
+  // The message only changed a form that an earlier one shows.
+  if (parts.length === 0 && messageText.trim() && !row.showAssistantMeta) return null;
 
   return (
     <>
@@ -74,53 +81,47 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
           >
-            {splitSurfaces(messageText).map((part, i) =>
+            {parts.map((part, i) =>
               typeof part === "string" ? (
-                part ? (
-                  <ChatMarkdown
-                    key={i}
-                    text={part}
-                    renderInsights
-                    previewMarkdownFences
-                    cwd={ctx.markdownCwd}
-                    agentDirectories={() => {
-                      const { threadRef, markdownCwd } = ctx;
-                      const reply = row.projectedItem;
-                      if (!threadRef || !reply || !markdownCwd) return [];
-                      const items = readThreadTurnItems(threadRef);
-                      const visited = agentWorkingDirectories(items, reply, markdownCwd);
-                      return [
-                        () => visited,
-                        async () =>
-                          agentDelegateWorktrees(
-                            items,
-                            reply,
-                            [markdownCwd, ...visited],
-                            await readEnvironmentThreadsWithFamily(
-                              threadRef.environmentId,
-                              reply.sourceThreadId,
-                            ),
+                <ChatMarkdown
+                  key={i}
+                  text={part}
+                  renderInsights
+                  previewMarkdownFences
+                  cwd={ctx.markdownCwd}
+                  agentDirectories={() => {
+                    const { threadRef, markdownCwd } = ctx;
+                    const reply = row.projectedItem;
+                    if (!threadRef || !reply || !markdownCwd) return [];
+                    const items = readThreadTurnItems(threadRef);
+                    const visited = agentWorkingDirectories(items, reply, markdownCwd);
+                    return [
+                      () => visited,
+                      async () =>
+                        agentDelegateWorktrees(
+                          items,
+                          reply,
+                          [markdownCwd, ...visited],
+                          await readEnvironmentThreadsWithFamily(
+                            threadRef.environmentId,
+                            reply.sourceThreadId,
                           ),
-                      ];
-                    }}
-                    threadRef={ctx.threadRef ?? undefined}
-                    isStreaming={Boolean(row.message.streaming)}
-                    streamingId={row.message.id}
-                    lineBreaks={shouldPreserveAssistantLineBreaks(part)}
-                    skills={ctx.skills}
-                    headingLevelOffset={MESSAGE_HEADING_LEVEL}
-                    onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-                    onRunShellCommand={ctx.onRunShellCommand}
-                    onImageExpand={ctx.onImageExpand}
-                    mediaSizes={row.message.mediaSizes}
-                  />
-                ) : null
-              ) : (
-                <AgentForm
-                  key={row.message.id + ":" + i + ":" + part.surfaceId}
-                  surface={part}
-                  send={ctx.onSendAppMessage}
+                        ),
+                    ];
+                  }}
+                  threadRef={ctx.threadRef ?? undefined}
+                  isStreaming={Boolean(row.message.streaming)}
+                  streamingId={row.message.id}
+                  lineBreaks={shouldPreserveAssistantLineBreaks(part)}
+                  skills={ctx.skills}
+                  headingLevelOffset={MESSAGE_HEADING_LEVEL}
+                  onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+                  onRunShellCommand={ctx.onRunShellCommand}
+                  onImageExpand={ctx.onImageExpand}
+                  mediaSizes={row.message.mediaSizes}
                 />
+              ) : (
+                <AgentForm key={part.key} surface={part.surface} send={ctx.onSendAppMessage} />
               ),
             )}
           </AssistantCitationSource>

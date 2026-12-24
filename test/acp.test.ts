@@ -77,7 +77,7 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude', qoder?
   };
   engine = new Orchestrator(config, store, { claude: provider, ...(qoder ? { qoder: { ...provider, listModels: qoder } } : {}) }, {
     create: async () => { throw new Error('No sandbox tools expected'); }, exec: async () => { throw new Error('No execution expected'); }, stop: async () => {},
-  });
+  }); engine.taskListRequired = false;
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   t.after(async () => { await engine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); rmSync(root, { recursive: true, force: true }); });
@@ -463,10 +463,14 @@ test('command rows carry output and exit code, and recording the task shows only
     tool('ok', 'mcp__quotient__exec', { command: 'ls', description: 'List files' }); result('ok', { exec: { output: 'a', exitCode: 0, failed: false } });
     tool('bad', 'exec', { command: 'false' }); result('bad', { exec: { output: '', exitCode: 1, failed: true } });
     tool('quiet', 'mcp__quotient__record_task', { summary: 'recorded' }); result('quiet', {});
+    tool('list', 'mcp__quotient__update_tasks', {}); result('list', {});
+    sink({ type: 'tasks', tasks: [{ text: 'Build', status: 'completed' }, { text: 'Ship', status: 'waiting', note: 'approve it' }] });
     tool('refused', 'mcp__quotient__record_task', { summary: 'refused' }); result('refused', { error: true, detail: 'no' });
     sink({ type: 'done', status: 'ok' });
   }) as any;
   await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'go' }] });
+  assert.deepEqual(f.messages.map(m => m.params?.update).find(update => update?.sessionUpdate === 'plan')?.entries, [
+    { content: 'Build', priority: 'medium', status: 'completed' }, { content: 'Ship (waiting for you: approve it)', priority: 'medium', status: 'pending' }]);
   const updates = f.messages.map(m => m.params?.update).filter(update => update?.toolCallId);
   const rows = updates.filter(update => update.sessionUpdate === 'tool_call');
   assert.deepEqual(rows.map(row => [row.title, row.kind]), [['List files', 'execute'], ['Run false', 'execute'], ['Record task', 'other']]);

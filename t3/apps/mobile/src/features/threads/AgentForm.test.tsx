@@ -340,3 +340,56 @@ it("draws a pie chart once measured, with its legend and no footer", async () =>
   expect(form.host.textContent).toContain("3 · 75%");
   await form.unmount();
 });
+
+it("keeps answers through updates and reopens only for a new question", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const send = vi.fn(async (_text: string) => {});
+  const make = (note: string, label = "Name") =>
+    parseSurface(
+      JSON.stringify({
+        version: "1.0",
+        createSurface: {
+          surfaceId: "live",
+          catalogId: basic,
+          components: [
+            { component: "Column", id: "root", children: ["note", "name", "go"] },
+            { component: "Text", id: "note", text: note },
+            { component: "TextField", id: "name", label, value: { "@path": "/name" } },
+            { component: "Button", id: "go", child: "title", action: { event: { name: "save" } } },
+            { component: "Text", id: "title", text: "Send" },
+          ],
+        },
+      }),
+    );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const show = (surface: ReturnType<typeof make>) =>
+    act(async () =>
+      root.render(
+        <FormSender value={send}>
+          <AgentForm surface={surface} />
+        </FormSender>,
+      ),
+    );
+  const field = () => host.querySelector("input")!;
+  const submit = () =>
+    Array.from(host.querySelectorAll("button")).find((el) => el.textContent === "Send")!;
+  await show(make("Step 1"));
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), "Zoe");
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await show(make("Step 2"));
+  expect(host.textContent).toContain("Step 2");
+  expect(field().value).toBe("Zoe");
+  await act(async () => submit().click());
+  expect(send).toHaveBeenCalledTimes(1);
+  await show(make("Step 3"));
+  expect(submit().disabled).toBe(true);
+  await show(make("Step 4", "Full name"));
+  expect(submit().disabled).toBe(false);
+  await act(async () => submit().click());
+  expect(send).toHaveBeenCalledTimes(2);
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});

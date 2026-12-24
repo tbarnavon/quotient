@@ -1,21 +1,23 @@
 import { useId, useState, type ReactNode } from "react";
 import { useGT } from "gt-react";
 import {
+  answerForm,
   blocked,
   buttonVariant,
   display,
   interactive,
   key,
+  moveForm,
+  openForm,
   reply,
-  submission,
   titleId,
   triggerLabel,
   type Align,
   type Component,
+  type FormState,
   type Justify,
   type Of,
   type Surface,
-  type Value,
 } from "@t3tools/shared/a2ui";
 import { Button, type ButtonVariant } from "../ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
@@ -70,16 +72,19 @@ export function AgentForm({
 }) {
   const gt = useGT();
   const formId = useId();
-  const [values, setValues] = useState(surface.initial);
-  const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
-  const [once] = useState(submission);
-  const [status, mark] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [held, setForm] = useState(() => openForm(surface));
+  let form = held;
+  if (held.surface.source !== surface.source) {
+    form = moveForm(held, surface);
+    setForm(form);
+  }
+  const { values, touched, status, once } = form;
   const disabled = !send || status === "sending" || status === "sent";
   const title = titleId(surface);
 
-  function change(path: string, value: Value) {
-    setValues((current) => ({ ...current, [path]: value }));
-    setTouched((current) => (current.has(path) ? current : new Set(current).add(path)));
+  /** Ignored once an update has started a new round. */
+  function mark(next: FormState["status"]) {
+    setForm((current) => (current.once === once ? { ...current, status: next } : current));
   }
   function submit(node: Of<"Button">) {
     if (!send || disabled) return;
@@ -289,7 +294,7 @@ export function AgentForm({
             values={values}
             touched={touched.has(path)}
             disabled={disabled}
-            onChange={(value) => change(path, value)}
+            onChange={(value) => setForm((current) => answerForm(current, path, value))}
           />
         );
       }

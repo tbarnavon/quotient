@@ -19,7 +19,7 @@ function setup(t: any, run: (r: RunRequest) => AsyncIterable<ProviderEvent>) {
   const config = configSchema.parse({ workspace_roots: [dir], knowledge_dir: knowledge, scratch_root: join(root, 'scratch'), permissions: { default_mode: 'full-access', approval_timeout_ms: 1000 } });
   const sandbox: Sandbox = { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} };
   const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }, run, auth: async () => ({ loggedIn: true, detail: 'test' }) };
-  const engine = new Orchestrator(config, store, { claude: provider }, sandbox, 'http://localhost/tools');
+  const engine = new Orchestrator(config, store, { claude: provider }, sandbox, 'http://localhost/tools'); engine.taskListRequired = false;
   t.after(async () => { await engine.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
   return { engine, store, dir, root, chat: store.createChat(dir, orchestratorSelection) };
 }

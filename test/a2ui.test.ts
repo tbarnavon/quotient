@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { basic, blocked, buttonVariant, charts, choose, interactive, isMoment, type Of, display, parseSurface, splitSurfaces, submission, tables, titleId } from '../t3/packages/shared/src/a2ui.js';
+import { basic, blocked, buttonVariant, carryAnswers, charts, currentSurfaces, surfaceFence, updateSurface, visibleParts, choose, interactive, isMoment, type Of, display, parseSurface, splitSurfaces, submission, tables, titleId } from '../t3/packages/shared/src/a2ui.js';
 import { showUiExample } from '../src/mcp-tools.js';
 
 const wrap = (components: unknown[], dataModel = {}) => JSON.stringify({
@@ -93,7 +93,7 @@ test('round trip bindings and choice changes', () => {
     {id:'a',component:'TextField',label:'Name',value:path},{...text,id:'b',text:path}],{name:'Ada'});
   const surface = parseSurface(json);
   assert.equal(display(surface.nodes.get('b')!,surface.initial),'Ada');
-  assert.deepEqual(splitSurfaces('before\n```a2ui\n'+json+'\n```\nafter'),['before\n',surface,'\nafter']);
+  assert.deepEqual(splitSurfaces('before\n```a2ui\n'+json+'\n```\nafter'),['before\n',{surface,update:false},'\nafter']);
   assert.deepEqual(choose(['a'],'b',false),['b']);
   assert.deepEqual(choose(['a'],'b',true),['a','b']);
   assert.deepEqual(choose(['a'],'a',true),[]);
@@ -119,4 +119,49 @@ test('the text that opens a form is its title', () => {
   assert.equal(titleId(parseSurface(wrap([column(['intro', 'send']), intro, ...send]))), 'intro');
   assert.equal(titleId(parseSurface(wrap([column(['send', 'intro']), intro, ...send]))), undefined);
   assert.equal(titleId(parseSurface(wrap([text]))), undefined);
+});
+
+const field = (label: string) => ({ id: 'name', component: 'TextField', label, value: path('name') });
+const update = (json: string, components: unknown[]) => updateSurface(json, { version: '1.0', updateComponents: { surfaceId: 'form', components } });
+
+test('updates merge by id, drop what is no longer used and are checked whole', () => {
+  const json = wrap([column('name', 'go'), button, caption, field('Name')], { name: 'Ada' });
+  assert.equal((parseSurface(update(json, [field('Full name')])).nodes.get('name') as Of<'TextField'>).label, 'Full name');
+  const closed = parseSurface(update(json, [{ id: 'root', component: 'Text', text: 'Thanks' }]));
+  assert.deepEqual([...closed.nodes.keys()], ['root']);
+  assert.deepEqual(closed.initial, {});
+  assert.throws(() => update(json, [column('missing')]));
+  assert.throws(() => updateSurface(json, { version: '1.0', updateComponents: { surfaceId: 'form', components: [], extra: 1 } }));
+  const data = (body: object) => parseSurface(updateSurface(json, { version: '1.0', updateDataModel: { surfaceId: 'form', ...body } })).initial;
+  assert.deepEqual(data({ path: '/name', value: 'Bob' }), { name: 'Bob' });
+  assert.deepEqual(data({ path: '/name', value: null }), { name: '' });
+  assert.deepEqual(data({ value: { name: 'Eve' } }), { name: 'Eve' });
+  assert.throws(() => data({ path: '/other', value: 1 }));
+});
+
+test('an update is drawn at its surface, or in its own place when that is not loaded', () => {
+  const first = wrap([{ ...text, text: 'One' }]), second = wrap([{ ...text, text: 'Two' }]), third = wrap([{ ...text, text: 'Three' }]);
+  const messages = [['a', 'Hi\n' + surfaceFence(first, false)], ['b', surfaceFence(second, true)], ['c', surfaceFence(third, true) + '\nDone']] as const;
+  const shown = (from: number) => {
+    const loaded = messages.slice(from);
+    const current = currentSurfaces(loaded.map(([id, value]) => ({ id, parts: splitSurfaces(value) })));
+    return loaded.map(([id, value]) => visibleParts(id, value, current).map(part => typeof part === 'string' ? part.trim() : display(part.surface.nodes.get('root')!, {})));
+  };
+  assert.deepEqual(shown(0), [['Hi', 'Three'], [], ['Done']]);
+  assert.deepEqual(shown(1), [['Three'], ['Done']]);
+  // A second createSurface with the same id starts a separate surface.
+  assert.equal(currentSurfaces([{ id: 'a', parts: splitSurfaces(messages[0][1] + '\n' + surfaceFence(second, false)) }]).size, 2);
+});
+
+test('an update keeps what the user entered and reopens only for a new question', () => {
+  const json = wrap([column('name', 'go'), button, caption, field('Name')], { name: 'Ada' });
+  const before = parseSurface(json), typed = { values: { name: 'Zoe' }, touched: new Set(['name']) };
+  const note = parseSurface(update(json, [column('note', 'name', 'go'), { id: 'note', component: 'Text', text: 'Checking' }]));
+  assert.deepEqual(carryAnswers(before, note, typed, false), { ...typed, reopened: false });
+  const suggested = parseSurface(updateSurface(json, { version: '1.0', updateDataModel: { surfaceId: 'form', path: '/name', value: 'Bob' } }));
+  assert.equal(carryAnswers(before, suggested, typed, false).values.name, 'Zoe');
+  assert.equal(carryAnswers(before, suggested, { values: { name: 'Ada' }, touched: new Set() }, false).values.name, 'Bob');
+  assert.deepEqual(carryAnswers(before, suggested, typed, true), { values: { name: 'Bob' }, touched: new Set(), reopened: true });
+  const checkbox = parseSurface(update(json, [{ id: 'name', component: 'CheckBox', label: 'Agree', value: path('name') }]));
+  assert.equal(carryAnswers(before, checkbox, typed, false).values.name, false);
 });

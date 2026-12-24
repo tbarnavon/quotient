@@ -278,8 +278,8 @@ export const QuotientCapabilities = {
   },
   planning: {
     ...AcpProviderCapabilities.planning,
-    emitsPlanUpdated: false,
-    emitsTodoList: false,
+    emitsPlanUpdated: true,
+    emitsTodoList: true,
     supportsStructuredQuestions: false,
   },
   context: {
@@ -382,7 +382,8 @@ export function quotientRuntimeInput(runtime: AcpAdapterRuntimeInput) {
     httpMcpServers: [],
     clientCapabilities: {
       _meta: {
-        "quotient/workerSessions": runtime.clientCapabilities?._meta?.["quotient/workerSessions"] === true,
+        "quotient/workerSessions":
+          runtime.clientCapabilities?._meta?.["quotient/workerSessions"] === true,
       },
     },
   };

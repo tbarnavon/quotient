@@ -59,7 +59,32 @@ The orchestrator's `show_ui` tool takes a `json` string containing one complete
     `donut`, `labels`, `series` of `{name,values}` with one number per label, and
     optional `title` and `unit`. Pies take one series without negative values.
 
-Not supported: later updates to a surface, children generated from a data list,
+## Updating a surface
+
+`show_ui` also takes the A2UI `updateComponents` and `updateDataModel` messages for
+a surface shown earlier in the chat, in any turn. The surface changes where it
+stands instead of appearing again.
+
+```json
+{"version":"1.0","updateComponents":{"surfaceId":"contact","components":[
+  {"id":"root","component":"Text","text":"Thanks, saved."}]}}
+```
+
+- `updateComponents` replaces or adds components by `id`. Components that nothing
+  refers to any more are dropped.
+- `updateDataModel` sets one starting value with `path` `/field`, removes it with
+  `null`, or replaces all of them without a `path`.
+- The core merges the message into the newest version, checks the whole result and
+  stores that in an `a2ui-update` fence. A reload therefore shows the latest state,
+  and an update whose original is on an unloaded page is drawn on its own.
+- What the user entered stays while its input exists and accepts it. A new starting
+  value replaces only untouched inputs.
+- A form already sent opens again only when an input, a button or a starting value
+  changed. Progress updates leave it submitted.
+- A second `createSurface` with the same `surfaceId` shows a separate surface, which
+  later updates then change.
+
+Not supported: `deleteSurface`, children generated from a data list,
 function calls outside `@checks`, custom SVG icons and `obscured` fields.
 
 ## Limits and safety
@@ -78,10 +103,10 @@ agent misled by a web page could leak data through an address.
 
 The tool emits compact JSON in an `a2ui` code fence through the persisted
 assistant text stream. Older clients show code. Both clients revalidate even
-handwritten fences and render up to eight surfaces per message. A form is
+handwritten fences and render up to eight new surfaces per message. A form is
 untrusted agent content. Never enter secrets. Only an explicit button press
 queues a user message containing the surface, button, event name and values.
 It cannot answer permission prompts. Busy threads use the normal queue and
 completed turns can receive a follow-up. Failed sends can be retried.
 Edits and the submit lock last only while the form is mounted. Reloading
-restores the original surface and any sent replies from thread history.
+restores the latest surface and any sent replies from thread history.

@@ -16,6 +16,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import type { Surface } from "@t3tools/shared/a2ui";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
@@ -165,6 +166,15 @@ export function useTimelineVisibleTurnItems(
     ref === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
       : environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(ref),
+  );
+}
+
+const EMPTY_SURFACES_ATOM = Atom.make<ReadonlyMap<string, Surface>>(new Map());
+
+/** The newest version of each native form in the thread, by the place that shows it. */
+export function useThreadSurfaces(ref: ScopedThreadRef | null): ReadonlyMap<string, Surface> {
+  return useAtomValue(
+    ref === null ? EMPTY_SURFACES_ATOM : environmentThreadDetails.surfacesAtom(ref),
   );
 }
 

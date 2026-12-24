@@ -1,19 +1,22 @@
 import { useState, type ReactNode, createContext, useContext } from "react";
 import { useGT } from "gt-react-native";
 import {
+  answerForm,
   blocked,
   buttonVariant,
   childIds,
   display,
   interactive,
   key,
+  moveForm,
+  openForm,
   problem,
   reply,
-  submission,
   titleId,
   triggerLabel,
   type Align,
   type Component,
+  type FormState,
   type Justify,
   type Of,
   type Surface,
@@ -66,11 +69,18 @@ function compact(node: Component) {
 export function AgentForm({ surface }: { surface: Surface }) {
   const send = useContext(FormSender);
   const gt = useGT();
-  const [values, set] = useState(surface.initial);
-  const [touched, touch] = useState<ReadonlySet<string>>(new Set());
-  const [once] = useState(submission);
-  const [status, mark] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [held, setForm] = useState(() => openForm(surface));
+  let form = held;
+  if (held.surface.source !== surface.source) {
+    form = moveForm(held, surface);
+    setForm(form);
+  }
+  const { values, touched, status, once } = form;
   const disabled = !send || status === "sending" || status === "sent";
+  /** Ignored once an update has started a new round. */
+  function mark(next: FormState["status"]) {
+    setForm((current) => (current.once === once ? { ...current, status: next } : current));
+  }
   function submit(n: Of<"Button">) {
     if (!send || disabled || blocked(surface, n, values)) return;
     const dispatch = send;
@@ -84,8 +94,7 @@ export function AgentForm({ surface }: { surface: Surface }) {
       .catch(() => mark("error"));
   }
   function change(k: string, value: Value) {
-    set((current) => ({ ...current, [k]: value }));
-    touch((current) => new Set(current).add(k));
+    setForm((current) => answerForm(current, k, value));
   }
   const title = titleId(surface);
   function input(n: Component & { value: { "@path": string } }, control: ReactNode) {

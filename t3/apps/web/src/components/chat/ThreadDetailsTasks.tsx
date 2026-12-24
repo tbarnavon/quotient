@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { type TaskListPlan } from "../../session-logic";
+import type { TaskListPlan } from "@t3tools/client-runtime/state/task-list";
 import { Button } from "../ui/button";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 

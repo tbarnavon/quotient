@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ThreadProjection,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { currentSurfaces, splitSurfaces, type Surface } from "@t3tools/shared/a2ui";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sameDataIgnoring } from "./sameData.ts";
@@ -438,6 +439,38 @@ export function makeVisibleTurnItemsSelector() {
   };
 }
 
+const EMPTY_SURFACES: ReadonlyMap<string, Surface> = new Map();
+
+/**
+ * The newest version of each native form in the thread. A later message can change a form shown
+ * earlier, so rows read this instead of only their own text. Holds until a form changes.
+ * @public
+ */
+export function makeSurfacesSelector() {
+  type Item = OrchestrationV2ThreadProjection["visibleTurnItems"][number]["item"];
+  // Unchanged items keep their identity while another one streams.
+  const partsByItem = new WeakMap<Item, ReturnType<typeof splitSurfaces> | null>();
+  let previous = EMPTY_SURFACES;
+  return (rows: OrchestrationV2ThreadProjection["visibleTurnItems"]) => {
+    const messages: { id: string; parts: ReturnType<typeof splitSurfaces> }[] = [];
+    for (const { item } of rows) {
+      if (item.type !== "assistant_message") continue;
+      let parts = partsByItem.get(item);
+      if (parts === undefined) {
+        parts = item.text.includes("```a2ui") ? splitSurfaces(item.text) : null;
+        partsByItem.set(item, parts);
+      }
+      if (parts) messages.push({ id: item.messageId, parts });
+    }
+    const next = messages.length ? currentSurfaces(messages) : EMPTY_SURFACES;
+    const unchanged =
+      next.size === previous.size &&
+      [...next].every(([key, surface]) => previous.get(key)?.source === surface.source);
+    if (!unchanged) previous = next;
+    return previous;
+  };
+}
+
 /** @public */
 export function makeQuietVisibleTurnItemsSelector() {
   const projectQuestionHistory = createQuestionHistoryProjector<ThreadStructureVisibleTurnItem>();
@@ -772,6 +805,14 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
+  const surfacesAtomFamily = Atom.family((key: string) => {
+    const select = makeSurfacesSelector();
+    return Atom.make((get) => select(get(visibleTurnItemsAtomFamily(key)))).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-surfaces:${key}`),
+    );
+  });
+
   // Holds while streamed assistant or reasoning text moves; each streaming row reads
   // assistantMessageTextAtom or reasoningTextAtom directly.
   const isolatedTimelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
@@ -942,6 +983,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
       timelineVisibleTurnItemsAtomFamily(threadKey(ref)),
     isolatedTimelineVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
       isolatedTimelineVisibleTurnItemsAtomFamily(threadKey(ref)),
+    surfacesAtom: (ref: ScopedThreadRef) => surfacesAtomFamily(threadKey(ref)),
     assistantMessageTextAtom: (ref: ScopedThreadRef, itemId: string) =>
       assistantMessageTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     reasoningTextAtom: (ref: ScopedThreadRef, itemId: string) =>

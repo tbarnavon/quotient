@@ -233,6 +233,8 @@ import {
   type FloatingWorkingStatus,
 } from "./floating-working-status";
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
+import { ThreadTasksSheet } from "./ThreadTasksSheet";
+import { findLatestTaskList } from "@t3tools/client-runtime/state/task-list";
 import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
@@ -844,6 +846,16 @@ function ThreadDetailBody(
   };
   const [goalCommandPending, setGoalCommandPending] = useState(false);
   const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
+  const [tasksSheetThreadKey, setTasksSheetThreadKey] = useState<string | null>(null);
+  const taskList = findLatestTaskList(
+    useQuietThreadStructure(props.selectedThreadDetailRef)?.projection ?? null,
+  );
+  const tasksDone = taskList?.steps.filter((step) => step.status === "completed").length ?? 0;
+  // A finished list leaves once the turn ends, so it does not cover the chat for good.
+  const tasksSegment =
+    taskList !== null && (props.activeThreadBusy || tasksDone < taskList.steps.length)
+      ? { done: tasksDone, total: taskList.steps.length }
+      : null;
   const runGoalCommand = async (command: string) => {
     if (goalCommandPending || !props.canOperateThread) return;
     setGoalCommandPending(true);
@@ -1077,6 +1089,7 @@ function ThreadDetailBody(
     showWorkingControl ||
     queuedCount > 0 ||
     agentsSegment !== null ||
+    tasksSegment !== null ||
     devicePreviewCount > 0 ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
@@ -1968,6 +1981,11 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    tasks={tasksSegment}
+                    onOpenTasks={() => {
+                      Keyboard.dismiss();
+                      setTasksSheetThreadKey(selectedThreadKey);
+                    }}
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();
@@ -2329,6 +2347,9 @@ function ThreadDetailBody(
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
+      ) : null}
+      {taskList !== null && tasksSheetThreadKey === selectedThreadKey ? (
+        <ThreadTasksSheet plan={taskList} onClose={() => setTasksSheetThreadKey(null)} />
       ) : null}
       {goalSheetOpen ? (
         <ThreadGoalSheet

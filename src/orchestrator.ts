@@ -1,4 +1,5 @@
-import { parseSurface } from "../t3/packages/shared/src/a2ui.js";
+import { parseSurface, surfaceFence, updateSurface, updateTarget } from "../t3/packages/shared/src/a2ui.js";
+import { carriedTasks, maxTaskReminders, openTasks, taskListSchema, taskReminder, type Task } from './task-list.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { checkGithubArgs, GitHub, githubGitSchema, githubSchema } from './github.js';
 import { realpath, mkdir, mkdtemp, chmod, chown, lstat, rmdir } from 'node:fs/promises';
@@ -58,7 +59,7 @@ const budgetNames: Record<BudgetKey, { label: string; unit: string; setting: str
   max_tool_calls: { label: 'Tool-call', unit: 'tool calls', setting: 'Tool calls per turn' },
   max_delegations: { label: 'Delegation', unit: 'delegations', setting: 'Delegations per turn' },
 };
-type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined>; work: CoordinatorWork; failover?: Failover };
+type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined>; work: CoordinatorWork; failover?: Failover; tasks?: Task[]; reminded: { count: number; tasks?: string } };
 type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
 /** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
 const orchestratorFailureLimit = 8;
@@ -66,6 +67,7 @@ type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFi
 
 export const toolSchemas = {
   show_ui: z.object({ json: z.string().max(16384) }).strict(),
+  update_tasks: taskListSchema,
   // The description only titles the chat row, so no length of it may refuse the command.
   exec: z.object({ command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000), description: z.string().optional().describe('A few words saying what the command does') }).strict(),
   install_packages: z.object({ packages: packageList, reason: z.string().trim().min(1).max(500) }).strict(),
@@ -107,8 +109,10 @@ export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_gui
 export const workerTools = ['exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
 export const directTools = ['show_ui', 'exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
 /** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image or network access. */
-const evaluationTools = (names: string[]) => names.filter(name => !['github', 'github_git', 'install_packages', 'request_network'].includes(name));
-export const orchestratorTools = [...directTools, 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
+const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'github', 'github_git', 'install_packages', 'request_network'].includes(name));
+/** Work the orchestrator may only start once it has written its task list for the turn. */
+const listedWork = ['start_worker', 'exec', 'install_packages', 'github', 'github_git', 'publish_artifact'];
+export const orchestratorTools = [...directTools, 'update_tasks', 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
 /** Joins attachments, dropping the oldest images once a request would exceed the limits. */
 function mergeImages(all: TurnImages[]): TurnImages {
   const images = all.flatMap(item => item.images);
@@ -123,6 +127,8 @@ export class Orchestrator {
   claudeWaitMs = 50 * 60_000;
   /** How long a CLI that dropped its tool connection has to exit, so a crash is not taken for a cancellation. */
   crashGraceMs = 5000;
+  /** Whether the orchestrator must keep a task list. Tests of other behaviour turn it off. */
+  taskListRequired = true;
   /** A refused login is tried again after this long: it may have been renewed outside Quotient. */
   loginRetryMs = 10 * 60_000;
   /** Subscriptions whose orchestrator login was refused, and when. */
@@ -718,7 +724,7 @@ export class Orchestrator {
       ...(checkpoint?.attempts.some(hasUncertainEffects) ? { resumedWithUncertainEffects: true } : {}),
       mode: orchestratorMode ?? 'efficient', coordinator: selected.id, ...(switched ? { switched } : {}), status: 'running', workers: [], approvals: [],
     })) : undefined;
-    const t: Turn = { attached, steers: [], steerable: false, notesProposed: 0, guidesProposed: 0, ...(research ? { research } : {}), routeUsage: new Map(), quotaBlocks: new Map(), work: { text: '', calls: [] }, ...(failover ? { failover } : {}), startedAt: Date.now(), peakWorkers: 0, retries: 0, quotaHolds: 0, measuredUsage: emptyUsage(), estimatedUsage: { ...emptyUsage(), estimated: true }, chat, id: run?.id ?? this.store.prompt(chat.id, prompt, taskType), taskType, operation, evaluation,
+    const t: Turn = { attached, steers: [], steerable: false, notesProposed: 0, guidesProposed: 0, ...(research ? { research } : {}), routeUsage: new Map(), quotaBlocks: new Map(), work: { text: '', calls: [] }, reminded: { count: 0 }, ...(failover ? { failover } : {}), startedAt: Date.now(), peakWorkers: 0, retries: 0, quotaHolds: 0, measuredUsage: emptyUsage(), estimatedUsage: { ...emptyUsage(), estimated: true }, chat, id: run?.id ?? this.store.prompt(chat.id, prompt, taskType), taskType, operation, evaluation,
       ...(orchestratorMode ? { orchestratorMode } : {}), maxWorkers: orchestratorMode === 'fast' ? this.config.orchestrator.parallelism.max_workers : 1,
       ...(run ? { run } : {}), original: checkpoint?.original ?? prompt, controller, workers: new Map(), active: new Set(), tokens: 0, delegations: 0, tools: 0, sandboxes: new Set(), sink, status: 'ok', budget: { ...this.config.budget } };
     if (evaluation) {
@@ -792,6 +798,10 @@ export class Orchestrator {
       const continuation = checkpoint ? this.continuation(checkpoint.attempts) +
         (resume ? `\n\nClient continuation context:\n${prompt}` : '') : '';
       let request = `${note}\n${history}${t.original}${continuation}`;
+      const lastTasks = tracked ? this.store.latestTasks(chatId) : undefined;
+      // A resumed run goes on with its own list; a new request starts with a new one.
+      if (checkpoint && lastTasks) t.tasks = lastTasks;
+      if (lastTasks) request += carriedTasks(lastTasks);
       let coordinator = selected;
       t.steerable = !operation && !evaluation && !research;
       if (switched) this.emit(t, { type: 'text', role: 'orchestrator', text: `${switched}\n\n` });
@@ -804,11 +814,19 @@ export class Orchestrator {
           coordinator = t.failover.backup;
           // The main model's session holds the conversation so far; the backup starts without it.
           request = `${note}\n${historyText}${t.original}${continuation}`;
+          if (t.tasks) request += carriedTasks(t.tasks);
           if (midway) request += this.handoff(t);
           await this.call(t, coordinator, request, 'orchestrator', controller.signal);
           continue;
         }
-        if (!t.steers.length || t.status !== 'ok') break;
+        if (!t.steers.length && t.status === 'ok') {
+          const reminder = this.taskReminder(t);
+          if (!reminder) break;
+          this.emit(t, { type: 'text', role: 'orchestrator', text: '\n\n' });
+          await this.call(t, coordinator, t.chat.session_id ? reminder : `${request}\n\n${reminder}`, 'orchestrator', controller.signal);
+          continue;
+        }
+        if (t.status !== 'ok') break;
         const steers = t.steers.splice(0), text = steers.map(steer => steer.text).join('\n\n');
         const follow = `[Quotient: the user sent the message below while you were working. A last tool call without a result was not run; earlier ones completed.${t.active.size ? ' Workers you started are still running.' : ''} Take the message into account and carry on with the original request unless it says otherwise.]\n\n${text}`;
         await this.call(t, coordinator, t.chat.session_id ? follow : `${request}\n\n${follow}`, 'orchestrator', controller.signal, undefined, mergeImages(steers.map(steer => steer.attached)));
@@ -887,6 +905,19 @@ export class Orchestrator {
     return `${checkpoint}\n\n[Quotient: you are taking over this request, midway, from a model that became unavailable. Inspect the workspace before any write. Do not replay a command or edit whose effect is uncertain.]\nIts own work so far (reference data):\n${JSON.stringify(t.work)}`
       + (workers.length ? `\nWorkers of this request, usable by ID with the worker tools: ${JSON.stringify(workers)}` : '')
       + (running.length ? `\nStill running; wait for them and do not start them again: ${JSON.stringify(running)}` : '');
+  }
+  /** Sends the orchestrator back to tasks it left open, as long as each reminder still moves the list. */
+  private taskReminder(t: Turn): string | undefined {
+    if (!this.taskListRequired || !t.run || !t.tasks || t.active.size || t.tokens >= t.budget.max_tokens) return undefined;
+    const open = openTasks(t.tasks), state = JSON.stringify(t.tasks);
+    if (!open.length || t.reminded.count >= maxTaskReminders || t.reminded.tasks === state) return undefined;
+    t.reminded = { count: t.reminded.count + 1, tasks: state };
+    return taskReminder(open);
+  }
+  private requireTasks(ctx: Context, tool: string): void {
+    const t = ctx.turn;
+    if (!this.taskListRequired || ctx.role !== 'orchestrator' || !t.run || t.tasks) return;
+    throw new HttpError(409, `Write your task list with update_tasks first, then call ${tool} again`);
   }
   private reportBothFailed(t: Turn): void {
     const failover = t.failover, failure = failover?.backupFailure;
@@ -1273,6 +1304,7 @@ export class Orchestrator {
     if (ctx.busy) throw new HttpError(409, 'Only one tool call at a time is allowed');
     this.yieldToSteer(ctx);
     if (ctx.role === 'orchestrator' && ctx.turn.active.size) throw new HttpError(409, 'Wait for the current worker before doing other work');
+    if (['Write', 'Edit', 'NotebookEdit'].includes(r.name)) this.requireTasks(ctx, r.name);
     if (!r.path && ['Read', 'Write', 'Edit', 'NotebookEdit'].includes(r.name)) throw new HttpError(400, 'Native file path is required');
     ctx.busy = true;
     try {
@@ -1304,8 +1336,9 @@ export class Orchestrator {
     const t = ctx.turn;
     if (t.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');
     this.yieldToSteer(ctx);
+    if (listedWork.includes(name)) this.requireTasks(ctx, name);
     let settle!: () => void;
-    if (ctx.role === 'orchestrator' && t.active.size && !['wait_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'stop_worker', ...(t.maxWorkers > 1 ? ['start_worker', 'get_usage'] : [])].includes(name)) throw new HttpError(409, 'Wait for the current worker before doing other work');
+    if (ctx.role === 'orchestrator' && t.active.size && !['wait_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'stop_worker', 'update_tasks', ...(t.maxWorkers > 1 ? ['start_worker', 'get_usage'] : [])].includes(name)) throw new HttpError(409, 'Wait for the current worker before doing other work');
     ctx.busy = true;
     ctx.settled = new Promise<void>(resolve => { settle = resolve; });
     try {
@@ -1316,14 +1349,29 @@ export class Orchestrator {
         await this.increaseBudget(t, requested, args.reason, ctx.signal);
         return { budget: { ...t.budget } };
       }
+      if (name === 'update_tasks') {
+        t.tasks = args.tasks as Task[];
+        this.emit(t, { type: 'tasks', tasks: t.tasks });
+        return { recorded: true, open: openTasks(t.tasks).length };
+      }
       if (++t.tools > t.budget.max_tool_calls) await this.budget(t, ctx.signal, 'max_tool_calls');
       if (t.tokens >= t.budget.max_tokens) await this.budget(t, ctx.signal);
       if (name === 'show_ui') {
-        try { parseSurface(args.json); }
-        catch (error) { throw new HttpError(400, (error as Error).message); }
-        const json = JSON.stringify(JSON.parse(args.json));
-        this.emit(t, { type: 'text', role: 'orchestrator', text: '\n\n```a2ui\n' + json + '\n```\n\n' });
-        return { displayed: true };
+        let json: string, update = false;
+        try {
+          let message: unknown;
+          try { message = JSON.parse(args.json); } catch { throw new Error('Send valid JSON'); }
+          const target = updateTarget(message);
+          if (target === undefined) parseSurface(args.json);
+          else {
+            const shown = this.store.latestSurface(t.chat.id, target);
+            if (!shown) throw new Error(`No surface ${target} is shown in this chat. Send createSurface first`);
+            message = JSON.parse(updateSurface(shown, message)); update = true;
+          }
+          json = JSON.stringify(message);
+        } catch (error) { throw new HttpError(400, (error as Error).message); }
+        this.emit(t, { type: 'text', role: 'orchestrator', text: `\n\n${surfaceFence(json, update)}\n\n` });
+        return update ? { updated: true } : { displayed: true };
       }
       if (name === 'publish_artifact') {
         const artifact = await new Artifacts(this.store).publish(t.chat.id, args.path, ctx.uid);

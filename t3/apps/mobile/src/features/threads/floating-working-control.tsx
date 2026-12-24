@@ -70,6 +70,8 @@ export function FloatingWorkingControl(props: {
   readonly onScrollToEnd: () => void;
   readonly agents: SubagentPillSegment | null;
   readonly onOpenAgents: () => void;
+  readonly tasks: { readonly done: number; readonly total: number } | null;
+  readonly onOpenTasks: () => void;
   readonly queuedCount: number;
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
@@ -91,6 +93,9 @@ export function FloatingWorkingControl(props: {
         ? [props.status.action]
         : [];
   const [agentsWidth, setAgentsWidth] = useState(0);
+  const [tasksWidth, setTasksWidth] = useState(0);
+  const tasks = props.tasks;
+  const hasTasks = tasks !== null;
   const hasQueue = props.queuedCount > 0;
   const hasPreview = props.devicePreview !== null || props.browserPreview !== null;
   const [previewWidth, setPreviewWidth] = useState(0);
@@ -105,6 +110,7 @@ export function FloatingWorkingControl(props: {
       (actions.length > 0 ? actionWidth : 0) -
       (hasQueue ? queueWidth : 0) -
       (hasAgents ? agentsWidth : 0) -
+      (hasTasks ? tasksWidth : 0) -
       (hasPreview ? previewWidth : 0),
   );
   const labelWidth = Math.max(
@@ -142,7 +148,7 @@ export function FloatingWorkingControl(props: {
     capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
   };
   const hasStatus = props.status !== null;
-  const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
+  const hasCapsule = hasStatus || hasQueue || hasAgents || hasTasks || hasPreview;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the Reanimated capsule width value and measured width when the status goes away
   useEffect(() => {
     if (!hasStatus) {
@@ -166,6 +172,7 @@ export function FloatingWorkingControl(props: {
   const previewCompact =
     hasStatus ||
     hasAgents ||
+    hasTasks ||
     hasQueue ||
     (props.devicePreview !== null && props.browserPreview !== null);
   const statusInteractive =
@@ -179,6 +186,7 @@ export function FloatingWorkingControl(props: {
     actions.length > 0 ||
     hasQueue ||
     hasAgents ||
+    hasTasks ||
     hasPreview;
   const statusContent =
     props.status !== null ? (
@@ -262,6 +270,21 @@ export function FloatingWorkingControl(props: {
           ) : null}
         </View>
       ) : null}
+      {tasks !== null ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Open tasks, ${{ done: tasks.done }} of ${{ total: tasks.total }} completed`}
+          onPress={props.onOpenTasks}
+          onLayout={(event) => setTasksWidth(settleWidth(event.nativeEvent.layout.width))}
+          className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
+        >
+          {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
+          <SymbolView name="checkmark.circle" size={13} tintColorClassName="accent-foreground" />
+          <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+            {tasks.done}/{tasks.total}
+          </Text>
+        </Pressable>
+      ) : null}
       {agents !== null ? (
         <Pressable
           accessibilityRole="button"
@@ -271,7 +294,9 @@ export function FloatingWorkingControl(props: {
           onLayout={(event) => setAgentsWidth(settleWidth(event.nativeEvent.layout.width))}
           className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
         >
-          {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
+          {hasStatus || hasPreview || hasTasks ? (
+            <View className="absolute left-0 h-4 w-px bg-border" />
+          ) : null}
           <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
           <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
             {agents.label}
@@ -294,7 +319,7 @@ export function FloatingWorkingControl(props: {
           style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
           className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
         >
-          {hasStatus || hasPreview || hasAgents ? (
+          {hasStatus || hasPreview || hasTasks || hasAgents ? (
             <View className="absolute left-0 h-4 w-px bg-border" />
           ) : null}
           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />

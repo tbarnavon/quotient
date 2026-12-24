@@ -1,3 +1,5 @@
+import { splitSurfaces } from "../t3/packages/shared/src/a2ui.js";
+import type { Task } from './task-list.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
@@ -312,12 +314,27 @@ export class Store {
   recentConversation(chat: string): { user: string; assistant: string }[] {
     const prompts = this.db.prepare("SELECT id, substr(original_text, 1, 2000) AS user FROM prompts WHERE chat_id=? AND status <> 'running' ORDER BY ts DESC,rowid DESC LIMIT 4").all(chat);
     const response = this.db.prepare(`SELECT substr(json_extract(payload,'$.text'), -1000) AS text FROM events
-      WHERE prompt_id=? AND json_extract(payload,'$.type')='text' AND json_extract(payload,'$.role')='orchestrator'
+      WHERE prompt_id=? AND json_extract(payload,'$.type')='text' AND json_extract(payload,'$.role')='orchestrator' AND instr(payload,'\`\`\`a2ui')=0
       ORDER BY id DESC LIMIT 8`);
     return prompts.reverse().map(prompt => ({
       user: String(prompt.user),
       assistant: response.all(prompt.id).reverse().map(row => row.text).join('').slice(-2000),
     }));
+  }
+  /** The newest version of a surface shown in this chat, as its complete message. */
+  latestSurface(chat: string, surfaceId: string): string | undefined {
+    const rows = this.db.prepare("SELECT e.payload FROM events e JOIN prompts p ON p.id=e.prompt_id WHERE p.chat_id=? AND instr(e.payload,'```a2ui')>0 ORDER BY e.id DESC").iterate(chat);
+    for (const row of rows) {
+      const event = JSON.parse(row.payload as string) as { type?: string; role?: string; text?: string };
+      if (event.type !== 'text' || event.role !== 'orchestrator' || !event.text) continue;
+      const surface = splitSurfaces(event.text).findLast(part => typeof part !== 'string' && part.surface.surfaceId === surfaceId);
+      if (surface && typeof surface !== 'string') return surface.surface.source;
+    }
+    return undefined;
+  }
+  latestTasks(chat: string): Task[] | undefined {
+    const row = this.db.prepare(`SELECT e.payload FROM events e JOIN prompts p ON p.id=e.prompt_id WHERE p.chat_id=? AND substr(e.payload,1,15)='{"type":"tasks"' ORDER BY e.id DESC LIMIT 1`).get(chat);
+    return row ? (JSON.parse(row.payload as string) as { tasks: Task[] }).tasks : undefined;
   }
   quota(q: Quota): void {
     this.db.prepare('INSERT INTO quota_snapshots(ts,subscription,window,percent_used,resets_at,limited,source) VALUES(?,?,?,?,?,?,?)').run(Date.now(), q.subscription, q.window, q.percent, q.resetsAt, Number(q.limited), q.source);

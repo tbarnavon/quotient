@@ -20,7 +20,7 @@ function setup(t: any, run: (r: RunRequest) => AsyncIterable<ProviderEvent>, bud
   const calls: string[] = [];
   const sandbox: Sandbox = { create: async () => { calls.push('create'); }, exec: async (_id, command) => { calls.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; }, stop: async () => { calls.push('stop'); } };
   const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }, run, auth: async () => ({ loggedIn: true, detail: 'test' }) };
-  const engine = new Orchestrator(config, store, { claude: provider }, sandboxOverride ?? sandbox, 'http://localhost/tools');
+  const engine = new Orchestrator(config, store, { claude: provider }, sandboxOverride ?? sandbox, 'http://localhost/tools'); engine.taskListRequired = false;
   t.after(async () => { await engine.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
   return { engine, store, calls, chat: store.createChat(dir, orchestratorSelection) };
 }
@@ -78,7 +78,7 @@ test('a reopened store preserves completed work and reconciles interrupted write
       yield { type: 'done' };
     },
   };
-  const recovered = new Orchestrator(s.engine.config, reopened, { claude: provider }, sandbox);
+  const recovered = new Orchestrator(s.engine.config, reopened, { claude: provider }, sandbox); recovered.taskListRequired = false;
   assert.equal(await recovered.turn(s.chat.id, 'Continue where you left off.', () => {}), 'ok');
   assert.equal(reopened.orchestratorRuns(s.chat.id).at(-1)?.resumedWithUncertainEffects, true);
 });
@@ -710,7 +710,7 @@ test('network access is off by default, edited over HTTP, validated and survives
   assert.deepEqual(pushed.at(-1).global, ['proxy.golang.org', 'sum.golang.org']);
   const removed = (await call({ project: 'scratch', sources: [], domains: [] })).body;
   assert.deepEqual(removed.projects.map((entry: any) => entry.project), [s.chat.workspace]);
-  const again = new Orchestrator(s.engine.config, s.store, {}, sandbox);
+  const again = new Orchestrator(s.engine.config, s.store, {}, sandbox); again.taskListRequired = false;
   assert.deepEqual((await again.networkView()).global, { sources: ['go'], domains: [] });
 });
 
@@ -897,4 +897,66 @@ test('show_ui persists only validated orchestrator surfaces as replayable text',
   assert.equal(rendered.length, 1);
   assert.equal(rendered[0].text, '\n\n```a2ui\n' + json + '\n```\n\n');
   assert.ok(s.store.db.prepare('SELECT 1 FROM events WHERE payload=?').get(JSON.stringify(rendered[0])));
+});
+
+const surface = (components: object[], dataModel?: object) => JSON.stringify({ version: '1.0', createSurface: { surfaceId: 'demo',
+  catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json', components, ...(dataModel ? { dataModel } : {}) } });
+test('show_ui updates a surface from an earlier turn and persists it whole', async t => {
+  const events: Event[] = [];
+  let turn = 0;
+  const s = setup(t, async function* (r) {
+    const show = (json: unknown) => s.engine.tool(r.mcpToken, 'show_ui', { json: typeof json === 'string' ? json : JSON.stringify(json) });
+    const change = { version: '1.0', updateComponents: { surfaceId: 'demo', components: [{ id: 'state', component: 'Text', text: 'Done' }] } };
+    if (!turn++) {
+      await assert.rejects(show(change), /No surface demo/);
+      await show(surface([{ id: 'root', component: 'Card', child: 'state' }, { id: 'state', component: 'Text', text: 'Working' }]));
+    } else {
+      await assert.rejects(show({ ...change, updateComponents: { surfaceId: 'demo', components: [{ id: 'state', component: 'Text', text: '<b>' }] } }), /plain text/);
+      assert.deepEqual(await show(change), { updated: true });
+    }
+    yield { type: 'done' };
+  });
+  await s.engine.turn(s.chat.id, 'show', () => {});
+  await s.engine.turn(s.chat.id, 'update', e => events.push(e));
+  const [text] = events.filter(e => e.type === 'text');
+  assert.equal(text!.text, '\n\n```a2ui-update\n' + surface([{ id: 'root', component: 'Card', child: 'state' }, { id: 'state', component: 'Text', text: 'Done' }]) + '\n```\n\n');
+});
+
+test('the orchestrator must list its tasks before working, and is sent back to open ones', async t => {
+  const events: Event[] = [], prompts: string[] = [];
+  const s = setup(t, async function* (r) {
+    prompts.push(r.prompt);
+    const tasks = (...tasks: object[]) => s.engine.tool(r.mcpToken, 'update_tasks', { tasks });
+    const exec = () => s.engine.tool(r.mcpToken, 'exec', { command: 'true' });
+    yield { type: 'session', id: 'one' };
+    if (prompts.length === 1) {
+      await assert.rejects(exec(), /update_tasks first/);
+      await assert.rejects(s.engine.nativeTool(r.mcpToken, { phase: 'before', id: 'w', name: 'Write', path: 'a' } as never), /update_tasks first/);
+      await assert.rejects(tasks({ text: 'Ship', status: 'waiting' }), /Say why/);
+      await tasks({ text: 'Build', status: 'in_progress' }, { text: 'Ship', status: 'pending' });
+      await exec();
+    } else if (prompts.length === 2) await tasks({ text: 'Build', status: 'completed' }, { text: 'Ship', status: 'in_progress' });
+    else if (prompts.length === 3) await tasks({ text: 'Build', status: 'completed' }, { text: 'Ship', status: 'waiting', note: 'needs your approval' });
+    yield { type: 'done' };
+  });
+  s.engine.taskListRequired = true;
+  assert.equal(await s.engine.turn(s.chat.id, 'work', e => events.push(e)), 'ok');
+  assert.equal(prompts.length, 3);
+  assert.match(prompts[1]!, /^\[Quotient: automatic check.*Build.*Ship/s);
+  assert.doesNotMatch(prompts[2]!, /"Build"/);
+  assert.equal(events.filter(e => e.type === 'tasks').length, 3);
+  await s.engine.turn(s.chat.id, 'hello', () => {});
+  assert.equal(prompts.length, 4);
+  assert.match(prompts[3]!, /unfinished.*needs your approval/s);
+});
+
+test('an ignored task reminder is not repeated', async t => {
+  let calls = 0;
+  const s = setup(t, async function* (r) {
+    if (!calls++) await s.engine.tool(r.mcpToken, 'update_tasks', { tasks: [{ text: 'Build', status: 'pending' }] });
+    yield { type: 'done' };
+  });
+  s.engine.taskListRequired = true;
+  await s.engine.turn(s.chat.id, 'work', () => {});
+  assert.equal(calls, 2);
 });

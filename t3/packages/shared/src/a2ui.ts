@@ -249,7 +249,11 @@ export function parseSurface(json: string) {
       case "Row":
         object(n, "id component children", "weight justify align");
         list(n.children, 64);
-        oneOf(n.justify, "justify", "start center end stretch spaceBetween spaceAround spaceEvenly");
+        oneOf(
+          n.justify,
+          "justify",
+          "start center end stretch spaceBetween spaceAround spaceEvenly",
+        );
         oneOf(n.align, "align", "start center end stretch");
         break;
       case "List":
@@ -466,7 +470,7 @@ export function parseSurface(json: string) {
   }
   visit("root", 1);
   check(seen.size === nodes.size, "Remove disconnected components");
-  return { nodes, initial, surfaceId: s.surfaceId };
+  return { nodes, initial, surfaceId: s.surfaceId, source: json };
 }
 /** The components drawn inside this one, in order. */
 export function childIds(node: Component): string[] {
@@ -506,21 +510,257 @@ export function reply(
     })
   );
 }
-export function splitSurfaces(text: string) {
-  const parts: (string | Surface)[] = [];
-  let start = 0;
-  for (const match of text.matchAll(/^```a2ui\n([^\n]+)\n```$/gm)) {
-    if (parts.length >= 16) break;
+/** A surface in a message. An `update` belongs to one shown earlier and is drawn there. */
+export type SurfacePart = { surface: Surface; update: boolean };
+const parsed = new Map<string, Surface | null>();
+/** Keeps recent results, since a streaming message is split again for every chunk. */
+function parseCached(json: string) {
+  let surface = parsed.get(json);
+  if (surface === undefined) {
     try {
-      const surface = parseSurface(match[1]!);
-      parts.push(text.slice(start, match.index), surface);
-      start = match.index! + match[0].length;
+      surface = parseSurface(json);
     } catch {
-      /* Leave invalid blocks as ordinary fenced code. */
+      surface = null;
+    }
+    if (parsed.size >= 200) parsed.clear();
+    parsed.set(json, surface);
+  }
+  return surface;
+}
+/** The fence the core writes into the reply. Updates carry the whole surface, so any one is enough. */
+export function surfaceFence(json: string, update: boolean) {
+  return "```a2ui" + (update ? "-update" : "") + "\n" + json + "\n```";
+}
+export function splitSurfaces(text: string) {
+  const parts: (string | SurfacePart)[] = [];
+  let start = 0;
+  let shown = 0;
+  const push = (between: string) => {
+    if (between.trim()) parts.push(between);
+  };
+  for (const match of text.matchAll(/^```a2ui(-update)?\n([^\n]+)\n```$/gm)) {
+    const update = match[1] !== undefined;
+    if (!update && shown >= 8) continue;
+    const surface = parseCached(match[2]!);
+    // Leave invalid blocks as ordinary fenced code.
+    if (!surface) continue;
+    push(text.slice(start, match.index));
+    parts.push({ surface, update });
+    if (!update) shown++;
+    start = match.index! + match[0].length;
+  }
+  push(text.slice(start));
+  return parts;
+}
+/** Names one part of a message; the index stays the same while the message streams. */
+export function surfaceKey(messageId: string, index: number, part: SurfacePart) {
+  return messageId + ":" + index + ":" + part.surface.surfaceId;
+}
+/**
+ * The newest version of every surface, under the key of the place that shows it. An update whose
+ * original is not among the messages, such as one on an unloaded page, is shown where it stands.
+ */
+export function currentSurfaces(
+  messages: Iterable<{ id: string; parts: readonly (string | SurfacePart)[] }>,
+) {
+  const homes = new Map<string, string>();
+  const current = new Map<string, Surface>();
+  for (const message of messages)
+    message.parts.forEach((part, index) => {
+      if (typeof part === "string") return;
+      const { surfaceId } = part.surface;
+      let home = part.update ? homes.get(surfaceId) : undefined;
+      if (home === undefined) {
+        home = surfaceKey(message.id, index, part);
+        homes.set(surfaceId, home);
+      }
+      current.set(home, part.surface);
+    });
+  return current;
+}
+/** The parts to draw, each surface in its newest version and only at its own place. */
+export function visibleParts(
+  messageId: string,
+  text: string,
+  current: ReadonlyMap<string, Surface>,
+) {
+  type Visible = string | { key: string; surface: Surface };
+  return splitSurfaces(text).flatMap((part, index): Visible[] => {
+    if (typeof part === "string") return [part];
+    const key = surfaceKey(messageId, index, part);
+    const surface = current.get(key) ?? (part.update ? undefined : part.surface);
+    return surface ? [{ key, surface }] : [];
+  });
+}
+/** Applies an `updateComponents` or `updateDataModel` message and returns the whole new surface. */
+export function updateSurface(json: string, message: unknown) {
+  const { version, createSurface } = JSON.parse(json) as {
+    version: string;
+    createSurface: { components: Component[]; dataModel?: Values; surfaceId: string };
+  };
+  const nodes = new Map(createSurface.components.map((n) => [n.id, n]));
+  let data: Record<string, unknown> = { ...createSurface.dataModel };
+  const kind = updateKind(message);
+  const body = (message as Record<string, Record<string, unknown>>)[kind]!;
+  if (kind === "updateComponents") {
+    list(body.components, 100);
+    for (const raw of body.components) {
+      const n = raw as Component;
+      check(n && typeof n === "object", "Each component needs component and id");
+      id(n.id);
+      const old = nodes.get(n.id);
+      // A starting value written for another kind of input would refuse the update.
+      if (old && "value" in old && old.component !== n.component) delete data[key(old.value)];
+      nodes.set(n.id, n);
+    }
+  } else {
+    const path = body.path === undefined ? "/" : body.path;
+    check(typeof path === "string" && path.startsWith("/"), "Use path / or /field");
+    if (path === "/") {
+      const value = body.value === null ? {} : body.value;
+      check(value && typeof value === "object" && !Array.isArray(value), "Use flat dataModel");
+      data = { ...value };
+    } else {
+      id(path.slice(1));
+      if (body.value === null) delete data[path.slice(1)];
+      else data[path.slice(1)] = body.value;
     }
   }
-  parts.push(text.slice(start));
-  return parts;
+  // Replaced containers leave components, and those leave values, that nothing refers to any more.
+  const used = new Set<string>();
+  const queue = ["root"];
+  for (const next of queue) {
+    const n = nodes.get(next);
+    if (!n || used.has(next)) continue;
+    used.add(next);
+    try {
+      queue.push(...childIds(n));
+    } catch {
+      /* Malformed children are reported by the parser. */
+    }
+  }
+  const components = [...nodes.values()].filter((n) => used.has(n.id));
+  if (kind === "updateComponents") {
+    const paths = new Set(
+      components.map((n) => ("value" in n && n.value ? String(n.value["@path"]).slice(1) : "")),
+    );
+    data = Object.fromEntries(Object.entries(data).filter(([k]) => paths.has(k)));
+  }
+  const { dataModel: _, ...rest } = createSurface;
+  const next = JSON.stringify({
+    version,
+    createSurface: {
+      ...rest,
+      components,
+      ...(Object.keys(data).length ? { dataModel: data } : {}),
+    },
+  });
+  parseSurface(next);
+  return next;
+}
+function updateKind(message: unknown) {
+  const kind =
+    message && typeof message === "object" && "updateDataModel" in message
+      ? "updateDataModel"
+      : "updateComponents";
+  object(message, "version " + kind);
+  check(message.version === "1.0", "Use version 1.0");
+  const body = message[kind];
+  if (kind === "updateComponents") object(body, "surfaceId components");
+  else object(body, "surfaceId value", "path");
+  id(body.surfaceId);
+  return kind;
+}
+/** The surface an update message is for, or undefined when the message is not an update. */
+export function updateTarget(message: unknown): string | undefined {
+  if (
+    !message ||
+    typeof message !== "object" ||
+    !("updateComponents" in message || "updateDataModel" in message)
+  )
+    return undefined;
+  const body = (message as Record<string, { surfaceId: string }>)[updateKind(message)]!;
+  return body.surfaceId;
+}
+/** One round of a form: its answers, and the lock that lets them be sent once. */
+export type FormState = Answers & {
+  surface: Surface;
+  status: "idle" | "sending" | "sent" | "error";
+  once: ReturnType<typeof submission>;
+};
+export function openForm(surface: Surface): FormState {
+  return {
+    surface,
+    values: surface.initial,
+    touched: new Set(),
+    status: "idle",
+    once: submission(),
+  };
+}
+/** Moves a form to a newer version of its surface. */
+export function moveForm(form: FormState, surface: Surface): FormState {
+  const sent = form.status === "sending" || form.status === "sent";
+  const { values, touched, reopened } = carryAnswers(form.surface, surface, form, sent);
+  // A new lock also makes a reply that is still being sent leave the new round alone.
+  return sent && reopened
+    ? { ...openForm(surface), values }
+    : { ...form, surface, values, touched };
+}
+export function answerForm(form: FormState, path: string, value: Value): FormState {
+  return {
+    ...form,
+    values: { ...form.values, [path]: value },
+    touched: form.touched.has(path) ? form.touched : new Set(form.touched).add(path),
+  };
+}
+type Answers = { values: Values; touched: ReadonlySet<string> };
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const asks = (surface: Surface) =>
+  [...surface.nodes.values()].filter((n) => "value" in n || n.component === "Button");
+/** Whether an input can still hold a value entered before the input changed. */
+function accepts(node: Component, value: Value) {
+  switch (node.component) {
+    case "TextField":
+      return typeof value === "string";
+    case "CheckBox":
+      return typeof value === "boolean";
+    case "Slider":
+      return typeof value === "number" && value >= (node.min ?? 0) && value <= node.max;
+    case "DateTimeInput":
+      return value === "" || isMoment(value, node.enableDate === true, node.enableTime === true);
+    case "ChoicePicker":
+      return (
+        Array.isArray(value) &&
+        value.every((v) => node.options.some((o) => o.value === v)) &&
+        (node.variant === "multipleSelection" || value.length <= 1)
+      );
+    default:
+      return false;
+  }
+}
+/**
+ * What the user entered, moved to a newer version of the surface. An answer stays unless its input
+ * is gone or no longer takes it; a new starting value replaces only what the user left alone.
+ * `reopened` says that the update asks something new, so a form already sent can be sent again.
+ */
+export function carryAnswers(previous: Surface, next: Surface, answers: Answers, sent: boolean) {
+  const values: Values = { ...next.initial };
+  const touched = new Set<string>();
+  for (const node of next.nodes.values()) {
+    if (!("value" in node)) continue;
+    const path = key(node.value);
+    const value = answers.values[path];
+    if (value === undefined || !Object.hasOwn(answers.values, path) || !accepts(node, value))
+      continue;
+    const fresh = !same(previous.initial[path], next.initial[path]);
+    if (fresh && (sent || !answers.touched.has(path))) continue;
+    values[path] = value;
+    if (answers.touched.has(path)) touched.add(path);
+  }
+  const reopened =
+    !same(asks(previous), asks(next)) ||
+    Object.keys(next.initial).some((k) => !same(previous.initial[k], next.initial[k]));
+  return { values, touched, reopened };
 }
 
 export function choose(current: string[], value: string, multiple: boolean) {

@@ -41,7 +41,7 @@ function setup(t: any, scripts: { main: Run; backup?: Run; worker?: Run }, optio
   });
   const commands: string[] = [];
   const sandbox: Sandbox = { create: async () => {}, exec: async (_id, command) => { commands.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; }, stop: async () => {} };
-  const engine = new Orchestrator(config, store, { claude: provider(true), codex: provider(false) }, sandbox, 'http://localhost/tools');
+  const engine = new Orchestrator(config, store, { claude: provider(true), codex: provider(false) }, sandbox, 'http://localhost/tools'); engine.taskListRequired = false;
   if (options.backup !== null) engine.setBackupOrchestratorModel(options.backup ?? 'gpt');
   t.after(async () => { await engine.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
   const chat = store.createChat(dir, orchestratorSelection);

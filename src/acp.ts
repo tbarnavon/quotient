@@ -1,3 +1,4 @@
+import { planEntries, type Task } from './task-list.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
@@ -393,6 +394,7 @@ export class AcpBridge {
         if (e.type === 'approval_resolved') this.responses.get(this.permissionIds.get(String(e.id)) ?? '')?.(undefined);
         if (e.type === 'call_usage' && e.role === 'orchestrator') mainUsage.set(String(e.conversationId), { usage: e.usage as Usage, actual: e.actual === true });
         if (e.type === 'text' && e.role === 'orchestrator') this.update(id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: e.text } });
+        if (e.type === 'tasks') this.update(id, { sessionUpdate: 'plan', entries: planEntries(e.tasks as Task[]) });
         if (e.type === 'quota_note') this.update(id, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: e.text } });
         const view = views.get(String(e.workerId ?? e.id));
         if (view) {
@@ -451,7 +453,7 @@ export class AcpBridge {
           const calls = tools.get(scope) ?? []; tools.set(scope, calls);
           // Waiting gets no row: the worker's own rows show progress. Nor do a started worker that has a card and the recording of the task.
           // All stay listed so results still match; the last two get a row if they fail.
-          const own = ownToolName(String(e.name)), quiet = own === 'record_task' || (this.workerSessions && /(?:^|__)(?:start|ask|redirect|stop)_worker$/.test(String(e.name)));
+          const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|ask|redirect|stop)_worker$/.test(String(e.name)));
           const tool = quiet || /(?:^|__)(?:wait_worker|get_worker_status)$/.test(String(e.name)) ? undefined : randomUUID();
           const named = toolTitle(String(e.name), e.input), title = e.role === 'worker' && !view ? `Worker: ${named}` : named, session = view?.card ?? id;
           calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(quiet ? { hidden: { title, input: e.input } } : {}) });

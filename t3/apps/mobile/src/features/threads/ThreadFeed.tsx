@@ -1,5 +1,6 @@
 import { AgentForm } from "./AgentForm";
-import { splitSurfaces } from "@t3tools/shared/a2ui";
+import { visibleParts } from "@t3tools/shared/a2ui";
+import { useThreadSurfaces } from "../../state/use-thread-detail";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
@@ -2201,13 +2202,21 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
   );
   const renderedText = liveText ?? message.text;
-  if (renderedText.trim().length === 0 && attachments.length === 0) {
+  const surfaces = useThreadSurfaces(detailRef);
+  const parts = visibleParts(message.id, renderedText, surfaces);
+  // Without parts, the message is empty or only changed a form that an earlier one shows.
+  if (
+    parts.length === 0 &&
+    attachments.length === 0 &&
+    (!renderedText.trim() || !showAssistantMeta)
+  ) {
     return null;
   }
 
   // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
   const hasWideBlock =
-    renderedText.includes("```a2ui") || hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+    renderedText.includes("```a2ui") ||
+    hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
   const enterAnimated = isFreshTimestamp(message.createdAt);
   const content = (
@@ -2218,29 +2227,27 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       )}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
-      {renderedText.trim().length > 0 ? (
+      {parts.length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-          {splitSurfaces(renderedText).map((part, i) =>
+          {parts.map((part, i) =>
             typeof part === "string" ? (
-              part ? (
-                <AssistantMarkdownContent
-                  key={i}
-                  markdown={part}
-                  environmentId={props.environmentId}
-                  citationSource={{ threadId: props.threadId, messageId: message.id }}
-                  onCiteAssistantText={props.onCiteAssistantText}
-                  markdownStyles={props.markdownStyles}
-                  linkHandlers={props.markdownLinkHandlers}
-                  reply={message.projectedItem}
-                  onUseArtifactTemplate={props.onUseArtifactTemplate}
-                  renderImage={props.renderMarkdownImage}
-                  skills={props.skills}
-                  readAloudId={readAloudId}
-                  readAloudReadable={showAssistantMeta}
-                />
-              ) : null
+              <AssistantMarkdownContent
+                key={i}
+                markdown={part}
+                environmentId={props.environmentId}
+                citationSource={{ threadId: props.threadId, messageId: message.id }}
+                onCiteAssistantText={props.onCiteAssistantText}
+                markdownStyles={props.markdownStyles}
+                linkHandlers={props.markdownLinkHandlers}
+                reply={message.projectedItem}
+                onUseArtifactTemplate={props.onUseArtifactTemplate}
+                renderImage={props.renderMarkdownImage}
+                skills={props.skills}
+                readAloudId={readAloudId}
+                readAloudReadable={showAssistantMeta}
+              />
             ) : (
-              <AgentForm key={message.id + ":" + i + ":" + part.surfaceId} surface={part} />
+              <AgentForm key={part.key} surface={part.surface} />
             ),
           )}
         </MarkdownImageAvailableWidthContext>

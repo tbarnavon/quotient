@@ -568,6 +568,10 @@
       "types": "./src/state/threadRepositories.ts",
       "default": "./src/state/threadRepositories.ts"
     },
+    "./state/task-list": {
+      "types": "./src/state/taskList.ts",
+      "default": "./src/state/taskList.ts"
+    },
     "./state/thread-execution": {
       "types": "./src/state/threadExecution.ts",
       "default": "./src/state/threadExecution.ts"

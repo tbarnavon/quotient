@@ -18,7 +18,7 @@ function setup(t: any, run: (r: RunRequest) => AsyncIterable<ProviderEvent>, web
   const config = configSchema.parse({ workspace_roots: [dir], scratch_root: join(root, 'scratch'), permissions: { default_mode: 'full-access', approval_timeout_ms: 1000 } });
   const sandbox: Sandbox = { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} };
   const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch }, run, auth: async () => ({ loggedIn: true, detail: 'test' }) };
-  const engine = new Orchestrator(config, store, { claude: provider }, sandbox, 'http://localhost/tools');
+  const engine = new Orchestrator(config, store, { claude: provider }, sandbox, 'http://localhost/tools'); engine.taskListRequired = false;
   t.after(async () => { await engine.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
   return { engine, store, dir, root, config, sandbox, provider, chat: store.createChat(dir, orchestratorSelection) };
 }
@@ -287,7 +287,7 @@ test('a failed automatic start consumes the weekly slot across a restart', async
 
   const store = new Store(join(s.root, 'state'));
   const config = { ...s.config, auto_model_research: false };
-  const restarted = new Orchestrator(config, store, { claude: s.provider }, s.sandbox, 'http://localhost/tools');
+  const restarted = new Orchestrator(config, store, { claude: s.provider }, s.sandbox, 'http://localhost/tools'); restarted.taskListRequired = false;
   try {
     assert.equal(restarted.settings.view().values.auto_model_research, true);
     t.mock.timers.tick(cheatSheetLimits.researchDueMs - 1);

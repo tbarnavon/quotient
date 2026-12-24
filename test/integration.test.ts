@@ -70,7 +70,7 @@ test('Qoder credits are counted once per request, and its hidden token counts le
   const config = configSchema.parse({ workspace_roots: [project], models: [{ id: 'qoder-auto', provider: 'qoder', model: 'auto', relative_cost: 1 }],
     orchestrator: { model: 'qoder-auto' }, sessions: { qoder_entry: entry } });
   const provider = new QoderProvider(entry, runtime, () => cwd); provider.auth = async () => ({ loggedIn: true, detail: 'fixture' });
-  const engine = new Orchestrator(config, store, { qoder: provider }, { create: async () => {}, exec: async () => { throw new Error('unused'); }, stop: async () => {} });
+  const engine = new Orchestrator(config, store, { qoder: provider }, { create: async () => {}, exec: async () => { throw new Error('unused'); }, stop: async () => {} }); engine.taskListRequired = false;
   t.after(() => engine.close());
   const chat = await engine.createChat(project, 'qoder-auto');
   assert.equal(await engine.turn(chat.id, 'work', () => {}), 'ok');
@@ -161,7 +161,7 @@ test('Codex MCP HTTP exposes only the live turn’s scoped tools', async t => {
     },
   };
   const sandbox = { create: async () => {}, exec: async () => { throw new Error('No fixture command'); }, stop: async () => {} };
-  const engine = new Orchestrator(config, store, { codex: provider }, sandbox);
+  const engine = new Orchestrator(config, store, { codex: provider }, sandbox); engine.taskListRequired = false;
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   t.after(async () => { await engine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); });
@@ -199,7 +199,7 @@ test('HTTP client → scoped stdio MCP → engine → sandbox; auth and persiste
   const actions: string[] = [];
   engine = new Orchestrator(configSchema.parse({ workspace_roots: [root], permissions: { default_mode: 'full-access' } }), store, { claude: provider }, {
     create: async () => { actions.push('create'); }, exec: async () => ({ stdout: 'isolated', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => { actions.push('stop'); },
-  });
+  }); engine.taskListRequired = false;
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`; engine.toolUrl = `${url}/tools`;
   t.after(async () => { await engine.close(); await new Promise<void>(r => server.close(() => r())); store.close(); });
@@ -253,7 +253,7 @@ test('auxiliary generation is authenticated, tool-free, accounted and fails clos
       yield { type: 'done' };
     },
   };
-  engine = new Orchestrator(config, store, { claude: provider }, { create: async () => { throw new Error('No auxiliary sandbox'); }, exec: async () => { throw new Error('No auxiliary execution'); }, stop: async () => {} });
+  engine = new Orchestrator(config, store, { claude: provider }, { create: async () => { throw new Error('No auxiliary sandbox'); }, exec: async () => { throw new Error('No auxiliary execution'); }, stop: async () => {} }); engine.taskListRequired = false;
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
   t.after(async () => { await engine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); });
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -316,7 +316,7 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
       return { stdout: '', stderr: '', exitCode: cases.get(owned.get(id)!) === 'cached-usage' ? 1 : 0, timedOut: false, truncated: false };
     },
     stop: async id => { stops.push(id); owned.delete(id); },
-  });
+  }); engine.taskListRequired = false;
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
   t.after(async () => { await engine.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); });
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`, input = { run: true, orchestrators: ['claude-opus', 'claude-sonnet'], worker: 'claude-haiku', max_tokens: 100000 };
@@ -397,7 +397,7 @@ test('artifacts are immutable, scoped, authenticated and sandboxed for preview',
   const upload = await artifacts.upload(chat.id, 'valid.txt', Buffer.from('attachment').toString('base64'));
   assert.equal((await artifacts.read(upload.id)).data.toString(), 'attachment');
   const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }, auth: async () => ({ loggedIn: true, detail: 'fixture' }), run: async function* () {} };
-  const engine = new Orchestrator(configSchema.parse({ workspace_roots: [project] }), store, { claude: provider }, { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} });
+  const engine = new Orchestrator(configSchema.parse({ workspace_roots: [project] }), store, { claude: provider }, { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} }); engine.taskListRequired = false;
   const server = apiServer(engine, token); await listen(server, 0, '127.0.0.1');
   t.after(async () => { await engine.close(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); });
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -538,7 +538,7 @@ test('Qoder control usage refreshes named accounts independently and drops obsol
 test('usage routes require API auth and reject unsupported providers before launching a CLI', async t => {
   const path = dir(t), store = new Store(path);
   const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true }, auth: async () => ({ loggedIn: true, detail: 'test' }), run: async function* () {} };
-  const engine = new Orchestrator(configSchema.parse({ workspace_roots: [path], permissions: { default_mode: 'full-access' } }), store, { claude: provider }, { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} });
+  const engine = new Orchestrator(configSchema.parse({ workspace_roots: [path], permissions: { default_mode: 'full-access' } }), store, { claude: provider }, { create: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} }); engine.taskListRequired = false;
   const executable = nativeFixture(path, 'logged-out-qoder', 'console.log(JSON.stringify({logged_in:false,secret:"private-login"}));');
   const lookup = new UsageLookup(store, { qoder: executable, kimi: 'missing' });
   const server = apiServer(engine, token, lookup); await listen(server, 0, '127.0.0.1');
