@@ -35,6 +35,7 @@ import { autoResumesLimitedThreads } from "../orchestration-v2/usageLimitRecover
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
+import { answerKeyId, signsAnswer } from "./PushAnswerSignature.ts";
 import { encryptRelayAlert, pushRelayUrl } from "./PrivatePushRelay.ts";
 
 const credentials = Schema.fromJsonString(
@@ -231,7 +232,16 @@ export class PrivateAndroidPush extends Context.Service<
     readonly registration: (
       session: AuthSessionId,
       input: PrivateAndroidPushInput,
-    ) => Effect.Effect<{ available: boolean; enabled: boolean; relayUrl?: string }, PrivateAndroidPushError>;
+    ) => Effect.Effect<
+      { available: boolean; enabled: boolean; relayUrl?: string; answers?: boolean },
+      PrivateAndroidPushError
+    >;
+    /** Whether a phone that is still paired, and may operate threads, signed this answer. */
+    readonly authorizesAnswer: (input: {
+      readonly keyId: string;
+      readonly signature: string;
+      readonly body: string;
+    }) => Effect.Effect<boolean, PrivateAndroidPushError>;
     readonly sweep: Effect.Effect<void, PrivateAndroidPushError>;
     /** Queues an alert for each quota window that rose to 80 % or 95 % since the last reading. */
     readonly recordUsage: (
@@ -304,12 +314,18 @@ const make = Effect.gen(function* () {
         }));
         return status(true);
       }
+      if (input.action === "answers") {
+        yield* sql`
+          UPDATE quotient_push_devices SET answer_id = ${answerKeyId(input.key)}, answer_key = ${input.key}
+          WHERE session_id = ${session}
+        `;
+      }
       if (input.action !== "enable" && input.action !== "refresh") {
         if (!accessToken && !relayUrl) return status(false);
         const [device] = yield* sql<Device>`SELECT * FROM quotient_push_devices WHERE session_id = ${session}`;
-        return status(
-          !!device && (device.sender_id ? !!relayUrl && device.relay_url === relayUrl : !!accessToken),
-        );
+        const enabled =
+          !!device && (device.sender_id ? !!relayUrl && device.relay_url === relayUrl : !!accessToken);
+        return { ...status(enabled), ...(enabled ? { answers: true } : {}) };
       }
       if (!accessToken) return status(false);
       const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
@@ -339,8 +355,44 @@ const make = Effect.gen(function* () {
     Effect.mapError(() => registrationFailure),
   );
 
+  const activeSessions = Effect.map(
+    sessions.listActive(),
+    (list) =>
+      new Set(
+        list
+          .filter((session) => {
+            const grants = { ...session, authenticated: true };
+            return (
+              sessionGrantsScope(grants, AuthOrchestrationOperateScope) &&
+              sessionGrantsScope(grants, AuthOrchestrationReadScope)
+            );
+          })
+          .map((session) => session.sessionId),
+      ),
+  );
+  const authorizesAnswer = Effect.fn("PrivateAndroidPush.authorizesAnswer")(
+    function* (input: {
+      readonly keyId: string;
+      readonly signature: string;
+      readonly body: string;
+    }) {
+      const [device] = yield* sql<{ session_id: AuthSessionId; answer_key: string }>`
+        SELECT session_id, answer_key FROM quotient_push_devices WHERE answer_id = ${input.keyId}
+      `;
+      if (!device || !signsAnswer(device.answer_key, input.body, input.signature)) return false;
+      return (yield* activeSessions).has(device.session_id);
+    },
+    Effect.mapError(() => registrationFailure),
+  );
+
   if (!accessToken && !relayUrl)
-    return PrivateAndroidPush.of({ available: false, registration, sweep: Effect.void, recordUsage: () => Effect.void });
+    return PrivateAndroidPush.of({
+      available: false,
+      registration,
+      authorizesAnswer: () => Effect.succeed(false),
+      sweep: Effect.void,
+      recordUsage: () => Effect.void,
+    });
   const environmentId = yield* environment.getEnvironmentId;
   const send = Effect.fn("PrivateAndroidPush.send")(function* (
     job: Job,
@@ -462,17 +514,7 @@ const make = Effect.gen(function* () {
         AND NOT EXISTS (SELECT 1 FROM quotient_push_devices)`;
       return;
     }
-    const active = new Set(
-      (yield* sessions.listActive())
-        .filter((session) => {
-          const grants = { ...session, authenticated: true };
-          return (
-            sessionGrantsScope(grants, AuthOrchestrationOperateScope) &&
-            sessionGrantsScope(grants, AuthOrchestrationReadScope)
-          );
-        })
-        .map((session) => session.sessionId),
-    );
+    const active = yield* activeSessions;
     for (const device of devices) {
       if (!active.has(device.session_id)) {
         yield* sql`DELETE FROM quotient_push_devices WHERE session_id = ${device.session_id} AND token IS ${device.token} AND sender_id IS ${device.sender_id}`;
@@ -596,6 +638,7 @@ const make = Effect.gen(function* () {
   return PrivateAndroidPush.of({
     available: true,
     registration,
+    authorizesAnswer,
     sweep: sweep().pipe(Effect.mapError(() => sweepFailure)),
     recordUsage: (windows) => recordUsage(windows).pipe(Effect.mapError(() => sweepFailure)),
   });

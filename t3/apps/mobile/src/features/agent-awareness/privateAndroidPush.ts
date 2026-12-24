@@ -17,6 +17,7 @@ import {
   registerPrivateAndroidPush,
   removePrivatePushRelay,
   syncPrivatePushRelay,
+  syncPushAnswers,
 } from "./privatePushRegistration";
 
 const channelId = "quotient-private-runs";
@@ -36,7 +37,14 @@ export async function enablePrivateAndroidPush(environmentId: EnvironmentId, cha
     action: "enable",
     token: token.data,
   });
-  return registration?.enabled ? "enabled" : "failed";
+  if (!registration?.enabled) return "failed";
+  await updatePushAnswers(environmentId).catch(() => undefined);
+  return "enabled";
+}
+
+async function updatePushAnswers(environmentId: EnvironmentId) {
+  const connection = appAtomRegistry.get(savedConnectionsByIdAtom)[environmentId];
+  if (connection) await syncPushAnswers(environmentId, connection.httpBaseUrl);
 }
 
 const connectedAtom = Atom.make((get) =>
@@ -78,6 +86,8 @@ export function installPrivateAndroidPush(): () => void {
             ),
           ),
       ]);
+      if (disposed || typeof token !== "string") return;
+      await Promise.all(environments.filter((id) => saved.has(id)).map(updatePushAnswers));
     } catch {
       // Registration can retry on reconnect, token rotation, or the next foreground return.
     }

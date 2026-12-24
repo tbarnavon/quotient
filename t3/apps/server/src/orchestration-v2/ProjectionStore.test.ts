@@ -2469,6 +2469,84 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   );
 });
 
+const shellTaskProgressFollowsLatestList = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const threadId = yield* addRolledBackRecoveryCandidate("shell-task-progress");
+  const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+  const laterRun = {
+    ...run,
+    id: RunId.make("run:shell-task-progress:later"),
+    ordinal: 2,
+    userMessageId: MessageId.make("message:shell-task-progress:later"),
+    rootNodeId: NodeId.make("node:shell-task-progress:later-root"),
+    status: "running" as const,
+    completedAt: null,
+  };
+  yield* store.apply({
+    id: EventId.make("event:shell-task-progress:later-run"),
+    type: "run.created",
+    threadId,
+    runId: laterRun.id,
+    nodeId: laterRun.rootNodeId,
+    driver,
+    providerInstanceId,
+    occurredAt: now,
+    payload: laterRun,
+  });
+  let events = 0;
+  const writeList = (
+    name: string,
+    runId: RunId,
+    statuses: ReadonlyArray<"pending" | "running" | "completed">,
+    status: "active" | "superseded" = "active",
+  ) =>
+    store.apply({
+      id: EventId.make(`event:shell-task-progress:${++events}`),
+      type: "plan.updated",
+      threadId,
+      runId,
+      nodeId: laterRun.rootNodeId,
+      driver,
+      occurredAt: now,
+      payload: {
+        id: PlanId.make(`plan:shell-task-progress:${name}`),
+        threadId,
+        runId,
+        nodeId: laterRun.rootNodeId,
+        status,
+        kind: "todo_list",
+        steps: statuses.map((step, index) => ({
+          id: `${index}`,
+          text: `${name} step ${index}`,
+          status: step,
+        })),
+      },
+    });
+  const progress = Effect.gen(function* () {
+    const read = (yield* store.getThreadShell(threadId))?.taskProgress;
+    const listed = (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId);
+    const memory = ProjectionStore.threadShellFromProjection(
+      yield* store.getThreadProjection(threadId),
+    );
+    assert.deepEqual(listed?.taskProgress, read);
+    assert.deepEqual(memory.taskProgress, read);
+    return read;
+  });
+
+  assert.isUndefined(yield* progress);
+  // The newest run wins although its list was written first and its id sorts first.
+  yield* writeList("a-later", laterRun.id, ["completed", "running", "pending"]);
+  yield* writeList("z-earlier", run.id, ["completed"]);
+  assert.deepEqual(yield* progress, { completed: 1, total: 3, current: "a-later step 1" });
+  yield* writeList("a-later", laterRun.id, ["completed", "completed", "pending"]);
+  assert.deepEqual(yield* progress, { completed: 2, total: 3, current: "a-later step 2" });
+  yield* writeList("a-later", laterRun.id, ["completed", "completed", "completed"]);
+  assert.deepEqual(yield* progress, { completed: 3, total: 3, current: null });
+  yield* writeList("a-later", laterRun.id, ["completed"], "superseded");
+  assert.deepEqual(yield* progress, { completed: 1, total: 1, current: null });
+});
+
 const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -5243,6 +5321,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.equal(recovery?.status, "completed");
       assert.deepEqual(recovery?.restartCancelledBackgroundWork, work);
     }),
+  );
+  it.effect("shells carry the progress of the newest task list", () =>
+    shellTaskProgressFollowsLatestList,
   );
   it.effect(
     "command reads skip finished leaf nodes of finished runs",
@@ -10205,6 +10286,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            projectId: sqlShell.projectId,
             providerInstanceId: sqlShell.providerInstanceId,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,

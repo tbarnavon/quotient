@@ -53,10 +53,21 @@ export function buildHomeListFilterMenuItems(
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
+    readonly onOpenOverview?: () => void;
   },
   resolve: MessageResolver = mSource,
 ): AppBarMenuItem[] {
   const items: AppBarMenuItem[] = [
+    ...(props.onOpenOverview
+      ? [
+          {
+            id: "overview",
+            title: resolve(msg("Overview of running chats")),
+            icon: "list.bullet",
+            onPress: props.onOpenOverview,
+          },
+        ]
+      : []),
     ...(props.onSelectThreads
       ? [
           {

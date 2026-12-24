@@ -10,5 +10,6 @@
     </service>
     <receiver android:name=".AgentActivityDismissReceiver" android:exported="false" />
     <receiver android:name=".AgentActivityExpiryReceiver" android:exported="false" />
+    <receiver android:name=".PushAnswerReceiver" android:exported="false" />
   </application>
 </manifest>

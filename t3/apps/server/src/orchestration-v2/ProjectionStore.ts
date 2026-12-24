@@ -1596,6 +1596,37 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "hasActionableProposedPlan"
   >;
 
+/** Mirrors the client's findLatestTaskList: the newest run's list, the last one it wrote. */
+function latestTodoListPlan(
+  projection: Pick<OrchestrationV2ThreadProjection, "plans" | "runs">,
+): Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }> | null {
+  const ordinals = new Map(projection.runs.map((run) => [run.id as string, run.ordinal]));
+  const ordinalOf = (runId: string | null) => (runId === null ? -1 : (ordinals.get(runId) ?? -1));
+  let latest: Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }> | null = null;
+  for (const plan of projection.plans) {
+    if (plan.kind !== "todo_list" || plan.status === "superseded") continue;
+    if (latest === null || ordinalOf(plan.runId) >= ordinalOf(latest.runId)) latest = plan;
+  }
+  return latest;
+}
+
+/** Only the count and one step: every client receives every shell. */
+function taskProgressForShell(
+  steps: ReadonlyArray<{ readonly text: string; readonly status: string }> | null,
+): OrchestrationV2ThreadShell["taskProgress"] {
+  if (steps === null || steps.length === 0) return undefined;
+  const current =
+    steps.find((step) => step.status === "running") ??
+    steps.find((step) => step.status !== "completed");
+  return {
+    completed: steps.filter((step) => step.status === "completed").length,
+    total: steps.length,
+    current: current === undefined ? null : current.text.slice(0, SHELL_TASK_TEXT_LENGTH),
+  };
+}
+
+const SHELL_TASK_TEXT_LENGTH = 200;
+
 type ShellThreadRow = {
   readonly thread_id: string;
   readonly payload_json: string;
@@ -1630,6 +1661,7 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
+  readonly todo_steps_json: string | null;
 };
 
 type ShellForkRow = {
@@ -2332,6 +2364,7 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
   });
+  const taskProgress = taskProgressForShell(latestTodoListPlan(projection)?.steps ?? null);
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2417,6 +2450,7 @@ export function threadShellFromProjection(
     ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
       ? { runningSubagentCount }
       : {}),
+    ...(taskProgress === undefined ? {} : { taskProgress }),
     providerInstanceHistory: providerInstanceHistoryForShell({
       threadId: projection.thread.id,
       providerThreads: projection.providerThreads,
@@ -2605,6 +2639,7 @@ type ShellThreadState = {
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly runningSubagentCount: number;
+  readonly taskProgress: OrchestrationV2ThreadShell["taskProgress"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
@@ -2704,6 +2739,7 @@ function shellFromState(input: {
     (input.state.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false)
       ? { runningSubagentCount: input.state.runningSubagentCount }
       : {}),
+    ...(input.state.taskProgress === undefined ? {} : { taskProgress: input.state.taskProgress }),
     providerInstanceHistory: input.state.providerInstanceHistory,
     goal: input.state.goal,
     itemCount: input.state.itemCount,
@@ -11832,7 +11868,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              ${
+                awarenessOnly
+                  ? sql`NULL`
+                  : sql`(
+                SELECT json_extract(plan.payload_json, '$.steps')
+                FROM orchestration_v2_projection_plans plan
+                LEFT JOIN orchestration_v2_projection_runs owner ON owner.run_id = plan.run_id
+                WHERE plan.thread_id = t.thread_id
+                  AND plan.kind = 'todo_list'
+                  AND plan.status <> 'superseded'
+                -- Plan UUIDs cannot order the lists of one run; rows keep the order they came in.
+                ORDER BY owner.ordinal DESC, plan.rowid DESC
+                LIMIT 1
+              )`
+              } AS todo_steps_json
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -12638,6 +12689,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           runningSubagentCount,
+          taskProgress: taskProgressForShell(
+            row.todo_steps_json === null ? null : JSON.parse(row.todo_steps_json),
+          ),
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],

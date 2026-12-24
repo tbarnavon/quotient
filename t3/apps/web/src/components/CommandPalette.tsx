@@ -68,6 +68,7 @@ import {
   BugIcon,
   BookOpenCheckIcon,
   ChartNoAxesColumnIcon,
+  LayoutListIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -2077,6 +2078,17 @@ function OpenCommandPaletteDialog(props: {
             ? paletteRouteTarget.threadRef.environmentId
             : null),
       );
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:overview",
+    searchTerms: ["overview", "dashboard", "running", "working", "tasks", "progress", "chats"],
+    title: gt`Open overview of running chats`,
+    icon: <LayoutListIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/overview" });
     },
   });
 

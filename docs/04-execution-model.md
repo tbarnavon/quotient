@@ -31,6 +31,10 @@ Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); 
 
 **Task list:** in an Orchestrator chat, `update_tasks` must hold a list before the first command, worker, install, GitHub call or file change. The same work is refused while no task is in progress, after a new message from the user, and after 10 steps without an update. Ending the turn with open tasks sends the model back to them, at most five times. The list shows in Thread details (item **Agent tasks**) and on the phone above the message box.
 
+**Overview:** the **Overview** page (sidebar, command palette; on the phone, the home menu) lists the chats that need you, those at work and those finished in the last day, each with its current task and how many are done.
+
+**Recap:** a chat reopened after six hours or more starts with a card: the last request, the tasks done and the next one, and how the run ended. It is read from the stored chat; no model is called.
+
 **Backup orchestrator** (setting, or `orchestrator.backup_model`; none by default) takes over an Orchestrator chat's request when the main model cannot run: its login expired or was refused, a quota or rate limit blocks it, its CLI cannot start or crashes, or its provider is down after the CLI's own retries. Cancellation, a denied permission, an exhausted budget or time limit, an invalid request and ordinary task failures do not switch. Midway, the backup gets the request, recent conversation, the work so far and the workers, which keep running; budget, permissions and approvals carry over. It switches at most once per message. The next message tries the main model again, unless its quota reset is still ahead or its login was refused in the last 10 minutes.
 
 **Benefits:** credentials stay out of sandboxes, the orchestrator sees every transcript, sandboxes need no CLI (one general-purpose image), usage logging is centralised.

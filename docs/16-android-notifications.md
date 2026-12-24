@@ -16,6 +16,17 @@ The paired server queues alerts and encrypts the event kind and routing IDs for 
 
 A usage alert is sent when a subscription's quota window reaches 80 %, and again at 95 %, once each until the window drops back. It carries the provider, the kind of limit and the percent, and opens the Usage page. It needs usage access for the Quotient provider and an app built with this feature; older apps ignore it.
 
+## Answer from the notification
+
+With an app built with this feature, a finished or blocked run has a **Reply** button; the reply waits its turn like any queued message. A request for approval shows what is asked, with **Allow** and **Deny**.
+
+- The phone asks the server itself for that text, at the address the app uses to reach it. Neither the relay nor Google can read it or the answer. If the phone cannot reach the server at that moment (for example a home network without VPN), the alert still arrives, without details or approval buttons.
+- **Allow** is missing when a notification cannot say everything that would be approved: a request longer than 1,000 characters, one with a warning, or one that grants full access. Open the app for those.
+- The phone must be unlocked to answer.
+- Over plain `http://`, the text and the answer cross the network unencrypted, as they do in the app.
+
+Each answer is signed with a key that the phone and server share for this purpose only, replaced each time the app registers. The server refuses answers older than 5 minutes, answers to a request that is no longer open, and any answer once the phone is unpaired.
+
 ## Alternative: Use your own Firebase project directly
 
 If the relay addresses do not match or no relay is configured, the app can register directly with a server that has an FCM service-account key. Google receives the event kind and routing IDs on this route, and the provider, limit and percent of a usage alert.
@@ -55,6 +66,7 @@ Only the `client` service mounts it, read-only. Sandboxes and the orchestrator n
 | Private push is unavailable on this server | The relay URL does not match the APK and the server has no readable FCM key |
 | `Could not load private Android push credentials` in the `client` log | The file is not a service-account key |
 | Compose says the bind source path does not exist | The path in `QUOTIENT_FCM_KEY_FILE` is wrong |
+| An approval alert has no buttons | The phone could not reach the server, or the request has to be read in the app |
 | Switched on, but nothing arrives | The two files are from different projects, or the phone has no Google Play services |
 
 To replace a leaked key, delete it under the service account, create a new one and restart the `client` service.

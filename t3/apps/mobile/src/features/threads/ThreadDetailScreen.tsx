@@ -234,6 +234,8 @@ import {
 } from "./floating-working-status";
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
 import { ThreadTasksSheet } from "./ThreadTasksSheet";
+import { ThreadRecapCard } from "./ThreadRecapCard";
+import { resolveThreadRecap, threadLastSeenAt } from "@t3tools/client-runtime/state/thread-recap";
 import { findLatestTaskList } from "@t3tools/client-runtime/state/task-list";
 import { ThreadStatusLine, type ThreadStatusLineModel } from "./thread-context-divider";
 import {
@@ -847,9 +849,18 @@ function ThreadDetailBody(
   const [goalCommandPending, setGoalCommandPending] = useState(false);
   const [goalSheetThreadKey, setGoalSheetThreadKey] = useState<string | null>(null);
   const [tasksSheetThreadKey, setTasksSheetThreadKey] = useState<string | null>(null);
-  const taskList = findLatestTaskList(
-    useQuietThreadStructure(props.selectedThreadDetailRef)?.projection ?? null,
-  );
+  const threadStructure =
+    useQuietThreadStructure(props.selectedThreadDetailRef)?.projection ?? null;
+  const taskList = findLatestTaskList(threadStructure);
+  // Read as the thread opens, before this opening is recorded as a visit.
+  const [opening] = useState(() => ({
+    openedAt: Date.now(),
+    lastSeenAt: threadLastSeenAt(props.selectedThread),
+  }));
+  const [recapDismissed, setRecapDismissed] = useState(false);
+  const recap = recapDismissed
+    ? null
+    : resolveThreadRecap({ projection: threadStructure, ...opening });
   const tasksDone = taskList?.steps.filter((step) => step.status === "completed").length ?? 0;
   // A finished list leaves once the turn ends, so it does not cover the chat for good.
   const tasksSegment =
@@ -1772,9 +1783,20 @@ function ThreadDetailBody(
       : undefined,
     pendingHandoff: props.pendingHandoff,
     statusLines,
-    footer: props.missingWorkspace ? (
-      <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
-    ) : null,
+    footer:
+      recap !== null || props.missingWorkspace ? (
+        <>
+          {recap === null ? null : (
+            <ThreadRecapCard recap={recap} onDismiss={() => setRecapDismissed(true)} />
+          )}
+          {props.missingWorkspace ? (
+            <MissingWorkspaceCard
+              thread={props.selectedThread}
+              workspace={props.missingWorkspace}
+            />
+          ) : null}
+        </>
+      ) : null,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree:
       props.creationState?.kind === "preparing" &&

@@ -7,4 +7,9 @@
     <string name="quotient_push_usage_session">%1$s: 5 時間の上限の %2$d%% を使用しました</string>
     <string name="quotient_push_usage_weekly">%1$s: 週間上限の %2$d%% を使用しました</string>
     <string name="quotient_push_usage_other">%1$s: 上限の %2$d%% を使用しました</string>
+    <string name="quotient_push_allow">許可</string>
+    <string name="quotient_push_deny">拒否</string>
+    <string name="quotient_push_reply">返信</string>
+    <string name="quotient_push_failed">回答を送信できませんでした。Quotient を開いて回答してください。</string>
+    <string name="quotient_push_locked">回答するには端末のロックを解除してください。</string>
 </resources>

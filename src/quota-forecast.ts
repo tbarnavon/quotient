@@ -1,4 +1,5 @@
 import type { Store } from './store.js';
+import { subscriptionKey, usageBaselines } from './usage-data.js';
 
 export type QuotaForecast = {
   subscription: string; window: string; percent: number; resetsAt: number;
@@ -19,10 +20,11 @@ const percentTolerance = 3;
 
 /** Extends the recent pace of each quota window to its limit. Omits windows with too little to go on. */
 export function quotaForecasts(store: Store, now = Date.now()): QuotaForecast[] {
+  const baselines = usageBaselines(store);
   return store.quotas(now).flatMap(({ subscription, window, percent, resetsAt, limited }) => {
     const shape = Object.hasOwn(windows, window) ? windows[window]! : undefined;
     if (!shape || percent === null || percent >= 100 || limited || resetsAt === null || resetsAt <= now) return [];
-    const since = now - shape.lookback;
+    const since = Math.max(now - shape.lookback, baselines.get(subscriptionKey(subscription)) ?? 0);
     const rows = store.db.prepare(`
       SELECT ts, percent_used AS percent, resets_at AS resetsAt FROM quota_snapshots
       WHERE subscription=? AND window=? AND ts BETWEEN ? AND ? AND percent_used IS NOT NULL ORDER BY ts DESC, id DESC

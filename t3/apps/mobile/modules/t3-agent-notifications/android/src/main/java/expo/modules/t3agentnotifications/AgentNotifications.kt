@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.RemoteMessage
@@ -50,6 +51,8 @@ object AgentNotifications {
   private const val PRIVATE_PUSH_STORE = "quotient-private-push"
   private const val PRIVATE_PUSH_CHANNEL = "quotient-private-runs"
   private const val USAGE_PATH = "/settings/usage"
+  private val REPLY_KINDS = setOf("completed", "blocked")
+  private val ANSWER_FIELDS = listOf("environmentId", "threadId", "eventId", "requestId", "kind")
   private const val STORE = "t3-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
@@ -68,53 +71,167 @@ object AgentNotifications {
       prefs.edit().putString("scheme:$environment", scheme).apply()
     } else {
       prefs.edit().remove("scheme:$environment").apply()
+      PushAnswers.set(context, environment, null, null)
       val prefix = "$PRIVATE_PUSH_STORE:${Uri.encode(environment)}:"
       manager(context).activeNotifications.filter { it.tag?.startsWith(prefix) == true }
         .forEach { manager(context).cancel(it.tag, it.id) }
     }
   }
 
-  @Synchronized
   fun receivePrivatePush(context: Context, data: Map<String, String>) {
-    val environment = boundedId(data["environmentId"]) ?: return
+    if (!postPrivatePush(context, data) || data["kind"] != "approval") return
+    // Outside the lock: this asks the server, which may be slow or out of reach.
+    val approval = PushAnswers.describe(context, data) ?: return
+    describePrivatePush(context, data, approval)
+  }
+
+  /** Alerts at once with the generic text; false when nothing was shown. */
+  @Synchronized
+  private fun postPrivatePush(context: Context, data: Map<String, String>): Boolean {
+    val environment = boundedId(data["environmentId"]) ?: return false
     val usage = data["kind"] == "usage"
-    val thread = if (usage) null else boundedId(data["threadId"]) ?: return
-    val event = boundedId(data["eventId"]) ?: return
+    val thread = if (usage) null else boundedId(data["threadId"]) ?: return false
+    val event = boundedId(data["eventId"]) ?: return false
     val prefs = context.getSharedPreferences(PRIVATE_PUSH_STORE, Context.MODE_PRIVATE)
-    val scheme = prefs.getString("scheme:$environment", null) ?: return
+    if (!prefs.contains("scheme:$environment")) return false
     val seenKey = "seen:$environment"
     val seen = prefs.getString(seenKey, null)?.lines().orEmpty()
-    if (event in seen) return
+    if (event in seen) return false
     val path = if (thread == null) USAGE_PATH else "/threads/${Uri.encode(environment)}/${Uri.encode(thread)}"
     val foreground = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-    if (foreground && !usage && (data["kind"] != "approval" || path == threadOnScreen)) return
-    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+    if (foreground && !usage && (data["kind"] != "approval" || path == threadOnScreen)) return false
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
     val message = when (data["kind"]) {
       "approval" -> context.getString(R.string.quotient_push_approval)
       "completed" -> context.getString(R.string.quotient_push_completed)
       "blocked" -> context.getString(R.string.quotient_push_blocked)
       "quota" -> context.getString(R.string.quotient_push_quota)
-      "usage" -> usageMessage(context, data) ?: return
-      else -> return
+      "usage" -> usageMessage(context, data) ?: return false
+      else -> return false
     }
-    val approvalId = if (data["kind"] == "approval") boundedId(data["requestId"]) ?: return else null
+    if (data["kind"] == "approval" && boundedId(data["requestId"]) == null) return false
     if (Build.VERSION.SDK_INT >= 26) {
       manager(context).createNotificationChannel(
         NotificationChannel(PRIVATE_PUSH_CHANNEL, context.getString(R.string.quotient_push_channel), NotificationManager.IMPORTANCE_HIGH)
       )
     }
-    val tag = "$PRIVATE_PUSH_STORE:${Uri.encode(environment)}:$event"
-    val open = contentIntent(context, scheme, path, tag.hashCode(), approvalId) ?: return
-    val notification = base(context, PRIVATE_PUSH_CHANNEL)
+    val actions = if (thread != null && data["kind"] in REPLY_KINDS && PushAnswers.available(context, environment)) {
+      listOf(answerAction(context, data, PushAnswers.REPLY))
+    } else {
+      emptyList()
+    }
+    if (!notifyPrivatePush(context, data, message, actions)) return false
+    prefs.edit().putString(seenKey, (seen.takeLast(127) + event).joinToString("\n")).apply()
+    return true
+  }
+
+  private fun privatePushTag(data: Map<String, String>) =
+    "$PRIVATE_PUSH_STORE:${Uri.encode(data["environmentId"])}:${data["eventId"]}"
+
+  private fun privatePushShown(context: Context, data: Map<String, String>): Boolean {
+    val tag = privatePushTag(data)
+    return manager(context).activeNotifications.any { it.tag == tag }
+  }
+
+  /** Shows what would be approved. Only then can it be approved from here. */
+  @Synchronized
+  private fun describePrivatePush(context: Context, data: Map<String, String>, approval: PushAnswers.Approval) {
+    // Opened or dismissed while the server was asked: do not bring it back.
+    if (!privatePushShown(context, data)) return
+    notifyPrivatePush(context, data, approval.text, approvalActions(context, data, approval))
+  }
+
+  private fun approvalActions(context: Context, data: Map<String, String>, approval: PushAnswers.Approval) = listOfNotNull(
+    if (approval.allow) answerAction(context, data, PushAnswers.ALLOW, approval) else null,
+    if (approval.deny) answerAction(context, data, PushAnswers.DENY, approval) else null
+  )
+
+  private fun notifyPrivatePush(
+    context: Context,
+    data: Map<String, String>,
+    text: String,
+    actions: List<NotificationCompat.Action>
+  ): Boolean {
+    val environment = data["environmentId"] ?: return false
+    val scheme = context.getSharedPreferences(PRIVATE_PUSH_STORE, Context.MODE_PRIVATE)
+      .getString("scheme:$environment", null) ?: return false
+    val thread = data["threadId"]?.takeIf { data["kind"] != "usage" }
+    val path = if (thread == null) USAGE_PATH else "/threads/${Uri.encode(environment)}/${Uri.encode(thread)}"
+    val tag = privatePushTag(data)
+    val approvalId = data["requestId"]?.takeIf { data["kind"] == "approval" }
+    val open = contentIntent(context, scheme, path, tag.hashCode(), approvalId) ?: return false
+    val builder = base(context, PRIVATE_PUSH_CHANNEL)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setContentTitle(context.getString(R.string.quotient_push_title))
-      .setContentText(message)
+      .setContentText(text)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
       .setContentIntent(open)
       .setAutoCancel(true)
       .setOnlyAlertOnce(true)
-      .build()
-    manager(context).notify(tag, 0, notification)
-    prefs.edit().putString(seenKey, (seen.takeLast(127) + event).joinToString("\n")).apply()
+    actions.forEach { builder.addAction(it) }
+    manager(context).notify(tag, 0, builder.build())
+    return true
+  }
+
+  private fun answerAction(
+    context: Context,
+    data: Map<String, String>,
+    action: String,
+    approval: PushAnswers.Approval? = null
+  ): NotificationCompat.Action {
+    // The data URI tells the intents of two notifications apart; extras do not count for that.
+    val intent = Intent(context, PushAnswerReceiver::class.java).setAction(action)
+      .setData(Uri.fromParts("quotient-answer", privatePushTag(data), null))
+    ANSWER_FIELDS.forEach { name -> data[name]?.let { intent.putExtra(name, it) } }
+    approval?.let {
+      intent.putExtra("description", it.text).putExtra("allow", it.allow.toString()).putExtra("deny", it.deny.toString())
+    }
+    val reply = action == PushAnswers.REPLY
+    // Android writes the typed text into the reply's intent, so that one has to be mutable.
+    val mutability = when {
+      !reply -> PendingIntent.FLAG_IMMUTABLE
+      Build.VERSION.SDK_INT >= 31 -> PendingIntent.FLAG_MUTABLE
+      else -> 0
+    }
+    val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
+    val label = context.getString(
+      when (action) {
+        PushAnswers.ALLOW -> R.string.quotient_push_allow
+        PushAnswers.DENY -> R.string.quotient_push_deny
+        else -> R.string.quotient_push_reply
+      }
+    )
+    val builder = NotificationCompat.Action.Builder(0, label, pending)
+      .setAuthenticationRequired(true)
+      .setAllowGeneratedReplies(false)
+    if (reply) builder.addRemoteInput(RemoteInput.Builder(PushAnswers.TEXT).setLabel(label).build())
+    return builder.build()
+  }
+
+  internal fun answerData(intent: Intent): Map<String, String> =
+    (ANSWER_FIELDS + listOf("description", "allow", "deny"))
+      .mapNotNull { name -> intent.getStringExtra(name)?.let { name to it } }.toMap()
+
+  @Synchronized
+  internal fun answered(context: Context, data: Map<String, String>) {
+    manager(context).cancel(privatePushTag(data), 0)
+  }
+
+  /** Says why the answer did not go through and keeps the buttons, with what the user had typed. */
+  @Synchronized
+  internal fun answerFailed(context: Context, data: Map<String, String>, reason: Int, typed: String?) {
+    val description = data["description"]
+    val actions = if (description == null) {
+      listOf(answerAction(context, data, PushAnswers.REPLY))
+    } else {
+      approvalActions(
+        context,
+        data,
+        PushAnswers.Approval(description, data["allow"] == "true", data["deny"] == "true")
+      )
+    }
+    val text = listOfNotNull(context.getString(reason), description ?: typed).joinToString("\n")
+    notifyPrivatePush(context, data, text, actions)
   }
 
   private fun usageMessage(context: Context, data: Map<String, String>): String? {

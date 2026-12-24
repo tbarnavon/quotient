@@ -38,6 +38,10 @@ class T3AgentNotificationsModule : Module() {
       appContext.reactContext?.let { AgentNotifications.configurePrivatePush(it, environment, scheme) }
     }
 
+    Function("setPushAnswers") { environment: String, url: String?, key: String? ->
+      PushAnswers.set(requireNotNull(appContext.reactContext), environment, url, key)
+    }
+
     Function("relayPushRegistrations") {
       RelayAlertStore.registrations(requireNotNull(appContext.reactContext))
     }

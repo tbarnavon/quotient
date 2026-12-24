@@ -469,6 +469,8 @@ import {
   QuotientNetworkView,
   QuotientMemoryChange,
   QuotientMemoryView,
+  QuotientUsageDataChange,
+  QuotientUsageDataView,
   QuotientSettingsChange,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -742,6 +744,8 @@ export const WS_METHODS = {
   serverUpdateQuotientNetwork: "server.updateQuotientNetwork",
   serverGetQuotientMemory: "server.getQuotientMemory",
   serverUpdateQuotientMemory: "server.updateQuotientMemory",
+  serverGetQuotientUsageData: "server.getQuotientUsageData",
+  serverUpdateQuotientUsageData: "server.updateQuotientUsageData",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1476,6 +1480,18 @@ const WsServerUpdateQuotientMemoryRpc = Rpc.make(WS_METHODS.serverUpdateQuotient
   error: QuotientSettingsRpcError,
 });
 
+const WsServerGetQuotientUsageDataRpc = Rpc.make(WS_METHODS.serverGetQuotientUsageData, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId }),
+  success: QuotientUsageDataView,
+  error: QuotientSettingsRpcError,
+});
+
+const WsServerUpdateQuotientUsageDataRpc = Rpc.make(WS_METHODS.serverUpdateQuotientUsageData, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, change: QuotientUsageDataChange }),
+  success: QuotientUsageDataView,
+  error: QuotientSettingsRpcError,
+});
+
 const WsServerUpdateModelCheatSheetRpc = Rpc.make(WS_METHODS.serverUpdateModelCheatSheet, {
   payload: Schema.Struct({ instanceId: ProviderInstanceId, change: ModelCheatSheetAction }),
   success: Schema.Void,
@@ -1526,6 +1542,11 @@ export const PrivateAndroidPushInput = Schema.Union([
     senderKey: Schema.String.check(Schema.isPattern(/^qrs_[A-Za-z0-9_-]{43}$/)),
     alertKey: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)),
   }),
+  /** The key a registered phone signs its answers with, so it can answer without the app open. */
+  Schema.Struct({
+    action: Schema.Literal("answers"),
+    key: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)),
+  }),
 ]);
 export type PrivateAndroidPushInput = typeof PrivateAndroidPushInput.Type;
 
@@ -1540,6 +1561,8 @@ const WsServerPrivateAndroidPushRpc = Rpc.make(WS_METHODS.serverPrivateAndroidPu
     available: Schema.Boolean,
     enabled: Schema.Boolean,
     relayUrl: Schema.optional(Schema.String),
+    /** The server takes answers given on the notification itself. Absent from older servers. */
+    answers: Schema.optional(Schema.Boolean),
   }),
   error: Schema.Union([PrivateAndroidPushError, EnvironmentAuthorizationError]),
 });
@@ -3038,6 +3061,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateQuotientNetworkRpc,
   WsServerGetQuotientMemoryRpc,
   WsServerUpdateQuotientMemoryRpc,
+  WsServerGetQuotientUsageDataRpc,
+  WsServerUpdateQuotientUsageDataRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

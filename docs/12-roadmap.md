@@ -17,7 +17,7 @@
 | **7 — Dashboard** | Optional usage page, visible in the desktop and phone apps | **Implemented.** The usage API supports the web, desktop and Android dashboards. Android shows cost, tokens, limits, totals, model and time breakdowns, and reported subscription credits. The Android screen has yet to be checked on a device. |
 | **8 — Model cheat sheet** | Per-model card with adapter capabilities, researched strengths, approved notes, measured results ([plan](14-model-cheat-sheet.md)) | **Done.** The model page includes adapter capability declarations, research, note review and recorded-task metrics. Live provider capability claims and comparative quality remain unverified. |
 | **9 — Prompting tab** | Versioned prompting guides, reviewed proposals, brief history and per-version results ([plan](15-prompting.md)) | **Done.** Versioned guides, reviewed proposals, brief history and per-version statistics are implemented. Live gains from changes to guides remain unverified. |
-| **10 — Autonomy** | Mandatory task list, resume after usage limits per project, project memory, quota forecast, usage alerts on Android | **Partly done.** Implemented with local tests. The screens and the alerts have yet to be checked on a device. |
+| **10 — Autonomy** | Mandatory task list, resume after usage limits per project, project memory, quota forecast with a reset, usage alerts on Android, overview of running chats, recap of an old chat, answers from an Android notification | **Partly done.** Implemented with local tests. The screens, the alerts and the answers have yet to be checked on a device. |
 
 ---
 

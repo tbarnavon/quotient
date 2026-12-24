@@ -1248,6 +1248,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverUpdateQuotientNetwork,
   WS_METHODS.serverGetQuotientMemory,
   WS_METHODS.serverUpdateQuotientMemory,
+  WS_METHODS.serverGetQuotientUsageData,
+  WS_METHODS.serverUpdateQuotientUsageData,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2648,6 +2650,23 @@ export const layerServerConfigWsRpc = (options: {
             return yield* new QuotientSettingsError({ detail: noQuotientSettings });
           }
           return yield* instance.updateQuotientMemory(change);
+        }),
+        [WS_METHODS.serverGetQuotientUsageData]: Effect.fnUntraced(function* ({ instanceId }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientUsageData) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.readQuotientUsageData();
+        }),
+        [WS_METHODS.serverUpdateQuotientUsageData]: Effect.fnUntraced(function* ({
+          instanceId,
+          change,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.updateQuotientUsageData) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.updateQuotientUsageData(change);
         }),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */

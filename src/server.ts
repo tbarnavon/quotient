@@ -10,6 +10,7 @@ import { evaluate } from './evaluation.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { makeToolServer } from './mcp-tools.js';
 import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestrator-run.js';
+import { updateUsageData, usageData } from './usage-data.js';
 import { usageDashboard, usageDayMs, usageRecords } from './usage-dashboard.js';
 import { executionProvider } from './config.js';
 import { NativeAuth, nativeAuthRequest } from './native-auth.js';
@@ -148,6 +149,11 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         res.setHeader('Cache-Control', 'no-store');
         if (req.method === 'GET') return json(res, 200, await engine.networkView());
         if (req.method === 'PUT') return json(res, 200, await engine.updateNetwork(await body(req)));
+      }
+      if (req.url === '/settings/usage-data') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'PUT') updateUsageData(engine.store, await body(req));
+        if (req.method === 'GET' || req.method === 'PUT') return json(res, 200, usageData(engine.store));
       }
       if (req.url === '/settings/memory') {
         res.setHeader('Cache-Control', 'no-store');

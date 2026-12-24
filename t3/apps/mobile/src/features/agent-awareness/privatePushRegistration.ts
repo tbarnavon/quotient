@@ -10,7 +10,9 @@ import {
   configurePrivateAndroidPush,
   privatePushRelayUrl,
   relayPushRegistrations,
+  setPushAnswers,
   setRelayPushRegistration,
+  supportsPushAnswers,
 } from "./androidNotifications";
 import { makePushRelay, pushRoute, RelayDeviceGone, type PushStatus } from "./privatePushRelay";
 
@@ -37,7 +39,7 @@ async function registrationRpc(
       { reportFailure: false, reportDefect: false, signal },
     );
     if (!AsyncResult.isSuccess(result)) return null;
-    if (input.action !== "status" && input.action !== "enableRelay")
+    if (input.action !== "status" && input.action !== "enableRelay" && input.action !== "answers")
       configurePrivateAndroidPush(environmentId, result.value.enabled);
     return result.value;
   })();
@@ -185,6 +187,18 @@ export async function registerPrivateAndroidPush(
   }
   if (input.action === "refresh" && relayPushRegistrations()[environmentId]) return null;
   return appStatus(await registrationRpc(environmentId, input, signal));
+}
+
+/** Gives the server a fresh key for answers from notifications, once its alerts are on. */
+export async function syncPushAnswers(environmentId: EnvironmentId, url: string) {
+  if (!supportsPushAnswers) return;
+  const status = await registrationRpc(environmentId, { action: "status" });
+  if (!status) return;
+  // Older servers do not know the action.
+  if (!status.enabled || !status.answers) return setPushAnswers(environmentId, null);
+  const key = Base64Url.encode(await Crypto.getRandomBytesAsync(32));
+  const result = await registrationRpc(environmentId, { action: "answers", key });
+  if (result?.enabled) setPushAnswers(environmentId, { url, key });
 }
 
 export async function removePrivatePushRelay(environmentId: EnvironmentId) {

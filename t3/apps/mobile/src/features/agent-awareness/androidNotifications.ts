@@ -9,6 +9,7 @@ interface AndroidAgentNotifications {
   configurePrivatePush?(environment: string, scheme: string | null): void;
   relayPushRegistrations?(): Record<string, { senderId: string; deviceId: string }>;
   setRelayPushRegistration?(environment: string, sender: string | null, device: string | null, key: string | null): void;
+  setPushAnswers?(environment: string, url: string | null, key: string | null): void;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
 }
@@ -52,6 +53,16 @@ export function setRelayPushRegistration(
   native?.setRelayPushRegistration?.(
     environment, registration?.senderId ?? null, registration?.deviceId ?? null, key,
   );
+}
+
+export const supportsPushAnswers = typeof native?.setPushAnswers === "function";
+
+/** Lets notifications answer this server without the app; null takes that away. */
+export function setPushAnswers(
+  environmentId: string,
+  server: { readonly url: string; readonly key: string } | null,
+): void {
+  native?.setPushAnswers?.(environmentId, server?.url ?? null, server?.key ?? null);
 }
 
 export function configurePrivateAndroidPush(environmentId: string, enabled: boolean): void {

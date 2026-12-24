@@ -117,6 +117,31 @@ export const QuotientMemoryChange = Schema.Struct({
 });
 export type QuotientMemoryChange = typeof QuotientMemoryChange.Type;
 
+/** What the quota estimates of each subscription rest on, and when the user restarted them. */
+export const QuotientUsageDataView = Schema.Struct({
+  subscriptions: Schema.Array(
+    Schema.Struct({
+      subscription: Schema.String,
+      /** Epoch milliseconds; null while the last 30 days count. */
+      resetAt: Schema.NullOr(Schema.Number),
+      /** Quota readings the estimates use. */
+      readings: Schema.Number,
+      firstReadingAt: Schema.NullOr(Schema.Number),
+      models: Schema.Array(
+        Schema.Struct({ model: Schema.String, calls: Schema.Number, tokens: Schema.Number }),
+      ),
+    }),
+  ),
+});
+export type QuotientUsageDataView = typeof QuotientUsageDataView.Type;
+
+/** Restarts a subscription's estimates now, or lets them use older records again. */
+export const QuotientUsageDataChange = Schema.Struct({
+  subscription: Schema.String,
+  reset: Schema.Boolean,
+});
+export type QuotientUsageDataChange = typeof QuotientUsageDataChange.Type;
+
 export class QuotientSettingsError extends Schema.TaggedError<QuotientSettingsError>()(
   "QuotientSettingsError",
   { detail: Schema.String },

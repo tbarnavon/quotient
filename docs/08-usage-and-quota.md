@@ -66,6 +66,10 @@ Limits:
 
 An Android phone with alerts switched on is also told when a window reaches 80 % and 95 %; see [Android notifications](16-android-notifications.md).
 
+### Start the estimates over
+
+When a provider changes its limits, for example a temporary doubling, the older measurements make both estimates wrong. **Usage → Data behind the estimates** shows, per subscription, how much data they rest on and since when. **Reset** makes them start over from now (`src/usage-data.ts`); **Undo reset** brings the older data back. Nothing is deleted, and the totals, costs and history on the Usage page do not change. Reset again when the change ends.
+
 ## Quota awareness: pull + push
 
 Quota is tracked **automatically**, from every source available: the CLIs' usage commands (e.g. `/usage`), rate-limit errors, and token-based estimates in between.

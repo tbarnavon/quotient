@@ -1,4 +1,5 @@
 import type { Store } from './store.js';
+import { usageBaselines } from './usage-data.js';
 
 /**
  * Estimated share of a subscription's quota window that one million tokens of a model uses, fitted
@@ -63,8 +64,9 @@ export function quotaRates(store: Store, from: number, to: number): QuotaRate[] 
   }
 
   const rates: QuotaRate[] = [];
+  const baselines = usageBaselines(store);
   for (const { subscription, window, points } of series.values()) {
-    const samples = samplesFor(busy.get(subscription) ?? [], points, from, to);
+    const samples = samplesFor(busy.get(subscription) ?? [], points, Math.max(from, baselines.get(subscription) ?? 0), to);
     rates.push(...fit(samples).map(rate => ({ subscription, window, ...rate })));
   }
   return rates.sort((a, b) => a.subscription.localeCompare(b.subscription) || a.window.localeCompare(b.window) || a.model.localeCompare(b.model));

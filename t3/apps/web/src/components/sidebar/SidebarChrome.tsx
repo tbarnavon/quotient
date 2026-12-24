@@ -3,6 +3,7 @@ import {
   ArrowRightIcon,
   BookOpenCheckIcon,
   ChartNoAxesColumnIcon,
+  LayoutListIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -255,6 +256,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
   };
+  const handleOverviewClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/overview" });
+  };
   const handlePullRequestsClick = () => {
     closeMobileSidebar();
     void navigate({
@@ -317,6 +322,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
+          {!hiddenEntries.includes("overview") ? (
+            <SidebarUtilityItem
+              icon={<LayoutListIcon />}
+              label={gt({ context: "sidebar link to the page of all running chats" })`Overview`}
+              onClick={handleOverviewClick}
+            />
+          ) : null}
           {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}

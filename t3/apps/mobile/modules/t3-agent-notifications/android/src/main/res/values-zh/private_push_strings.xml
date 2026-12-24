@@ -7,4 +7,9 @@
     <string name="quotient_push_usage_session">%1$s: 5 小时限额已使用 %2$d%%</string>
     <string name="quotient_push_usage_weekly">%1$s: 每周限额已使用 %2$d%%</string>
     <string name="quotient_push_usage_other">%1$s: 限额已使用 %2$d%%</string>
+    <string name="quotient_push_allow">允许</string>
+    <string name="quotient_push_deny">拒绝</string>
+    <string name="quotient_push_reply">回复</string>
+    <string name="quotient_push_failed">回复未发送。请打开 Quotient 进行回复。</string>
+    <string name="quotient_push_locked">请解锁手机后再回复。</string>
 </resources>

@@ -90,6 +90,7 @@ import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { QuotientQuotaForecast } from "./QuotientQuotaForecast";
+import { QuotientUsageData } from "./QuotientUsageData";
 import { QuotientQuotaRates } from "./QuotientQuotaRates";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
@@ -626,6 +627,15 @@ export function UsagePage() {
               ? null
               : quotientSources.map((source) => (
                   <QuotientQuotaRates
+                    key={JSON.stringify([source.environmentId, source.instanceId])}
+                    {...source}
+                    window={window}
+                  />
+                ))}
+            {accessPrompts.length > 0
+              ? null
+              : quotientSources.map((source) => (
+                  <QuotientUsageData
                     key={JSON.stringify([source.environmentId, source.instanceId])}
                     {...source}
                     window={window}

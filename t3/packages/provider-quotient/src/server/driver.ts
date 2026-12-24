@@ -19,7 +19,9 @@ import {
   QuotientNetworkView,
   type QuotientNetworkChange,
   QuotientMemoryView,
+  QuotientUsageDataView,
   type QuotientMemoryChange,
+  type QuotientUsageDataChange,
   type QuotientGitHubAction,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -191,6 +193,7 @@ const decodeQuotientNetwork = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientNetworkView),
 );
 const decodeQuotientMemory = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientMemoryView));
+const decodeQuotientUsageData = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientUsageDataView));
 const settingsBody = (request: HttpClientRequest.HttpClientRequest, value: unknown) =>
   HttpClientRequest.bodyJson(request, value);
 const isQuotientSettingsError = Schema.is(QuotientSettingsError);
@@ -1201,6 +1204,21 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       "Quotient could not save this note.",
       noProjectMemory,
     );
+  const noUsageData = "Update the Quotient server to manage usage data.";
+  const readQuotientUsageData = () =>
+    settingsCall(
+      (url) => Effect.succeed(HttpClientRequest.get(`${url}/settings/usage-data`)),
+      decodeQuotientUsageData,
+      "Could not read the usage data.",
+      noUsageData,
+    );
+  const updateQuotientUsageData = (change: QuotientUsageDataChange) =>
+    settingsCall(
+      (url) => settingsBody(HttpClientRequest.put(`${url}/settings/usage-data`), change),
+      decodeQuotientUsageData,
+      "Quotient could not reset the usage data.",
+      noUsageData,
+    );
   const generate = Effect.fn("QuotientDriver.generate")(
     function* (
       input: { cwd: string; modelSelection: ModelSelection },
@@ -1381,6 +1399,8 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           updateQuotientNetwork,
           readQuotientMemory,
           updateQuotientMemory,
+          readQuotientUsageData,
+          updateQuotientUsageData,
         }
       : {}),
     snapshot: {

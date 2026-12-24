@@ -568,6 +568,14 @@
       "types": "./src/state/threadRepositories.ts",
       "default": "./src/state/threadRepositories.ts"
     },
+    "./state/thread-overview": {
+      "types": "./src/state/threadOverview.ts",
+      "default": "./src/state/threadOverview.ts"
+    },
+    "./state/thread-recap": {
+      "types": "./src/state/threadRecap.ts",
+      "default": "./src/state/threadRecap.ts"
+    },
     "./state/task-list": {
       "types": "./src/state/taskList.ts",
       "default": "./src/state/taskList.ts"

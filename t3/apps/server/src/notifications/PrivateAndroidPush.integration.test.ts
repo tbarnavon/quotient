@@ -44,8 +44,15 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PrivateAndroidPush from "./PrivateAndroidPush.ts";
+import { answerKeyId, answerSignature } from "./PushAnswerSignature.ts";
 import { encryptRelayAlert } from "./PrivatePushRelay.ts";
 
+const answerKey = "A".repeat(43);
+const signedAnswer = {
+  keyId: answerKeyId(answerKey),
+  signature: answerSignature(answerKey, "{}"),
+  body: "{}",
+};
 const persistence = makePersistenceLayers();
 const environmentId = EnvironmentId.make("push-environment");
 const identity = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -324,7 +331,15 @@ it.effect(
           yield* Layer.build(pushLayer),
           PrivateAndroidPush.PrivateAndroidPush,
         );
+        expect(yield* push.authorizesAnswer(signedAnswer)).toBe(false);
+        expect(
+          yield* push.registration(client.sessionId, { action: "answers", key: answerKey }),
+        ).toEqual({ available: true, enabled: true, answers: true });
+        expect(yield* push.authorizesAnswer(signedAnswer)).toBe(true);
+        expect(yield* push.authorizesAnswer({ ...signedAnswer, body: "[]" })).toBe(false);
         yield* sessions.revoke(client.sessionId);
+        // Before the sweep removes the phone, too.
+        expect(yield* push.authorizesAnswer(signedAnswer)).toBe(false);
         yield* TestClock.adjust("5 seconds");
         yield* push.sweep;
         expect(yield* sql`SELECT session_id FROM quotient_push_devices`).toEqual([]);

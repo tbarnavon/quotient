@@ -149,6 +149,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetQuotientGitHub]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetQuotientNetwork]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetQuotientMemory]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverGetQuotientUsageData]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,

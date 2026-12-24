@@ -395,6 +395,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsScheduledTasks"),
       },
       {
+        key: "overview",
+        kind: "action",
+        title: gt`Overview of running chats`,
+        searchTerms: ["dashboard", "working", "tasks", "progress"],
+        run: () => openSettings(navigation, "SettingsThreadOverview"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,

@@ -1506,6 +1506,12 @@ export function createServerEnvironmentAtoms<R, E>(
     // The orchestrator adds notes at any time.
     staleTimeMs: 0,
   });
+  const quotientUsageData = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:quotient-usage-data",
+    tag: WS_METHODS.serverGetQuotientUsageData,
+    // Every call adds to it.
+    staleTimeMs: 0,
+  });
   const promptGuideVersions = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:prompt-guide-versions",
     tag: WS_METHODS.serverGetPromptGuideVersions,
@@ -1988,6 +1994,21 @@ export function createServerEnvironmentAtoms<R, E>(
         Effect.sync(() =>
           registry.refresh(
             quotientMemory({ environmentId, input: { instanceId: input.instanceId } }),
+          ),
+        ),
+    }),
+    quotientUsageData,
+    updateQuotientUsageData: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-quotient-usage-data",
+      tag: WS_METHODS.serverUpdateQuotientUsageData,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(
+            quotientUsageData({ environmentId, input: { instanceId: input.instanceId } }),
           ),
         ),
     }),

@@ -64,6 +64,7 @@ import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { QuotientCreditRows } from "./QuotientCreditRows";
 import { QuotientQuotaForecast } from "./QuotientQuotaForecast";
+import { QuotientUsageData } from "./QuotientUsageData";
 import { usageBreakdownPeriods, type UsageTimePeriod } from "./usageDetails";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -529,6 +530,15 @@ function UsageScreen(props: {
                   )}
                 </>
               )}
+              {accessPrompts.length > 0
+                ? null
+                : quotientSources.map((source) => (
+                    <QuotientUsageData
+                      key={JSON.stringify([source.environmentId, source.instanceId])}
+                      {...source}
+                      window={window}
+                    />
+                  ))}
             </Animated.View>
           </View>
         </ScrollView>

@@ -7,4 +7,9 @@
     <string name="quotient_push_usage_session">%1$s: 5시간 한도의 %2$d%%를 사용했습니다</string>
     <string name="quotient_push_usage_weekly">%1$s: 주간 한도의 %2$d%%를 사용했습니다</string>
     <string name="quotient_push_usage_other">%1$s: 한도의 %2$d%%를 사용했습니다</string>
+    <string name="quotient_push_allow">허용</string>
+    <string name="quotient_push_deny">거부</string>
+    <string name="quotient_push_reply">답장</string>
+    <string name="quotient_push_failed">답변을 보내지 못했습니다. Quotient를 열어 답변하세요.</string>
+    <string name="quotient_push_locked">답변하려면 휴대전화의 잠금을 해제하세요.</string>
 </resources>

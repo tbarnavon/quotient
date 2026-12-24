@@ -455,6 +455,8 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
+import { ThreadRecapCard, useThreadOpening } from "./chat/ThreadRecapCard";
+import { resolveThreadRecap } from "@t3tools/client-runtime/state/thread-recap";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
@@ -691,6 +693,12 @@ export default function ChatView(props: ChatViewProps) {
           updatedAt: fallbackUpdatedAt,
           lastVisitedAt: fallbackLastVisitedAt,
         });
+  const threadOpening = useThreadOpening(routeThreadRef, serverThread !== null);
+  const [dismissedRecap, setDismissedRecap] = useState<typeof threadOpening>(null);
+  const threadRecap =
+    threadOpening === null || threadOpening === dismissedRecap
+      ? null
+      : resolveThreadRecap({ projection: serverProjection, ...threadOpening });
   const promptRef = useRef("");
   const localComposerRef = useRef<ChatComposerHandle | null>(null);
   const composerRef = useComposerHandleContext() ?? localComposerRef;
@@ -3915,11 +3923,18 @@ export default function ChatView(props: ChatViewProps) {
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
+    threadRecap === null &&
     missingWorkspace === null ? (
       pendingHandoff
     ) : (
       <>
         {pendingHandoff}
+        {threadRecap === null ? null : (
+          <ThreadRecapCard
+            recap={threadRecap}
+            onDismiss={() => setDismissedRecap(threadOpening)}
+          />
+        )}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (

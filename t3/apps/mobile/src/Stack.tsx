@@ -143,6 +143,7 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { ThreadOverviewScreen } from "./features/threads/ThreadOverviewScreen";
 import { ModelCheatSheetRouteScreen } from "./features/cheatsheet/ModelCheatSheetRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
@@ -208,6 +209,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsOpenSourceLicenses: msg("Open source licenses"),
   SettingsOpenSourceLicense: msg("License notice"),
   SettingsUsage: msg("Usage"),
+  SettingsThreadOverview: msg({ context: "title of the page of all running chats" })`Overview`,
   SettingsModelCheatSheet: msg("Model cheat sheet"),
   ComponentCatalog: msg("UI components"),
   NewTaskProject: msg("Choose project"),
@@ -424,6 +426,11 @@ const SETTINGS_SCREENS = {
   SettingsUsage: createNativeStackScreen({
     screen: UsageRouteScreen,
     linking: "settings/usage",
+    options: settingsPage(),
+  }),
+  SettingsThreadOverview: createNativeStackScreen({
+    screen: ThreadOverviewScreen,
+    linking: "settings/overview",
     options: settingsPage(),
   }),
   SettingsModelCheatSheet: createNativeStackScreen({

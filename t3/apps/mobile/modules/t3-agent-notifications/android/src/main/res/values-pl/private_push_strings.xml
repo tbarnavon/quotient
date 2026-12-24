@@ -7,4 +7,9 @@
     <string name="quotient_push_usage_session">%1$s: wykorzystano %2$d%% limitu 5-godzinnego</string>
     <string name="quotient_push_usage_weekly">%1$s: wykorzystano %2$d%% limitu tygodniowego</string>
     <string name="quotient_push_usage_other">%1$s: wykorzystano %2$d%% limitu</string>
+    <string name="quotient_push_allow">Zezwól</string>
+    <string name="quotient_push_deny">Odmów</string>
+    <string name="quotient_push_reply">Odpowiedz</string>
+    <string name="quotient_push_failed">Odpowiedź nie została wysłana. Otwórz Quotient, aby odpowiedzieć.</string>
+    <string name="quotient_push_locked">Odblokuj telefon, aby odpowiedzieć.</string>
 </resources>
