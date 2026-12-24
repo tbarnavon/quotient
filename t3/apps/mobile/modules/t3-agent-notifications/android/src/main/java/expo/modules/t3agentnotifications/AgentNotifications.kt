@@ -49,6 +49,7 @@ class AgentActivityExpiryReceiver : BroadcastReceiver() {
 object AgentNotifications {
   private const val PRIVATE_PUSH_STORE = "quotient-private-push"
   private const val PRIVATE_PUSH_CHANNEL = "quotient-private-runs"
+  private const val USAGE_PATH = "/settings/usage"
   private const val STORE = "t3-agent-notifications"
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
@@ -76,22 +77,24 @@ object AgentNotifications {
   @Synchronized
   fun receivePrivatePush(context: Context, data: Map<String, String>) {
     val environment = boundedId(data["environmentId"]) ?: return
-    val thread = boundedId(data["threadId"]) ?: return
+    val usage = data["kind"] == "usage"
+    val thread = if (usage) null else boundedId(data["threadId"]) ?: return
     val event = boundedId(data["eventId"]) ?: return
     val prefs = context.getSharedPreferences(PRIVATE_PUSH_STORE, Context.MODE_PRIVATE)
     val scheme = prefs.getString("scheme:$environment", null) ?: return
     val seenKey = "seen:$environment"
     val seen = prefs.getString(seenKey, null)?.lines().orEmpty()
     if (event in seen) return
-    val path = "/threads/${Uri.encode(environment)}/${Uri.encode(thread)}"
+    val path = if (thread == null) USAGE_PATH else "/threads/${Uri.encode(environment)}/${Uri.encode(thread)}"
     val foreground = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-    if (foreground && (data["kind"] != "approval" || path == threadOnScreen)) return
+    if (foreground && !usage && (data["kind"] != "approval" || path == threadOnScreen)) return
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
     val message = when (data["kind"]) {
-      "approval" -> R.string.quotient_push_approval
-      "completed" -> R.string.quotient_push_completed
-      "blocked" -> R.string.quotient_push_blocked
-      "quota" -> R.string.quotient_push_quota
+      "approval" -> context.getString(R.string.quotient_push_approval)
+      "completed" -> context.getString(R.string.quotient_push_completed)
+      "blocked" -> context.getString(R.string.quotient_push_blocked)
+      "quota" -> context.getString(R.string.quotient_push_quota)
+      "usage" -> usageMessage(context, data) ?: return
       else -> return
     }
     val approvalId = if (data["kind"] == "approval") boundedId(data["requestId"]) ?: return else null
@@ -105,13 +108,24 @@ object AgentNotifications {
     val notification = base(context, PRIVATE_PUSH_CHANNEL)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setContentTitle(context.getString(R.string.quotient_push_title))
-      .setContentText(context.getString(message))
+      .setContentText(message)
       .setContentIntent(open)
       .setAutoCancel(true)
       .setOnlyAlertOnce(true)
       .build()
     manager(context).notify(tag, 0, notification)
     prefs.edit().putString(seenKey, (seen.takeLast(127) + event).joinToString("\n")).apply()
+  }
+
+  private fun usageMessage(context: Context, data: Map<String, String>): String? {
+    val provider = boundedId(data["usageProvider"])?.take(40)?.replaceFirstChar { it.uppercase() } ?: return null
+    val percent = data["usagePercent"]?.toIntOrNull()?.takeIf { it in 0..100 } ?: return null
+    val text = when (data["usageLimit"]) {
+      "session" -> R.string.quotient_push_usage_session
+      "weekly" -> R.string.quotient_push_usage_weekly
+      else -> R.string.quotient_push_usage_other
+    }
+    return context.getString(text, provider, percent)
   }
 
   private fun boundedId(value: String?): String? =
@@ -490,7 +504,7 @@ object AgentNotifications {
     id: Int,
     approvalId: String? = null
   ): PendingIntent? {
-    val threadPath = path?.takeIf { it.startsWith("/threads/") }
+    val threadPath = path?.takeIf { it.startsWith("/threads/") || it == USAGE_PATH }
     val route = threadPath?.takeUnless { it.contains('?') || it.contains('#') } ?: "/"
     val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
       ?: return null

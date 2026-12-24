@@ -8,7 +8,12 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
-import { privatePushData, privatePushJob, quotaNotification } from "./PrivateAndroidPush.ts";
+import {
+  nextUsageLevel,
+  privatePushData,
+  privatePushJob,
+  quotaNotification,
+} from "./PrivateAndroidPush.ts";
 
 const threadId = ThreadId.make("thread-id");
 const runId = RunId.make("run-id");
@@ -103,4 +108,12 @@ it("uses the current run's reset and distinguishes manual from automatic resumes
     quotaNotification(job, { ...thread, latestRunId: RunId.make("newer-run") }, false),
   ).toBeNull();
   expect(quotaNotification(job, { ...thread, usageLimitResetAt: null }, false)).toBeNull();
+});
+
+it("alerts once per level, rearms after a reset and ignores a reading that wobbles", () => {
+  let level = 0;
+  const levels = [79, 80, 78, 81, 96, 92, 97, 3, 85].map(
+    (percent) => (level = nextUsageLevel(level, percent)),
+  );
+  expect(levels).toEqual([0, 80, 80, 80, 95, 95, 95, 0, 80]);
 });

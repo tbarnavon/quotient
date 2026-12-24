@@ -23,6 +23,8 @@ import type {
   QuotientGitHubView,
   QuotientNetworkChange,
   QuotientNetworkView,
+  QuotientMemoryChange,
+  QuotientMemoryView,
   QuotientSettingsChange,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -116,6 +118,10 @@ export interface ProviderInstance {
   readonly updateQuotientNetwork?: (
     change: QuotientNetworkChange,
   ) => Effect.Effect<QuotientNetworkView, QuotientSettingsError>;
+  readonly readQuotientMemory?: () => Effect.Effect<QuotientMemoryView, QuotientSettingsError>;
+  readonly updateQuotientMemory?: (
+    change: QuotientMemoryChange,
+  ) => Effect.Effect<QuotientMemoryView, QuotientSettingsError>;
   readonly invalidateCaches?: Effect.Effect<void>;
   /** Stops idle processes T3 keeps running from the binary an update is about to replace. */
   readonly beforeUpdate?: Effect.Effect<void>;

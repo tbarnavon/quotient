@@ -5,4 +5,7 @@
     <string name="quotient_push_completed">A run finished.</string>
     <string name="quotient_push_blocked">A run needs your attention.</string>
     <string name="quotient_push_quota">A run can be resumed now.</string>
+    <string name="quotient_push_usage_session">%1$s: 5-hour limit is %2$d%% used</string>
+    <string name="quotient_push_usage_weekly">%1$s: weekly limit is %2$d%% used</string>
+    <string name="quotient_push_usage_other">%1$s: %2$d%% of a limit is used</string>
 </resources>

@@ -18,6 +18,8 @@ import {
   QuotientGitHubView,
   QuotientNetworkView,
   type QuotientNetworkChange,
+  QuotientMemoryView,
+  type QuotientMemoryChange,
   type QuotientGitHubAction,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -188,6 +190,7 @@ const decodeQuotientGitHub = Schema.decodeUnknownEffect(Schema.fromJsonString(Qu
 const decodeQuotientNetwork = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientNetworkView),
 );
+const decodeQuotientMemory = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientMemoryView));
 const settingsBody = (request: HttpClientRequest.HttpClientRequest, value: unknown) =>
   HttpClientRequest.bodyJson(request, value);
 const isQuotientSettingsError = Schema.is(QuotientSettingsError);
@@ -1183,6 +1186,21 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       "Quotient could not save the network access.",
       noNetworkSettings,
     );
+  const noProjectMemory = "Update the Quotient server to manage project notes.";
+  const readQuotientMemory = () =>
+    settingsCall(
+      (url) => Effect.succeed(HttpClientRequest.get(`${url}/settings/memory`)),
+      decodeQuotientMemory,
+      "Could not read the project notes.",
+      noProjectMemory,
+    );
+  const updateQuotientMemory = (change: QuotientMemoryChange) =>
+    settingsCall(
+      (url) => settingsBody(HttpClientRequest.put(`${url}/settings/memory`), change),
+      decodeQuotientMemory,
+      "Quotient could not save this note.",
+      noProjectMemory,
+    );
   const generate = Effect.fn("QuotientDriver.generate")(
     function* (
       input: { cwd: string; modelSelection: ModelSelection },
@@ -1361,6 +1379,8 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           updateQuotientGitHub,
           readQuotientNetwork,
           updateQuotientNetwork,
+          readQuotientMemory,
+          updateQuotientMemory,
         }
       : {}),
     snapshot: {

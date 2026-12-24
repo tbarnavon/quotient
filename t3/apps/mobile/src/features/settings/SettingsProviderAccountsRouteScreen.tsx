@@ -41,6 +41,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { QuotientGitHub } from "./QuotientGitHub";
+import { QuotientMemory } from "./QuotientMemory";
 import { QuotientNetwork } from "./QuotientNetwork";
 import { QuotientSettings } from "./QuotientSettings";
 import { CLAUDE_DRIVER } from "./claude-accounts";
@@ -120,6 +121,14 @@ export function SettingsProviderAccountsRouteScreen() {
                     ))}
                   </SettingsSection>
                 ) : null}
+                {quotient.map((provider) => (
+                  <QuotientMemory
+                    key={provider.instanceId}
+                    environment={environment}
+                    instanceId={provider.instanceId}
+                    titleSuffix={titleSuffix}
+                  />
+                ))}
                 {quotient.map((provider) => (
                   <QuotientNetwork
                     key={provider.instanceId}
@@ -390,14 +399,13 @@ function OrchestratorModelSetting({
       {canWrite && !pending && models.length > 0 ? (
         <Menu
           title={label}
-          actions={[
-            ...(backup ? [{ slug: NONE, name: gt`None` }] : []),
-            ...models,
-          ].map((model) => ({
-            id: model.slug,
-            title: model.name,
-            state: model.slug === selected ? "on" : "off",
-          }))}
+          actions={[...(backup ? [{ slug: NONE, name: gt`None` }] : []), ...models].map(
+            (model) => ({
+              id: model.slug,
+              title: model.name,
+              state: model.slug === selected ? "on" : "off",
+            }),
+          )}
           onPressAction={({ nativeEvent }) => void select(nativeEvent.event)}
         >
           <ControlPill variant="pill" label={value} accessibilityLabel={label} />

@@ -41,6 +41,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PrivateAndroidPush from "./PrivateAndroidPush.ts";
 import { encryptRelayAlert } from "./PrivatePushRelay.ts";
@@ -54,6 +55,7 @@ const dependencies = Layer.mergeAll(
   persistence.layerAll,
   identity,
   ServerSettings.layerTest({ autoResumeLimitedThreads: false }),
+  Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   OrchestrationEventStore.layer.pipe(Layer.provide(persistence.layerDatabase)),
   SessionStore.layer.pipe(
     Layer.provide(persistence.layerDatabase),
@@ -418,6 +420,21 @@ it.effect("uses relay-only registrations and applies relay retry and removal res
     yield* TestClock.adjust("90 seconds");
     yield* push.sweep;
     expect(delivered).toHaveLength(3);
+    const window = { id: "quotient/claude/seven_day", provider: "claude", limit: "weekly" } as const;
+    // The first reading is a starting point; then 80 % and 95 % alert once each.
+    for (const usedPercent of [40, 81.6, 82, 96]) {
+      yield* push.recordUsage([{ ...window, usedPercent }]);
+      yield* push.sweep;
+      yield* TestClock.adjust("5 seconds");
+    }
+    const alerts = delivered.splice(3);
+    expect(alerts.map((alert) => alert.usagePercent)).toEqual(["81", "96"]);
+    expect(alerts[0]).toMatchObject({
+      kind: "usage",
+      usageProvider: "claude",
+      usageLimit: "weekly",
+    });
+    expect(alerts[0]).not.toHaveProperty("threadId");
     for (const rejection of [401, 410]) {
       status = rejection;
       yield* push.registration(client.sessionId, relay);

@@ -9,6 +9,7 @@ import {
   type PrivateAndroidPushInput,
   type RunId,
   RuntimeRequestId,
+  type ServerProvider,
   sessionGrantsScope,
   ThreadId,
 } from "@t3tools/contracts";
@@ -31,6 +32,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { autoResumesLimitedThreads } from "../orchestration-v2/usageLimitRecovery.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import { encryptRelayAlert, pushRelayUrl } from "./PrivatePushRelay.ts";
@@ -86,12 +88,16 @@ export class FirebaseAccessToken extends Context.Reference<
 
 type Job = {
   readonly id: string;
-  readonly kind: "approval" | "completed" | "blocked" | "quota";
-  readonly thread_id: ThreadId;
+  readonly kind: "approval" | "completed" | "blocked" | "quota" | "usage";
+  /** Empty for a usage alert, which belongs to no thread. */
+  readonly thread_id: ThreadId | "";
   readonly run_id: RunId | null;
   readonly request_id: RuntimeRequestId | null;
   readonly due_at: number;
   readonly expires_at: number;
+  readonly usage_provider?: string | null;
+  readonly usage_limit?: string | null;
+  readonly usage_percent?: number | null;
 };
 type Device = {
   readonly session_id: AuthSessionId;
@@ -140,6 +146,30 @@ export function privatePushJob(event: OrchestrationV2DomainEvent): Job | null {
   };
 }
 
+const usageLevels = [95, 80] as const;
+/** A window whose reading wobbles around a level must not alert again. */
+const usageRearm = 5;
+
+/** The level a window has been alerted for after this reading: 0, 80 or 95. */
+export function nextUsageLevel(previous: number, usedPercent: number): number {
+  const reached = usageLevels.find((level) => usedPercent >= level) ?? 0;
+  return reached < previous && usedPercent > previous - usageRearm ? previous : reached;
+}
+
+/** Quota windows of the Quotient subscriptions; the native providers show the same ones again. */
+export function subscriptionWindows(providers: ReadonlyArray<ServerProvider>) {
+  return providers
+    .filter((provider) => provider.enabled && provider.driver === "quotient")
+    .flatMap((provider) =>
+      (provider.usageLimits?.windows ?? []).map((window) => ({
+        id: `${provider.instanceId}/${window.id}`,
+        provider: window.id.split("/")[0]!,
+        limit: window.kind,
+        usedPercent: window.usedPercent,
+      })),
+    );
+}
+
 type QuotaThread = Pick<
   OrchestrationV2ThreadShell,
   | "latestRunId"
@@ -181,8 +211,16 @@ export function privatePushData(job: Job, environmentId: string) {
     eventId: job.id,
     kind: job.kind,
     environmentId,
-    threadId: job.thread_id,
+    ...(job.thread_id ? { threadId: job.thread_id } : {}),
     ...(job.request_id ? { requestId: job.request_id } : {}),
+    ...(job.kind === "usage"
+      ? {
+          usageProvider: job.usage_provider ?? "",
+          usageLimit: job.usage_limit ?? "",
+          // Firebase only carries strings.
+          usagePercent: String(job.usage_percent ?? ""),
+        }
+      : {}),
   };
 }
 
@@ -195,6 +233,10 @@ export class PrivateAndroidPush extends Context.Service<
       input: PrivateAndroidPushInput,
     ) => Effect.Effect<{ available: boolean; enabled: boolean; relayUrl?: string }, PrivateAndroidPushError>;
     readonly sweep: Effect.Effect<void, PrivateAndroidPushError>;
+    /** Queues an alert for each quota window that rose to 80 % or 95 % since the last reading. */
+    readonly recordUsage: (
+      windows: ReturnType<typeof subscriptionWindows>,
+    ) => Effect.Effect<void, PrivateAndroidPushError>;
   }
 >()("quotient-t3/notifications/PrivateAndroidPush") {}
 
@@ -298,7 +340,7 @@ const make = Effect.gen(function* () {
   );
 
   if (!accessToken && !relayUrl)
-    return PrivateAndroidPush.of({ available: false, registration, sweep: Effect.void });
+    return PrivateAndroidPush.of({ available: false, registration, sweep: Effect.void, recordUsage: () => Effect.void });
   const environmentId = yield* environment.getEnvironmentId;
   const send = Effect.fn("PrivateAndroidPush.send")(function* (
     job: Job,
@@ -386,7 +428,7 @@ const make = Effect.gen(function* () {
             Effect.fnUntraced(function* ({ event }) {
               let job = privatePushJob(event);
               if (!job) return;
-              if (job.kind === "blocked") {
+              if (job.kind === "blocked" && job.thread_id) {
                 const thread = yield* projections.getThreadShell(job.thread_id);
                 const quota = thread && quotaNotification(job, thread, false);
                 if (quota)
@@ -399,7 +441,8 @@ const make = Effect.gen(function* () {
               }
               if (job.expires_at <= now) return;
               yield* sql`
-            INSERT OR IGNORE INTO quotient_push_jobs VALUES (
+            INSERT OR IGNORE INTO quotient_push_jobs
+              (id, kind, thread_id, run_id, request_id, due_at, expires_at) VALUES (
               ${job.id}, ${job.kind}, ${job.thread_id}, ${job.run_id}, ${job.request_id}, ${job.due_at}, ${job.expires_at}
             )
           `;
@@ -452,7 +495,31 @@ const make = Effect.gen(function* () {
       ORDER BY job.due_at LIMIT 50
     `;
     const preferences = jobs.length ? yield* settings.getSettings : null;
+    const deliver = Effect.fnUntraced(function* (job: Job) {
+      for (const device of yield* eligible(job)) {
+        if (!active.has(device.session_id)) continue;
+        const result = yield* send(job, device, now);
+        if (result === "unregistered") {
+          if (device.sender_id) {
+            yield* sql`DELETE FROM quotient_push_devices WHERE session_id = ${device.session_id} AND sender_id = ${device.sender_id}`;
+          } else {
+            yield* sql`UPDATE quotient_push_devices SET token = NULL WHERE session_id = ${device.session_id} AND token = ${device.token}`;
+          }
+        } else {
+          yield* sql`
+            INSERT INTO quotient_push_deliveries
+            SELECT ${job.id}, session_id, ${typeof result === "number" ? result : result === "retry" ? now + minute : null}
+            FROM quotient_push_devices WHERE session_id = ${device.session_id} AND token IS ${device.token} AND sender_id IS ${device.sender_id}
+            ON CONFLICT(job_id, session_id) DO UPDATE SET retry_at = excluded.retry_at
+          `;
+        }
+      }
+    });
     for (const job of jobs) {
+      if (!job.thread_id) {
+        yield* deliver(job);
+        continue;
+      }
       const thread = yield* projections.getThreadShell(ThreadId.make(job.thread_id));
       const valid =
         thread !== null && thread.archivedAt === null && thread.settledOverride !== "settled";
@@ -495,30 +562,42 @@ const make = Effect.gen(function* () {
         yield* sql`DELETE FROM quotient_push_jobs WHERE id = ${job.id}`;
         continue;
       }
-      for (const device of yield* eligible(job)) {
-        if (!active.has(device.session_id)) continue;
-        const result = yield* send(job, device, now);
-        if (result === "unregistered") {
-          if (device.sender_id) {
-            yield* sql`DELETE FROM quotient_push_devices WHERE session_id = ${device.session_id} AND sender_id = ${device.sender_id}`;
-          } else {
-            yield* sql`UPDATE quotient_push_devices SET token = NULL WHERE session_id = ${device.session_id} AND token = ${device.token}`;
-          }
-        } else {
+      yield* deliver(job);
+    }
+  });
+  const recordUsage = Effect.fn("PrivateAndroidPush.recordUsage")(function* (
+    windows: ReturnType<typeof subscriptionWindows>,
+  ) {
+    const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+    for (const window of windows) {
+      const [saved] = yield* sql<{
+        level: number;
+      }>`SELECT level FROM quotient_push_usage WHERE window_id = ${window.id}`;
+      const level = nextUsageLevel(saved?.level ?? 0, window.usedPercent);
+      if (saved?.level === level) continue;
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
           yield* sql`
-            INSERT INTO quotient_push_deliveries
-            SELECT ${job.id}, session_id, ${typeof result === "number" ? result : result === "retry" ? now + minute : null}
-            FROM quotient_push_devices WHERE session_id = ${device.session_id} AND token IS ${device.token} AND sender_id IS ${device.sender_id}
-            ON CONFLICT(job_id, session_id) DO UPDATE SET retry_at = excluded.retry_at
+            INSERT INTO quotient_push_usage (window_id, level) VALUES (${window.id}, ${level})
+            ON CONFLICT(window_id) DO UPDATE SET level = excluded.level
           `;
-        }
-      }
+          // The first reading only sets the starting point, or an update would alert for old news.
+          if (!saved || level < saved.level) return;
+          yield* sql`
+            INSERT OR IGNORE INTO quotient_push_jobs
+              (id, kind, thread_id, due_at, expires_at, usage_provider, usage_limit, usage_percent)
+            VALUES (${`usage:${level}:${now}:${window.id}`}, 'usage', '', ${now}, ${now + 60 * minute},
+              ${window.provider}, ${window.limit}, ${Math.min(100, Math.floor(window.usedPercent))})
+          `;
+        }),
+      );
     }
   });
   return PrivateAndroidPush.of({
     available: true,
     registration,
     sweep: sweep().pipe(Effect.mapError(() => sweepFailure)),
+    recordUsage: (windows) => recordUsage(windows).pipe(Effect.mapError(() => sweepFailure)),
   });
 });
 
@@ -528,9 +607,14 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const service = yield* PrivateAndroidPush;
     if (!service.available) return;
+    const providers = yield* ProviderRegistry.ProviderRegistry;
     yield* forkParked(
       Effect.forever(
-        service.sweep.pipe(
+        providers.getProviders.pipe(
+          Effect.flatMap((list) => service.recordUsage(subscriptionWindows(list))),
+          // Approvals must still go out when this fails.
+          Effect.catch(() => Effect.logWarning("Quota alerts could not be recorded")),
+          Effect.andThen(service.sweep),
           Effect.catch(() => Effect.logWarning("Private Android push sweep failed")),
           Effect.andThen(Effect.sleep("5 seconds")),
         ),

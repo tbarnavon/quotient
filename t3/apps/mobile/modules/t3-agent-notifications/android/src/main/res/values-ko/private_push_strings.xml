@@ -4,4 +4,7 @@
     <string name="quotient_push_completed">실행이 완료되었습니다.</string>
     <string name="quotient_push_blocked">확인이 필요한 실행이 있습니다.</string>
     <string name="quotient_push_quota">실행을 다시 시작할 수 있습니다.</string>
+    <string name="quotient_push_usage_session">%1$s: 5시간 한도의 %2$d%%를 사용했습니다</string>
+    <string name="quotient_push_usage_weekly">%1$s: 주간 한도의 %2$d%%를 사용했습니다</string>
+    <string name="quotient_push_usage_other">%1$s: 한도의 %2$d%%를 사용했습니다</string>
 </resources>

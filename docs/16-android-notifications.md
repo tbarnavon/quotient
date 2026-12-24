@@ -12,11 +12,13 @@ With a maintainer-published APK built for a relay, set `QUOTIENT_PUSH_RELAY_URL`
 
 No hosted relay exists yet. To run your own relay, configure its Firebase project and build the APK with that project's `google-services.json`. Set the Android workflow's repository variable `QUOTIENT_PUSH_RELAY_URL` to the relay URL, or set that environment variable when building locally.
 
-The paired server queues alerts and encrypts the event kind and routing IDs for the phone. The relay forwards ciphertext through Firebase Cloud Messaging (FCM). The phone supplies the notification text and opens the thread over its paired connection. Prompts, replies, and project names stay within the paired environment. Alerts expire after 5 minutes for an approval, 15 minutes for a finished or blocked run, and an hour for a quota reset.
+The paired server queues alerts and encrypts the event kind and routing IDs for the phone. The relay forwards ciphertext through Firebase Cloud Messaging (FCM). The phone supplies the notification text and opens the thread over its paired connection. Prompts, replies, and project names stay within the paired environment. Alerts expire after 5 minutes for an approval, 15 minutes for a finished or blocked run, and an hour for a quota reset or usage alert.
+
+A usage alert is sent when a subscription's quota window reaches 80 %, and again at 95 %, once each until the window drops back. It carries the provider, the kind of limit and the percent, and opens the Usage page. It needs usage access for the Quotient provider and an app built with this feature; older apps ignore it.
 
 ## Alternative: Use your own Firebase project directly
 
-If the relay addresses do not match or no relay is configured, the app can register directly with a server that has an FCM service-account key. Google receives the event kind and routing IDs on this route.
+If the relay addresses do not match or no relay is configured, the app can register directly with a server that has an FCM service-account key. Google receives the event kind and routing IDs on this route, and the provider, limit and percent of a usage alert.
 
 **1. Firebase project.** In the [Firebase console](https://console.firebase.google.com/), create a project (Analytics is not needed). Add an Android app with the package name `dev.quotient.app` and download `google-services.json`.
 

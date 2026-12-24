@@ -470,6 +470,7 @@ const migrationEntries = [
   [162, "RetireAutomaticTitleJobs", () => import("./Migrations/162_RetireAutomaticTitleJobs.ts")],
   [163, "PrivateAndroidPush", () => import("./Migrations/163_PrivateAndroidPush.ts")],
   [164, "PrivatePushRelay", () => import("./Migrations/164_PrivatePushRelay.ts")],
+  [165, "PrivatePushUsage", () => import("./Migrations/165_PrivatePushUsage.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

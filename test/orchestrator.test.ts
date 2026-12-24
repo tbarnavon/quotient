@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { configSchema } from '../src/config.js';
 import { Store, type EvaluationSample } from '../src/store.js';
+import { memoryKey } from '../src/memory.js';
 import { Orchestrator } from '../src/orchestrator.js';
 import { OrchestratorRunInterrupted } from '../src/orchestrator-run.js';
 import { emptyUsage, orchestratorSelection, type Provider, type ProviderEvent, type RunRequest, type Event } from '../src/types.js';
@@ -714,6 +715,51 @@ test('network access is off by default, edited over HTTP, validated and survives
   assert.deepEqual((await again.networkView()).global, { sources: ['go'], domains: [] });
 });
 
+test('project notes are kept, reread in later chats and corrected over HTTP', async t => {
+  const requests: RunRequest[] = [];
+  const s = setup(t, async function* (r) {
+    requests.push(r);
+    if (requests.length === 1) {
+      await s.engine.tool(r.mcpToken, 'remember', { text: 'Commit  without asking' });
+      await s.engine.tool(r.mcpToken, 'remember', { text: 'Commit without asking' });
+      await assert.rejects(s.engine.tool(r.mcpToken, 'remember', { text: null }), /id of the note/);
+      await assert.rejects(s.engine.tool(r.mcpToken, 'remember', { text: 'x', id: 'gone' }), /no longer exists/);
+    }
+    yield { type: 'done' };
+  });
+  await s.engine.turn(s.chat.id, 'first', () => {});
+  const later = s.store.createChat(s.chat.workspace, s.chat.model);
+  await s.engine.turn(later.id, 'second', () => {});
+  const [note] = s.engine.memory.notes(s.chat.workspace);
+  assert.equal(s.engine.memory.notes(s.chat.workspace).length, 1);
+  assert.match(JSON.stringify(requests[0]), /No notes yet/);
+  assert.ok(JSON.stringify(requests[1]).includes(`[${note!.id}] Commit without asking`));
+
+  const token = 'x'.repeat(40), server = apiServer(s.engine, token);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const call = async (body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/settings/memory`, { method: body ? 'PUT' : 'GET', headers: { Authorization: `Bearer ${token}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, body: await response.json() as any };
+  };
+  const project = s.chat.workspace;
+  assert.deepEqual((await call()).body, { projects: [{ project, notes: [note] }] });
+  assert.deepEqual((await call({ project, id: note!.id, text: 'Ask before committing' })).body.projects[0].notes, [{ id: note!.id, text: 'Ask before committing' }]);
+  assert.equal((await call({ project: '/etc', id: null, text: 'x' })).status, 400);
+  assert.equal((await call({ project, id: null, text: 'x'.repeat(401) })).status, 400);
+  assert.deepEqual((await call({ project, id: note!.id, text: null })).body, { projects: [] });
+});
+
+test('a worktree shares its repository’s notes only when the repository confirms it', async t => {
+  const s = setup(t, async function* () { yield { type: 'done' }; });
+  const root = s.chat.workspace, main = join(root, 'main'), tree = join(root, 'tree');
+  mkdirSync(join(main, '.git/worktrees/tree'), { recursive: true }); mkdirSync(tree);
+  writeFileSync(join(tree, '.git'), `gitdir: ${main}/.git/worktrees/tree\n`);
+  assert.equal(await memoryKey(tree, s.engine.config), tree);
+  writeFileSync(join(main, '.git/worktrees/tree/gitdir'), `${tree}/.git\n`);
+  assert.equal(await memoryKey(tree, s.engine.config), main);
+});
+
 test('attached images reach models that read them, and others are told they did not', async t => {
   const requests: RunRequest[] = [];
   const s = setup(t, async function* (r) { requests.push(r); yield { type: 'done' }; });
@@ -948,6 +994,31 @@ test('the orchestrator must list its tasks before working, and is sent back to o
   await s.engine.turn(s.chat.id, 'hello', () => {});
   assert.equal(prompts.length, 4);
   assert.match(prompts[3]!, /unfinished.*needs your approval/s);
+});
+
+test('work is refused while the task list is out of date', async t => {
+  let calls = 0;
+  const s = setup(t, async function* (r) {
+    const tasks = (status: string) => s.engine.tool(r.mcpToken, 'update_tasks', { tasks: [{ text: 'Build', status }] });
+    const exec = () => s.engine.tool(r.mcpToken, 'exec', { command: 'true' });
+    yield { type: 'session', id: 'one' };
+    if (++calls === 1) {
+      await tasks('pending');
+      await assert.rejects(exec(), /No task is in_progress/);
+      await tasks('in_progress');
+      for (let i = 0; i < 10; i++) await exec();
+      await assert.rejects(exec(), /out of date/);
+      await tasks('in_progress'); await exec();
+      s.engine.steer(s.chat.id, 'also this');
+    } else {
+      await assert.rejects(exec(), /out of date/);
+      await tasks('in_progress'); await exec(); await tasks('completed');
+    }
+    yield { type: 'done' };
+  });
+  s.engine.taskListRequired = true;
+  assert.equal(await s.engine.turn(s.chat.id, 'work', () => {}), 'ok');
+  assert.equal(calls, 2);
 });
 
 test('an ignored task reminder is not repeated', async t => {

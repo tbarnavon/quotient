@@ -14,6 +14,7 @@ import {
   isModelCostUnknown,
   splitOutputTokens,
   type MergedUsage,
+  type DailyTotals,
 } from "@t3tools/shared/usageMerge";
 import {
   enumerateDays,
@@ -62,6 +63,7 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { QuotientCreditRows } from "./QuotientCreditRows";
+import { QuotientQuotaForecast } from "./QuotientQuotaForecast";
 import { usageBreakdownPeriods, type UsageTimePeriod } from "./usageDetails";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -175,12 +177,11 @@ function UsageScreen(props: {
     !headerOnly,
   );
   const showingLimits = view === "limits";
-  const showCredits = !headerOnly && !showingLimits;
   const providersByEnvironment = useAtomValueWhileVisible(
     environmentPresentations.providersByEnvironmentAtom,
-    showCredits,
+    !headerOnly,
   );
-  const creditSources = showCredits
+  const quotientSources = !headerOnly
     ? selectedEnvironments.flatMap((environment) =>
         environment.canReadDiagnostics
           ? (providersByEnvironment.get(environment.environmentId) ?? [])
@@ -252,7 +253,7 @@ function UsageScreen(props: {
     }
     refreshingRef.current = true;
     setRefreshingUsage(true);
-    for (const { environmentId, instanceId } of creditSources) {
+    for (const { environmentId, instanceId } of quotientSources) {
       appAtomRegistry.refresh(
         serverEnvironment.quotientUsageDashboard({
           environmentId,
@@ -376,6 +377,15 @@ function UsageScreen(props: {
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-4"
             >
+              {accessPrompts.length > 0
+                ? null
+                : quotientSources.map((source) => (
+                    <QuotientQuotaForecast
+                      key={JSON.stringify([source.environmentId, source.instanceId])}
+                      {...source}
+                      window={window}
+                    />
+                  ))}
               {accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
               ) : showingLimits ? (
@@ -395,7 +405,7 @@ function UsageScreen(props: {
                       size="compact"
                     />
                   )}
-                  {creditSources.map((source) => (
+                  {quotientSources.map((source) => (
                     <QuotientCreditRows
                       key={JSON.stringify([source.environmentId, source.instanceId])}
                       {...source}

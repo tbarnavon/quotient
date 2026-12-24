@@ -63,7 +63,9 @@ internal object RelayAlertStore {
       if (expiry <= System.currentTimeMillis() ||
         json.opt("environmentId") != environment || json.opt("t3_kind") != "quotient_private_push"
       ) return
-      listOf("eventId", "kind", "environmentId", "threadId", "requestId").mapNotNull { name ->
+      listOf(
+        "eventId", "kind", "environmentId", "threadId", "requestId", "usageProvider", "usageLimit", "usagePercent"
+      ).mapNotNull { name ->
         (json.opt(name) as? String)?.let { name to it }
       }.toMap()
     }.getOrNull() ?: return

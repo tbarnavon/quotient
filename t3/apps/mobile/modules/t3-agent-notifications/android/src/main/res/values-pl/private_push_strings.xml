@@ -4,4 +4,7 @@
     <string name="quotient_push_completed">Zadanie zostało zakończone.</string>
     <string name="quotient_push_blocked">Zadanie wymaga twojej uwagi.</string>
     <string name="quotient_push_quota">Można wznowić zadanie.</string>
+    <string name="quotient_push_usage_session">%1$s: wykorzystano %2$d%% limitu 5-godzinnego</string>
+    <string name="quotient_push_usage_weekly">%1$s: wykorzystano %2$d%% limitu tygodniowego</string>
+    <string name="quotient_push_usage_other">%1$s: wykorzystano %2$d%% limitu</string>
 </resources>

@@ -149,6 +149,11 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         if (req.method === 'GET') return json(res, 200, await engine.networkView());
         if (req.method === 'PUT') return json(res, 200, await engine.updateNetwork(await body(req)));
       }
+      if (req.url === '/settings/memory') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'PUT') await engine.memory.update(await body(req));
+        if (req.method === 'GET' || req.method === 'PUT') return json(res, 200, engine.memory.view());
+      }
       if (req.method === 'PATCH' && req.url === '/settings/orchestrator') {
         const update = z.object({ model: z.string().min(1).optional(), backup: z.string().min(1).nullable().optional() }).strict()
           .refine(value => (value.model === undefined) !== (value.backup === undefined), 'Set either model or backup').parse(await body(req));

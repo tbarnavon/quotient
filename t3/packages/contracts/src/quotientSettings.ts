@@ -97,6 +97,26 @@ export const QuotientNetworkChange = Schema.Struct({
 });
 export type QuotientNetworkChange = typeof QuotientNetworkChange.Type;
 
+/** What the orchestrator remembers about each project and rereads in every conversation there. */
+export const QuotientMemoryView = Schema.Struct({
+  /** `project` is a workspace path, or "scratch" for chats without a project. */
+  projects: Schema.Array(
+    Schema.Struct({
+      project: Schema.String,
+      notes: Schema.Array(Schema.Struct({ id: Schema.String, text: Schema.String })),
+    }),
+  ),
+});
+export type QuotientMemoryView = typeof QuotientMemoryView.Type;
+
+/** Adds a note when `id` is null, corrects that note otherwise, or deletes it when `text` is null. */
+export const QuotientMemoryChange = Schema.Struct({
+  project: Schema.String,
+  id: Schema.NullOr(Schema.String),
+  text: Schema.NullOr(Schema.String),
+});
+export type QuotientMemoryChange = typeof QuotientMemoryChange.Type;
+
 export class QuotientSettingsError extends Schema.TaggedError<QuotientSettingsError>()(
   "QuotientSettingsError",
   { detail: Schema.String },

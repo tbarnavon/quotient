@@ -4,4 +4,7 @@
     <string name="quotient_push_completed">一项运行已完成。</string>
     <string name="quotient_push_blocked">有一项运行需要处理。</string>
     <string name="quotient_push_quota">现在可以恢复一项运行。</string>
+    <string name="quotient_push_usage_session">%1$s: 5 小时限额已使用 %2$d%%</string>
+    <string name="quotient_push_usage_weekly">%1$s: 每周限额已使用 %2$d%%</string>
+    <string name="quotient_push_usage_other">%1$s: 限额已使用 %2$d%%</string>
 </resources>

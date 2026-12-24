@@ -467,6 +467,8 @@ import {
   QuotientGitHubView,
   QuotientNetworkChange,
   QuotientNetworkView,
+  QuotientMemoryChange,
+  QuotientMemoryView,
   QuotientSettingsChange,
   QuotientSettingsError,
   QuotientSettingsView,
@@ -738,6 +740,8 @@ export const WS_METHODS = {
   serverUpdateQuotientGitHub: "server.updateQuotientGitHub",
   serverGetQuotientNetwork: "server.getQuotientNetwork",
   serverUpdateQuotientNetwork: "server.updateQuotientNetwork",
+  serverGetQuotientMemory: "server.getQuotientMemory",
+  serverUpdateQuotientMemory: "server.updateQuotientMemory",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1460,6 +1464,18 @@ const WsServerUpdateQuotientNetworkRpc = Rpc.make(WS_METHODS.serverUpdateQuotien
   error: QuotientSettingsRpcError,
 });
 
+const WsServerGetQuotientMemoryRpc = Rpc.make(WS_METHODS.serverGetQuotientMemory, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId }),
+  success: QuotientMemoryView,
+  error: QuotientSettingsRpcError,
+});
+
+const WsServerUpdateQuotientMemoryRpc = Rpc.make(WS_METHODS.serverUpdateQuotientMemory, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, change: QuotientMemoryChange }),
+  success: QuotientMemoryView,
+  error: QuotientSettingsRpcError,
+});
+
 const WsServerUpdateModelCheatSheetRpc = Rpc.make(WS_METHODS.serverUpdateModelCheatSheet, {
   payload: Schema.Struct({ instanceId: ProviderInstanceId, change: ModelCheatSheetAction }),
   success: Schema.Void,
@@ -1504,7 +1520,9 @@ export const PrivateAndroidPushInput = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("enableRelay"),
-    senderId: Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)),
+    senderId: Schema.String.check(
+      Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
+    ),
     senderKey: Schema.String.check(Schema.isPattern(/^qrs_[A-Za-z0-9_-]{43}$/)),
     alertKey: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)),
   }),
@@ -3018,6 +3036,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateQuotientGitHubRpc,
   WsServerGetQuotientNetworkRpc,
   WsServerUpdateQuotientNetworkRpc,
+  WsServerGetQuotientMemoryRpc,
+  WsServerUpdateQuotientMemoryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

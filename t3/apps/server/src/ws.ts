@@ -1246,6 +1246,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverUpdateQuotientGitHub,
   WS_METHODS.serverGetQuotientNetwork,
   WS_METHODS.serverUpdateQuotientNetwork,
+  WS_METHODS.serverGetQuotientMemory,
+  WS_METHODS.serverUpdateQuotientMemory,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2630,6 +2632,23 @@ export const layerServerConfigWsRpc = (options: {
           }
           return yield* instance.updateQuotientNetwork(change);
         }),
+        [WS_METHODS.serverGetQuotientMemory]: Effect.fnUntraced(function* ({ instanceId }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientMemory) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.readQuotientMemory();
+        }),
+        [WS_METHODS.serverUpdateQuotientMemory]: Effect.fnUntraced(function* ({
+          instanceId,
+          change,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.updateQuotientMemory) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.updateQuotientMemory(change);
+        }),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -3097,12 +3116,14 @@ export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
                         // Device trust has no incremental event older clients could decode.
                         change.type === "connectDevicesChanged"
                           ? loadAuthAccessSnapshot().pipe(
-                              Effect.map((payload): AuthAccessStreamEvent => ({
-                                version: 1,
-                                revision,
-                                type: "snapshot",
-                                payload,
-                              })),
+                              Effect.map(
+                                (payload): AuthAccessStreamEvent => ({
+                                  version: 1,
+                                  revision,
+                                  type: "snapshot",
+                                  payload,
+                                }),
+                              ),
                             )
                           : Effect.succeed(
                               toAuthAccessStreamEvent(change, revision, currentSessionId),
@@ -3625,7 +3646,9 @@ const layerWsRpc = (
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const relayClient = yield* RelayClient.RelayClient;
         // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
-        const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
+        const withVisibleWebhookUrls = (
+          result: ScheduledTaskListResult,
+        ): ScheduledTaskListResult =>
           currentSession.scopes.includes(AuthOrchestrationOperateScope)
             ? result
             : {

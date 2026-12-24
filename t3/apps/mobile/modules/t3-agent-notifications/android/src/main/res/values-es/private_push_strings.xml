@@ -4,4 +4,7 @@
     <string name="quotient_push_completed">Una ejecución ha terminado.</string>
     <string name="quotient_push_blocked">Una ejecución requiere tu atención.</string>
     <string name="quotient_push_quota">Ya puedes reanudar una ejecución.</string>
+    <string name="quotient_push_usage_session">%1$s: límite de 5 horas usado al %2$d %%</string>
+    <string name="quotient_push_usage_weekly">%1$s: límite semanal usado al %2$d %%</string>
+    <string name="quotient_push_usage_other">%1$s: un límite está usado al %2$d %%</string>
 </resources>

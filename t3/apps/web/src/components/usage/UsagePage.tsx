@@ -89,6 +89,7 @@ import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
+import { QuotientQuotaForecast } from "./QuotientQuotaForecast";
 import { QuotientQuotaRates } from "./QuotientQuotaRates";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
@@ -398,9 +399,7 @@ export function UsagePage() {
 
   const quotientSources = selectedEnvironments.flatMap((environment) =>
     environment.canReadDiagnostics
-      ? (
-          presentationsWithProviders.get(environment.environmentId)?.serverConfig?.providers ?? []
-        )
+      ? (presentationsWithProviders.get(environment.environmentId)?.serverConfig?.providers ?? [])
           .filter((provider) => provider.enabled && provider.driver === "quotient")
           .map(({ instanceId }) => ({
             environmentId: environment.environmentId,
@@ -614,6 +613,15 @@ export function UsagePage() {
                 onSelectModel={selectUsageModel}
               />
             )}
+            {accessPrompts.length > 0
+              ? null
+              : quotientSources.map((source) => (
+                  <QuotientQuotaForecast
+                    key={JSON.stringify([source.environmentId, source.instanceId])}
+                    {...source}
+                    window={window}
+                  />
+                ))}
             {showingLimits || accessPrompts.length > 0
               ? null
               : quotientSources.map((source) => (

@@ -1,5 +1,5 @@
 import { parseSurface, surfaceFence, updateSurface, updateTarget } from "../t3/packages/shared/src/a2ui.js";
-import { carriedTasks, maxTaskReminders, openTasks, taskListSchema, taskReminder, type Task } from './task-list.js';
+import { carriedTasks, maxTaskReminders, maxWorkBetweenLists, openTasks, taskListSchema, taskReminder, type Task } from './task-list.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { checkGithubArgs, GitHub, githubGitSchema, githubSchema } from './github.js';
 import { realpath, mkdir, mkdtemp, chmod, chown, lstat, rmdir } from 'node:fs/promises';
@@ -15,6 +15,8 @@ import { accessDomains, networkSources, patternCovered } from './network-rules.j
 import { sessionIdentity } from './sessions.js';
 import { readUsageSql } from './analytics-query.js';
 import { quotaRates } from './quota-rates.js';
+import { quotaForecasts } from './quota-forecast.js';
+import { MemoryStore, memoryGuidance, memoryKey, noteText } from './memory.js';
 import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, proposedGuideChange, guideTarget, targetOf, lineDiff, instructionNames, type GuideTarget, type GuideRow } from './prompting.js';
 import { Artifacts } from './artifacts.js';
 import { saveAttachedFile } from './attached-files.js';
@@ -59,7 +61,7 @@ const budgetNames: Record<BudgetKey, { label: string; unit: string; setting: str
   max_tool_calls: { label: 'Tool-call', unit: 'tool calls', setting: 'Tool calls per turn' },
   max_delegations: { label: 'Delegation', unit: 'delegations', setting: 'Delegations per turn' },
 };
-type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined>; work: CoordinatorWork; failover?: Failover; tasks?: Task[]; reminded: { count: number; tasks?: string } };
+type Turn = { attached: TurnImages; steers: { text: string; attached: TurnImages }[]; steerable: boolean; silence?: NodeJS.Timeout | undefined; onSteer?: (() => void) | undefined; notesProposed: number; guidesProposed: number; research?: ResearchTurn; routeUsage: Map<string, { tokens: number; estimatedTokens: number }>; startedAt: number; peakWorkers: number; retries: number; quotaHolds: number; measuredUsage: Usage; estimatedUsage: Usage; chat: Chat; id: string; taskType: TaskType; operation?: GenerationOperation | undefined; evaluation?: EvaluationTurn | undefined; orchestratorMode?: OrchestratorMode; maxWorkers: number; original: string; controller: AbortController; workers: Map<string, Worker>; active: Set<Worker>; tokens: number; delegations: number; tools: number; sandboxes: Set<string>; sink: (event: Event) => void; status: string; budget: Config['budget']; budgetApproval?: Promise<void>; run?: OrchestratorRun; quotaBlocks: Map<string, number | undefined>; work: CoordinatorWork; failover?: Failover; tasks?: Task[]; /** Work since the list was last sent. */ sinceTasks: number; reminded: { count: number; tasks?: string } };
 type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
 /** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
 const orchestratorFailureLimit = 8;
@@ -90,6 +92,8 @@ export const toolSchemas = {
   stop_worker: z.object({ id: z.uuid() }).strict(),
   report_progress: z.object({ step: z.string().max(2000), done: z.string().max(4000), next: z.string().max(4000) }).strict(),
   escalate: z.object({ status: z.enum(['blocked', 'needs_decision', 'scope_too_large']), report: z.string().min(1).max(16000) }).strict(),
+  remember: z.object({ text: noteText.nullable(), id: z.string().max(100).optional() }).strict()
+    .refine(note => note.text !== null || note.id !== undefined, 'Give a text, or the id of the note to delete'),
   record_model_note: z.object({ model: z.string().min(1).max(200), kind: z.enum(noteKinds), text: z.string().trim().min(1).max(500), scope: z.enum(['global', 'project']).default('global') }).strict(),
   propose_model_profile: z.object({ model: z.string().min(1).max(200), items: z.array(proposedItem).min(1).max(cheatSheetLimits.itemsPerProposal) }).strict(),
   propose_prompt_guide: proposedGuide,
@@ -107,9 +111,9 @@ function recentQuotaRates(store: Store) {
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
 export const workerTools = ['exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
-export const directTools = ['show_ui', 'exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
-/** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image or network access. */
-const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'github', 'github_git', 'install_packages', 'request_network'].includes(name));
+export const directTools = ['show_ui', 'remember', 'exec', 'install_packages', 'request_network', 'github', 'github_git', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
+/** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image, network access or memory. */
+const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'remember', 'github', 'github_git', 'install_packages', 'request_network'].includes(name));
 /** Work the orchestrator may only start once it has written its task list for the turn. */
 const listedWork = ['start_worker', 'exec', 'install_packages', 'github', 'github_git', 'publish_artifact'];
 export const orchestratorTools = [...directTools, 'update_tasks', 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
@@ -297,9 +301,11 @@ export class Orchestrator {
   readonly prompting: PromptingGuides;
   readonly settings: UserSettingsStore;
   readonly network: NetworkStore;
+  readonly memory: MemoryStore;
   constructor(readonly config: Config, readonly store: Store, private providers: Record<string, Provider>, private sandbox: Sandbox, public toolUrl = '') {
     this.settings = new UserSettingsStore(store, config);
     this.network = new NetworkStore(store, config);
+    this.memory = new MemoryStore(store, config);
     this.cheatSheet = new ModelCheatSheet(store);
     this.prompting = new PromptingGuides(store, config.knowledge_dir);
     const research = this.cheatSheet.lastResearch();
@@ -724,7 +730,7 @@ export class Orchestrator {
       ...(checkpoint?.attempts.some(hasUncertainEffects) ? { resumedWithUncertainEffects: true } : {}),
       mode: orchestratorMode ?? 'efficient', coordinator: selected.id, ...(switched ? { switched } : {}), status: 'running', workers: [], approvals: [],
     })) : undefined;
-    const t: Turn = { attached, steers: [], steerable: false, notesProposed: 0, guidesProposed: 0, ...(research ? { research } : {}), routeUsage: new Map(), quotaBlocks: new Map(), work: { text: '', calls: [] }, reminded: { count: 0 }, ...(failover ? { failover } : {}), startedAt: Date.now(), peakWorkers: 0, retries: 0, quotaHolds: 0, measuredUsage: emptyUsage(), estimatedUsage: { ...emptyUsage(), estimated: true }, chat, id: run?.id ?? this.store.prompt(chat.id, prompt, taskType), taskType, operation, evaluation,
+    const t: Turn = { attached, steers: [], steerable: false, notesProposed: 0, guidesProposed: 0, ...(research ? { research } : {}), routeUsage: new Map(), quotaBlocks: new Map(), work: { text: '', calls: [] }, sinceTasks: 0, reminded: { count: 0 }, ...(failover ? { failover } : {}), startedAt: Date.now(), peakWorkers: 0, retries: 0, quotaHolds: 0, measuredUsage: emptyUsage(), estimatedUsage: { ...emptyUsage(), estimated: true }, chat, id: run?.id ?? this.store.prompt(chat.id, prompt, taskType), taskType, operation, evaluation,
       ...(orchestratorMode ? { orchestratorMode } : {}), maxWorkers: orchestratorMode === 'fast' ? this.config.orchestrator.parallelism.max_workers : 1,
       ...(run ? { run } : {}), original: checkpoint?.original ?? prompt, controller, workers: new Map(), active: new Set(), tokens: 0, delegations: 0, tools: 0, sandboxes: new Set(), sink, status: 'ok', budget: { ...this.config.budget } };
     if (evaluation) {
@@ -827,6 +833,8 @@ export class Orchestrator {
           continue;
         }
         if (t.status !== 'ok') break;
+        // The new message may add or change tasks.
+        t.sinceTasks = maxWorkBetweenLists;
         const steers = t.steers.splice(0), text = steers.map(steer => steer.text).join('\n\n');
         const follow = `[Quotient: the user sent the message below while you were working. A last tool call without a result was not run; earlier ones completed.${t.active.size ? ' Workers you started are still running.' : ''} Take the message into account and carry on with the original request unless it says otherwise.]\n\n${text}`;
         await this.call(t, coordinator, t.chat.session_id ? follow : `${request}\n\n${follow}`, 'orchestrator', controller.signal, undefined, mergeImages(steers.map(steer => steer.attached)));
@@ -916,8 +924,12 @@ export class Orchestrator {
   }
   private requireTasks(ctx: Context, tool: string): void {
     const t = ctx.turn;
-    if (!this.taskListRequired || ctx.role !== 'orchestrator' || !t.run || t.tasks) return;
-    throw new HttpError(409, `Write your task list with update_tasks first, then call ${tool} again`);
+    if (!this.taskListRequired || ctx.role !== 'orchestrator' || !t.run) return;
+    if (!t.tasks) throw new HttpError(409, `Write your task list with update_tasks first, then call ${tool} again`);
+    const stale = !t.tasks.some(task => task.status === 'in_progress') ? 'No task is in_progress. Mark the one you are working on, or add it'
+      : t.sinceTasks >= maxWorkBetweenLists ? 'Your task list may be out of date. Mark what is finished, started or new' : undefined;
+    if (stale) throw new HttpError(409, `${stale} with update_tasks, then call ${tool} again`);
+    t.sinceTasks++;
   }
   private reportBothFailed(t: Turn): void {
     const failover = t.failover, failure = failover?.backupFailure;
@@ -972,7 +984,8 @@ export class Orchestrator {
         role === 'worker' || t.orchestratorMode ? this.prompting.instructions(role, modelKeyOf(model), this.config.models.filter(entry => this.providers[entry.provider]).map(modelKeyOf)) : '', model.id);
     const workspaceGuidance = !t.operation && !provider.capabilities.nativeFiles
       ? '\nWhen workspace access is allowed, use Quotient’s exec tool for all project file and shell operations.' : '';
-    const guidance = baseGuidance + workspaceGuidance + (role === 'orchestrator' && t.evaluation ? evaluationInstructions(t.evaluation) : '');
+    const guidance = baseGuidance + workspaceGuidance + (role === 'orchestrator' && t.evaluation ? evaluationInstructions(t.evaluation) : '')
+      + (role === 'orchestrator' && !t.operation && !t.evaluation && !t.research ? memoryGuidance(this.memory.notes(await memoryKey(t.chat.workspace, this.config))) : '');
     const identity = sessionIdentity(worker?.snapshot.id ?? t.chat.id, model.provider, model.account);
     const uid = this.store.sessionIdentity(identity, t.chat.workspace, model.provider, model.account);
     if (!worker && this.runtimes.has(t.chat.id) && this.runtimes.get(t.chat.id) !== uid) {
@@ -1350,7 +1363,7 @@ export class Orchestrator {
         return { budget: { ...t.budget } };
       }
       if (name === 'update_tasks') {
-        t.tasks = args.tasks as Task[];
+        t.tasks = args.tasks as Task[]; t.sinceTasks = 0;
         this.emit(t, { type: 'tasks', tasks: t.tasks });
         return { recorded: true, open: openTasks(t.tasks).length };
       }
@@ -1380,7 +1393,8 @@ export class Orchestrator {
       }
       if (name === 'record_task') { t.taskType = args.task_type; this.store.recordTask(t.id, args.task_type, args.summary); return { recorded: true }; }
       if (name === 'read_sql') return await readUsageSql(this.store.path, args.sql, ctx.signal);
-      if (name === 'get_usage') return { ...this.store.usage() as object, quotaRates: recentQuotaRates(this.store), prompt: { tokens: t.tokens, delegations: t.delegations, budget: t.budget }, models: this.catalogForPrompt(t, ctx.role) };
+      if (name === 'get_usage') return { ...this.store.usage() as object, quotaRates: recentQuotaRates(this.store), quotaForecasts: quotaForecasts(this.store), prompt: { tokens: t.tokens, delegations: t.delegations, budget: t.budget }, models: this.catalogForPrompt(t, ctx.role) };
+      if (name === 'remember') return { notes: this.memory.change(await memoryKey(t.chat.workspace, this.config), args.id ?? null, args.text) };
       if (name === 'record_model_note') {
         const model = this.model(args.model);
         if (args.scope === 'project' && t.chat.workspace_kind !== 'project') throw new HttpError(400, 'This chat has no project; use the global scope');

@@ -11,6 +11,8 @@ export const taskListSchema = z.object({
 }).strict();
 export type Task = z.infer<typeof taskListSchema>['tasks'][number];
 export const maxTaskReminders = 5;
+/** Commands, workers and file changes allowed before the list must be sent again. */
+export const maxWorkBetweenLists = 10;
 
 export const openTasks = (tasks: Task[]): Task[] => tasks.filter(task => task.status === 'pending' || task.status === 'in_progress');
 

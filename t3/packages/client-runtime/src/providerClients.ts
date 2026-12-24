@@ -3,7 +3,11 @@ import {
   type ProviderDriverKind,
   type QuotientUsageDashboard,
 } from "@t3tools/contracts";
-import { quotientClient, quotientNativeClients } from "@t3tools/provider-quotient/client";
+import {
+  quotientClient,
+  quotientNativeClients,
+  quotientProviderAppearance,
+} from "@t3tools/provider-quotient/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
 
@@ -88,4 +92,22 @@ export function quotaRateRows(dashboard: QuotientUsageDashboard | null) {
     rows.set(key, row);
   }
   return [...rows.values()];
+}
+
+/** Quota forecasts for the Usage screens, the one that runs out first at the top. */
+export function quotaForecastRows(dashboard: QuotientUsageDashboard | null) {
+  return (dashboard?.quotaForecasts ?? [])
+    .map(({ subscription, window, percent, reachesAt, resetsAt }) => {
+      const [provider = subscription, account] = subscription.split("/");
+      const name = quotientProviderAppearance(provider)?.label ?? provider;
+      return {
+        key: JSON.stringify([subscription, window]),
+        subscription: account ? `${name} / ${account}` : name,
+        fiveHour: window === "five_hour",
+        percent,
+        reachesAt,
+        resetsAt,
+      };
+    })
+    .sort((a, b) => (a.reachesAt ?? Infinity) - (b.reachesAt ?? Infinity) || 0);
 }

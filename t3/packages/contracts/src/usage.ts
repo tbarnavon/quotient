@@ -227,6 +227,19 @@ export const QuotientUsageDashboard = Schema.Struct({
       }),
     ),
   ),
+  /** Recent pace extended to each quota window's limit. Absent from older servers. */
+  quotaForecasts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        subscription: Schema.String,
+        window: Schema.String,
+        percent: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+        resetsAt: NonNegativeInt,
+        /** Null when the window resets before it is used up. */
+        reachesAt: Schema.NullOr(NonNegativeInt),
+      }),
+    ),
+  ),
 });
 export type QuotientUsageDashboard = typeof QuotientUsageDashboard.Type;
 

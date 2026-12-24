@@ -60,6 +60,12 @@ Limits:
 - Percents are mostly whole numbers: little data means a rough figure, flagged `low` confidence. Models that always run together in the same proportion cannot be separated.
 - Models without enough evidence are omitted. Qoder tokens are not measured, so Qoder has no rates.
 
+### When a window runs out (estimate)
+
+`quotaForecasts` (`src/quota-forecast.ts`) extends the recent pace of each 5-hour and weekly window to 100 %. The pace covers the last 48 hours for a weekly window and the last 90 minutes for a 5-hour one, idle time included, and starts over at a reset. `reachesAt` is null when the window resets first. A window without enough history (12 hours, or 20 minutes) or without a reset time, such as Qoder credits, has no forecast. It is in `get_usage` and on the Usage pages.
+
+An Android phone with alerts switched on is also told when a window reaches 80 % and 95 %; see [Android notifications](16-android-notifications.md).
+
 ## Quota awareness: pull + push
 
 Quota is tracked **automatically**, from every source available: the CLIs' usage commands (e.g. `/usage`), rate-limit errors, and token-based estimates in between.

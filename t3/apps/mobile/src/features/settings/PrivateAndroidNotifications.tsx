@@ -126,7 +126,7 @@ export function PrivateAndroidNotifications() {
   return (
     <SettingsSection
       title={gt`Paired environments`}
-      footer={gt`Get alerts for approvals, finished runs, and quota resets that need a manual resume.`}
+      footer={gt`Get alerts for approvals, finished runs, quota resets that need a manual resume, and quotas that reach 80% or 95%.`}
     >
       {connections.length ? (
         connections.map((connection) => (
