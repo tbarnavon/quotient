@@ -1,19 +1,12 @@
 name: Desktop clients
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 't3/**'
-      - 'src/**'
-      - 'native/**'
-      - 'knowledge/**'
-      - '.dockerignore'
-      - 'scripts/**'
-      - 'compose.local.yaml'
-      - 'Dockerfile*'
-      - 'package*.json'
-      - '.github/workflows/client-desktop.yml'
+  # Pushes to main and release tags are built by publish.yml.
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
   pull_request:
     paths:
       - 't3/**'
@@ -150,17 +143,23 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
       - name: Package unsigned installer
+        env:
+          VERSION: ${{ inputs.version }}
         run: >-
           pnpm run dist:desktop:artifact --platform '${{ matrix.platform }}'
           --target '${{ matrix.target }}' --arch '${{ matrix.arch }}'
+          ${VERSION:+--build-version "$VERSION"}
           --output-dir release/ci --verbose
       - name: Upload unsigned installer
         uses: actions/upload-artifact@v4
         with:
           name: quotient-${{ matrix.platform }}-${{ matrix.arch }}-unsigned
-          # The Linux build also makes a .deb; the other platforms have none.
+          # The Linux build also makes a .deb; the other platforms have none. The rest is what updates need.
           path: |
             t3/release/ci/*.${{ matrix.extension }}
             t3/release/ci/*.deb
+            t3/release/ci/*.exe.blockmap
+            t3/release/ci/latest*.yml
+            t3/release/ci/nightly*.yml
           if-no-files-found: error
           retention-days: 14

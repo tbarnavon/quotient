@@ -782,7 +782,7 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("offers older releases only to checks that leave the running build's track", () => {
+  it.effect("allows an older release only to a remote switch that names it", () => {
     const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
 
     return Effect.scoped(
@@ -792,10 +792,9 @@ describe("DesktopUpdates", () => {
         const before = harness.checkAllowedDowngrade.length;
         yield* updates.setChannel("nightly");
         yield* updates.setChannel("latest");
-        yield* updates.check("remote-update", { allowDowngrade: true });
+        yield* updates.setChannel("nightly", { minimumVersion: "1.2.2-nightly.20261027.1" });
 
-        // Back on its own Stable track the build never needs an older release.
-        assert.deepEqual(harness.checkAllowedDowngrade.slice(before), [true, false, true]);
+        assert.deepEqual(harness.checkAllowedDowngrade.slice(before), [false, false, true]);
         assert.isFalse(harness.allowDowngrade());
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -827,27 +826,76 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("keeps a saved Nightly track across a restart without crossing on its own", () => {
-    // A Stable build whose switch to Nightly was refused before the app quit; its floor is gone.
-    const harness = makeHarness({ savedChannel: "nightly" });
+  it.effect("follows the saved channel to its first newer build, never to an older one", () => {
+    const harness = makeHarness({
+      appVersion: "1.2.4-nightly.20261027.5",
+      beforeSetUpdateChannel: Effect.void,
+    });
 
     return Effect.scoped(
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
-        yield* updates.check("startup");
-        const state = yield* nextPublishedState(() =>
-          harness.emit("update-available", { version: "1.2.4-nightly.20261027.1" }),
-        );
-        assert.equal(state.channel, "nightly");
-        assert.isNull(state.availableVersion);
-        assert.equal(state.status, "error");
-        assert.equal(state.errorContext, "check");
-        assert.isTrue(state.canRetry);
-        assert.deepEqual(state.trackMismatch, { buildChannel: "latest" });
-        assert.deepEqual(harness.checkAllowedDowngrade, [false]);
+        yield* updates.setChannel("latest");
+
+        harness.emit("update-available", { version: "1.2.3" });
+        yield* flushCallbacks;
+        const waiting = yield* updates.getState;
+        assert.isNull(waiting.availableVersion);
+        assert.equal(waiting.status, "up-to-date");
+
+        harness.emit("update-available", { version: "1.2.5-nightly.20261028.1" });
+        yield* flushCallbacks;
+        assert.isNull((yield* updates.getState).availableVersion);
+
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).availableVersion, "1.2.4");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("installs a download when the app quits, unless its channel was left", () => {
+    const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        assert.isFalse(harness.installsOnQuit());
+        yield* updates.download;
+        assert.isTrue(harness.installsOnQuit());
+        yield* updates.setChannel("nightly");
+        assert.isFalse(harness.installsOnQuit());
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("is up to date while a channel has no build yet, and still reports real failures", () => {
+    const failing = (cause: unknown) =>
+      makeHarness({
+        checkForUpdates: Effect.fail(
+          new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({ channel: "latest", cause }),
+        ),
+      });
+    const statusOf = (harness: ReturnType<typeof makeHarness>) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          return (yield* updates.check("web-ui")).state.status;
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    const code = "ERR_UPDATER_LATEST_VERSION_NOT_FOUND";
+
+    return Effect.gen(function* () {
+      const none = Object.assign(new Error("Unable to find latest version: HttpError: 404"), { code });
+      const offline = Object.assign(new Error("net::ERR_INTERNET_DISCONNECTED"), { code });
+      assert.equal(yield* statusOf(failing(none)), "up-to-date");
+      assert.equal(yield* statusOf(failing(offline)), "error");
+    });
   });
 });
 

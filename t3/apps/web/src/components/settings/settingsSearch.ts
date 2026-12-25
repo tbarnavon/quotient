@@ -1106,9 +1106,9 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "update-track",
-    title: msg("Update track"),
+    title: msg("Update channel"),
     to: "/settings/about",
-    searchTerms: [msg("release channel stable latest nightly prerelease")],
+    searchTerms: [msg("release channel track stable latest preview nightly prerelease")],
     releaseChannelOnly: true,
   },
   {

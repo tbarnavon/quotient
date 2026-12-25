@@ -33,7 +33,7 @@ If the relay addresses do not match or no relay is configured, the app can regis
 
 **1. Firebase project.** In the [Firebase console](https://console.firebase.google.com/), create a project (Analytics is not needed). Add an Android app with the package name `dev.quotient.app` and download `google-services.json`.
 
-**2. Build the app with it.** Save the file's content as a GitHub Actions secret, then run the **Android client** workflow and install its APK:
+**2. Build the app with it.** Save the file's content as a GitHub Actions secret, then run the **Android client** workflow and install its APK. (The published builds in [18](18-releases.md) use the same secret, and only those update themselves.)
 
 ```sh
 gh secret set QUOTIENT_GOOGLE_SERVICES_JSON < google-services.json

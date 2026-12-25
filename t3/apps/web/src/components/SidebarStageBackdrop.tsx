@@ -7,7 +7,7 @@ import { resolveServerBackedAppStageLabel } from "../branding.logic";
 import { primaryServerConfigAtom } from "../state/server";
 
 export type SidebarStageBackdropVariant = "nightly" | "dev";
-export type EnvironmentIdentificationPillLabel = "Dev" | "Nightly";
+export type EnvironmentIdentificationPillLabel = "Dev" | "Preview";
 
 const STAGE_BACKDROP_VIEW_BOX = "0 0 8192 96";
 
@@ -31,7 +31,7 @@ export function resolveEnvironmentIdentificationPillLabel(
   // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel names
   if (normalized === "dev") return "Dev";
   // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel names
-  if (normalized === "nightly") return "Nightly";
+  if (normalized === "nightly") return "Preview";
   return null;
 }
 

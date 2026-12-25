@@ -9,9 +9,8 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ServerConfig,
-  type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
@@ -114,6 +113,9 @@ export function collectServerUpdateTargets(
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
+    const selfUpdate = resolveServerSelfUpdateCapability(config);
+    // A Docker server is updated by whoever deploys it.
+    if (config !== null && selfUpdate === null) continue;
     if (
       config !== null &&
       resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
@@ -123,11 +125,10 @@ export function collectServerUpdateTargets(
     const skip = (reason: string) =>
       skipped.push({ environmentId: machine.environmentId, label: machine.label, reason });
     const unavailable = unavailableReason(machine, resolve);
-    if (config === null || unavailable !== null) {
+    if (config === null || selfUpdate === null || unavailable !== null) {
       skip(unavailable ?? resolve(msg("not connected")));
       continue;
     }
-    const selfUpdate = resolveServerSelfUpdateCapability(config);
     const managedDenial = managedMachineUpdateDenial(
       config,
       selfUpdate === "desktop-managed" ? undefined : targetVersion,
@@ -138,10 +139,6 @@ export function collectServerUpdateTargets(
       continue;
     }
     const desktopAppUpdate = supportsDesktopAppUpdate(config);
-    if (selfUpdate === null) {
-      skip(resolve(msg("needs a manual update")));
-      continue;
-    }
     if (selfUpdate === "desktop-managed" && !desktopAppUpdate) {
       skip(resolve(UPDATE_ON_THAT_MACHINE));
       continue;
@@ -190,125 +187,14 @@ function unavailableReason(
   return null;
 }
 
-/** The latest release on the track a fleet switches to, as npm reports it. */
-export interface ChannelSwitchRelease {
-  readonly channel: DesktopUpdateChannel;
-  readonly version: string;
-  readonly databaseMigration: number | undefined;
-}
-
 /** Components pass `useMessages()` so labels follow a language switch. */
 export const channelSwitchLabel = (
   channel: DesktopUpdateChannel,
   resolve: MessageResolver = mSource,
 ) =>
   channel === "nightly"
-    ? resolve(msg({ context: "release track" })`Nightly`)
-    : resolve(msg({ context: "release track" })`Stable`);
-
-/** Stable and Nightly each build their own commits, so either can hold migrations the other lacks.
- * Crossing tracks needs proof that the target release knows every migration the database holds. */
-const crossesTrack = (fromVersion: string, release: ChannelSwitchRelease) =>
-  desktopUpdateChannelOf(fromVersion) !== release.channel;
-
-type ChannelSwitchBlock = "server-predates-checks" | "release-predates-checks" | "unsupported";
-
-function channelSwitchBlock(
-  fromVersion: string,
-  release: ChannelSwitchRelease,
-  currentMigration: number | undefined,
-): ChannelSwitchBlock | null {
-  if (!crossesTrack(fromVersion, release)) return null;
-  // Servers and releases from before this check report no migration number.
-  if (currentMigration === undefined) return "server-predates-checks";
-  if (release.databaseMigration === undefined) return "release-predates-checks";
-  return currentMigration > release.databaseMigration ? "unsupported" : null;
-}
-
-function channelSwitchBlockReason(
-  fromVersion: string,
-  release: ChannelSwitchRelease,
-  currentMigration: number | undefined,
-  resolve: MessageResolver,
-): string | null {
-  const block = channelSwitchBlock(fromVersion, release, currentMigration);
-  if (block === null) return null;
-  const from = channelSwitchLabel(desktopUpdateChannelOf(fromVersion), resolve);
-  const to = channelSwitchLabel(release.channel, resolve);
-  const version = release.version;
-  switch (block) {
-    case "server-predates-checks":
-      return resolve(msg`its server predates database checks; update it on ${{ from }} first`);
-    case "release-predates-checks":
-      return resolve(
-        msg`${{ version }} predates database checks; wait for a newer ${{ to }} release`,
-      );
-    case "unsupported":
-      return resolve(
-        msg`its database has changes ${{ version }} does not support yet; stay on ${{ from }} until ${{ to }} has them`,
-      );
-  }
-}
-
-function localChannelSwitchBlockReason(
-  fromVersion: string,
-  release: ChannelSwitchRelease,
-  block: ChannelSwitchBlock,
-  resolve: MessageResolver,
-): string {
-  const from = channelSwitchLabel(desktopUpdateChannelOf(fromVersion), resolve);
-  const to = channelSwitchLabel(release.channel, resolve);
-  const version = release.version;
-  switch (block) {
-    case "server-predates-checks":
-      return resolve(
-        msg`This app cannot switch: its server predates database checks; update it on ${{ from }} first.`,
-      );
-    case "release-predates-checks":
-      return resolve(
-        msg`This app cannot switch: ${{ version }} predates database checks; wait for a newer ${{ to }} release.`,
-      );
-    case "unsupported":
-      return resolve(
-        msg`This app cannot switch: its database has changes ${{ version }} does not support yet; stay on ${{ from }} until ${{ to }} has them.`,
-      );
-  }
-}
-
-/** This app's reinstall restarts every server it hosts, so each of their databases must allow the
- * switch. `backendCount` is the desktop's own inventory: a backend still starting has no client
- * entry yet. A cached config can outlive its connection, so only a connected server's head counts.
- * With Local environment off this app runs no server, so its reinstall restarts none. */
-export function localSwitchBlockReason(
-  appVersion: string,
-  release: ChannelSwitchRelease,
-  hosted: ReadonlyArray<{
-    readonly connected: boolean;
-    readonly databaseMigration: number | undefined;
-  }>,
-  backendCount: number,
-  localEnvironmentEnabled: boolean,
-  resolve: MessageResolver = mSource,
-): string | null {
-  if (!localEnvironmentEnabled || !crossesTrack(appVersion, release)) return null;
-  if (
-    hosted.length === 0 ||
-    hosted.length < backendCount ||
-    hosted.some((server) => !server.connected)
-  ) {
-    return resolve(
-      msg(
-        "This app cannot switch: its server is not connected, so its database cannot be checked.",
-      ),
-    );
-  }
-  const block = hosted
-    .map((server) => channelSwitchBlock(appVersion, release, server.databaseMigration))
-    .find((reason): reason is ChannelSwitchBlock => reason !== null);
-  return block === undefined
-    ? null
-    : localChannelSwitchBlockReason(appVersion, release, block, resolve);
-}
+    ? resolve(msg({ context: "release track" })`Preview`)
+    : resolve(msg({ context: "release track" })`Release`);
 
 /**
  * The server refuses these with the same message; say so before the run instead of after.
@@ -329,140 +215,6 @@ function managedMachineUpdateDenial(
       ? managedNightlyDeniedMessage(policy.organization, resolve)
       : undefined)
   );
-}
-
-/** Servers move to the release; desktop-managed hosts reinstall their app on its track. A desktop
- * host already current gets a track-only request, since its saved track may still differ. */
-export function collectChannelSwitchTargets(
-  machines: ReadonlyArray<UpdateEverythingMachine>,
-  release: ChannelSwitchRelease,
-  resolve: MessageResolver = mSource,
-): { readonly targets: ServerUpdateTarget[]; readonly skipped: SkippedMachine[] } {
-  const targets: ServerUpdateTarget[] = [];
-  const skipped: SkippedMachine[] = [];
-  for (const machine of machines) {
-    const config = machine.serverConfig;
-    if (machine.hostedByThisApp) continue;
-    const skip = (reason: string) =>
-      skipped.push({ environmentId: machine.environmentId, label: machine.label, reason });
-    const target = (
-      selfUpdate: ServerSelfUpdateCapability,
-      targetVersion: string,
-    ): ServerUpdateTarget => ({
-      environmentId: machine.environmentId,
-      serverLabel: machine.label,
-      selfUpdate,
-      installation: config?.environment.capabilities.serverInstallation,
-      desktopAppUpdate: config !== null && supportsDesktopAppUpdate(config),
-      targetVersion,
-      ...(selfUpdate === "desktop-managed" ? { channel: release.channel } : {}),
-      ...(release.databaseMigration === undefined
-        ? {}
-        : { targetDatabaseMigration: release.databaseMigration }),
-    });
-    const serverVersion = config?.environment.serverVersion;
-    const sameTrack = serverVersion !== undefined && isOnTrack(serverVersion, release.channel);
-    if (
-      config !== null &&
-      sameTrack &&
-      resolveVersionMismatch(serverVersion, release.version) === null
-    ) {
-      const move = trackSwitchMove(config, true, resolve);
-      if (
-        !("skip" in move) &&
-        move.selfUpdate === "desktop-managed" &&
-        unavailableReason(machine, resolve) === null &&
-        managedMachineUpdateDenial(config, release.version, resolve) === undefined
-      ) {
-        targets.push({ ...target(move.selfUpdate, serverVersion), trackOnly: true });
-      }
-      continue;
-    }
-    const unavailable = unavailableReason(machine, resolve);
-    if (config === null || serverVersion === undefined || unavailable !== null) {
-      skip(unavailable ?? resolve(msg("not connected")));
-      continue;
-    }
-    const managedDenial = managedMachineUpdateDenial(config, release.version, resolve);
-    if (managedDenial !== undefined) {
-      skip(managedDenial);
-      continue;
-    }
-    const move = trackSwitchMove(config, sameTrack, resolve);
-    if ("skip" in move) {
-      skip(move.skip);
-      continue;
-    }
-    const blocked = channelSwitchBlockReason(
-      serverVersion,
-      release,
-      config.environment.databaseMigration,
-      resolve,
-    );
-    if (blocked !== null) {
-      skip(blocked);
-      continue;
-    }
-    // Service launchers only accept newer versions, so leaving for an older release is manual.
-    if (
-      move.selfUpdate === "boot-service" &&
-      compareSemverVersions(release.version, serverVersion) <= 0
-    ) {
-      skip(
-        resolve(
-          msg`run \`${{ command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
-        ),
-      );
-      continue;
-    }
-    targets.push(target(move.selfUpdate, release.version));
-  }
-  return { targets, skipped };
-}
-
-/** A remote host on the other track that a switch can still move, for retrying a partial switch. */
-export function awaitsTrackSwitch(
-  machine: Pick<UpdateEverythingMachine, "serverConfig" | "hostedByThisApp">,
-  channel: DesktopUpdateChannel,
-  m: M,
-): boolean {
-  const config = machine.serverConfig;
-  return (
-    !machine.hostedByThisApp &&
-    config !== null &&
-    !isOnTrack(config.environment.serverVersion, channel) &&
-    !("skip" in trackSwitchMove(config, false, m))
-  );
-}
-
-function isOnTrack(version: string, channel: DesktopUpdateChannel): boolean {
-  return cliReleaseChannelOf(version) !== "preview" && desktopUpdateChannelOf(version) === channel;
-}
-
-/** How a switch moves a host, or why it never can from here, whatever the release. */
-function trackSwitchMove(
-  config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
-  sameTrack: boolean,
-  resolve: MessageResolver,
-): { readonly selfUpdate: ServerSelfUpdateCapability } | { readonly skip: string } {
-  if (cliReleaseChannelOf(config.environment.serverVersion) === "preview") {
-    return { skip: resolve(msg("runs a preview build")) };
-  }
-  const selfUpdate = resolveServerSelfUpdateCapability(config);
-  if (selfUpdate === null) return { skip: resolve(msg("needs a manual update")) };
-  if (selfUpdate !== "desktop-managed") return { selfUpdate };
-  if (config.environment.capabilities.desktopAppChannelSwitch !== true) {
-    return {
-      skip: resolve(
-        sameTrack ? UPDATE_ON_THAT_MACHINE : msg("change the update track on that machine"),
-      ),
-    };
-  }
-  // Squirrel.Mac renames the bundle for the new track and then cannot relaunch it.
-  if (!sameTrack && config.environment.platform.os === "darwin") {
-    return { skip: resolve(msg("switch the Mac app on that Mac")) };
-  }
-  return { selfUpdate };
 }
 
 export interface UpdateEverythingSteps<Providers, Servers> {

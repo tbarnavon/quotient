@@ -1,11 +1,21 @@
 name: Android client
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 't3/**'
-      - '.github/workflows/client-android.yml'
+  # Pushes to main and release tags are built by publish.yml.
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      version_code:
+        type: string
+        required: true
+      channel:
+        type: string
+        required: true
+    secrets:
+      QUOTIENT_GOOGLE_SERVICES_JSON:
+        required: false
   pull_request:
     paths:
       - 't3/**'
@@ -47,6 +57,9 @@ jobs:
       EXPO_NO_TELEMETRY: '1'
       T3CODE_TELEMETRY_ENABLED: 'false'
       DO_NOT_TRACK: '1'
+      QUOTIENT_APP_VERSION: ${{ inputs.version }}
+      QUOTIENT_ANDROID_VERSION_CODE: ${{ inputs.version_code }}
+      QUOTIENT_UPDATE_CHANNEL: ${{ inputs.channel }}
 
     steps:
       - uses: actions/checkout@v4

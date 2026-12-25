@@ -1,5 +1,4 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import * as Updates from "expo-updates";
 // Metro namespace imports evaluate unrelated React Native getters, including unavailable native modules.
 import { AppState } from "react-native";
 import { type M, getMessages, msg } from "gt-react-native";
@@ -11,6 +10,8 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+
+import { apkUpdateClient } from "./apk-update";
 
 export type AppUpdateCheckState =
   | "idle"
@@ -31,10 +32,14 @@ export interface AppUpdateClient {
     readonly isRollBackToEmbedded: boolean;
   }>;
   readonly reloadAsync: () => Promise<void>;
+  /** False keeps a check nobody asked for from downloading. Absent means it may. */
+  readonly canDownloadAutomatically?: () => boolean;
+  /** Whether installing needs no answer from the user, so it can happen in the background. */
+  readonly installsSilently: () => boolean;
 }
 
 export interface AppUpdateEnvironment {
-  readonly confirmInstallNow: () => Promise<boolean>;
+  readonly confirmInstallNow: (installsLater: boolean) => Promise<boolean>;
   readonly flushPendingWrites: () => Promise<void>;
   /** Re-check background state after flushing; exclude app-initiated handoffs such as image pickers. */
   readonly isSafeToRestartInBackground: () => Promise<boolean>;
@@ -53,6 +58,11 @@ export function createAppUpdateDeferral(): AppUpdateDeferral {
 }
 
 const appUpdateDeferral = createAppUpdateDeferral();
+
+/** After a channel change, the other channel's download must not install. */
+export function discardPendingAppUpdate(deferral: AppUpdateDeferral = appUpdateDeferral): void {
+  if (!deferral.installInProgress) deferral.pendingInstall = false;
+}
 
 interface AppUpdateCheckOptions {
   readonly applyMode?: "background" | "immediate";
@@ -81,37 +91,20 @@ interface Deferred {
   readonly resolve: () => void;
 }
 
-const HIDDEN_UPDATE_TAP_COUNT = 5;
 const UPDATE_CHECK_UNAVAILABLE_ERROR_CODES = new Set([
   "ERR_NOT_AVAILABLE_IN_DEV_CLIENT",
   "ERR_UPDATES_DISABLED",
 ]);
 let appUpdateCheckInFlight: AppUpdateCheckInFlight | undefined;
 
-/** Expo's development launcher reports updates as enabled even though its OTA APIs reject. */
-export function isAppUpdateCheckAvailable(client: Pick<AppUpdateClient, "isEnabled"> = Updates) {
+export function isAppUpdateCheckAvailable(
+  client: Pick<AppUpdateClient, "isEnabled"> = apkUpdateClient,
+) {
   return client.isEnabled && !(typeof __DEV__ !== "undefined" && __DEV__);
 }
 
-export function registerHiddenUpdateTap(count: number): {
-  readonly nextCount: number;
-  readonly shouldCheck: boolean;
-} {
-  const nextCount = count + 1;
-  if (nextCount >= HIDDEN_UPDATE_TAP_COUNT) {
-    return {
-      nextCount: 0,
-      shouldCheck: true,
-    };
-  }
-  return {
-    nextCount,
-    shouldCheck: false,
-  };
-}
-
 export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Promise<void> {
-  const client = options.client ?? Updates;
+  const client = options.client ?? apkUpdateClient;
   if (!isAppUpdateCheckAvailable(client)) return;
 
   if (appUpdateCheckInFlight) {
@@ -236,6 +229,11 @@ async function performAppUpdateCheck(
     return;
   }
 
+  if (options.applyMode !== "immediate" && client.canDownloadAutomatically?.() === false) {
+    setState("idle");
+    return;
+  }
+
   setState("downloading");
   const fetched = await settlePromise(() => client.fetchUpdateAsync());
   if (fetched._tag === "Failure") {
@@ -296,7 +294,7 @@ async function installAppUpdate(
   if (reloaded._tag === "Failure") {
     reportUpdateFailure(
       reloaded,
-      m(msg("Downloaded, but could not restart the app.")),
+      m(msg("Downloaded, but could not install the update.")),
       options.onFailure,
       m,
     );
@@ -326,10 +324,14 @@ function armDeferredAppUpdateInstall(
 ): void {
   if (deferral.pendingInstall) return;
   deferral.pendingInstall = true;
+  const prompt = () => void promptDeferredAppUpdateInstall(client, environment, deferral);
+  // Android will ask the user, which only works while the app is open.
+  if (!client.installsSilently()) {
+    prompt();
+    return;
+  }
   scheduleDeferredAppUpdateInstall(client, environment, deferral, true);
-  environment.onForegroundStay(() => {
-    void promptDeferredAppUpdateInstall(client, environment, deferral);
-  });
+  environment.onForegroundStay(prompt);
 }
 
 async function promptDeferredAppUpdateInstall(
@@ -338,7 +340,7 @@ async function promptDeferredAppUpdateInstall(
   deferral: AppUpdateDeferral,
 ): Promise<void> {
   if (!deferral.pendingInstall || deferral.installInProgress) return;
-  const installNow = await settlePromise(() => environment.confirmInstallNow());
+  const installNow = await settlePromise(() => environment.confirmInstallNow(client.installsSilently()));
   if (installNow._tag !== "Success" || !installNow.value) return;
   // Backgrounding may already have started deferred restart while the alert was open; ignore stale acceptance.
   if (!deferral.pendingInstall || deferral.installInProgress) return;
@@ -379,7 +381,7 @@ async function applyDeferredAppUpdateInstall(
   if (reloaded._tag === "Failure") {
     reportUpdateFailure(
       reloaded,
-      m(msg("Downloaded, but could not restart the app.")),
+      m(msg("Downloaded, but could not install the update.")),
       undefined,
       m,
     );
@@ -388,17 +390,19 @@ async function applyDeferredAppUpdateInstall(
   }
 }
 
-async function defaultConfirmInstallNow(): Promise<boolean> {
+async function defaultConfirmInstallNow(installsLater: boolean): Promise<boolean> {
   const m = await getMessages();
   const Dialog = await import("../../components/ui/Dialog");
   return new Promise<boolean>((resolve) => {
     Dialog.alert(
       m(msg("Update ready")),
-      m(
-        msg(
-          "A new version has been downloaded and installs automatically the next time you leave the app. Install it now instead?",
-        ),
-      ),
+      installsLater
+        ? m(
+            msg(
+              "A new version has been downloaded and installs automatically the next time you leave the app. Install it now instead?",
+            ),
+          )
+        : m(msg("A new version of Quotient has been downloaded. Install it now?")),
       [
         { onPress: () => resolve(false), style: "cancel", text: m(msg("Later")) },
         { onPress: () => resolve(true), text: m(msg("Install Now")) },
@@ -507,7 +511,7 @@ function shouldRecheckAppUpdateOnForeground(
  * from a long stay in the background.
  */
 export function installAppUpdateChecks(
-  client: AppUpdateClient = Updates,
+  client: AppUpdateClient = apkUpdateClient,
   deferral: AppUpdateDeferral = appUpdateDeferral,
 ): () => void {
   if (!isAppUpdateCheckAvailable(client)) return () => undefined;

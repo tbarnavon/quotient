@@ -393,7 +393,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("names updatable AppImages without a version and apart per channel", () =>
+  it.effect("names updatable AppImages without a version and alike on both channels", () =>
     Effect.gen(function* () {
       const appImageName = (version: string) =>
         createBuildConfig("linux", "AppImage", version, false, false, undefined, undefined).pipe(
@@ -405,7 +405,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.notInclude(stable, "${version}");
       assert.notInclude(nightly, "${version}");
-      assert.notEqual(stable, nightly);
+      // Changing channel replaces the installed file.
+      assert.equal(stable, nightly);
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(

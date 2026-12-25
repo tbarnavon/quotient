@@ -80,12 +80,13 @@ const runMainContentsCommand = Effect.fn("desktop.menu.runMainContentsCommand")(
 
 const trackLabel = (channel: DesktopUpdateChannel) =>
   channel === "nightly"
-    ? m(msg({ context: "release track" })`Nightly`)
-    : m(msg({ context: "release track" })`Stable`);
+    ? m(msg({ context: "release track" })`Preview`)
+    : m(msg({ context: "release track" })`Release`);
 
 const checkForUpdatesFromMenu = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
   let updateState = (yield* updates.check("menu")).state;
   while (updateState.status === "downloaded") {
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
@@ -122,11 +123,14 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       type: "info",
       title: m(msg("Manual update required")),
       message: m(msg`Quotient ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(
-        msg(
-          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-        ),
-      ),
+      detail:
+        environment.platform === "darwin"
+          ? m(msg("On a Mac, download the new version and replace Quotient in Applications."))
+          : m(
+              msg(
+                "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+              ),
+            ),
       buttons: [m(msg("Open downloads")), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,

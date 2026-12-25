@@ -48,7 +48,7 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf, QUOTIENT_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
@@ -393,12 +393,23 @@ function getAutoUpdateDisabledReason(args: {
   return null;
 }
 
-const trackLabel = (channel: DesktopUpdateChannel) =>
-  channel === "nightly" ? "Nightly" : "Stable";
-
-// Clients localize `trackMismatch`; this English text serves older renderers and remote reports.
-const trackMismatchMessage = (build: DesktopUpdateChannel, saved: DesktopUpdateChannel) =>
-  `This ${trackLabel(build)} build can't update from the ${trackLabel(saved)} track on its own. Switch the update track back to ${trackLabel(build)}, or use Review beside Update track to retry the switch to ${trackLabel(saved)}.`;
+/**
+ * Whether a failed check only means that the channel holds nothing yet: no release was ever made, or
+ * the newest one is still waiting for its files.
+ */
+export function isEmptyChannelError(cause: unknown): boolean {
+  if (typeof cause !== "object" || cause === null) return false;
+  const { code, message } = cause as { readonly code?: unknown; readonly message?: unknown };
+  if (code === "ERR_UPDATER_NO_PUBLISHED_VERSIONS" || code === "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND") {
+    return true;
+  }
+  // The same code also covers an unreachable GitHub, which is a real failure.
+  return (
+    code === "ERR_UPDATER_LATEST_VERSION_NOT_FOUND" &&
+    typeof message === "string" &&
+    /\b(?:404|406)\b/.test(message)
+  );
+}
 
 function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean {
   return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
@@ -431,9 +442,7 @@ export const make = Effect.gen(function* () {
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   let previousInstallTarget: string | undefined;
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
-  // The release a track switch's database check cleared. A build crosses to another track only
-  // through such a switch, and never below that release: version order alone cannot tell whether
-  // a Stable knows a Nightly's migrations.
+  // The release a remote track switch's database check cleared, which may be older than this build.
   const releaseFloorRef = yield* Ref.make(Option.none<string>());
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(
@@ -493,24 +502,29 @@ export const make = Effect.gen(function* () {
 
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
-    (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
+    (feed) => feed.provider === "github" && `${feed.owner}/${feed.repo}` === QUOTIENT_RELEASE_REPOSITORY,
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
-  const manualInstall =
-    (mockUpdates || officialFeed) &&
+  const unpackedAppImage =
     environment.platform === "linux" &&
     environment.isPackaged &&
     !isDebPackage &&
     Option.isNone(config.appImagePath) &&
-    policy.message === null &&
-    policy.feedUrl === undefined &&
     userId !== undefined &&
     userId !== 0 &&
     (yield* fileSystem.stat(environment.path.join(environment.resourcesPath, "..", "AppRun")).pipe(
       Effect.map((info) => info.type === "File" && Option.contains(info.uid, userId)),
       Effect.orElseSucceed(() => false),
     ));
+  // macOS replaces only signed apps, and Quotient's are not signed: it can just say what is out.
+  const unsignedMacApp = environment.platform === "darwin" && officialFeed && !mockUpdates;
+  const manualInstall =
+    (mockUpdates || officialFeed) &&
+    environment.isPackaged &&
+    policy.message === null &&
+    policy.feedUrl === undefined &&
+    (unpackedAppImage || unsignedMacApp);
 
   const resolveDisabledReason = Effect.sync(() => {
     return Option.fromNullishOr(
@@ -543,33 +557,11 @@ export const make = Effect.gen(function* () {
       Effect.map((floor) => {
         if (desktopUpdateChannelOf(version) !== state.channel) return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
-        // Manual checks follow the saved track without a reinstall or a downgrade.
-        if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
-        return (
-          Option.isSome(floor) || desktopUpdateChannelOf(environment.appVersion) === state.channel
-        );
+        if (Option.isSome(floor) && !manualInstall) return true;
+        // Changing channel never goes back: the app waits for that channel's first newer build.
+        return compareSemverVersions(version, environment.appVersion) > 0;
       }),
     );
-
-  // An automatic install on another track needs a release floor from a guarded switch.
-  // A track the policy blocks is never named as the one to switch to.
-  const noOfferState = (state: DesktopUpdateState, checkedAt: string) =>
-    Effect.map(Ref.get(releaseFloorRef), (floor) => {
-      const buildChannel = desktopUpdateChannelOf(environment.appVersion);
-      if (manualInstall || Option.isSome(floor) || buildChannel === state.channel) {
-        return reduceDesktopUpdateStateOnNoUpdate(state, checkedAt);
-      }
-      const blocked = channelBlockedReason(buildChannel);
-      if (Option.isSome(blocked)) {
-        return reduceDesktopUpdateStateOnCheckFailure(state, blocked.value, checkedAt);
-      }
-      return reduceDesktopUpdateStateOnCheckFailure(
-        state,
-        trackMismatchMessage(buildChannel, state.channel),
-        checkedAt,
-        { buildChannel },
-      );
-    });
 
   const resolveStateDisabledReason = (channel: DesktopUpdateChannel) =>
     resolveDisabledReason.pipe(Effect.map(Option.orElse(() => channelBlockedReason(channel))));
@@ -684,8 +676,18 @@ export const make = Effect.gen(function* () {
           ElectronUpdaterCheckForUpdatesError: Effect.fn(
             "desktop.updates.handleCheckForUpdatesFailure",
           )(function* (error) {
-            yield* Ref.set(lastCheckFailedRef, true);
             const failedAt = yield* currentIsoTimestamp;
+            if (isEmptyChannelError(error.cause)) {
+              yield* Ref.set(lastCheckFailedRef, false);
+              yield* updateState((current) =>
+                isOffered(current)
+                  ? { ...current, checkedAt: failedAt }
+                  : reduceDesktopUpdateStateOnNoUpdate(current, failedAt),
+              );
+              yield* logUpdaterInfo("the update channel has no build yet", { channel: error.channel });
+              return true;
+            }
+            yield* Ref.set(lastCheckFailedRef, true);
             yield* updateState((current) =>
               // A failed check does not withdraw the offer an earlier check found.
               current.status === "available" || current.status === "manual"
@@ -755,7 +757,7 @@ export const make = Effect.gen(function* () {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
         const checked = yield* runUpdaterCheck(
-          offered.channel !== desktopUpdateChannelOf(environment.appVersion),
+          Option.isSome(yield* Ref.get(releaseFloorRef)),
         ).pipe(
           Effect.as(true),
           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
@@ -790,6 +792,8 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
+      // A .deb needs the administrator's password, so it only installs when the user asks.
+      yield* electronUpdater.setAutoInstallOnAppQuit(!isDebPackage);
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
       return { accepted: true, completed: true };
@@ -1249,7 +1253,7 @@ export const make = Effect.gen(function* () {
               channel: state.channel,
             });
             const checkedAt = yield* currentIsoTimestamp;
-            yield* setState(yield* noOfferState(state, checkedAt));
+            yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt));
             yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
             return;
           }
@@ -1259,7 +1263,7 @@ export const make = Effect.gen(function* () {
             state.downloadedVersion !== null &&
             compareSemverVersions(info.version, state.downloadedVersion) < 0
           ) {
-            yield* setState(yield* noOfferState(state, yield* currentIsoTimestamp));
+            yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp));
             return;
           }
 
@@ -1312,7 +1316,7 @@ export const make = Effect.gen(function* () {
   const handleUpdateNotAvailable = Effect.gen(function* () {
     const checkedAt = yield* currentIsoTimestamp;
     const state = yield* Ref.get(updateStateRef);
-    yield* setState(yield* noOfferState(state, checkedAt));
+    yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt));
     yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
     yield* logUpdaterInfo("no updates available");
   }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));
@@ -1619,12 +1623,15 @@ export const make = Effect.gen(function* () {
           return yield* Ref.get(updateStateRef);
         }
 
+        // The other channel's download must not install when the app quits.
+        yield* electronUpdater.setAutoInstallOnAppQuit(false);
         yield* applyAutoUpdaterChannel(nextChannel);
-        // Only leaving the running build's track can need an older release.
+        // Only a remote switch, which names the release it checked, may install an older one.
         yield* checkForUpdates(
           "channel-change",
           "held",
-          nextChannel !== desktopUpdateChannelOf(environment.appVersion),
+          options?.minimumVersion !== undefined &&
+            nextChannel !== desktopUpdateChannelOf(environment.appVersion),
         );
         return yield* Ref.get(updateStateRef);
       }).pipe(Effect.ensuring(finishUpdateAction("channel")));

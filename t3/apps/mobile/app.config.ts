@@ -29,18 +29,26 @@ function pushRelayUrl(value: string | undefined): string | undefined {
 const relayUrl = pushRelayUrl(process.env.QUOTIENT_PUSH_RELAY_URL);
 if (process.env.QUOTIENT_PUSH_RELAY_URL?.trim() && !relayUrl)
   throw new Error("QUOTIENT_PUSH_RELAY_URL must be an HTTPS address");
+// Set by .github/workflows/publish.yml. Other builds have no channel, so they never update themselves.
+const updateChannel = process.env.QUOTIENT_UPDATE_CHANNEL?.trim() || null;
+if (updateChannel !== null && !["release", "preview"].includes(updateChannel))
+  throw new Error("QUOTIENT_UPDATE_CHANNEL must be release or preview");
+const versionCode = Number(process.env.QUOTIENT_ANDROID_VERSION_CODE?.trim() || 1);
+if (!Number.isInteger(versionCode) || versionCode < 1 || versionCode > 2_100_000_000)
+  throw new Error("QUOTIENT_ANDROID_VERSION_CODE must be a valid Android version code");
 const config: ExpoConfig = {
   name: variant === "production" ? "Quotient" : `Quotient ${variant}`,
   slug: "quotient",
   platforms: ["android"],
   scheme: `quotient${suffix.replace(".", "-")}`,
-  version: "0.0.1",
+  version: process.env.QUOTIENT_APP_VERSION?.trim() || "0.0.1",
   runtimeVersion: { policy: "appVersion" },
   orientation: "portrait",
   icon: "../../assets/quotient.png",
   userInterfaceStyle: "automatic",
   updates: { enabled: false },
   android: {
+    versionCode,
     package: `dev.quotient.app${suffix}`,
     ...(googleServicesFile ? { googleServicesFile } : {}),
     icon: "../../assets/quotient.png",
@@ -156,6 +164,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: variant,
+    updateChannel,
     privateAndroidPush: Boolean(googleServicesFile),
     pushRelayUrl: relayUrl,
     relay: { url: null },

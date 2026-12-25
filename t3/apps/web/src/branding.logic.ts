@@ -8,7 +8,9 @@ export function formatAppDisplayName(input: {
     return input.baseName;
   }
 
-  return `${input.baseName} (${input.stageLabel})`;
+  // "Nightly" is only the identifier inside version numbers; people see the channel's name.
+  const stageLabel = input.stageLabel === "Nightly" ? "Preview" : input.stageLabel;
+  return `${input.baseName} (${stageLabel})`;
 }
 
 export function resolveHostedAppChannelLabel(channel: string | null | undefined): string | null {

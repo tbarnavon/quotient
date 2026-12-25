@@ -1,0 +1,141 @@
+name: Publish
+
+# The apps' update channels. Release: push a vX.Y.Z tag (or publish a GitHub release with one).
+# Preview: every push to main whose builds all succeed. Pull requests and other branches never get here.
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    paths:
+      - 't3/**'
+      - 'src/**'
+      - 'native/**'
+      - 'knowledge/**'
+      - '.dockerignore'
+      - 'scripts/**'
+      - 'compose.local.yaml'
+      - 'Dockerfile*'
+      - 'package*.json'
+      - '.github/workflows/client-*.yml'
+      - '.github/workflows/publish.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  # A newer commit replaces a Preview still building; a Release always finishes.
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      channel: ${{ steps.version.outputs.channel }}
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' > "$RUNNER_TEMP/tags"
+          node scripts/release.mjs version < "$RUNNER_TEMP/tags"
+
+  desktop:
+    needs: version
+    uses: ./.github/workflows/client-desktop.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  android:
+    needs: version
+    uses: ./.github/workflows/client-android.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      version_code: ${{ needs.version.outputs.version_code }}
+      channel: ${{ needs.version.outputs.channel }}
+    secrets:
+      QUOTIENT_GOOGLE_SERVICES_JSON: ${{ secrets.QUOTIENT_GOOGLE_SERVICES_JSON }}
+
+  publish:
+    needs: [version, desktop, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CHANNEL: ${{ needs.version.outputs.channel }}
+      TAG: ${{ needs.version.outputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+      VERSION_CODE: ${{ needs.version.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Collect the files
+        run: |
+          # A missing file stops the release here.
+          shopt -s failglob
+          mkdir assets
+          # The .yml files tell the desktop updater which version is out; it cannot work without them.
+          feed=latest; [ "$CHANNEL" = release ] || feed=nightly
+          cp built/quotient-win-x64-unsigned/{*.exe,*.exe.blockmap,"$feed.yml"} assets/
+          cp built/quotient-linux-x64-unsigned/{*.AppImage,*.deb,"$feed-linux.yml"} assets/
+          # Unsigned Mac apps cannot replace themselves: the app only reads the version, which both builds share.
+          cp built/quotient-mac-arm64-unsigned/{*.dmg,"$feed-mac.yml"} assets/
+          cp built/quotient-mac-x64-unsigned/*.dmg assets/
+          apks=(built/quotient-android-test-signed/*.apk)
+          [ "${#apks[@]}" = 1 ]
+          cp "${apks[0]}" "assets/Quotient-$VERSION-android-arm64.apk"
+          node scripts/release.mjs android "assets/Quotient-$VERSION-android-arm64.apk" assets/quotient-android.json
+          ls -l assets
+      - name: Publish the release
+        run: |
+          match='v*-nightly.*'; exclude=()
+          if [ "$CHANNEL" = release ]; then match='v*'; exclude=(--exclude '*-*'); fi
+          previous="$(git describe --tags --abbrev=0 --match "$match" "${exclude[@]}" HEAD^ 2> /dev/null || true)"
+          git log --no-merges --max-count=50 --format='- %s' "${previous:+$previous..}HEAD" > "$RUNNER_TEMP/notes.md"
+          kind=(--latest); [ "$CHANNEL" = release ] || kind=(--prerelease --latest=false)
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # Made on GitHub's website, or by an earlier attempt of this run.
+            gh release upload "$TAG" assets/* --clobber
+          else
+            # A draft until every file is there, so no app sees half a release.
+            gh release create "$TAG" assets/* --draft --target "$GITHUB_SHA" --title "Quotient $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release edit "$TAG" --draft=false "${kind[@]}"
+      # GitHub has no fixed address for the newest prerelease, so this one says which it is.
+      - name: Point the Preview channel at it
+        if: env.CHANNEL == 'preview'
+        run: |
+          mkdir feed
+          jq --null-input --arg tag "$TAG" --arg name "Quotient $VERSION" --rawfile body "$RUNNER_TEMP/notes.md" \
+            '{tag_name: $tag, name: $name, body: $body}' > feed/nightly.json
+          cp assets/quotient-android.json feed/
+          gh release view update-feed > /dev/null 2>&1 ||
+            gh release create update-feed --prerelease --latest=false --target "$GITHUB_SHA" --title 'Preview update feed' \
+              --notes 'Read by the apps on the Preview channel. The builds are in the other releases.'
+          gh release upload update-feed feed/* --clobber
+      - name: Remove old Previews
+        if: env.CHANNEL == 'preview'
+        run: |
+          gh release list --limit 200 --json tagName,isDraft > "$RUNNER_TEMP/releases.json"
+          node scripts/release.mjs outdated < "$RUNNER_TEMP/releases.json" | while read -r tag; do
+            gh release delete "$tag" --cleanup-tag --yes || echo "::warning::Could not delete $tag"
+          done

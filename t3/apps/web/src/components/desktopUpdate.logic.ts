@@ -4,15 +4,14 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
 } from "@t3tools/contracts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { QUOTIENT_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
-import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
-const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "pingdotgg/t3code";
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
 
 function isValidRepositorySegment(value: string | undefined): value is string {
@@ -27,7 +26,7 @@ function desktopReleaseRepositoryUrl(repository: string | undefined): string {
   const releaseRepository =
     isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0
       ? configuredRepository
-      : DEFAULT_DESKTOP_RELEASE_REPOSITORY;
+      : QUOTIENT_RELEASE_REPOSITORY;
   return `https://github.com/${releaseRepository}/releases`;
 }
 
@@ -111,9 +110,13 @@ export function getArm64IntelBuildWarningDescription(
   );
 }
 
-export const manualUpdateGuidance = msg(
-  "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-);
+/** Mac builds are not signed, and macOS only lets signed apps replace themselves. */
+export const manualUpdateGuidance = (platform: string) =>
+  isMacPlatform(platform)
+    ? msg("On a Mac, download the new version and replace Quotient in Applications.")
+    : msg(
+        "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+      );
 
 export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
@@ -183,13 +186,6 @@ export function getDesktopUpdateButtonTooltip(
   const disabledReason = getDesktopUpdateDisabledReason(state, undefined, resolve);
   if (disabledReason) {
     return disabledReason;
-  }
-  // Automatic installs need a reviewed switch. Manual notices already follow the saved track.
-  const buildChannel = desktopUpdateChannelOf(state.currentVersion);
-  if (state.enabled && state.status === "up-to-date" && buildChannel !== state.channel) {
-    return resolve(
-      msg`This ${{ build: channelSwitchLabel(buildChannel, resolve) }} build ignores ${{ track: channelSwitchLabel(state.channel, resolve) }} releases. Review the update track in Settings to finish the switch.`,
-    );
   }
   return resolve(msg("Up to date"));
 }

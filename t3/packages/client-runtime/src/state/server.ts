@@ -588,7 +588,7 @@ export function desktopTrackMismatchText(mismatch: {
   readonly buildChannel: DesktopUpdateChannel;
   readonly savedChannel: DesktopUpdateChannel;
 }): string | Msg {
-  return msg`This ${select({ build: mismatch.buildChannel }, { nightly: "Nightly", other: "Stable" })} build can't update from the ${select({ saved: mismatch.savedChannel }, { nightly: "Nightly", other: "Stable" })} track on its own. Switch the update track back to ${select({ build: mismatch.buildChannel }, { nightly: "Nightly", other: "Stable" })}, or use Review beside Update track to retry the switch to ${select({ saved: mismatch.savedChannel }, { nightly: "Nightly", other: "Stable" })}.`;
+  return msg`This ${select({ build: mismatch.buildChannel }, { nightly: "Preview", other: "Release" })} build can't update from the ${select({ saved: mismatch.savedChannel }, { nightly: "Preview", other: "Release" })} track on its own. Switch the update track back to ${select({ build: mismatch.buildChannel }, { nightly: "Preview", other: "Release" })}, or use Review beside Update track to retry the switch to ${select({ saved: mismatch.savedChannel }, { nightly: "Preview", other: "Release" })}.`;
 }
 
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);

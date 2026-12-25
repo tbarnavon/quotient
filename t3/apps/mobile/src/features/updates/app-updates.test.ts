@@ -10,12 +10,7 @@ import {
   type AppUpdateEnvironment,
 } from "./app-updates";
 
-vi.mock("expo-updates", () => ({
-  isEnabled: true,
-  checkForUpdateAsync: vi.fn(),
-  fetchUpdateAsync: vi.fn(),
-  reloadAsync: vi.fn(),
-}));
+vi.mock("./apk-update", () => ({ apkUpdateClient: {} }));
 
 vi.mock("react-native", () => ({
   AppState: {
@@ -36,6 +31,7 @@ function makeUpdateClient(overrides: Partial<AppUpdateClient> = {}): AppUpdateCl
       isRollBackToEmbedded: false,
     })),
     reloadAsync: vi.fn(async () => {}),
+    installsSilently: () => true,
     ...overrides,
   };
 }
@@ -121,6 +117,41 @@ describe("runAppUpdateCheck", () => {
 
     expect(client.fetchUpdateAsync).toHaveBeenCalledOnce();
     expect(environment.confirmInstallNow).not.toHaveBeenCalled();
+    expect(client.reloadAsync).toHaveBeenCalledOnce();
+  });
+
+  it("asks at once when Android needs an answer, and never installs from the background", async () => {
+    const client = {
+      ...makeUpdateClient({
+        checkForUpdateAsync: vi.fn(async () => ({ isAvailable: true, isRollBackToEmbedded: false })),
+      }),
+      installsSilently: () => false,
+    };
+    const confirmInstallNow = vi.fn(async () => false);
+    const { environment, backgroundCallbacks } = makeUpdateEnvironment({ confirmInstallNow });
+
+    await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral(), environment });
+
+    await vi.waitFor(() => expect(confirmInstallNow).toHaveBeenCalledWith(false));
+    expect(backgroundCallbacks).toEqual([]);
+    expect(client.reloadAsync).not.toHaveBeenCalled();
+  });
+
+  it("leaves the download for later on mobile data unless the user asked", async () => {
+    const client = {
+      ...makeUpdateClient({
+        checkForUpdateAsync: vi.fn(async () => ({ isAvailable: true, isRollBackToEmbedded: false })),
+      }),
+      canDownloadAutomatically: () => false,
+    };
+    const { environment } = makeUpdateEnvironment();
+    const deferral = createAppUpdateDeferral();
+
+    await runAppUpdateCheck({ client, deferral, environment });
+    expect(client.fetchUpdateAsync).not.toHaveBeenCalled();
+
+    await runAppUpdateCheck({ applyMode: "immediate", client, deferral, environment });
+    expect(client.fetchUpdateAsync).toHaveBeenCalledOnce();
     expect(client.reloadAsync).toHaveBeenCalledOnce();
   });
 

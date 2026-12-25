@@ -86,6 +86,9 @@ export function resolveServerConfigVersionMismatch(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
   resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
+  // A server that cannot update itself is deployed from source (Docker, Coolify). Its version number
+  // stays the package's while the apps get one per build, so the two cannot be compared.
+  if (resolveServerSelfUpdateCapability(serverConfig) === null) return null;
   return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
 }
 
