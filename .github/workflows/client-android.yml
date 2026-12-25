@@ -77,6 +77,11 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+      # These calls crash the app on Android, so stop before the long native build.
+      - name: Reject APIs missing from Hermes
+        run: |
+          node node_modules/.pnpm/node_modules/oxlint/bin/oxlint --config oxlint.hermes.json \
+            apps/mobile/src packages/client-runtime/src packages/contracts/src packages/shared/src
       # Without this repository secret the APK still builds, but cannot receive notifications.
       - name: Add the Firebase configuration
         env:

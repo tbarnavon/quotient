@@ -1,0 +1,7 @@
+{
+  "plugins": [],
+  "categories": { "correctness": "off" },
+  "jsPlugins": [{ "name": "t3code", "specifier": "./oxlint-plugin-t3code/index.ts" }],
+  "ignorePatterns": ["**/*.test.ts", "**/*.test.tsx", "**/*.story.ts", "**/*.story.tsx"],
+  "rules": { "t3code/no-hermes-unsupported-apis": "error" }
+}
