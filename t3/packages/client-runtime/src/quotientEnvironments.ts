@@ -85,7 +85,7 @@ export function relaysNeedReconnect(view: QuotientEnvironmentsView): boolean {
 export function sortedLinkedEnvironments(
   environments: ReadonlyArray<QuotientLinkedEnvironment>,
 ): ReadonlyArray<QuotientLinkedEnvironment> {
-  return environments.toSorted(
+  return [...environments].sort(
     (a, b) =>
       Number(b.online) - Number(a.online) ||
       a.name.localeCompare(b.name) ||
@@ -97,7 +97,7 @@ export function sortedLinkedEnvironments(
 export function sortedLinkedTasks(
   tasks: ReadonlyArray<QuotientLinkedTask>,
 ): ReadonlyArray<QuotientLinkedTask> {
-  return tasks.toSorted(
+  return [...tasks].sort(
     (a, b) =>
       Number(b.status === "running") - Number(a.status === "running") || b.startedAt - a.startedAt,
   );
