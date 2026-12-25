@@ -235,6 +235,10 @@ test('provider flags disable native shell, subagents, ambient settings and API k
   assert.deepEqual(codex.slice(-2), [sessionId, '-']);
   assert.ok(codex.includes('features.shell_tool=false'));
   assert.ok(codex.includes('web_search="live"'));
+  assert.ok(codex.includes('features.image_generation=false'));
+  const picture = codexArgs({ ...request, sessionId: undefined, mcpToken: '', generateImage: true });
+  assert.ok(picture.includes('features.image_generation=true')); assert.ok(picture.includes('web_search="disabled"'));
+  assert.ok(!picture.some(arg => arg.includes('mcp_servers')));
   assert.ok(codex.includes('mcp_servers.quotient.url="http://localhost/codex-tools"'));
   assert.ok(codex.includes('mcp_servers.quotient.default_tools_approval_mode="approve"'));
   // A Claude hook that times out lets the tool run, so it must outlast the hook's own request.

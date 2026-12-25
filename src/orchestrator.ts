@@ -12,6 +12,7 @@ import { budgetAnswerMs, HttpError } from './http.js';
 import { brief, originalForWorker, instructions } from './prompts.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readdir } from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import { RemoteRefusal, type RemoteEnvironments, type RemoteKind, type RemoteReport, type RemoteRun, type RemoteSpec } from './remote.js';
 import { workerTitle } from './worker-view.js';
 import { UserSettingsStore, NetworkStore, networkDomain, networkSourceId, projectKey } from './settings.js';
@@ -23,7 +24,8 @@ import { quotaForecasts } from './quota-forecast.js';
 import { MemoryStore, memoryGuidance, memoryKey, noteText } from './memory.js';
 import { PromptingGuides, promptingAction, promptingLimits, proposedGuide, proposedGuideChange, guideTarget, targetOf, lineDiff, instructionNames, type GuideTarget, type GuideRow } from './prompting.js';
 import { Artifacts } from './artifacts.js';
-import { saveAttachedFile } from './attached-files.js';
+import { pathInside, saveAttachedFile, saveNewFile } from './attached-files.js';
+import { imageInstructions, imageName, readWorkspaceImage } from './images.js';
 import { futureReset } from './provider-limits.js';
 import { unavailableCause, unavailableReasons, type Unavailable } from './failover.js';
 import { qoderAccountWindow, qoderCreditPools } from './usage-lookup.js';
@@ -87,6 +89,7 @@ export const toolSchemas = {
   get_usage: z.object({}).strict(),
   read_sql: z.object({ sql: z.string().min(1).max(10000) }).strict(),
   publish_artifact: z.object({ path: z.string().min(1).max(4096) }).strict(),
+  generate_image: z.object({ prompt: z.string().trim().min(1).max(8000), path: z.string().min(1).max(1024).optional(), reference_paths: z.array(z.string().min(1).max(4096)).max(5).optional(), use_attached_images: z.boolean().optional() }).strict(),
   record_task: z.object({ task_type: z.enum(taskTypes), summary: z.string().min(1).max(4000) }).strict(),
   request_budget: z.object({ max_tokens: z.number().int().min(100).max(10000000).optional(), max_tool_calls: z.number().int().min(1).max(10000).optional(), max_delegations: z.number().int().min(1).max(100).optional(), reason: z.string().min(1).max(2000) }).strict(),
   start_worker: z.object({ model: z.string(), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code') }).strict(),
@@ -125,7 +128,7 @@ export const directTools = ['show_ui', 'remember', 'exec', 'install_packages', '
 /** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image, network access or memory. */
 const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'remember', 'github', 'github_git', 'install_packages', 'request_network'].includes(name));
 /** Work the orchestrator may only start once it has written its task list for the turn. */
-const listedWork = ['start_worker', 'start_remote_worker', 'exec', 'install_packages', 'github', 'github_git', 'publish_artifact'];
+const listedWork = ['start_worker', 'start_remote_worker', 'exec', 'install_packages', 'github', 'github_git', 'publish_artifact', 'generate_image'];
 /** Work from another environment stays in its sandbox and workspace: nothing that reaches further or asks the user. */
 export const remoteTools = ['exec', 'report_progress', 'escalate'];
 /** Only offered while there is an environment to reach, so nobody else pays for them in their prompts. */
@@ -144,6 +147,7 @@ export class Orchestrator {
   workerWaitMs = 240_000;
   /** Claude reaches the tools through Quotient's own client, which waits; its prompt cache lasts an hour. */
   claudeWaitMs = 50 * 60_000;
+  imageMs = 10 * 60_000;
   /** How long a CLI that dropped its tool connection has to exit, so a crash is not taken for a cancellation. */
   crashGraceMs = 5000;
   /** Whether the orchestrator must keep a task list. Tests of other behaviour turn it off. */
@@ -1265,11 +1269,12 @@ export class Orchestrator {
     if (ctx.turn.operation) return [];
     if (ctx.turn.remote) return remoteTools;
     if (ctx.turn.research) return ctx.role === 'worker' ? researchWorkerTools : researchOrchestratorTools;
-    if (ctx.role === 'worker') return workerTools;
+    const images = !ctx.turn.evaluation && this.imageModels().length ? ['generate_image'] : [];
+    if (ctx.role === 'worker') return [...workerTools, ...images];
     if (ctx.turn.evaluation?.mode === 'delegated') return ['start_worker', 'wait_worker', 'get_worker_status', 'stop_worker', 'get_usage'];
-    if (!ctx.turn.orchestratorMode || ctx.turn.evaluation?.mode === 'standalone') return directTools;
+    if (!ctx.turn.orchestratorMode || ctx.turn.evaluation?.mode === 'standalone') return [...directTools, ...images];
     const notes = ctx.turn.evaluation ? [] : ['record_model_note', 'propose_prompt_guide_change'];
-    const names = [...orchestratorTools, ...(this.reachesEnvironments(ctx.turn) ? environmentTools : []), ...notes];
+    const names = [...orchestratorTools, ...images, ...(this.reachesEnvironments(ctx.turn) ? environmentTools : []), ...notes];
     return ctx.turn.run ? [...names, 'pause_for_quota', 'record_quota_decision'] : names;
   }
   providerToolNames(token: string, provider: string): string[] {
@@ -1626,6 +1631,7 @@ export class Orchestrator {
           if (ctx.worker) this.progress(t, ctx.worker, 'github_git');
         }
       }
+      if (name === 'generate_image') return await this.generateImage(ctx, args as z.output<typeof toolSchemas.generate_image>);
       if (name === 'install_packages') return await this.installPackages(ctx, [...new Set<string>(args.packages)], args.reason);
       if (name === 'request_network') return await this.requestNetwork(ctx, [...new Set<string>(args.sources ?? [])], [...new Set<string>(args.domains ?? [])], args.reason);
       await this.toolPermission(ctx, 'exec', { command: args.command }, true);
@@ -1785,6 +1791,81 @@ export class Orchestrator {
       .filter(model => this.providers[model.provider].capabilities.canOrchestrate)
       .slice(0, 256).map(model => ({ id: model.id, name: modelName(model).slice(0, 200), provider: model.provider }));
     return { projects, models };
+  }
+  /** Models whose CLI can make images. Which one runs matters little: the picture comes from the provider's image model. */
+  private imageModels(): Model[] {
+    const blocked = this.cheatSheet.blocked();
+    return this.config.models.filter(model => this.providers[model.provider]?.capabilities.generatesImages && !blocked.has(modelKeyString(modelKeyOf(model))))
+      .sort((a, b) => a.relative_cost - b.relative_cost);
+  }
+  private async generateImage(ctx: Context, args: z.output<typeof toolSchemas.generate_image>) {
+    const t = ctx.turn, root = t.chat.workspace, gid = this.config.spawner.gid;
+    const model = this.imageModels().find(candidate => !this.blockingQuotas(candidate).length);
+    if (!model) throw new HttpError(409, 'The subscription that makes images is at its limit. Tell the user, or try again after it resets');
+    const target = args.path === undefined ? undefined : pathInside(root, args.path);
+    // Found out now rather than after the image has been paid for.
+    if (target && await lstat(join(root, target)).then(() => true, () => false)) throw new HttpError(409, `${target} already exists. Choose another path`);
+    const images = [...(args.use_attached_images ? t.attached.images : [])];
+    if (args.use_attached_images && !images.length) throw new HttpError(400, 'The user attached no image to this message');
+    for (const path of args.reference_paths ?? []) images.push(await readWorkspaceImage(root, path));
+    if (images.length > imageLimits.count || images.reduce((sum, image) => sum + image.data.length, 0) > imageLimits.total) throw new HttpError(413, 'Too many or too large reference images');
+    await this.toolPermission(ctx, 'generate_image', { prompt: args.prompt, ...(target ? { path: target } : {}), ...(args.reference_paths?.length ? { reference_paths: args.reference_paths } : {}), ...(args.use_attached_images ? { use_attached_images: true } : {}) }, true);
+    if (ctx.worker) this.progress(t, ctx.worker, 'generate_image');
+    const data = await this.runImage(ctx, model, args.prompt, images);
+    const name = imageName(target ?? 'image', data);
+    let path = name, note: string | undefined;
+    this.markEffect(ctx, 'generate_image');
+    let saved = false;
+    try {
+      const keep = async () => relative(root, await saveAttachedFile(root, name.split('/').at(-1)!, Readable.from([data]), gid));
+      if (!target) path = await keep();
+      else try { await saveNewFile(root, name, data, gid); }
+      catch (error) { note = `Not saved as ${name}: ${error instanceof HttpError ? error.message : 'the file could not be written there'}`; path = await keep(); }
+      saved = true;
+    } finally { this.markEffect(ctx, undefined, !saved); }
+    if (ctx.worker) this.progress(t, ctx.worker, 'generate_image');
+    // A project chat resolves paths from its project folder; a chat without one has no such folder in the client.
+    const shown = t.chat.workspace_kind === 'project' ? path : join(root, path);
+    return { path, bytes: data.length, ...(note ? { note } : {}), markdown: `![image](${shown.split('/').map(encodeURIComponent).join('/').replace(/[()]/g, c => c === '(' ? '%28' : '%29')})` };
+  }
+  /** One call of its own, with no tools. Its usage counts towards the turn. */
+  private async runImage(ctx: Context, model: Model, prompt: string, images: PromptImage[]): Promise<Buffer> {
+    const t = ctx.turn, subscription = model.account ? `${model.provider}/${model.account}` : model.provider;
+    // An image can take minutes. Only Claude's tool client waits longer than 5 of them, see workerWaitMs.
+    const timeout = AbortSignal.timeout(ctx.provider === 'claude' ? this.imageMs : Math.min(this.imageMs, 285_000)), signal = AbortSignal.any([ctx.signal, timeout]);
+    const id = this.store.conversation(t.id, model.provider, model.model, 'worker', model.account, 'general', model.id);
+    const started = Date.now();
+    let usage = emptyUsage(), hasUsage = false, session: string | undefined, status = 'error', text = '', failure: string | undefined, data: Buffer | undefined;
+    try {
+      for await (const event of this.providers[model.provider].run({ model: model.model, prompt, ...(images.length ? { images } : {}), instructions: imageInstructions, cwd: t.chat.workspace,
+        provider: model.provider, account: model.account, identity: sessionIdentity(`${ctx.worker?.snapshot.id ?? t.chat.id}/images`, model.provider, model.account),
+        generateImage: true, mcpUrl: this.toolUrl, mcpToken: '', role: 'worker', signal })) {
+        if (event.type === 'session') session = event.id;
+        if (event.type === 'text') text += event.text;
+        if (event.type === 'image') data = event.data;
+        if (event.type === 'usage') {
+          hasUsage = true;
+          for (const key of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) { usage[key] += event.usage[key]; t.measuredUsage[key] += event.usage[key]; }
+          this.account(t, budgetUsage(event.usage));
+          if (ctx.worker) this.workerUsage(t, ctx.worker, budgetUsage(event.usage));
+        }
+        if (event.type === 'error') {
+          failure = event.message;
+          if (event.rateLimited) {
+            status = 'quota_hit';
+            this.store.quota({ subscription, window: 'unknown', percent: null, resetsAt: futureReset(event.resetAt) ?? null, limited: true, source: 'cli_error' });
+          }
+        }
+      }
+      ctx.signal.throwIfAborted();
+      // Codex also reports a dropped connection it recovers from as an error.
+      if (!data) throw new HttpError(502, failure ? `No image was made: ${failure.slice(0, 500)}` : `No image was made. ${text.trim() ? `The model said: ${text.trim().slice(0, 500)}` : 'The model gave no reason'}`);
+      status = 'ok';
+      return data;
+    } catch (error) {
+      if (ctx.signal.aborted) { status = 'cancelled'; throw error; }
+      throw timeout.aborted ? new HttpError(504, 'The image took too long and was stopped') : error;
+    } finally { this.store.finishConversation(id, status, session, usage, Date.now() - started, hasUsage); }
   }
   private checkRemoteModel(id: string): Model {
     const model = this.model(id);

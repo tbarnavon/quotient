@@ -25,6 +25,19 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+/** An installed app with a launch screen, which every notification opens, and nothing on screen. */
+internal fun appInBackground(context: Application): LifecycleRegistry {
+  val launcher = ComponentName(context, Activity::class.java)
+  shadowOf(context.packageManager).addActivityIfNotPresent(launcher)
+  shadowOf(context.packageManager).addIntentFilterForActivity(
+    launcher,
+    IntentFilter(Intent.ACTION_MAIN).apply {
+      addCategory(Intent.CATEGORY_LAUNCHER)
+    }
+  )
+  return (ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry).apply { currentState = Lifecycle.State.CREATED }
+}
+
 abstract class AgentNotificationsFixture {
   protected lateinit var context: Application
   protected lateinit var manager: NotificationManager
@@ -35,17 +48,7 @@ abstract class AgentNotificationsFixture {
     context = RuntimeEnvironment.getApplication()
     manager = context.getSystemService(NotificationManager::class.java)
     shadowOf(manager).setNotificationsEnabled(true)
-    lifecycle = ProcessLifecycleOwner.get().lifecycle as LifecycleRegistry
-    lifecycle.currentState = Lifecycle.State.CREATED
-
-    val launcher = ComponentName(context, Activity::class.java)
-    shadowOf(context.packageManager).addActivityIfNotPresent(launcher)
-    shadowOf(context.packageManager).addIntentFilterForActivity(
-      launcher,
-      IntentFilter(Intent.ACTION_MAIN).apply {
-        addCategory(Intent.CATEGORY_LAUNCHER)
-      }
-    )
+    lifecycle = appInBackground(context)
     AgentNotifications.clear(context)
     AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
     AgentNotifications.setThreadOnScreen("/threads/environment/thread")

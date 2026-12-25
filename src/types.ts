@@ -25,6 +25,8 @@ export type ProviderEvent =
   /** Subscription credits one model request used, for providers that bill in credits. */
   | { type: 'credits'; credits: number }
   | { type: 'quota'; quota: Quota }
+  /** The image a `generateImage` request made. */
+  | { type: 'image'; data: Buffer }
   | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number; unavailable?: 'launch' | 'crash' }
   | { type: 'done' };
 export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
@@ -39,9 +41,11 @@ export type RunRequest = {
   images?: readonly PromptImage[];
   /** Where the session saved `images`, for CLIs that take files. */
   imagePaths?: readonly string[];
+  /** Only make one image: no Quotient tools and no web. */
+  generateImage?: true;
   mcpUrl: string; mcpToken: string; role: 'orchestrator' | 'worker'; signal: AbortSignal;
 };
-export type ProviderCapabilities = { canOrchestrate: boolean; nativeFiles: boolean; nativeSubagents: boolean; compact: boolean; image: boolean; audio: boolean; embeddedContext: boolean; webSearch: boolean };
+export type ProviderCapabilities = { canOrchestrate: boolean; nativeFiles: boolean; nativeSubagents: boolean; compact: boolean; image: boolean; audio: boolean; embeddedContext: boolean; webSearch: boolean; generatesImages?: boolean };
 export interface Provider {
   readonly capabilities: ProviderCapabilities;
   listModels?(): Promise<Array<{ model: string; name: string; relative_cost?: number; creditMultiplier?: number }>>;

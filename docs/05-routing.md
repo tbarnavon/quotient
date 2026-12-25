@@ -12,7 +12,7 @@ The orchestrator considers delegation when one of these applies (examples below 
 |---|---|---|
 | 1 | **Quota balancing** | Orchestrator's subscription above **90%** of its window (configurable) → shift work to a subscription with room left |
 | 2 | **Cheaper model is enough** | Task a cheaper model can handle (e.g. Sonnet), large vs. its brief, verifiable ("implement feature + tests") → **full delegation to Sonnet**, with escalation |
-| 3 | **Missing capability** | Image generation, a model clearly better at X per the approved [model cheat sheet](14-model-cheat-sheet.md) |
+| 3 | **Missing capability** | A model clearly better at X per the approved [model cheat sheet](14-model-cheat-sheet.md). Making an image needs no worker: every model has [`generate_image`](04-execution-model.md) |
 | 4 | **Second opinion** | Cross-family review of code or a plan |
 | 5 | **Explicit request** | "Ask Gemini to…" |
 

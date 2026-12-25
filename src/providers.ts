@@ -5,6 +5,7 @@ import { cliToolMs } from './http.js';
 import type { SessionLaunch, SessionRuntime } from './sessions.js';
 import { capture, lines, ProcessFailure } from './process.js';
 import { HttpError } from './http.js';
+import { clearGeneratedImages, readGeneratedImage } from './images.js';
 import { providerLimit } from './provider-limits.js';
 import { ownToolName } from './worker-view.js';
 import { emptyUsage, type ExecOutput, type Provider, type ProviderEvent, type RunRequest, type Usage, type Quota } from './types.js';
@@ -147,14 +148,16 @@ export function codexArgs(r: RunRequest): string[] {
     'features.shell_tool=false', 'features.unified_exec=false', 'features.shell_snapshot=false',
     'features.multi_agent=false', 'features.multi_agent_v2=false', 'features.hooks=false',
     'features.apps=false', 'features.plugins=false', 'features.browser_use=false', 'features.goals=false',
-    'features.code_mode=false', 'features.request_permissions_tool=false', 'web_search="live"',
+    'features.code_mode=false', 'features.request_permissions_tool=false',
+    // An image made in a normal session would stay in the CLI's home, where nobody finds it; generate_image collects it.
+    `features.image_generation=${Boolean(r.generateImage)}`, `web_search="${r.generateImage ? 'disabled' : 'live'}"`,
     'approval_policy="never"', 'sandbox_mode="read-only"',
     'forced_login_method="chatgpt"', 'cli_auth_credentials_store="file"', 'check_for_update_on_startup=false',
-    `mcp_servers.quotient.url=${JSON.stringify(new URL('/codex-tools', r.mcpUrl).href)}`,
+    ...(r.generateImage ? [] : [`mcp_servers.quotient.url=${JSON.stringify(new URL('/codex-tools', r.mcpUrl).href)}`,
     'mcp_servers.quotient.bearer_token_env_var="QUOTIENT_MCP_TOKEN"',
     'mcp_servers.quotient.required=true', `mcp_servers.quotient.tool_timeout_sec=${cliToolMs / 1000}`,
     // Codex refuses tools it would ask about when approvals are off. Quotient checks and asks for its own tools.
-    'mcp_servers.quotient.default_tools_approval_mode="approve"',
+    'mcp_servers.quotient.default_tools_approval_mode="approve"']),
   ];
   return ['exec', ...(r.sessionId ? ['resume'] : []), ...(r.imagePaths ?? []).map(path => `--image=${path}`), '--ignore-user-config', '--ignore-rules', '--strict-config', '--json', '--skip-git-repo-check', '--model', r.model, ...configs.flatMap(c => ['-c', c]), ...(r.sessionId ? [r.sessionId] : []), '-'];
 }
@@ -164,7 +167,7 @@ export function processFailure(error: unknown, started: boolean): { unavailable?
   return started || error instanceof HttpError ? {} : { unavailable: 'launch' };
 }
 export class CliProvider implements Provider {
-  get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true }; }
+  get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true, generatesImages: this.name === 'codex' }; }
   constructor(readonly name: 'claude' | 'codex', private command: string = name, private sessions?: SessionRuntime, private accounts: Config['accounts'] = [], private defaultHome?: string) {}
   async auth(accountId?: string): Promise<{ loggedIn: boolean; detail: string; account?: string; plan?: string }> {
     const account = accountId ? this.accounts.find(a => a.id === accountId && a.provider === this.name) : undefined;
@@ -192,6 +195,7 @@ export class CliProvider implements Provider {
     let launch: SessionLaunch | undefined;
     try {
       launch = await this.sessions.prepare({ ...r, provider: this.name }, this.command, this.name === 'claude' ? claudeArgs : codexArgs);
+      if (r.generateImage) await clearGeneratedImages(launch.home);
       for await (const line of lines(launch.command, launch.args, { cwd: r.cwd, env: launch.env, signal: r.signal }, prompt)) {
         let parsed: Json;
         try { parsed = JSON.parse(line); } catch { throw new Error('Provider emitted invalid JSON'); }
@@ -215,6 +219,10 @@ export class CliProvider implements Provider {
           }
         }
       }
+      if (r.generateImage && done && !codexTurnFailed) {
+        const data = await readGeneratedImage(launch.home);
+        if (data) yield { type: 'image', data };
+      }
       if (!done) yield { type: 'error', message: 'Provider exited without a terminal result', unavailable: 'crash' };
     } catch (e) {
       if (r.signal.aborted) throw e;
@@ -222,6 +230,7 @@ export class CliProvider implements Provider {
       const message = e instanceof Error ? e.message : String(e);
       yield { type: 'error', message: r.mcpToken ? message.replaceAll(r.mcpToken, '[redacted]') : message, ...providerLimit(message), ...processFailure(e, Boolean(launch)) };
     } finally {
+      if (r.generateImage && launch) await clearGeneratedImages(launch.home).catch(() => undefined);
       await launch?.finish?.().catch(error => console.error(`Could not save the refreshed ${this.name} login: ${error instanceof Error ? error.message : String(error)}`));
     }
   }

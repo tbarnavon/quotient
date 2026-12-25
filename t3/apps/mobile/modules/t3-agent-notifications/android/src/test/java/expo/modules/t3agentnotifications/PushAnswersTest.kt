@@ -51,6 +51,7 @@ class PushAnswersTest {
   @Before
   fun setUp() {
     shadowOf(manager).setNotificationsEnabled(true)
+    appInBackground(context)
     AgentNotifications.configurePrivatePush(context, "environment", null)
     AgentNotifications.configurePrivatePush(context, "environment", "quotient")
   }
