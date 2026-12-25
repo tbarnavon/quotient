@@ -13,7 +13,7 @@ import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestra
 import { updateUsageData, usageData } from './usage-data.js';
 import { usageDashboard, usageDayMs, usageRecords } from './usage-dashboard.js';
 import { executionProvider } from './config.js';
-import { NativeAuth, nativeAuthRequest } from './native-auth.js';
+import { NativeAuth, nativeAuthRequest, nativeInstance } from './native-auth.js';
 import { githubAuthAction, type GitHubAuth } from './github.js';
 
 const attachedImages = {
@@ -121,18 +121,21 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         res.setHeader('Cache-Control', 'no-store');
         const provider = executionProvider.parse(login[1]);
         const input = nativeAuthRequest.parse(await body(req));
-        const state = await nativeAuth.handle(provider, input);
-        if (input.action === 'status' && state.phase === 'succeeded') engine.invalidateNativeModelDiscovery(provider);
+        const account = engine.nativeAccount(provider, input.instance);
+        const state = await nativeAuth.handle(provider, input, account);
+        if (input.action === 'status' && state.phase === 'succeeded') engine.invalidateNativeModelDiscovery(provider, account?.id);
+        if (input.action === 'logout') engine.signedOut(provider, account!.id);
         return json(res, 200, state);
       }
       if (req.method === 'POST' && req.url === '/settings/native-provider') {
-        const { provider, model, readUsage } = z.object({
+        const { provider, model, readUsage, instance } = z.object({
           provider: executionProvider, model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/).optional(),
-          readUsage: z.boolean().optional(),
+          readUsage: z.boolean().optional(), instance: nativeInstance.optional(),
         }).strict().parse(await body(req));
-        if (readUsage) void engine.refreshNativeLimits(provider);
-        await engine.registerNativeProvider(provider, model, provider === 'qoder' ? 100 : 2_500);
-        return json(res, 200, engine.catalog());
+        const account = engine.nativeAccount(provider, instance)?.id;
+        if (readUsage) void engine.refreshNativeLimits(provider, account);
+        await engine.registerNativeProvider(provider, model, provider === 'qoder' ? 100 : 2_500, account);
+        return json(res, 200, { ...engine.catalog(), ...(instance ? { instance: engine.instanceModels(provider, account) } : {}) });
       }
       if (req.url === '/settings/values') {
         res.setHeader('Cache-Control', 'no-store');

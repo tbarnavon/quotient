@@ -336,6 +336,8 @@ export const ServerProvider = Schema.Struct({
   installedVersion: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   status: ServerProviderState,
   auth: ServerProviderAuth,
+  /** When an account last signed in here. Usage limits hit before that may be another account's. */
+  signedInAt: Schema.optionalKey(IsoDateTime),
   checkedAt: IsoDateTime,
   message: Schema.optional(TrimmedNonEmptyString),
   availability: Schema.optional(ServerProviderAvailability),

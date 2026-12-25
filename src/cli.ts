@@ -122,7 +122,7 @@ async function main(): Promise<void> {
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
     const engine = new Orchestrator(config, store, providers(config, sessions, usageLookup), new SpawnerClient(config.spawner.url, secret('QUOTIENT_SPAWNER_TOKEN')), `${url}/tools`);
     engine.remote = new RemoteEnvironments(store, join(config.data_dir, 'link'), engine);
-    const nativeAuth = new NativeAuth(config, (provider, fresh) => engine.loggedIn(provider, fresh));
+    const nativeAuth = new NativeAuth(config, (provider, fresh, account) => engine.loggedIn(provider, fresh, account), (provider, account) => engine.signedIn(provider, account));
     const githubAuth = new GitHubAuth();
     const server = apiServer(engine, token, usageLookup, nativeAuth, githubAuth);
     await listen(server, config.server.port, config.server.host);

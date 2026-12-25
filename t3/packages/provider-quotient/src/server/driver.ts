@@ -130,6 +130,17 @@ const Catalog = Schema.Struct({
       orchestrator_modes: Schema.optional(Schema.Array(Schema.Literals(["efficient", "fast"]))),
     }),
   ),
+  /** The login of the entry that asked, and the models it can use. */
+  instance: Schema.optionalKey(
+    Schema.Struct({
+      account: Schema.NullOr(Schema.String),
+      models: Schema.Array(Schema.String),
+    }),
+  ),
+  /** The email of each subscription's login, where its files say. */
+  emails: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** Milliseconds of each subscription's last sign-in since the core started. */
+  signedInAt: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
   quotas: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -285,6 +296,7 @@ export const QuotientCapabilities = {
   },
   turns: {
     ...AcpProviderCapabilities.turns,
+    supportsNativeResume: true,
     supportsActiveSteering: true,
     supportsSteeringByInterruptRestart: false,
   },
@@ -354,7 +366,7 @@ export function quotientUsageLimits(
     windows.push({
       id: `${quota.subscription}/${quota.window}`,
       kind,
-      label: account ? `${label} · ${account}` : label,
+      label: account ? `${label} · ${data.emails?.[quota.subscription] ?? account}` : label,
       usedPercent: refilled ? 0 : (quota.percent ?? 0),
       modelIds,
       ...(quota.resetsAt !== null && !refilled
@@ -401,6 +413,8 @@ export function quotientRuntimeInput(runtime: AcpAdapterRuntimeInput) {
   };
 }
 
+const RESUME_PROMPT = "Continue where you left off.";
+
 export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "makeRuntime"> {
   return {
     driver,
@@ -420,9 +434,10 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
           })
           .pipe(Effect.as(undefined)),
     },
+    resumePrompt: RESUME_PROMPT,
     promptMeta: ({ message, inlineContextLength, restartContinuationOfRunId }) =>
       restartContinuationOfRunId !== undefined ||
-      message.text.slice(inlineContextLength ?? 0).trim() === "Continue where you left off."
+      message.text.slice(inlineContextLength ?? 0).trim() === RESUME_PROMPT
         ? { "quotient/resumeRun": true }
         : undefined,
     sessionModeForPolicy: (policy) =>
@@ -517,6 +532,7 @@ const catalog = Effect.fn("QuotientDriver.catalog")(
     config: QuotientSettings,
     registration?: {
       readonly provider: QuotientNativeProvider["provider"];
+      readonly instance: ProviderInstanceId;
       readonly model?: string;
       readonly readUsage?: boolean;
     },
@@ -554,6 +570,7 @@ const { instanceId: _nativeAuthInstanceId, ...nativeAuthFields } = ProviderAuthS
 const NativeAuthState = Schema.Struct({
   ...nativeAuthFields,
   signedIn: Schema.optionalKey(Schema.Boolean),
+  email: Schema.optionalKey(Schema.String),
 });
 
 const nativeAuthRequest = Effect.fn("QuotientDriver.nativeAuthRequest")(
@@ -562,7 +579,7 @@ const nativeAuthRequest = Effect.fn("QuotientDriver.nativeAuthRequest")(
     native: QuotientNativeProvider,
     instanceId: ProviderInstanceId,
     input: {
-      readonly action: "status" | "start" | "complete" | "cancel";
+      readonly action: "status" | "start" | "complete" | "cancel" | "logout";
       readonly owner: string;
       readonly flowId?: string;
       readonly code?: string;
@@ -577,7 +594,7 @@ const nativeAuthRequest = Effect.fn("QuotientDriver.nativeAuthRequest")(
         `${url}/settings/native-auth/${native.provider}`,
       ).pipe(
         HttpClientRequest.setHeader("Authorization", `Bearer ${token}`),
-        HttpClientRequest.bodyJson(input),
+        HttpClientRequest.bodyJson({ ...input, instance: instanceId }),
       );
       return yield* HttpClient.execute(request).pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -622,7 +639,11 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     : decodeSettings(input.config);
   const nativeModel = native ? decodeNativeSettings(input.config).model : undefined;
   const registration = native
-    ? { provider: native.provider, ...(nativeModel ? { model: nativeModel } : {}) }
+    ? {
+        provider: native.provider,
+        instance: instanceId,
+        ...(nativeModel ? { model: nativeModel } : {}),
+      }
     : undefined;
   const identity = defaultProviderContinuationIdentity({ driverKind: driver, instanceId });
   const snapshot = (
@@ -630,17 +651,45 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     data?: typeof Catalog.Type,
     message?: string,
     usageAccess = false,
-    signedIn?: boolean,
+    login?: typeof NativeAuthState.Type,
   ): ServerProvider => {
+    const signedIn = login?.signedIn;
     const available = (data?.models ?? []).filter((model) => model.can_orchestrate);
     const visible = available.filter((model) =>
-      native ? model.provider === native.provider : model.id === ORCHESTRATOR,
+      native
+        ? model.provider === native.provider &&
+          (data?.instance?.models.includes(model.id) ?? true)
+        : model.id === ORCHESTRATOR,
     );
     const defaultModel =
       visible.find((model) => nativeModel && model.model === nativeModel) ?? visible[0];
     const direct = available.filter((model) => model.id !== ORCHESTRATOR);
-    const modelName = (model: (typeof available)[number]) =>
-      model.name ?? (model.account ? `${model.id} (${model.account})` : model.id);
+    const account = data?.instance?.account;
+    const coordinators = (data?.models ?? [])
+      .filter(
+        (model) =>
+          model.id === data?.orchestratorModel || model.id === data?.backupOrchestratorModel,
+      )
+      .map((model) => model.provider);
+    // Sign-ins that can lift a limit of these chats: of this login, or of any account the
+    // Orchestrator can move to.
+    const signedInAt = Math.max(
+      0,
+      ...Object.entries(data?.signedInAt ?? {}).flatMap(([subscription, at]) =>
+        (
+          native
+            ? subscription === (account ? `${native.provider}/${account}` : native.provider)
+            : coordinators.includes(subscription.split("/")[0]!)
+        )
+          ? [at]
+          : [],
+      ),
+    );
+    const modelName = (model: (typeof available)[number]) => {
+      if (!model.account || native) return model.name ?? model.id;
+      const owner = data?.emails?.[`${model.provider}/${model.account}`] ?? model.account;
+      return `${model.name ?? model.id} (${owner})`;
+    };
     return {
       instanceId,
       driver,
@@ -653,8 +702,13 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       status: !enabled ? "disabled" : data && !message ? "ready" : "error",
       auth: {
         status: signedIn === undefined ? "unknown" : signedIn ? "authenticated" : "unauthenticated",
-        ...(native ? { canLogout: false } : {}),
+        ...(signedIn && login?.email ? { email: login.email } : {}),
+        // The first entry has the core's own login, which the Orchestrator uses too.
+        ...(native ? { canLogout: signedIn === true && account != null } : {}),
       },
+      ...(signedInAt > 0
+        ? { signedInAt: DateTime.formatIso(DateTime.makeUnsafe(signedInAt)) }
+        : {}),
       checkedAt,
       ...(message ? { message } : {}),
       supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
@@ -734,7 +788,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
                 owner: "",
               }).pipe(Effect.option)
             : Option.none();
-          const signedIn = Option.getOrUndefined(login)?.signedIn;
+          const loginState = Option.getOrUndefined(login);
           const value = yield* catalog(
             config,
             registration &&
@@ -745,14 +799,14 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           ).pipe(
             Effect.map((data) => {
               lastCatalog = data;
-              return snapshot(checkedAt, data, undefined, usageAccess, signedIn);
+              return snapshot(checkedAt, data, undefined, usageAccess, loginState);
             }),
             Effect.orElseSucceed(() => {
               const message = native
                 ? `Could not refresh ${native.label} from the Quotient core`
                 : "Quotient core is unavailable or its connection is invalid";
               // Keep a previously discovered list during a transient core or provider failure.
-              return snapshot(checkedAt, lastCatalog, message, usageAccess, signedIn);
+              return snapshot(checkedAt, lastCatalog, message, usageAccess, loginState);
             }),
           );
           yield* SubscriptionRef.set(current, value);
@@ -766,7 +820,9 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     yield* Effect.forever(
       Effect.suspend(() => {
         const pending = lastCatalog?.pendingNativeModels;
-        const waiting = pending?.some((provider) => !native || provider === native.provider);
+        const waiting = pending?.some(
+          (subscription) => !native || subscription.split("/")[0] === native.provider,
+        );
         return Effect.sleep(waiting ? "2 seconds" : "1 minute").pipe(Effect.andThen(refresh));
       }),
     ).pipe(Effect.forkScoped);
@@ -777,7 +833,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           instanceId,
           credentialBinding: {
             owner: "provider",
-            key: `quotient:${config.connectionFile}:${native.provider}`,
+            key: `quotient:${config.connectionFile}:${native.provider}:${instanceId}`,
           },
           defaultMethodId: "subscription",
           methods: Effect.succeed([
@@ -838,12 +894,19 @@ const create = Effect.fn("QuotientDriver.create")(function* (
               });
             yield* refresh;
           }),
-          logout: Effect.fail(
-            new ProviderSetupError({
-              instanceId,
-              operation: "logout",
-              detail: "Sign out using the provider CLI on the Quotient core server.",
-            }),
+          logout: Effect.suspend(() =>
+            lastCatalog?.instance?.account == null
+              ? Effect.fail(
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "logout",
+                    detail: "Sign out using the provider CLI on the Quotient core server.",
+                  }),
+                )
+              : nativeAuthRequest(config, native, instanceId, { action: "logout", owner: "" }).pipe(
+                  Effect.andThen(refresh),
+                  Effect.asVoid,
+                ),
           ),
         })
       : undefined;

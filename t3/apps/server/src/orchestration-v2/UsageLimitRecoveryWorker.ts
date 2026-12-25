@@ -1,10 +1,12 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -38,9 +40,25 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
+  const providers = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  // A new sign-in can bring an account with room, so its chats need not wait for the reset.
+  let signIns: ReadonlyMap<string, string> = new Map();
+  const readSignIns = Effect.gen(function* () {
+    if (!providers) return;
+    const next = new Map<string, string>();
+    for (const provider of yield* providers.getProviders) {
+      if (provider.signedInAt !== undefined) next.set(provider.instanceId, provider.signedInAt);
+    }
+    const changed = [...next].some(([id, at]) => signIns.get(id) !== at);
+    signIns = next;
+    if (changed) yield* due.invalidate;
+  });
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
+    yield* readSignIns;
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
@@ -48,6 +66,7 @@ const makeSweep = Effect.gen(function* () {
       now,
       autoResume: anyAutoResume(preferences),
       snooze: preferences.snoozeLimitedThreads,
+      includePendingResumes: signIns.size > 0,
     });
     let acted = false;
     for (const thread of candidates) {
@@ -56,6 +75,7 @@ const makeSweep = Effect.gen(function* () {
         autoResumesLimitedThreads(preferences, thread.projectId),
         nowMs,
         preferences.snoozeLimitedThreads,
+        signIns.get(thread.providerInstanceId),
       );
       if (command === null) continue;
       acted = true;

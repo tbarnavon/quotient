@@ -35,11 +35,29 @@ export function anyAutoResume(settings: AutoResumeSettings): boolean {
   );
 }
 
+/** Whether an account signed in after a run hit its limit. That run's limit may be another account's. */
+export function signedInSince(signedInAt: string | undefined, failedAt: DateTime.Utc): boolean {
+  return signedInAt !== undefined && Date.parse(signedInAt) > DateTime.toEpochMillis(failedAt);
+}
+
+/** Whether a snooze still holds. One that only waits for the limit's reset ends with the limit. */
+export function snoozedPast(
+  snoozedUntil: DateTime.Utc | null | undefined,
+  nowMs: number,
+  lifted: { readonly snooze?: boolean | undefined; readonly resetAt: string } | null,
+): boolean {
+  if (snoozedUntil == null) return false;
+  const untilMs = DateTime.toEpochMillis(snoozedUntil);
+  if (lifted?.snooze === true && untilMs === Date.parse(lifted.resetAt)) return false;
+  return untilMs > nowMs;
+}
+
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
   snooze = false,
+  signedInAt?: string,
 ): OrchestrationV2Command | null {
   if (
     thread.status !== "failed" ||
@@ -75,13 +93,16 @@ export function limitRecoveryCommand(
       },
     };
   }
+  const early =
+    resetMs > nowMs && signedInSince(signedInAt, thread.latestRunCompletedAt ?? thread.updatedAt);
   if (
     !recovery.autoResume ||
-    resetMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
+    (resetMs > nowMs && !early) ||
+    snoozedPast(thread.snoozedUntil, nowMs, early ? recovery : null)
   )
     return null;
-  const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
+  // Its own identity, so a refused early attempt leaves the one at the reset free to run.
+  const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}${early ? `:${signedInAt}` : ""}`;
   return {
     type: "message.dispatch",
     commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
@@ -91,6 +112,7 @@ export function limitRecoveryCommand(
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
+    ...(early ? { usageLimitSignedInAt: signedInAt! } : {}),
     text: "Continue where you left off.",
     attachments: [],
     dispatchMode: { type: "start_immediately" },

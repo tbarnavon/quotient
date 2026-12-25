@@ -513,6 +513,8 @@ export interface AcpAdapterFlavor {
   readonly promptMeta?: (
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
   ) => EffectAcpSchema.PromptRequest["_meta"];
+  /** Sent when the user resumes a stopped turn without a message; absent when the agent cannot. */
+  readonly resumePrompt?: string;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
@@ -13910,6 +13912,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
           ),
           startTurn,
+          ...(flavor.resumePrompt === undefined
+            ? {}
+            : {
+                resumeTurn: (turnInput: ProviderAdapter.ProviderAdapterResumeTurnInput) => {
+                  const resumed = ProviderAdapter.resumeTurnInput(turnInput);
+                  return startTurn({
+                    ...resumed,
+                    message: { ...resumed.message, text: flavor.resumePrompt! },
+                  });
+                },
+              }),
           ...(compactsContext
             ? {
                 compactThread: Effect.fn("AcpAdapter.compactThread")(function* (

@@ -57,10 +57,11 @@ test('creates a writable private Codex home before launching device sign-in', { 
   const root = await mkdtemp(join(tmpdir(), 'quotient-codex-login-test-'));
   const credentialHome = join(root, 'credentials');
   const binary = join(root, 'codex');
+  const signedIn: string[] = [];
   const auth = new NativeAuth(configSchema.parse({
     workspace_roots: [root],
     sessions: { codex_binary: binary, credential_home: credentialHome },
-  }));
+  }), undefined, provider => signedIn.push(provider));
   try {
     await mkdir(credentialHome);
     // The core may drop privileges before running Codex.
@@ -80,6 +81,14 @@ printf '%s' '{"auth_mode":"chatgpt","tokens":{"access_token":"fixture","refresh_
       status = await auth.handle('codex', { action: 'status', owner });
     }
     assert.equal(status.phase, 'succeeded', status.message ?? undefined);
+    assert.deepEqual(signedIn, ['codex']);
+    const account = { id: 'second', credential_home: join(credentialHome, '.quotient-accounts/second') };
+    const missing = await auth.handle('codex', { action: 'status', owner: '' }, account);
+    assert.ok('signedIn' in missing && !missing.signedIn);
+    await auth.handle('codex', { action: 'start', owner }, account);
+    for (let attempt = 0; attempt < 100 && signedIn.length < 2; attempt++) await delay(10);
+    const second = await auth.handle('codex', { action: 'status', owner: '' }, account);
+    assert.ok('signedIn' in second && second.signedIn);
     const saved = await auth.handle('codex', { action: 'status', owner: '' });
     assert.ok('signedIn' in saved && saved.signedIn);
   } finally {

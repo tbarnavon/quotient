@@ -83,8 +83,8 @@ async function copyState(source: string, home: string, names: string[]) {
   }
 }
 
-export async function discoverNativeModels(config: Config, provider: Model['provider']): Promise<DiscoveredModel[]> {
-  const { credential_home, codex_binary, qoder_entry } = config.sessions;
+export async function discoverNativeModels(config: Config, provider: Model['provider'], credential_home = config.sessions.credential_home): Promise<DiscoveredModel[]> {
+  const { codex_binary, qoder_entry } = config.sessions;
   if (provider === 'kimi') return (await kimiSessionConfig(credential_home)).models;
   if (provider === 'claude') await claudeLogins.fresh(credential_home);
   const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-models-'));
@@ -212,8 +212,8 @@ export function parseCodexLimits(data: unknown, now = Date.now()): Quota[] {
   });
 }
 
-export async function discoverNativeLimits(config: Config, provider: 'claude' | 'codex'): Promise<Quota[]> {
-  const { credential_home, codex_binary } = config.sessions;
+export async function discoverNativeLimits(config: Config, provider: 'claude' | 'codex', credential_home = config.sessions.credential_home): Promise<Quota[]> {
+  const { codex_binary } = config.sessions;
   const credential = provider === 'claude' ? '.claude/.credentials.json' : '.codex/auth.json';
   if (!(await lstat(join(credential_home, credential)).catch(() => undefined))?.isFile()) return [];
   if (provider === 'claude') await claudeLogins.fresh(credential_home);

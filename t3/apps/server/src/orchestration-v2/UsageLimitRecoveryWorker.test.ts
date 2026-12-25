@@ -27,6 +27,7 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -222,6 +223,41 @@ describe("auto-resume by project", () => {
   });
 });
 
+describe("limitRecoveryCommand after a new sign-in", () => {
+  const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+  const resetAt = at(nowMs + HOUR_MS);
+  const armed = (autoResume: boolean, snoozedUntil?: string) => ({
+    ...failedThread(HOUR_MS, -HOUR_MS),
+    limitRecovery: {
+      runId: RunId.make("run:limited"),
+      resetAt,
+      autoResume,
+      snooze: snoozedUntil !== undefined,
+    },
+    snoozedUntil: snoozedUntil === undefined ? null : DateTime.makeUnsafe(snoozedUntil),
+  });
+  const after = at(nowMs - 1);
+
+  it("resumes before the reset only when the account signed in after the failure", () => {
+    assert.equal(
+      limitRecoveryCommand(armed(true), true, nowMs, false, after)?.type,
+      "message.dispatch",
+    );
+    assert.isNull(limitRecoveryCommand(armed(true), true, nowMs, false, at(nowMs - 2 * HOUR_MS)));
+    assert.isNull(limitRecoveryCommand(armed(true), true, nowMs, false));
+    assert.isNull(limitRecoveryCommand(armed(false), true, nowMs, false, after));
+  });
+
+  it("lifts the snooze that waits for the reset and keeps a longer one", () => {
+    assert.equal(
+      limitRecoveryCommand(armed(true, resetAt), true, nowMs, true, after)?.type,
+      "message.dispatch",
+    );
+    const longer = armed(true, at(nowMs + 5 * HOUR_MS));
+    assert.isNull(limitRecoveryCommand(longer, true, nowMs, true, after));
+  });
+});
+
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {
     const thread = failedThread(5 * 24 * HOUR_MS, 4 * 24 * HOUR_MS);
@@ -239,6 +275,7 @@ describe("limitRecoveryCommand arming", () => {
     { cancel: "after its limit", cancelStatus: "failed", resumed: false },
     { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
     { cancel: "never", cancelStatus: null, resumed: true },
+    { cancel: "never, but an account signs in", cancelStatus: null, resumed: true },
   ] as const)(
     "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
     ({ cancel, cancelStatus, resumed }) =>
@@ -258,6 +295,7 @@ describe("limitRecoveryCommand arming", () => {
           turns,
           onInterrupt: () => Effect.suspend(() => limitInFlight),
         });
+        let signedInAt: string | undefined;
         const sweeps = new Map<string, Effect.Effect<void>>();
         const base = McpToolkitSupport.makeMcpTestBaseLayer({
           prefix: "t3-task-cancel-usage-limit-",
@@ -285,6 +323,26 @@ describe("limitRecoveryCommand arming", () => {
                     const context = yield* Effect.context<R>();
                     sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
                   }),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.sync(() => [
+                  {
+                    instanceId,
+                    driver,
+                    enabled: true,
+                    installed: true,
+                    version: null,
+                    status: "ready" as const,
+                    auth: { status: "authenticated" as const },
+                    checkedAt: "2026-07-01T09:00:00.000Z",
+                    models: [],
+                    slashCommands: [],
+                    skills: [],
+                    ...(signedInAt === undefined ? {} : { signedInAt }),
+                  },
+                ]),
               }),
             ),
           ),
@@ -458,7 +516,14 @@ describe("limitRecoveryCommand arming", () => {
             assert.lengthOf(turns, 2);
           }
           assert.equal(cancelled, cancelStatus);
-          if (cancel !== "never") yield* TestClock.adjust("1 minute");
+          if (cancel === "never, but an account signs in") {
+            // The sign-in that hit the limit says nothing about it; only a later one does.
+            signedInAt = DateTime.formatIso(DateTime.subtract(now, { seconds: 1 }));
+            yield* sweep;
+            assert.lengthOf(turns, 2);
+            yield* TestClock.adjust("2 seconds");
+            signedInAt = DateTime.formatIso(DateTime.add(now, { seconds: 1 }));
+          } else if (cancel !== "never") yield* TestClock.adjust("1 minute");
           yield* sweep;
           const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
           assert.deepEqual(

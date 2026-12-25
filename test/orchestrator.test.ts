@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { configSchema } from '../src/config.js';
@@ -370,6 +370,22 @@ test('scratch chats are isolated, persistent and need no git repository', async 
   await assert.rejects(s.engine.createChat('/'), /outside/);
 });
 
+test('a "No project" folder made by the client opens as a scratch chat', async t => {
+  const s = setup(t, async function* () { yield { type: 'done' }; });
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'quotient-scratch-'))); t.after(() => rmSync(base, { recursive: true, force: true }));
+  // Beside the workspace roots, as /scratch is beside /projects in the containers.
+  const scratch = join(base, 'scratch'), folder = join(scratch, '2026-12-25-test'), link = join(base, 'link');
+  mkdirSync(folder, { recursive: true }); mkdirSync(join(base, 'scratch-other')); symlinkSync(scratch, link);
+  s.engine.config.scratch_root = scratch;
+  const chat = await s.engine.createChat(folder);
+  assert.equal(chat.workspace, folder); assert.equal(chat.workspace_kind, 'scratch');
+  assert.equal(await s.engine.turn(chat.id, 'hello', () => {}), 'ok');
+  assert.equal((await s.engine.createChat(join(link, '2026-12-25-test'))).workspace, folder);
+  assert.equal((await s.engine.createChat(s.chat.workspace)).workspace_kind, 'project');
+  for (const path of [scratch, base, join(base, 'scratch-other')]) await assert.rejects(s.engine.createChat(path), /outside/);
+  await assert.rejects(s.engine.runRemote({ project: folder, model: 'claude-opus', title: 'x', brief: 'x' }, () => {}), /outside/);
+});
+
 test('worker messages run at turn boundaries with stable identity, session and accounting', async t => {
   let s: ReturnType<typeof setup>; const ready = deferred(), release = deferred(); let workerCalls = 0; let identity = '';
   s = setup(t, async function* (r) {
@@ -415,11 +431,23 @@ test('provider accounts isolate quota gates, usage and incompatible native resum
   });
   s.engine.config.accounts.push({ id: 'second', provider: 'claude', credential_home: '/second' });
   s.engine.config.models.push({ ...s.engine.config.models[0], id: 'second-model', account: 'second' });
+  s.engine.setBackupOrchestratorModel(null);
   s.store.quota({ subscription: 'claude', window: 'five_hour', percent: 100, resetsAt: Date.now() + 100000, limited: true, source: 'cli' });
   assert.equal(await s.engine.turn(s.chat.id, 'one', () => {}), 'ok');
   s.engine.config.orchestrator.model = 'second-model';
   assert.equal(await s.engine.turn(s.chat.id, 'two', () => {}), 'ok');
   assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE account='second'").get()!.n, 3);
+});
+
+test('signing in with another account forgets the limits of the last one', async t => {
+  const s = setup(t, async function* () { yield { type: 'done' }; });
+  const limit = (subscription: string, window: string) =>
+    s.store.quota({ subscription, window, percent: 100, resetsAt: Date.now() + 100000, limited: true, source: 'cli' });
+  limit('claude', 'five_hour'); limit('claude', 'unknown'); limit('claude/work', 'five_hour'); limit('codex', 'five_hour');
+  s.engine.signedIn('claude');
+  assert.deepEqual(s.store.quotas().filter(q => q.limited).map(q => q.subscription).sort(), ['claude/work', 'codex']);
+  assert.ok(s.engine.catalog().signedInAt.claude);
+  assert.equal(await s.engine.turn(s.chat.id, 'one', () => {}), 'ok');
 });
 
 test('Efficient stays serial with parallelism enabled, and selecting a model disables delegation', async t => {

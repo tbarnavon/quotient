@@ -5,10 +5,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import {
-  OrchestrationV2TurnItemJson,
   DEFAULT_SERVER_SETTINGS,
+  OrchestrationV2TurnItemJson,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunAttemptId,
+  RunId,
   TextGenerationError,
   UsageDay,
 } from "@t3tools/contracts";
@@ -66,8 +68,12 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     orchestratorModes: ["efficient"] as readonly ("efficient" | "fast")[],
     orchestratorModel: undefined as string | undefined,
     backupModel: undefined as string | null | undefined,
-    registration: undefined as { provider: string; model?: string } | undefined,
+    registration: undefined as { provider: string; instance: string; model?: string } | undefined,
     nativeAuthAction: undefined as string | undefined,
+    nativeAuthInstance: undefined as string | undefined,
+    /** The account and email of a signed-in entry, as the core reports them. */
+    nativeLogin: undefined as { account: string | null; email: string } | undefined,
+    signedInAt: undefined as Record<string, number> | undefined,
     usageWindow: undefined as { from: number; to: number } | undefined,
     environmentChanges: [] as unknown[],
     /** How the core answers `/settings/environments`; without one it has no such route. */
@@ -152,8 +158,10 @@ const core = Effect.fn("QuotientTest.core")(function* () {
       });
       request.on("end", () => {
         if (request.url === "/settings/native-auth/qoder") {
-          const { action, owner } = JSON.parse(body);
+          const { action, owner, instance } = JSON.parse(body);
           state.nativeAuthAction = action;
+          state.nativeAuthInstance = instance;
+          if (action === "logout") state.nativeLogin = undefined;
           const waiting = owner !== "" && action !== "cancel";
           const url = "https://qoder.com/device/selectAccounts";
           response.end(
@@ -166,7 +174,8 @@ const core = Effect.fn("QuotientTest.core")(function* () {
               interaction: waiting
                 ? { type: "browser", id: "core-fixture-flow", url, requiresConsent: false }
                 : null,
-              signedIn: false,
+              signedIn: state.nativeLogin !== undefined,
+              ...(state.nativeLogin ? { email: state.nativeLogin.email } : {}),
             }),
           );
           return;
@@ -229,12 +238,30 @@ const core = Effect.fn("QuotientTest.core")(function* () {
                   },
                 ]
               : []),
+            ...(state.nativeLogin
+              ? [
+                  {
+                    id: "second-model",
+                    name: "Second",
+                    provider: "qoder",
+                    account: "second",
+                    can_orchestrate: true,
+                  },
+                ]
+              : []),
             ...(state.orchestratorModel
               ? [{ ...model, id: "another-model", account: "secondary" }]
               : []),
             { ...model, id: "worker-only", can_orchestrate: false },
           ],
           quotas: [quota],
+          ...(state.signedInAt ? { signedInAt: state.signedInAt } : {}),
+          ...(state.nativeLogin
+            ? {
+                instance: { account: state.nativeLogin.account, models: ["second-model"] },
+                emails: { "qoder/second": state.nativeLogin.email },
+              }
+            : {}),
         }),
       );
     }
@@ -297,7 +324,11 @@ it.effect("adds a standalone adapter through the core and lists only its models"
         config: { ...driver.defaultConfig(), model: "Efficient" },
       })
       .pipe(Effect.provideService(HostProcess.Environment, launcherEnv));
-    expect(state.registration).toEqual({ provider: "qoder", model: "Efficient" });
+    expect(state.registration).toEqual({
+      provider: "qoder",
+      instance: "qoder-direct",
+      model: "Efficient",
+    });
     expect(yield* instance.snapshot.getSnapshot).toMatchObject({
       driver: "quotientQoder",
       status: "ready",
@@ -942,6 +973,87 @@ const fixtureDriver = (onPrompt?: FakeAcpRuntimeOptions["onPrompt"]) =>
   });
 
 AdapterContract.suite("QuotientAdapter", fixtureDriver());
+
+it.effect("shows whose login an added entry has, only its models, and signs it out", () =>
+  Effect.gen(function* () {
+    const { state, config } = yield* core();
+    const launcherEnv = {
+      T3CODE_HOME: NodePath.dirname(config.connectionFile),
+      QUOTIENT_BRIDGE_NODE_PATH: config.nodePath,
+      QUOTIENT_BRIDGE_CLI_PATH: config.cliPath,
+    };
+    const driver = QuotientNativeDrivers.find(
+      (candidate) => candidate.driverKind === "quotientQoder",
+    )!;
+    state.nativeLogin = { account: "second", email: "two@example.com" };
+    const at = Date.parse("2026-12-25T10:00:00.000Z");
+    state.signedInAt = { qoder: at + 5_000, "qoder/second": at };
+    const instance = yield* driver
+      .create({
+        instanceId: ProviderInstanceId.make("qoder-two"),
+        displayName: undefined,
+        enabled: true,
+        environment: [],
+        config: driver.defaultConfig(),
+      })
+      .pipe(Effect.provideService(HostProcess.Environment, launcherEnv));
+    const snapshot = yield* instance.snapshot.getSnapshot;
+    expect(state.nativeAuthInstance).toBe("qoder-two");
+    expect(snapshot).toMatchObject({
+      auth: { status: "authenticated", email: "two@example.com", canLogout: true },
+      // The other account's sign-in says nothing about this one.
+      signedInAt: "2026-12-25T10:00:00.000Z",
+    });
+    expect(snapshot.models.map((entry) => entry.slug)).toEqual(["second-model"]);
+
+    yield* instance.auth!.logout(Effect.void);
+    expect(state.nativeAuthAction).toBe("status");
+    const after = yield* instance.snapshot.getSnapshot;
+    expect(after.auth).toEqual({ status: "unauthenticated", canLogout: false });
+
+    // The core's own login also runs the Orchestrator, so the app does not sign it out.
+    state.nativeLogin = { account: null, email: "one@example.com" };
+    expect((yield* instance.snapshot.refresh).auth).toMatchObject({
+      email: "one@example.com",
+      canLogout: false,
+    });
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("resumes a stopped turn without a message from the user", () =>
+  Effect.gen(function* () {
+    const prompts: Array<unknown> = [];
+    const driver = fixtureDriver((prompt) =>
+      Effect.sync(() => {
+        prompts.push(prompt);
+        return { stopReason: "end_turn" as const };
+      }),
+    );
+    const { adapter } = yield* driver.basicTurn({ cwd: process.cwd(), model: driver.defaultModel });
+    const harness = yield* AdapterHarness.open(adapter, { model: driver.defaultModel });
+    const thread = yield* harness.ensureThread();
+    const { turn } = yield* thread.turn("First request");
+    const { message, ...input } = turn.input;
+    prompts.length = 0;
+    yield* harness.session.resumeTurn!({
+      ...input,
+      messageId: message.messageId,
+      attemptId: RunAttemptId.make("attempt:resumed"),
+      runId: RunId.make("run:resumed"),
+      runOrdinal: input.runOrdinal + 1,
+      providerTurnOrdinal: input.providerTurnOrdinal + 1,
+    });
+    yield* harness.awaitEventOf(
+      "turn.terminal",
+      (event) => event.runOrdinal === input.runOrdinal + 1,
+    );
+    // The core continues from its checkpoint when the prompt carries this mark.
+    expect(prompts).toMatchObject([{ _meta: { "quotient/resumeRun": true } }]);
+    expect(JSON.stringify(prompts)).toContain("Continue where you left off.");
+    expect(JSON.stringify(prompts)).not.toContain("First request");
+    expect(harness.session.providerSession.capabilities.turns.supportsNativeResume).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
 
 it.effect("projects live worker updates and reloadable milestones into one child thread", () =>
   Effect.gen(function* () {

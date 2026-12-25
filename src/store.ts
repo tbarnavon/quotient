@@ -222,6 +222,14 @@ export class Store {
   saveNativeModels(models: Model[]): void {
     this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('native_models',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(models));
   }
+  /** Which saved login each provider entry of the app uses; null is the core's own. */
+  nativeAccounts(): unknown {
+    const stored = this.db.prepare("SELECT value FROM server_preferences WHERE key='native_accounts'").get()?.value;
+    return typeof stored === 'string' ? JSON.parse(stored) : [];
+  }
+  saveNativeAccounts(accounts: Array<{ provider: string; instance: string; account: string | null }>): void {
+    this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('native_accounts',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(accounts));
+  }
   qoderRateSnapshot(): unknown {
     const stored = this.db.prepare("SELECT value FROM server_preferences WHERE key='qoder_model_rates'").get()?.value;
     try { return typeof stored === 'string' ? JSON.parse(stored) : undefined; }
@@ -350,6 +358,12 @@ export class Store {
     if (q.source === 'cli' && !q.limited && q.window !== 'unknown') {
       this.db.prepare("INSERT INTO quota_snapshots(ts,subscription,window,percent_used,resets_at,limited,source) SELECT ?,?,'unknown',NULL,NULL,0,'recovered' WHERE EXISTS(SELECT 1 FROM quota_snapshots WHERE subscription=? AND window='unknown')").run(Date.now(), q.subscription, q.subscription);
     }
+  }
+  /** Another account may have signed in, so what is known about the last one's limits no longer counts. */
+  forgetQuotas(subscription: string): Quota[] {
+    const known = this.quotas().filter(q => q.subscription === subscription);
+    for (const q of known) this.quota({ ...q, percent: null, resetsAt: null, limited: false, source: 'replaced' });
+    return known;
   }
   quotas(now = Date.now()): Quota[] {
     const rows = this.db.prepare(`SELECT * FROM quota_snapshots WHERE id IN (SELECT MAX(id) FROM quota_snapshots GROUP BY subscription,window) AND source != 'replaced'`).all();

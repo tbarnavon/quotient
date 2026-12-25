@@ -30,9 +30,10 @@ export function providers(config: Config, sessions?: SessionRuntime, usage?: Usa
     ...(kimi ? { kimi: new KimiProvider(kimi, sessions, accountHome('kimi'), usage?.kimiReset.bind(usage)) } : {}),
   };
   for (const [provider, adapter] of Object.entries(registered)) {
-    adapter.listModels = () => discoverNativeModels(config, provider as Model['provider']);
+    adapter.listModels = account => discoverNativeModels(config, provider as Model['provider'], accountHome(provider)(account));
     if (provider === 'claude' || provider === 'codex') {
-      adapter.readLimits = () => discoverNativeLimits(config, provider);
+      adapter.readLimits = async account => (await discoverNativeLimits(config, provider, accountHome(provider)(account)))
+        .map(quota => account ? { ...quota, subscription: `${provider}/${account}` } : quota);
     }
   }
   return registered;

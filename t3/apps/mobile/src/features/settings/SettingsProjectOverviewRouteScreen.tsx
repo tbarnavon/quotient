@@ -72,6 +72,7 @@ export function SettingsProjectOverviewRouteScreen() {
     availableTargets,
     selectedTargets,
     projectGroups,
+    selectableProjectGroups,
     selectedProjectKey,
     selectProject,
     getSelectedProjectKey,
@@ -100,10 +101,41 @@ export function SettingsProjectOverviewRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        {selectedProjectKey === null ? null : (
+          <Button label={gt`All projects`} tone="secondary" onPress={() => selectProject(null)} />
+        )}
         {selectedProjectKey === null ? (
-          <Text className="px-2 text-base text-foreground-muted">
-            <T>Choose a project with the filter above to manage its name, checkouts and removal.</T>
-          </Text>
+          selectableProjectGroups.length > 0 ? (
+            <SettingsSection title={gt`Projects`}>
+              {selectableProjectGroups.map((entry) => (
+                <SettingsActionRow
+                  key={entry.key}
+                  icon="folder"
+                  label={
+                    entry.archived ? gt`${{ project: entry.label }} · Archived` : entry.label
+                  }
+                  description={entry.members
+                    .filter((member) => selectedEnvironmentIds.has(member.project.environmentId))
+                    .map((member) => {
+                      const environment = selectedTargets.find(
+                        (target) => target.environmentId === member.project.environmentId,
+                      );
+                      return `${environment?.label ?? ""} · ${member.project.workspaceRoot}`;
+                    })
+                    .join("\n")}
+                  onPress={() => selectProject(entry.key)}
+                />
+              ))}
+            </SettingsSection>
+          ) : (
+            <Text className="px-2 text-base text-foreground-muted">
+              {availableTargets.length === 0 ? (
+                <T>No environment is connected. Projects appear once one is.</T>
+              ) : (
+                <T>There are no projects on the selected environments.</T>
+              )}
+            </Text>
+          )
         ) : !group || members.length === 0 ? (
           <Text className="px-2 text-base text-foreground-muted">
             <T>

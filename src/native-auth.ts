@@ -11,11 +11,16 @@ import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.j
 import { sessionEnv } from './sessions.js';
 
 type Provider = z.infer<typeof executionProvider>;
+/** The app's provider entry that asks. Each entry has its own login; without one it is the core's own. */
+export const nativeInstance = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/);
+const instance = nativeInstance.optional();
+export type LoginAccount = { id: string; credential_home: string };
 export const nativeAuthRequest = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('status'), owner: z.string().max(512) }).strict(),
-  z.object({ action: z.literal('start'), owner: z.string().min(1).max(512) }).strict(),
-  z.object({ action: z.literal('cancel'), owner: z.string().min(1).max(512), flowId: z.uuid() }).strict(),
-  z.object({ action: z.literal('complete'), owner: z.string().min(1).max(512), flowId: z.uuid(), code: z.string().regex(/^[A-Za-z0-9._~#:/?=&+%-]{1,2048}$/) }).strict(),
+  z.object({ action: z.literal('status'), instance, owner: z.string().max(512) }).strict(),
+  z.object({ action: z.literal('logout'), instance: nativeInstance, owner: z.string().max(512) }).strict(),
+  z.object({ action: z.literal('start'), instance, owner: z.string().min(1).max(512) }).strict(),
+  z.object({ action: z.literal('cancel'), instance, owner: z.string().min(1).max(512), flowId: z.uuid() }).strict(),
+  z.object({ action: z.literal('complete'), instance, owner: z.string().min(1).max(512), flowId: z.uuid(), code: z.string().regex(/^[A-Za-z0-9._~#:/?=&+%-]{1,2048}$/) }).strict(),
 ]);
 
 type Interaction = { type: 'browser'; id: string; url: string; requiresConsent: false; acceptsCallback?: true; callbackKind?: 'code' } |
@@ -100,6 +105,18 @@ async function privateLoginFile(home: string, name: string, staged = false) {
   } finally { await file.close(); }
 }
 
+const claudeProfile = z.object({ oauthAccount: z.object({ emailAddress: z.email() }) });
+const codexProfile = z.object({ tokens: z.object({ id_token: z.string() }) });
+/** The email a saved login belongs to, or undefined when its files do not say (Qoder and Kimi). */
+export async function loginEmail(provider: Provider, home: string): Promise<string | undefined> {
+  try {
+    if (provider === 'claude') return claudeProfile.parse(JSON.parse((await privateLoginFile(home, '.claude.json')).toString('utf8'))).oauthAccount.emailAddress;
+    if (provider !== 'codex') return undefined;
+    const { tokens } = codexProfile.parse(JSON.parse((await privateLoginFile(home, '.codex/auth.json')).toString('utf8')));
+    return z.object({ email: z.email() }).parse(JSON.parse(Buffer.from(tokens.id_token.split('.')[1] ?? '', 'base64url').toString('utf8'))).email;
+  } catch { return undefined; }
+}
+
 function stop(child?: ChildProcessWithoutNullStreams) {
   if (child?.pid === undefined) return;
   try { process.kill(-child.pid, 'SIGKILL'); }
@@ -107,11 +124,14 @@ function stop(child?: ChildProcessWithoutNullStreams) {
 }
 
 export class NativeAuth {
-  private readonly flows = new Map<Provider, Flow>();
+  private readonly flows = new Map<string, Flow>();
 
   /** verify asks the provider's own CLI whether it accepts the saved login; null when it cannot tell. */
-  constructor(private readonly config: Config, private readonly verify?: (provider: Provider, fresh: boolean) => Promise<boolean | null>) {}
-  private readonly signedInAt = new Map<Provider, number>();
+  constructor(private readonly config: Config, private readonly verify?: (provider: Provider, fresh: boolean, account?: string) => Promise<boolean | null>,
+    private readonly signedIn?: (provider: Provider, account?: string) => void) {}
+  private readonly signedInAt = new Map<string, number>();
+  private key(provider: Provider, account?: LoginAccount) { return account ? `${provider}/${account.id}` : provider; }
+  private home(account?: LoginAccount) { return account?.credential_home ?? this.config.sessions.credential_home; }
 
   private available(provider: Provider) {
     const sessions = this.config.sessions;
@@ -121,16 +141,16 @@ export class NativeAuth {
   }
 
   /** missing: no saved login; expired: a login file whose tokens the CLI no longer accepts. */
-  private async login(provider: Provider): Promise<'ok' | 'missing' | 'expired'> {
+  private async login(provider: Provider, account?: LoginAccount): Promise<'ok' | 'missing' | 'expired'> {
     try {
-      const home = this.config.sessions.credential_home;
+      const home = this.home(account);
       const [credential] = await loginFiles(provider, home);
       const data = await privateLoginFile(home, credential!);
       if (provider === 'codex' && !hasCodexLogin(data)) return 'missing';
     } catch { return 'missing'; }
     // A login file can outlive its tokens; only the CLI knows whether it still works.
-    const fresh = Date.now() - (this.signedInAt.get(provider) ?? 0) < 120_000;
-    return await this.verify?.(provider, fresh).catch(() => null) === false ? 'expired' : 'ok';
+    const fresh = Date.now() - (this.signedInAt.get(this.key(provider, account)) ?? 0) < 120_000;
+    return await this.verify?.(provider, fresh, account?.id).catch(() => null) === false ? 'expired' : 'ok';
   }
 
   private state(flow?: Flow) {
@@ -142,17 +162,26 @@ export class NativeAuth {
     };
   }
 
-  async handle(provider: Provider, input: z.infer<typeof nativeAuthRequest>) {
+  async handle(provider: Provider, input: z.infer<typeof nativeAuthRequest>, account?: LoginAccount) {
     if (!this.available(provider)) throw new HttpError(404, 'Native provider sign-in is unavailable');
-    const current = this.flows.get(provider);
+    const key = this.key(provider, account);
+    const current = this.flows.get(key);
     if (input.action === 'status') {
       const flow = current?.owner === input.owner ? current : undefined;
       if (flow && (active(flow) || flow.phase === 'failed')) return input.owner ? this.state(flow) : { ...this.state(flow), signedIn: false };
-      const login = await this.login(provider);
+      const login = await this.login(provider, account);
       const expired = login === 'expired'
         ? { ...this.state(flow), phase: 'failed', message: `The saved ${labels[provider]} login stopped working. Sign in again.` }
         : undefined;
-      return input.owner ? expired ?? this.state(flow) : { ...(expired ?? this.state()), signedIn: login === 'ok' };
+      return input.owner ? expired ?? this.state(flow) : { ...(expired ?? this.state()), signedIn: login === 'ok', ...(login === 'ok' ? { email: await loginEmail(provider, this.home(account)) } : {}) };
+    }
+    if (input.action === 'logout') {
+      // The core's own login is also the Orchestrator's, so only the provider CLI on the server signs it out.
+      if (!account) throw new HttpError(400, 'Sign out using the provider CLI on the core server');
+      if (current && active(current)) throw new HttpError(409, 'A sign-in is in progress for this provider');
+      await rm(account.credential_home, { recursive: true, force: true });
+      this.flows.delete(key);
+      return this.state();
     }
     if (input.action === 'start') {
       if (current && active(current)) {
@@ -160,8 +189,8 @@ export class NativeAuth {
         return this.state(current);
       }
       const flow: Flow = { owner: input.owner, id: randomUUID(), phase: 'starting', expiresAt: Date.now() + pendingFor };
-      this.flows.set(provider, flow);
-      flow.task = this.run(provider, flow);
+      this.flows.set(key, flow);
+      flow.task = this.run(provider, flow, account);
       return this.state(flow);
     }
     if (!current || current.id !== input.flowId || current.owner !== input.owner) throw new HttpError(404, 'Sign-in session is unavailable');
@@ -180,7 +209,7 @@ export class NativeAuth {
     return this.state(current);
   }
 
-  private async run(provider: Provider, flow: Flow) {
+  private async run(provider: Provider, flow: Flow, account?: LoginAccount) {
     let home: string | undefined;
     let timedOut = false;
     let failure: string | undefined;
@@ -246,9 +275,10 @@ export class NativeAuth {
       flow.phase = 'verifying';
       flow.publishing = true;
       flow.interaction = undefined;
-      await this.publish(provider, home);
+      await this.publish(provider, home, account);
       flow.phase = 'succeeded';
-      this.signedInAt.set(provider, Date.now());
+      this.signedInAt.set(this.key(provider, account), Date.now());
+      this.signedIn?.(provider, account?.id);
       flow.message = 'Signed in to ' + labels[provider] + '.';
     } catch (error) {
       flow.phase = flow.cancelled ? 'cancelled' : 'failed';
@@ -266,8 +296,9 @@ export class NativeAuth {
     }
   }
 
-  private async publish(provider: Provider, temporary: string) {
-    const home = this.config.sessions.credential_home;
+  private async publish(provider: Provider, temporary: string, account?: LoginAccount) {
+    const home = this.home(account);
+    if (account) await mkdir(home, { recursive: true, mode: 0o700 });
     if (await realpath(home) !== home) throw new Error('Invalid credential home');
     const names = await loginFiles(provider, temporary);
     const files = await Promise.all(names.map(async name => ({ name, data: await privateLoginFile(temporary, name, true) })));
