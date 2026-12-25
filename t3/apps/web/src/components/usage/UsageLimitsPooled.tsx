@@ -16,6 +16,7 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { quotaCardKeys, quotaWindowTitle } from "@t3tools/client-runtime/quotient-usage";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
@@ -37,6 +38,7 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
+import { QuotientForecastLines, QuotientOtherLimits } from "./QuotientForecast";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
@@ -498,7 +500,7 @@ function SegmentTriggers({
           ) : null}
           {resetsIn || credits ? (
             <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
-              {refillIn ?? ""}
+              {(showAccountName ? refillIn : resetsIn) ?? ""}
               {credits ? (
                 <>
                   {resetsIn ? (
@@ -516,7 +518,13 @@ function SegmentTriggers({
           ) : null}
         </div>
       </PopoverTrigger>
-      <LegendRow payload={payload} color={color} now={now} index={index} />
+      <LegendRow
+        payload={payload}
+        color={color}
+        now={now}
+        index={index}
+        single={!showAccountName}
+      />
     </>
   );
 }
@@ -526,18 +534,21 @@ function LegendRow({
   color,
   now,
   index,
+  single,
 }: {
   readonly payload: SegmentPayload;
   readonly color: string;
   readonly now: number;
   readonly index: number;
+  /** A lone account has room to say its reset in words. */
+  readonly single: boolean;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const popover = use(SegmentPopoverContext) ?? undefined;
   const { account, window } = payload;
   const remaining = remainingPercent(window);
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m, "refill");
+  const resetsIn = formatResetsIn(window, now, m, single ? "full" : "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   return (
@@ -690,6 +701,7 @@ function PoolWindowCard({
       {description ? (
         <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
       ) : null}
+      <QuotientForecastLines pool={pool} now={now} />
     </div>
   );
 }
@@ -791,7 +803,9 @@ function PoolSection({
             pool={window}
             color={color}
             now={now}
-            label={details?.label}
+            label={
+              details ? details.label : quotaWindowTitle(pool.driver, window.id, window.label)
+            }
             description={details?.description}
           />
         );
@@ -818,6 +832,9 @@ export function UsageLimitsPooled({
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const unplacedLinks = externalLinks.filter(
     (link) => !pools.some((pool) => pool.driver === link.driver),
+  );
+  const shownKeys = new Set(
+    pools.flatMap((pool) => displayLimitWindows(pool).flatMap(quotaCardKeys)),
   );
   return (
     <div className="flex flex-col gap-8">
@@ -853,6 +870,7 @@ export function UsageLimitsPooled({
           ) : null
         }
       </Popover>
+      <QuotientOtherLimits shownKeys={shownKeys} now={now} />
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>

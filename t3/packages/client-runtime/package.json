@@ -276,6 +276,10 @@
       "types": "./src/state/revisionedQuery.ts",
       "default": "./src/state/revisionedQuery.ts"
     },
+    "./state/phoneLink": {
+      "types": "./src/state/phoneLink.ts",
+      "default": "./src/state/phoneLink.ts"
+    },
     "./state/auth": {
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"
@@ -836,6 +840,7 @@
       "types": "./src/providerClients.ts",
       "default": "./src/providerClients.ts"
     },
+    "./quotient-usage": "./src/quotientUsage.ts",
     "./provider-instance-ids": {
       "types": "./src/providerInstanceIds.ts",
       "default": "./src/providerInstanceIds.ts"

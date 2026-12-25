@@ -62,9 +62,9 @@ import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
-import { QuotientCreditRows } from "./QuotientCreditRows";
-import { QuotientQuotaForecast } from "./QuotientQuotaForecast";
-import { QuotientUsageData } from "./QuotientUsageData";
+import { QuotientCredits } from "./QuotientCredits";
+import { QuotientEstimates } from "./QuotientEstimates";
+import { QuotientForecastContext } from "./QuotientForecast";
 import { usageBreakdownPeriods, type UsageTimePeriod } from "./usageDetails";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -241,6 +241,20 @@ function UsageScreen(props: {
       window: makeWindow(days, undefined, days === 1 ? "hour" : "day"),
     });
   };
+  const refreshQuotient = (nextWindow: typeof window) => {
+    for (const { environmentId, instanceId } of quotientSources) {
+      appAtomRegistry.refresh(
+        serverEnvironment.quotientUsageDashboard({
+          environmentId,
+          input: { instanceId, window: nextWindow },
+        }),
+      );
+    }
+  };
+  const refreshAllLimits = () => {
+    refreshQuotient(window);
+    void limits.refresh();
+  };
   const refreshWindow = () => {
     if (refreshingRef.current) return;
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
@@ -254,14 +268,7 @@ function UsageScreen(props: {
     }
     refreshingRef.current = true;
     setRefreshingUsage(true);
-    for (const { environmentId, instanceId } of quotientSources) {
-      appAtomRegistry.refresh(
-        serverEnvironment.quotientUsageDashboard({
-          environmentId,
-          input: { instanceId, window: nextWindow },
-        }),
-      );
-    }
+    refreshQuotient(nextWindow);
     void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
       setRefreshingUsage(false);
@@ -337,7 +344,7 @@ function UsageScreen(props: {
             showingLimits || canReadDiagnostics ? (
               <RefreshControl
                 refreshing={showingLimits ? limits.refreshing : refreshingUsage}
-                onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
+                onRefresh={showingLimits ? refreshAllLimits : refreshWindow}
               />
             ) : undefined
           }
@@ -378,24 +385,18 @@ function UsageScreen(props: {
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-4"
             >
-              {accessPrompts.length > 0
-                ? null
-                : quotientSources.map((source) => (
-                    <QuotientQuotaForecast
-                      key={JSON.stringify([source.environmentId, source.instanceId])}
-                      {...source}
-                      window={window}
-                    />
-                  ))}
               {accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
               ) : showingLimits ? (
-                <UsageLimitsSection
-                  now={limits.now}
-                  failedLabels={limits.failedLabels}
-                  selectedEnvironmentIds={selectedEnvironmentIds}
-                  wide={wide}
-                />
+                <QuotientForecastContext value={{ sources: quotientSources, window }}>
+                  <UsageLimitsSection
+                    now={limits.now}
+                    failedLabels={limits.failedLabels}
+                    selectedEnvironmentIds={selectedEnvironmentIds}
+                    wide={wide}
+                  />
+                  <QuotientEstimates sources={quotientSources} window={window} />
+                </QuotientForecastContext>
               ) : (
                 <>
                   {wide ? null : (
@@ -406,14 +407,6 @@ function UsageScreen(props: {
                       size="compact"
                     />
                   )}
-                  {quotientSources.map((source) => (
-                    <QuotientCreditRows
-                      key={JSON.stringify([source.environmentId, source.instanceId])}
-                      {...source}
-                      window={window}
-                      showCredits={!hiddenProviders.has("qoder")}
-                    />
-                  ))}
                   {hiddenProviders.has("codex") ? null : (
                     <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
                   )}
@@ -528,17 +521,17 @@ function UsageScreen(props: {
                       </UsageUpdating>
                     </>
                   )}
+                  {hiddenProviders.has("qoder")
+                    ? null
+                    : quotientSources.map((source) => (
+                        <QuotientCredits
+                          key={JSON.stringify([source.environmentId, source.instanceId])}
+                          source={source}
+                          window={window}
+                        />
+                      ))}
                 </>
               )}
-              {accessPrompts.length > 0
-                ? null
-                : quotientSources.map((source) => (
-                    <QuotientUsageData
-                      key={JSON.stringify([source.environmentId, source.instanceId])}
-                      {...source}
-                      window={window}
-                    />
-                  ))}
             </Animated.View>
           </View>
         </ScrollView>

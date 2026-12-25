@@ -89,9 +89,8 @@ import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
-import { QuotientQuotaForecast } from "./QuotientQuotaForecast";
-import { QuotientUsageData } from "./QuotientUsageData";
-import { QuotientQuotaRates } from "./QuotientQuotaRates";
+import { QuotientEstimates } from "./QuotientEstimates";
+import { QuotientForecastContext } from "./QuotientForecast";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -331,10 +330,22 @@ export function UsagePage() {
     return () => globalThis.window.removeEventListener("keydown", onUsageKeyDown, true);
   }, []);
 
+  const refreshQuotient = (nextWindow: UsageSummaryInput) => {
+    for (const { environmentId, instanceId } of quotientSources) {
+      appAtomRegistry.refresh(
+        serverEnvironment.quotientUsageDashboard({
+          environmentId,
+          input: { instanceId, window: nextWindow },
+        }),
+      );
+    }
+  };
+
   const refreshWindow = () => {
     if (refreshingRef.current) return;
 
     if (showingLimits) {
+      refreshQuotient(window);
       refreshingRef.current = true;
       setIsRefreshing(true);
       void refreshLimits().finally(() => {
@@ -354,14 +365,7 @@ export function UsagePage() {
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
-    for (const { environmentId, instanceId } of quotientSources) {
-      appAtomRegistry.refresh(
-        serverEnvironment.quotientUsageDashboard({
-          environmentId,
-          input: { instanceId, window: nextWindow },
-        }),
-      );
-    }
+    refreshQuotient(nextWindow);
     void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
       setIsRefreshing(false);
@@ -581,11 +585,14 @@ export function UsagePage() {
                     : gt`Select an environment to see usage.`}
               </p>
             ) : showingLimits ? (
-              <UsageLimitsSection
-                selectedEnvironmentIds={selectedEnvironmentIds}
-                hiddenProviders={hiddenProviders}
-                now={limitsNow}
-              />
+              <QuotientForecastContext value={{ sources: quotientSources, window }}>
+                <UsageLimitsSection
+                  selectedEnvironmentIds={selectedEnvironmentIds}
+                  hiddenProviders={hiddenProviders}
+                  now={limitsNow}
+                />
+                <QuotientEstimates sources={quotientSources} window={window} />
+              </QuotientForecastContext>
             ) : shown === null ? (
               <UsageSkeleton />
             ) : !canReadDiagnostics ? (
@@ -614,33 +621,6 @@ export function UsagePage() {
                 onSelectModel={selectUsageModel}
               />
             )}
-            {accessPrompts.length > 0
-              ? null
-              : quotientSources.map((source) => (
-                  <QuotientQuotaForecast
-                    key={JSON.stringify([source.environmentId, source.instanceId])}
-                    {...source}
-                    window={window}
-                  />
-                ))}
-            {showingLimits || accessPrompts.length > 0
-              ? null
-              : quotientSources.map((source) => (
-                  <QuotientQuotaRates
-                    key={JSON.stringify([source.environmentId, source.instanceId])}
-                    {...source}
-                    window={window}
-                  />
-                ))}
-            {accessPrompts.length > 0
-              ? null
-              : quotientSources.map((source) => (
-                  <QuotientUsageData
-                    key={JSON.stringify([source.environmentId, source.instanceId])}
-                    {...source}
-                    window={window}
-                  />
-                ))}
           </WorkspacePageContainer>
         </ScrollArea>
       </div>

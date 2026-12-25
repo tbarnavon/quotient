@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { quotaCardKeys, quotaWindowTitle } from "@t3tools/client-runtime/quotient-usage";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectHttpQuotaSources,
@@ -37,6 +38,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
+import { QuotientForecastLines, QuotientOtherLimits } from "./QuotientForecast";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { useUsageLimitColor } from "./usageProviders";
 
@@ -563,6 +565,9 @@ export function UsageLimitsSection({
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colorForDriver = useUsageLimitColor();
   const gt = useGT();
+  const shownKeys = new Set(
+    pools.flatMap((pool) => displayLimitWindows(pool).flatMap(quotaCardKeys)),
+  );
   return (
     <View className="gap-4">
       {pools.length === 0 &&
@@ -646,24 +651,29 @@ export function UsageLimitsSection({
           >
             {inlineHeading ? null : heading}
             {rows.map(({ window, details }) => (
-              <PoolWindowRow
-                key={`${window.kind}:${window.id}`}
-                pool={window}
-                color={colorForDriver(pool.driver) ?? colorForDriver("codex") ?? "#3c3c43"}
-                now={now}
-                environmentIds={
-                  selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                }
-                heading={inlineHeading ? heading : null}
-                accountLabel={accountLabel}
-                label={details?.label}
-                description={details?.description}
-                wide={wide}
-              />
+              <View key={`${window.kind}:${window.id}`} className="gap-2">
+                <PoolWindowRow
+                  pool={window}
+                  color={colorForDriver(pool.driver) ?? colorForDriver("codex") ?? "#3c3c43"}
+                  now={now}
+                  environmentIds={
+                    selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
+                  }
+                  heading={inlineHeading ? heading : null}
+                  accountLabel={accountLabel}
+                  label={
+                    details ? details.label : quotaWindowTitle(pool.driver, window.id, window.label)
+                  }
+                  description={details?.description}
+                  wide={wide}
+                />
+                <QuotientForecastLines pool={window} now={now} />
+              </View>
             ))}
           </View>
         );
       })}
+      <QuotientOtherLimits shownKeys={shownKeys} now={now} />
       {externalLinks.map((link) => (
         <View
           key={`${link.driver}:${link.url}`}

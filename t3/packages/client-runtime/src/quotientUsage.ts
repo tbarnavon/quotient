@@ -1,0 +1,104 @@
+import type { QuotientUsageDashboard } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+import { quotaForecastRows, quotaRateRows, quotientProviderAppearance } from "./providerClients.ts";
+
+export type QuotaState = "fine" | "tight" | "out";
+
+/** A limit that lasts until its reset is still tight with this little left. */
+const TIGHT_PERCENT_LEFT = 20;
+
+export function subscriptionName(subscription: string): string {
+  const [provider = subscription, account] = subscription.split("/");
+  const name = quotientProviderAppearance(provider)?.label ?? provider;
+  return account && account !== "default" ? `${name} / ${account}` : name;
+}
+
+/** Ties a forecast to the limit card it is about: the environment and the window id. */
+export const quotaKey = (environmentId: string, windowId: string) =>
+  `${environmentId}\n${windowId}`;
+
+export function quotaCardKeys(pool: {
+  readonly members: ReadonlyArray<{
+    readonly window: { readonly id: string };
+    readonly account: {
+      readonly environments: ReadonlyArray<{ readonly environmentId: string }>;
+    };
+  }>;
+}): string[] {
+  return pool.members.flatMap(({ window, account }) =>
+    account.environments.map(({ environmentId }) => quotaKey(environmentId, window.id)),
+  );
+}
+
+/** The Quotient provider pools every subscription, whose window labels do not say which is which. */
+export function quotaWindowTitle(driver: string, windowId: string, label: string): string {
+  if (driver !== "quotient") return label;
+  const provider = windowId.split("/")[0]!;
+  return `${quotientProviderAppearance(provider)?.label ?? provider} · ${label}`;
+}
+
+/** Forecasts by urgency. `windowId` is the id of the matching limit window. */
+export function quotientForecasts(dashboard: QuotientUsageDashboard | null) {
+  return quotaForecastRows(dashboard).map((row) => {
+    const state: QuotaState =
+      row.reachesAt !== null
+        ? "out"
+        : 100 - row.percent <= TIGHT_PERCENT_LEFT
+          ? "tight"
+          : "fine";
+    return { ...row, windowId: (JSON.parse(row.key) as [string, string]).join("/"), state };
+  });
+}
+
+export type QuotientForecast = ReturnType<typeof quotientForecasts>[number];
+
+export function quotaForecastText(
+  { state, reachesAt }: Pick<QuotientForecast, "state" | "reachesAt">,
+  now: number,
+  locale: string,
+  resolve: M,
+): string {
+  if (state === "fine") return resolve(msg("At this pace, lasts until the reset."));
+  if (state === "tight") {
+    return resolve(msg("Tight: little is left, but it should last until the reset."));
+  }
+  if (reachesAt === null || reachesAt <= now) {
+    return resolve(msg("At this pace, runs out any moment, before the reset."));
+  }
+  // Rounded to the hour: the pace is too rough an estimate for minutes.
+  const when = new Intl.DateTimeFormat(locale, { weekday: "short", hour: "numeric" }).format(
+    reachesAt,
+  );
+  return resolve(msg`At this pace, runs out around ${{ when }}, before the reset.`);
+}
+
+/** Rate estimates per subscription, the costliest model first. */
+export function quotaRateGroups(dashboard: QuotientUsageDashboard | null) {
+  const groups = new Map<string, ReturnType<typeof quotaRateRows>>();
+  for (const row of quotaRateRows(dashboard)) {
+    const rows = groups.get(row.subscription);
+    if (rows) rows.push(row);
+    else groups.set(row.subscription, [row]);
+  }
+  return [...groups]
+    .map(([subscription, rows]) => ({
+      subscription,
+      name: subscriptionName(subscription),
+      rows: [...rows].sort(
+        (a, b) =>
+          (b.weekly ?? -1) - (a.weekly ?? -1) ||
+          (b.fiveHour ?? -1) - (a.fiveHour ?? -1) ||
+          a.model.localeCompare(b.model),
+      ),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function formatQuotaRate(value: number | undefined, locale: string): string {
+  if (value === undefined) return "–";
+  return new Intl.NumberFormat(locale, { style: "percent", maximumSignificantDigits: 2 }).format(
+    value / 100,
+  );
+}
