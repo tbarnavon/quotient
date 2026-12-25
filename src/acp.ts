@@ -62,6 +62,7 @@ export class AcpBridge {
   private initialized = false;
   /** The client can show each worker in its own conversation. */
   private workerSessions = false;
+  private notices = false;
   private catalog?: z.infer<typeof catalogSchema>;
   private sessions = new Map<string, Chat>();
   private turns = new Map<string, AbortController>();
@@ -89,6 +90,11 @@ export class AcpBridge {
   }
   constructor(private config: Config, private url: string, private token: string, private send: (message: Wire) => void, private scope?: z.infer<typeof acpScope>) {}
   private update(sessionId: string, update: Wire): void { this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } }); }
+  /** Quotient's own note in the chat. A client without session notices gets a quoted line of its own instead. */
+  private showNotice(sessionId: string, text: string): void {
+    this.update(sessionId, this.notices ? { sessionUpdate: 'notice', severity: 'warning', title: text }
+      : { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `\n\n> **Quotient:** ${text}\n\n` } });
+  }
   private showOrchestratorSummary(sessionId: string, event: Event): void {
     if (typeof event.promptId !== 'string' || !event.summary) return;
     const text = formatOrchestratorSummary(event.summary as OrchestratorSummary);
@@ -202,11 +208,13 @@ export class AcpBridge {
   private async handle(method: string, params: unknown): Promise<Wire> {
     if (method === 'initialize') {
       const data = z.object({ protocolVersion: z.number().int().positive(),
-        clientCapabilities: z.object({ _meta: z.record(z.string(), z.unknown()).nullish() }).nullish() }).parse(params);
+        clientCapabilities: z.object({ _meta: z.record(z.string(), z.unknown()).nullish(),
+          session: z.object({ notices: z.object({}).nullish() }).nullish() }).nullish() }).parse(params);
       if (data.protocolVersion < 1) throw new RpcError(-32602, 'ACP v1 is required');
       await this.refreshCatalog();
       this.initialized = true;
       this.workerSessions = data.clientCapabilities?._meta?.['quotient/workerSessions'] === true;
+      this.notices = Boolean(data.clientCapabilities?.session?.notices);
       return { protocolVersion: 1, agentInfo: { name: 'quotient', title: 'Quotient', version: '0.0.1' }, authMethods: [], agentCapabilities: { loadSession: true, promptCapabilities: { image: true, audio: false, embeddedContext: false }, mcpCapabilities: { http: false, sse: false } } };
     }
     if (!this.initialized) throw new RpcError(-32600, 'Initialize before opening sessions');
@@ -240,6 +248,7 @@ export class AcpBridge {
         }
         if (event.type === 'text' && event.role === 'orchestrator') this.update(chat.id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: event.text } });
         if (event.type === 'orchestrator_summary') this.showOrchestratorSummary(chat.id, event);
+        if (event.type === 'cache_notice') this.showNotice(chat.id, String(event.text));
       }
       for (const run of runs.values()) this.showOrchestratorRun(chat.id, run, true);
       return this.modelState(chat);
@@ -381,6 +390,7 @@ export class AcpBridge {
       let buffer = '', bytes = 0, terminal: string | undefined, diagnostic = '', resetAt: number | undefined;
       const event = (e: Event) => {
         if (e.type === 'orchestrator_summary') this.showOrchestratorSummary(id, e);
+        if (e.type === 'cache_notice') this.showNotice(id, String(e.text));
         if (e.type === 'orchestrator_run') {
           const run = e.activity as RunActivity;
           this.showOrchestratorRun(id, run, !runs.has(run.id)); runs.add(run.id);

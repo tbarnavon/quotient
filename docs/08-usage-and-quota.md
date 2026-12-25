@@ -70,6 +70,10 @@ An Android phone with alerts switched on is also told when a window reaches 80 %
 
 When a provider changes its limits, for example a temporary doubling, the older measurements make both estimates wrong. **Usage → Data behind the estimates** shows, per subscription, how much data they rest on and since when. **Reset** makes them start over from now (`src/usage-data.ts`); **Undo reset** brings the older data back. Nothing is deleted, and the totals, costs and history on the Usage page do not change. Reset again when the change ends.
 
+## Lost prompt cache
+
+When a model in the main conversation has to read most of its earlier context again at full price, the chat says so, with the size (at least 20k tokens) and the likely cause: another model, other instructions or tools, or, for Claude, more than an hour since the last message (`src/cache-notice.ts`). It is a session notice where the client shows those and a quoted line elsewhere, and it is never sent to a model. Only measured usage counts, so Claude Code and tested Codex versions can report it, while workers, Qoder and Kimi do not.
+
 ## Quota awareness: pull + push
 
 Quota is tracked **automatically**, from every source available: the CLIs' usage commands (e.g. `/usage`), rate-limit errors, and token-based estimates in between.

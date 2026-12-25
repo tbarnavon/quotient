@@ -21,7 +21,10 @@ export type ProviderEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string; input: unknown; call?: string }
   | { type: 'tool_result'; error: boolean; call?: string; detail?: string; exec?: ExecOutput }
-  | { type: 'usage'; usage: Usage }
+  /** `scope` says what the counts cover: one model request, or the whole thread so far. Without it, a sum that cannot be placed. */
+  | { type: 'usage'; usage: Usage; scope?: 'request' | 'thread' }
+  /** The CLI replaced earlier context with a summary. */
+  | { type: 'compacted' }
   /** Subscription credits one model request used, for providers that bill in credits. */
   | { type: 'credits'; credits: number }
   | { type: 'quota'; quota: Quota }

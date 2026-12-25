@@ -285,7 +285,7 @@ test('migration keeps version 15 evaluations but leaves their role budget usage 
 
   const store = new Store(directory);
   t.after(() => store.close());
-  assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version, 16);
+  assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version, 17);
   assert.deepEqual({ ...store.db.prepare('SELECT parent_budget_tokens,worker_budget_tokens FROM evaluation_samples').get() },
     { parent_budget_tokens: null, worker_budget_tokens: null });
   assert.equal(store.evaluationResults()[0].passed, 1);

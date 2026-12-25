@@ -46,6 +46,10 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude', qoder?
         await engine.tool(r.mcpToken, 'pause_for_quota', { model: 'claude-sonnet', reason: 'Wait for the validation model.' });
         yield { type: 'done' }; return;
       }
+      if (r.prompt.includes('big context')) {
+        const lost = r.prompt.includes('lost');
+        yield { type: 'usage', scope: 'request', usage: { input: 0, output: 1, cacheRead: lost ? 0 : 30_000, cacheWrite: lost ? 30_000 : 0, estimated: false } };
+      }
       if (r.prompt.includes('parallel tools')) {
         for (const call of ['mcp__quotient__wait_worker', 'slow', 'broken', 'unanswered']) yield { type: 'tool', name: call, input: {}, call };
         yield { type: 'tool_result', call: 'mcp__quotient__wait_worker', error: false };
@@ -738,4 +742,43 @@ test('free Qoder models stay routable when the credit pool is used up', async t 
   assert.equal(blocking('auto'), 1, 'an exceeded account blocks whatever its pools say');
   f.store.quota({ subscription: 'qoder', window: 'unknown', percent: null, resetsAt: null, limited: true, source: 'cli_error' });
   assert.equal(blocking('efficient'), 1);
+});
+
+test('a lost prompt cache is a notice or a quoted line, is replayed once and never reaches the model', async t => {
+  const value = await fixture(t);
+  const prompts: string[] = [], run = value.provider.run;
+  value.provider.run = request => { prompts.push(`${request.instructions}\n${request.prompt}`); return run(request); };
+  const prompt = async (text: string) => {
+    value.messages.length = 0;
+    const response = await value.call('session/prompt', { sessionId: value.id, prompt: [{ type: 'text', text }] });
+    assert.ok(response.result, JSON.stringify(response));
+  };
+  const updates = () => value.messages.filter(m => m.method === 'session/update').map(m => m.params.update);
+  const quoted = () => updates().filter(u => u.sessionUpdate === 'agent_message_chunk' && u.content.text.includes('Prompt cache lost'));
+  const notices = () => updates().filter(u => u.sessionUpdate === 'notice');
+  const load = async () => { value.messages.length = 0; await value.call('session/load', { sessionId: value.id, cwd: value.path, mcpServers: [] }); };
+  const text = 'Prompt cache lost: about 30k tokens were read again at full price. Cause unknown.';
+
+  await prompt('big context');
+  assert.deepEqual([...quoted(), ...notices()], []);
+  await prompt('big context lost');
+  assert.deepEqual(notices(), []);
+  assert.deepEqual(quoted().map(u => u.content.text), [`\n\n> **Quotient:** ${text}\n\n`]);
+  await load();
+  assert.equal(quoted().length, 1);
+  assert.deepEqual(notices(), []);
+
+  await value.call('initialize', { protocolVersion: 1, clientCapabilities: { session: { notices: {} } } });
+  await load();
+  assert.deepEqual(notices(), [{ sessionUpdate: 'notice', severity: 'warning', title: text }]);
+  assert.deepEqual(quoted(), []);
+  await prompt('big context');
+  await prompt('big context lost');
+  assert.deepEqual(notices(), [{ sessionUpdate: 'notice', severity: 'warning', title: text }]);
+  assert.deepEqual(quoted(), []);
+
+  await prompt('after');
+  assert.ok(prompts.length >= 5);
+  assert.ok(!prompts.some(sent => sent.includes('Prompt cache lost')));
+  assert.ok(!JSON.stringify(value.store.recentConversation(value.id)).includes('Prompt cache lost'));
 });

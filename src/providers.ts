@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import type { Config } from './config.js';
 import { cliToolMs } from './http.js';
@@ -65,6 +66,7 @@ export function toolResult(call: unknown, error: boolean, content?: unknown, exe
 /** `execCalls` carries the IDs of exec calls from one line of a run to the next; their results name no tool. */
 export function claudeEvents(e: Json, execCalls = new Set<unknown>()): ProviderEvent[] {
   if (e.type === 'system' && e.subtype === 'init') return [{ type: 'session', id: e.session_id }];
+  if (e.type === 'system' && e.subtype === 'compact_boundary') return [{ type: 'compacted' }];
   if (e.type === 'assistant') {
     const events: ProviderEvent[] = (e.message?.content ?? []).flatMap((b: Json): ProviderEvent[] => {
       if (b.type === 'text') return [{ type: 'text', text: b.text }];
@@ -72,7 +74,7 @@ export function claudeEvents(e: Json, execCalls = new Set<unknown>()): ProviderE
       if (b.type === 'tool_use') return [{ type: 'tool', name: b.name, input: b.input, ...(typeof b.id === 'string' ? { call: b.id } : {}) }];
       return [];
     });
-    if (e.message?.usage) events.push({ type: 'usage', usage: parseUsage(e.message.usage) });
+    if (e.message?.usage) events.push({ type: 'usage', usage: parseUsage(e.message.usage), scope: 'request' });
     return events;
   }
   if (e.type === 'user') return (e.message?.content ?? []).filter((b: Json) => b.type === 'tool_result').map((b: Json) => toolResult(b.tool_use_id, Boolean(b.is_error), b.content, execCalls.has(b.tool_use_id)));
@@ -184,6 +186,15 @@ export class CliProvider implements Provider {
       return { loggedIn: /logged in using chatgpt/i.test(out), detail: 'Official Codex CLI ChatGPT login status', ...(accountId ? { account: accountId } : {}) };
     } catch (e) { return { loggedIn: false, detail: String(e) }; }
   }
+  private threadTotals?: Promise<boolean>;
+  /** Codex's `turn.completed` counts the whole thread in these versions. Unknown in others, so their counts are not placed. */
+  private reportsThreadTotals(): Promise<boolean> {
+    return this.threadTotals ??= capture(this.command, ['--version'], 10000, providerEnv()).then(out => {
+      const minor = Number(/\b0\.(\d+)\.\d+/.exec(out)?.[1]);
+      return minor >= 159 && minor <= 174;
+      // A check that failed is asked again by the next run.
+    }, () => { this.threadTotals = undefined; return false; });
+  }
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
     if (!this.sessions) { yield { type: 'error', message: 'Isolated CLI session runtime unavailable; no same-user fallback', unavailable: 'launch' }; return; }
     const prompt = this.name === 'claude' ? (r.images?.length ? userMessage(r) : r.prompt) : `${r.instructions}\n\n${r.prompt}`;
@@ -193,6 +204,8 @@ export class CliProvider implements Provider {
     let accounted = emptyUsage();
     const messages = new Set<string>(), execCalls = new Set<unknown>();
     let launch: SessionLaunch | undefined;
+    // Asked now so the answer is ready by the time usage arrives.
+    const threadTotals = this.name === 'codex' ? this.reportsThreadTotals() : undefined;
     try {
       launch = await this.sessions.prepare({ ...r, provider: this.name }, this.command, this.name === 'claude' ? claudeArgs : codexArgs);
       if (r.generateImage) await clearGeneratedImages(launch.home);
@@ -209,13 +222,14 @@ export class CliProvider implements Provider {
               cacheRead: Math.max(0, u.cacheRead - accounted.cacheRead), cacheWrite: Math.max(0, u.cacheWrite - accounted.cacheWrite), estimated: false,
             } : u;
             accounted = { input: accounted.input + delta.input, output: accounted.output + delta.output, cacheRead: accounted.cacheRead + delta.cacheRead, cacheWrite: accounted.cacheWrite + delta.cacheWrite, estimated: false };
-            yield { type: 'usage', usage: delta };
+            yield { ...normalized, usage: delta };
           } else {
             if (this.name === 'codex' && event.type === 'turn.failed') codexTurnFailed = true;
             if (this.name === 'claude' && event.type === 'result' && normalized.type === 'error') claudeResultFailed = true;
             if (normalized.type === 'done' || codexTurnFailed) done = true;
             if (normalized.type === 'error' && r.mcpToken) normalized.message = normalized.message.replaceAll(r.mcpToken, '[redacted]');
-            yield normalized;
+            // An unanswered check counts as unknown: the run's events never wait for it.
+            yield normalized.type === 'usage' && threadTotals && await Promise.race([threadTotals, delay(250, false)]) ? { ...normalized, scope: 'thread' } : normalized;
           }
         }
       }

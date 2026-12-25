@@ -9,6 +9,7 @@ import { totalUsage } from './types.js';
 import { interruptedRun, type OrchestratorRun } from './orchestrator-run.js';
 import { qoderQuotaMaxAgeMs, type SubscriptionUsage } from './usage-lookup.js';
 import type { Model } from './config.js';
+import type { CacheState } from './cache-notice.js';
 
 export type RuntimeMode = 'supervised' | 'auto-edits' | 'full-access';
 export type Chat = { id: string; workspace: string; model: string; session_id: string | null; created_at: number; runtime_mode: RuntimeMode | null; workspace_kind: 'project' | 'scratch'; session_key: string | null; orchestrator_mode: OrchestratorMode };
@@ -139,6 +140,7 @@ export class Store {
         factors TEXT NOT NULL
       );
       PRAGMA user_version=16; COMMIT;`);
+    if (version < 17) this.db.exec('BEGIN; CREATE TABLE IF NOT EXISTS cache_state(chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,payload TEXT NOT NULL); PRAGMA user_version=17; COMMIT;');
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {
@@ -232,6 +234,13 @@ export class Store {
   transcript(chat: string): { id: string; original_text: string }[] { return this.db.prepare('SELECT id,original_text FROM prompts WHERE chat_id=? ORDER BY ts,rowid').all(chat) as { id: string; original_text: string }[]; }
   chats(): Chat[] { return this.db.prepare('SELECT * FROM chats ORDER BY created_at DESC').all() as Chat[]; }
   session(chat: string, session: string, key = 'claude/default'): void { this.db.prepare('UPDATE chats SET session_id=?,session_key=? WHERE id=?').run(session, key, chat); }
+  cacheState(chat: string): CacheState | undefined {
+    const row = this.db.prepare('SELECT payload FROM cache_state WHERE chat_id=?').get(chat);
+    return row ? JSON.parse(String(row.payload)) as CacheState : undefined;
+  }
+  saveCacheState(chat: string, state: CacheState): void {
+    this.db.prepare('INSERT INTO cache_state(chat_id,payload) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET payload=excluded.payload').run(chat, JSON.stringify(state));
+  }
   prompt(chat: string, text: string, taskType = 'general'): string {
     const id = randomUUID();
     this.db.prepare('INSERT INTO prompts(id,chat_id,ts,original_text,status,task_type) VALUES(?,?,?,?,?,?)').run(id, chat, Date.now(), text, 'running', taskType);

@@ -27,6 +27,7 @@ import { Artifacts } from './artifacts.js';
 import { pathInside, saveAttachedFile, saveNewFile } from './attached-files.js';
 import { imageInstructions, imageName, readWorkspaceImage } from './images.js';
 import { futureReset } from './provider-limits.js';
+import { CacheWatch, cacheHash } from './cache-notice.js';
 import { unavailableCause, unavailableReasons, type Unavailable } from './failover.js';
 import { qoderAccountWindow, qoderCreditPools } from './usage-lookup.js';
 import { packageList, workspace, protectWorkspace, type Sandbox } from './spawner.js';
@@ -1028,13 +1029,18 @@ export class Orchestrator {
     let rejectedByProvider = false;
     let lost = false;
     const started = Date.now();
+    const toolNames = this.allowedTools(context), resumed = role === 'orchestrator' ? t.chat.session_id ?? undefined : worker?.sessionId;
+    const cache = role === 'orchestrator' && !t.operation && !t.evaluation && !t.research && !t.remote
+      ? new CacheWatch(this.store.cacheState(t.chat.id), resumed, { provider: model.provider, model: model.model, instructions: cacheHash(guidance), tools: cacheHash(JSON.stringify(toolNames)) }, state => this.store.saveCacheState(t.chat.id, state))
+      : undefined;
     usage = { ...emptyUsage(), input: Math.ceil((prompt.length + guidance.length) / 4), estimated: true };
     this.account(t, budgetUsage(usage));
     if (worker) this.workerUsage(t, worker, budgetUsage(usage));
     try {
       if (t.tokens >= t.budget.max_tokens) await this.budget(t, signal);
-      for await (let event of provider.run({ model: model.model, prompt, ...(images.length ? { images } : {}), instructions: guidance, cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId: role === 'orchestrator' ? t.chat.session_id ?? undefined : worker?.sessionId, mcpUrl: this.toolUrl, mcpToken: token, toolNames: this.allowedTools(context), role, signal })) {
+      for await (let event of provider.run({ model: model.model, prompt, ...(images.length ? { images } : {}), instructions: guidance, cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId: resumed, mcpUrl: this.toolUrl, mcpToken: token, toolNames, role, signal })) {
         signal.throwIfAborted();
+        const cacheLost = cache?.see(event);
         if (!worker) this.recordWork(t.work, event);
         if (event.type === 'session') {
           session = event.id;
@@ -1120,6 +1126,8 @@ export class Orchestrator {
         }
         if (worker && (event.type === 'text' || event.type === 'tool')) this.progress(t, worker, event.type === 'tool' ? event.name : undefined);
         this.emit(t, { ...event, role, conversationId: id, ...(worker ? { workerId: worker.snapshot.id } : {}) });
+        // Its own event type, so it never joins the model's text or a later prompt.
+        if (cacheLost) this.emit(t, { type: 'cache_notice', role, conversationId: id, text: cacheLost });
       }
       if (status === 'ok') { this.rejectedLogins.delete(model.provider); this.refusedLogins.delete(subscription); signal.throwIfAborted(); }
       if (status !== 'ok' && worker) worker.snapshot.status = status;
