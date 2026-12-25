@@ -247,7 +247,7 @@ function RecordedData({ source, window, several }: SourceProps) {
       ) : null}
       {query.data.subscriptions.map(
         ({ subscription, resetAt, readings, firstReadingAt, models }) => {
-          const name = subscriptionName(subscription);
+          const name = subscriptionName(subscription, dashboard.data?.emails);
           return (
             <View key={subscription} className="gap-1 border-t border-border-subtle pt-3">
               <Text className="text-sm font-t3-medium text-foreground">{name}</Text>

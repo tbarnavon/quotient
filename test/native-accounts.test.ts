@@ -48,6 +48,7 @@ async function setup(t: any) {
     return { status: response.status, body: await response.json() as any };
   };
   t.after(async () => { await s.engine.close(); await auth.close(); server.closeAllConnections(); await new Promise<void>(done => server.close(() => done())); s.store.close(); rmSync(root, { recursive: true, force: true }); });
+  const dashboard = async () => await (await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/usage/dashboard`, { headers: { Authorization: `Bearer ${token}` } })).json() as any;
   const status = async (instance: string) => (await post('native-auth/claude', { action: 'status', owner: '', instance })).body;
   const register = async (instance: string) => (await post('native-provider', { provider: 'claude', instance })).body;
   /** What a finished sign-in of this entry leaves behind. */
@@ -56,7 +57,7 @@ async function setup(t: any) {
     saveClaude(account?.credential_home ?? home, email); s.engine.signedIn('claude', account?.id);
     return account?.id;
   };
-  return { ...s, post, status, register, signIn, open, limited, ran, home, dir };
+  return { ...s, dashboard, post, status, register, signIn, open, limited, ran, home, dir };
 }
 
 test('each provider entry has its own login, and says whose it is', async t => {
@@ -76,6 +77,7 @@ test('each provider entry has its own login, and says whose it is', async t => {
   assert.equal(second.instance.models.length, 1);
   assert.ok(!first.instance.models.includes(second.instance.models[0]));
   assert.deepEqual(second.emails, { claude: 'one@example.com', [`claude/${account}`]: 'two@example.com' });
+  assert.deepEqual((await s.dashboard()).emails, second.emails);
   assert.equal((await s.post('native-auth/claude', { action: 'status', owner: '', instance: '../claude' })).status, 400);
 
   const again = s.open();

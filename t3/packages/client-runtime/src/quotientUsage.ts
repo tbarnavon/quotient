@@ -2,31 +2,47 @@ import type { QuotientUsageDashboard } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { quotaForecastRows, quotaRateRows, quotientProviderAppearance } from "./providerClients.ts";
+import {
+  quotaForecastRows,
+  quotaRateRows,
+  quotientProviderAppearance,
+  subscriptionName,
+} from "./providerClients.ts";
+
+export { subscriptionName };
 
 export type QuotaState = "fine" | "tight" | "out";
 
 /** A limit that lasts until its reset is still tight with this little left. */
 const TIGHT_PERCENT_LEFT = 20;
 
-export function subscriptionName(subscription: string): string {
-  const [provider = subscription, account] = subscription.split("/");
-  const name = quotientProviderAppearance(provider)?.label ?? provider;
-  return account && account !== "default" ? `${name} / ${account}` : name;
-}
-
 /** Ties a forecast to the limit card it is about: the environment and the window id. */
 export const quotaKey = (environmentId: string, windowId: string) =>
   `${environmentId}\n${windowId}`;
 
-export function quotaCardKeys(pool: {
+export interface QuotaCard {
   readonly members: ReadonlyArray<{
     readonly window: { readonly id: string };
     readonly account: {
+      readonly displayName?: string | null;
       readonly environments: ReadonlyArray<{ readonly environmentId: string }>;
     };
   }>;
-}): string[] {
+}
+
+/** The account each forecast of a card is about, by key; null where the card has only one. */
+export function quotaCardAccounts(pool: QuotaCard): ReadonlyMap<string, string | null> {
+  return new Map(
+    pool.members.flatMap((member) =>
+      quotaCardKeys({ members: [member] }).map((key) => [
+        key,
+        pool.members.length > 1 ? (member.account.displayName ?? null) : null,
+      ]),
+    ),
+  );
+}
+
+export function quotaCardKeys(pool: QuotaCard): string[] {
   return pool.members.flatMap(({ window, account }) =>
     account.environments.map(({ environmentId }) => quotaKey(environmentId, window.id)),
   );
@@ -85,7 +101,7 @@ export function quotaRateGroups(dashboard: QuotientUsageDashboard | null) {
   return [...groups]
     .map(([subscription, rows]) => ({
       subscription,
-      name: subscriptionName(subscription),
+      name: subscriptionName(subscription, dashboard?.emails),
       rows: [...rows].sort(
         (a, b) =>
           (b.weekly ?? -1) - (a.weekly ?? -1) ||

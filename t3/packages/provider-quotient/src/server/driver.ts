@@ -362,7 +362,10 @@ export function quotientUsageLimits(
       kind: "other",
       label: quota.window.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()),
     };
-    const account = quota.subscription.split("/")[1];
+    // An entry with its own login shows that login's limits: the entry already says whose they are,
+    // and equal labels let the Usage page put the accounts in one card.
+    const named = quota.subscription.split("/")[1];
+    const account = named === data.instance?.account ? undefined : named;
     windows.push({
       id: `${quota.subscription}/${quota.window}`,
       kind,

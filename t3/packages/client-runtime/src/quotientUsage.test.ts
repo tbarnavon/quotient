@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   formatQuotaRate,
+  quotaCardAccounts,
   quotaCardKeys,
   quotaForecastText,
   quotaRateGroups,
@@ -102,6 +103,29 @@ describe("limit cards", () => {
   it("names accounts but not the default one", () => {
     expect(subscriptionName("unknown/work")).toBe("unknown / work");
     expect(subscriptionName("unknown/default")).toBe("unknown");
+  });
+
+  it("names accounts by email, and the first one only beside another", () => {
+    const one = { unknown: "one@example.com" };
+    const two = { ...one, "unknown/id-1": "two@example.com" };
+    expect(subscriptionName("unknown", one)).toBe("unknown");
+    expect(subscriptionName("unknown", two)).toBe("unknown / one@example.com");
+    expect(subscriptionName("unknown/default", two)).toBe("unknown / one@example.com");
+    expect(subscriptionName("unknown/id-1", two)).toBe("unknown / two@example.com");
+    expect(subscriptionName("unknown/id-2", two)).toBe("unknown / id-2");
+  });
+
+  it("says whose forecast it is only on a card with several accounts", () => {
+    const member = (id: string, displayName: string) => ({
+      window: { id },
+      account: { displayName, environments: [{ environmentId: "a" }] },
+    });
+    const [first, second] = [member("claude/w", "One"), member("claude/two/w", "Two")];
+    expect([...quotaCardAccounts({ members: [first!, second!] })]).toEqual([
+      ["a\nclaude/w", "One"],
+      ["a\nclaude/two/w", "Two"],
+    ]);
+    expect([...quotaCardAccounts({ members: [first!] })]).toEqual([["a\nclaude/w", null]]);
   });
 
   it("names the subscription only on the pooled Quotient provider's cards", () => {

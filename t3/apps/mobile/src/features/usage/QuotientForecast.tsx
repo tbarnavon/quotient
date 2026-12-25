@@ -1,6 +1,7 @@
 import {
   type QuotientForecast,
-  quotaCardKeys,
+  type QuotaCard,
+  quotaCardAccounts,
   quotaForecastText,
   quotaKey,
   quotientForecasts,
@@ -58,11 +59,12 @@ function useDashboard(source: QuotientSource, window: QuotientUsageWindow) {
 function ForecastSentence({
   forecast,
   now,
-  environment,
+  subject,
 }: {
   readonly forecast: QuotientForecast;
   readonly now: number;
-  readonly environment: string | null;
+  /** Whose limit this is, where the place it is shown does not say. */
+  readonly subject: string | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -75,30 +77,28 @@ function ForecastSentence({
         <SymbolView name={style.icon} size={14} tintColorClassName={style.tint} />
       </View>
       <Text className={`min-w-0 flex-1 text-sm ${style.text}`}>
-        {environment === null ? text : gt`${{ environment }}: ${{ forecast: text }}`}
+        {subject === null ? text : gt`${{ environment: subject }}: ${{ forecast: text }}`}
       </Text>
     </View>
   );
 }
 
-type Pool = Parameters<typeof quotaCardKeys>[0];
-
 export function QuotientForecastLines({
   pool,
   now,
 }: {
-  readonly pool: Pool;
+  readonly pool: QuotaCard;
   readonly now: number;
 }) {
   const scope = use(QuotientForecastContext);
   if (scope === null) return null;
-  const keys = new Set(quotaCardKeys(pool));
+  const accounts = quotaCardAccounts(pool);
   return scope.sources.map((source) => (
     <SourceLines
       key={JSON.stringify([source.environmentId, source.instanceId])}
       source={source}
       window={scope.window}
-      keys={keys}
+      accounts={accounts}
       now={now}
       showEnvironment={scope.sources.length > 1}
     />
@@ -108,27 +108,33 @@ export function QuotientForecastLines({
 function SourceLines({
   source,
   window,
-  keys,
+  accounts,
   now,
   showEnvironment,
 }: {
   readonly source: QuotientSource;
   readonly window: QuotientUsageWindow;
-  readonly keys: ReadonlySet<string>;
+  /** The account of each limit on the card, by key. */
+  readonly accounts: ReadonlyMap<string, string | null>;
   readonly now: number;
   readonly showEnvironment: boolean;
 }) {
   const { data } = useDashboard(source, window);
-  return quotientForecasts(data)
-    .filter((forecast) => keys.has(quotaKey(source.environmentId, forecast.windowId)))
-    .map((forecast) => (
+  return quotientForecasts(data).flatMap((forecast) => {
+    const account = accounts.get(quotaKey(source.environmentId, forecast.windowId));
+    if (account === undefined) return [];
+    const subject = [account, showEnvironment ? source.environmentLabel : null]
+      .filter((name) => name !== null)
+      .join(" · ");
+    return [
       <ForecastSentence
         key={forecast.key}
         forecast={forecast}
         now={now}
-        environment={showEnvironment ? source.environmentLabel : null}
-      />
-    ));
+        subject={subject || null}
+      />,
+    ];
+  });
 }
 
 /** Loading and failure of the forecasts, and those that no limit card above covers. */
@@ -208,7 +214,7 @@ function SourceOtherLimits({
             <Text className="text-sm tabular-nums text-foreground">
               {gt`${{ percent }}% left · resets in ${{ duration }}`}
             </Text>
-            <ForecastSentence forecast={forecast} now={now} environment={null} />
+            <ForecastSentence forecast={forecast} now={now} subject={null} />
           </View>
         );
       })}

@@ -399,7 +399,7 @@ export class Orchestrator {
     this.config.models.splice(0, this.config.models.length, ...this.config.models.filter(model => !gone(model)));
   }
   /** Whose login each subscription uses, for the app to show. */
-  private readonly emails = new Map<string, string>();
+  readonly emails = new Map<string, string>();
   private readonly unverifiedNativeModels = new Map<string, Model>();
   private readonly retiredClaudeIds = new Map<string, string>();
 

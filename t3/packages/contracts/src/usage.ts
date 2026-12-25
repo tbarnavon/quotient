@@ -227,6 +227,8 @@ export const QuotientUsageDashboard = Schema.Struct({
       }),
     ),
   ),
+  /** The email of each subscription's login, where known. Absent from older servers. */
+  emails: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** Recent pace extended to each quota window's limit. Absent from older servers. */
   quotaForecasts: Schema.optionalKey(
     Schema.Array(

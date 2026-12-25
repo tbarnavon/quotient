@@ -31,7 +31,7 @@ export function usageRecords(store: Store, from: number, to: number) {
   return { source, records };
 }
 
-export function usageDashboard(store: Store, models: readonly Model[], from: number, to: number, now = Date.now()) {
+export function usageDashboard(store: Store, models: readonly Model[], from: number, to: number, now = Date.now(), emails: ReadonlyMap<string, string> = new Map()) {
   const rows = store.db.prepare(`
     WITH attempts AS MATERIALIZED (
       SELECT p.id, p.status,
@@ -97,7 +97,7 @@ export function usageDashboard(store: Store, models: readonly Model[], from: num
     Object.assign(accountFor(provider, account), { credits, measuredTokens, estimatedTokens });
   }
   return {
-    period: { from, to }, modes,
+    period: { from, to }, modes, emails: Object.fromEntries(emails),
     // A short selection rarely holds enough evidence, so rates always cover at least 30 days.
     quotaRates: quotaRates(store, Math.min(from, to - 30 * usageDayMs), to),
     quotaForecasts: quotaForecasts(store, now),

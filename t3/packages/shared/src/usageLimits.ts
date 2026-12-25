@@ -745,8 +745,23 @@ export function collectLimitPools(
         accountSortName(left).localeCompare(accountSortName(right)) ||
         left.key.localeCompare(right.key),
     );
-    return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
+    const named = isQuotientNative(driver) ? nameByEmail(sorted) : sorted;
+    return { driver, accounts: named, windows: poolWindows(named, now) };
   });
+}
+
+/** Claude, Codex and others run by Quotient: its windows carry the account in their id. */
+const isQuotientNative = (driver: ServerProvider["driver"]) => /^quotient./.test(driver);
+
+/** Entries added without a name are all called after their provider, so the email tells them apart. */
+function nameByEmail(accounts: readonly LimitAccount[]): readonly LimitAccount[] {
+  const count = new Map<string | null, number>();
+  for (const { displayName } of accounts) count.set(displayName, (count.get(displayName) ?? 0) + 1);
+  return accounts.map((account) =>
+    account.email && count.get(account.displayName)! > 1
+      ? { ...account, displayName: account.email }
+      : account,
+  );
 }
 
 function accountSortName(account: LimitAccount): string {
@@ -774,6 +789,7 @@ function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["ki
 
 // Codex primary/secondary ids name slots; its individual credit cap is a separate allowance.
 function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWindow): string {
+  if (isQuotientNative(driver)) return `${window.kind}:${window.label}`;
   return driver === "codex" && window.id !== "individual"
     ? window.kind
     : `${window.kind}:${window.id}`;
@@ -853,7 +869,9 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   const pools = [...byKey].map(([key, members]): LimitPoolWindow => {
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
     const first = members[0]!.window;
-    const id = members[0]!.account.driver === "codex" ? key : first.id;
+    const { driver } = members[0]!.account;
+    // Accounts change order as they reset, so an id taken from the first one would not last.
+    const id = driver === "codex" || isQuotientNative(driver) ? key : first.id;
     // One unknown plan makes the pool incomparable by plan, so every member then counts once.
     const capacities = members.map((m) => planCapacity(m.account, first.kind));
     const weights = capacities.every((capacity) => capacity !== undefined)

@@ -70,7 +70,7 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
           from: z.coerce.number().int().nonnegative().default(now - 30 * usageDayMs),
           to: z.coerce.number().int().positive().max(8.64e15).default(now),
         }).strict().refine(range => range.to > range.from && range.to - range.from <= 92 * usageDayMs, 'Choose a usage window up to 92 days').parse(Object.fromEntries(params));
-        return json(res, 200, usageDashboard(engine.store, engine.config.models, from, to, now));
+        return json(res, 200, usageDashboard(engine.store, engine.config.models, from, to, now, engine.emails));
       }
       if (req.method === 'GET' && req.url?.split('?')[0] === '/usage/records') {
         const { from, to } = z.object({

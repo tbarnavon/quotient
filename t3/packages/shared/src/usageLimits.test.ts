@@ -820,6 +820,65 @@ describe("pools", () => {
     ).toContainEqual(["pro@example.com", 95]);
   });
 
+  it("puts the accounts of a Quotient provider in one card and names them by email", () => {
+    const entry = (
+      id: string,
+      usedPercent: number,
+      email: string,
+      resetsAt: string,
+      displayName = "Claude",
+    ) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make("quotientClaude"),
+        displayName,
+        auth: { status: "authenticated", email },
+        usageLimits: {
+          checkedAt: "2026-09-03T11:00:00.000Z",
+          windows: [
+            {
+              id: id === "one" ? "claude/five_hour" : `claude/${id}/five_hour`,
+              kind: "session",
+              label: "5-hour limit",
+              usedPercent,
+              resetsAt,
+            },
+          ],
+        },
+      });
+    const pools = (providers: ServerProvider[]) =>
+      collectLimitPools(
+        collectLimitAccounts(
+          new Map([
+            [
+              EnvironmentId.make("env"),
+              { entry: { target: { label: "Home" } }, serverConfig: { providers } },
+            ],
+          ]),
+        ),
+        now,
+      );
+    const [early, late] = ["2026-09-03T13:00:00.000Z", "2026-09-03T14:00:00.000Z"];
+    const [pool] = pools([
+      entry("one", 0, "one@example.com", late!),
+      entry("two", 60, "two@example.com", early!),
+    ]);
+    expect(pool!.windows).toHaveLength(1);
+    expect(pool!.windows[0]).toMatchObject({ label: "5-hour limit", remainingPercent: 70 });
+    expect(pool!.windows[0]!.members.map((member) => member.account.displayName)).toEqual([
+      "two@example.com",
+      "one@example.com",
+    ]);
+    // The card keeps its id when the other account comes first.
+    const [swapped] = pools([
+      entry("one", 0, "one@example.com", early!, "Work"),
+      entry("two", 60, "two@example.com", late!),
+    ]);
+    expect(swapped!.windows[0]!.id).toBe(pool!.windows[0]!.id);
+    // Names the user gave stay.
+    expect(swapped!.accounts.map((account) => account.displayName)).toEqual(["Work", "Claude"]);
+  });
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [

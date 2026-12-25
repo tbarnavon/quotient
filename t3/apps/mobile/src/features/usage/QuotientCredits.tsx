@@ -56,7 +56,7 @@ export function QuotientCredits({
           className="flex-row flex-wrap items-baseline justify-between gap-x-2"
         >
           <Text className="text-sm text-foreground">
-            {subscriptionName(`${provider}/${account}`)}
+            {subscriptionName(`${provider}/${account}`, data.emails)}
           </Text>
           <Text className="text-sm tabular-nums text-foreground">
             {gt`${{ count: amount.format(credits) }} credits used`}

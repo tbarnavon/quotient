@@ -906,6 +906,22 @@ it("attributes observed quota windows to configured account models, shows refill
   ]);
 });
 
+it("labels the limits of an entry's own login without its account", () => {
+  const labels = (account: string | null) =>
+    quotientUsageLimits(
+      {
+        defaultModel: model.id,
+        models: [model],
+        quotas: [quota],
+        emails: { "fixture/primary": "one@example.com" },
+        instance: { account, models: [model.id] },
+      },
+      "2026-01-01T00:00:00.000Z",
+    )?.windows.map((window) => window.label);
+  expect(labels("primary")).toEqual(["Weekly limit"]);
+  expect(labels(null)).toEqual(["Weekly limit · one@example.com"]);
+});
+
 it("reads a worker card and leaves ordinary tools alone", () => {
   const card = {
     title: "Port the arenas",

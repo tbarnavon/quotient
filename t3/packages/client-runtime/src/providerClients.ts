@@ -94,15 +94,28 @@ export function quotaRateRows(dashboard: QuotientUsageDashboard | null) {
   return [...rows.values()];
 }
 
+/** A subscription as shown to the user. Accounts go by their email where the server knows it. */
+export function subscriptionName(
+  subscription: string,
+  emails: Readonly<Record<string, string>> = {},
+): string {
+  const [provider = subscription, id] = subscription.split("/");
+  const name = quotientProviderAppearance(provider)?.label ?? provider;
+  const named = id && id !== "default" ? id : undefined;
+  // The first login needs its email only once there is another to confuse it with.
+  const several = Object.keys(emails).some((key) => key.startsWith(`${provider}/`));
+  const email = named || several ? emails[named ? subscription : provider] : undefined;
+  const account = email ?? named;
+  return account ? `${name} / ${account}` : name;
+}
+
 /** Quota forecasts for the Usage screens, the one that runs out first at the top. */
 export function quotaForecastRows(dashboard: QuotientUsageDashboard | null) {
   return (dashboard?.quotaForecasts ?? [])
     .map(({ subscription, window, percent, reachesAt, resetsAt }) => {
-      const [provider = subscription, account] = subscription.split("/");
-      const name = quotientProviderAppearance(provider)?.label ?? provider;
       return {
         key: JSON.stringify([subscription, window]),
-        subscription: account ? `${name} / ${account}` : name,
+        subscription: subscriptionName(subscription, dashboard?.emails),
         fiveHour: window === "five_hour",
         percent,
         reachesAt,

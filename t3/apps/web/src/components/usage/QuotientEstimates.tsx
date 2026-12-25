@@ -222,7 +222,7 @@ function RecordedData({ source, window, several }: SourceProps) {
   };
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const number = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
-  const subjectName = subscriptionName(subject);
+  const subjectName = subscriptionName(subject, dashboard.data?.emails);
 
   return (
     <div className="flex flex-col gap-3">
@@ -239,7 +239,7 @@ function RecordedData({ source, window, several }: SourceProps) {
       ) : null}
       {query.data.subscriptions.map(
         ({ subscription, resetAt, readings, firstReadingAt, models }) => {
-          const name = subscriptionName(subscription);
+          const name = subscriptionName(subscription, dashboard.data?.emails);
           return (
             <div key={subscription} className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-48 flex-1">
