@@ -24,7 +24,9 @@ import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
+import { makeLinkedEndpoints } from "./linkedEndpoints";
 import { createMobileNetworkState } from "./network-state";
+import { quotientLinkNative } from "./quotientLinkNative";
 import * as ConnectionStorage from "./storage";
 
 const mobileNetworkState = createMobileNetworkState({
@@ -132,6 +134,7 @@ const layerCapabilities = Layer.effectContext(
           ),
         }),
       ),
+      Context.add(ClientCapabilities.LinkedEndpoints, makeLinkedEndpoints(quotientLinkNative)),
       Context.add(
         ClientCapabilities.ClientPresentation,
         ClientCapabilities.ClientPresentation.of({

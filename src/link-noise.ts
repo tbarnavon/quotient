@@ -45,7 +45,8 @@ function nonce(n: bigint): Buffer {
 /** One direction of a channel. The counter only moves forward, and only for a message that was really sealed or opened. */
 export class CipherState {
   #n = 0n;
-  constructor(private readonly key: Buffer) {}
+  private readonly key: Buffer;
+  constructor(key: Buffer) { this.key = key; }
   get count(): bigint { return this.#n; }
 
   encrypt(plaintext: Buffer, ad: Buffer = EMPTY): Buffer {
@@ -92,8 +93,8 @@ export class Handshake {
   #rs?: Buffer;
   private readonly initiator: boolean;
   private readonly s: KeyPair;
-  private readonly psk?: Buffer;
-  private readonly fixed?: KeyPair;
+  private readonly psk?: Buffer | undefined;
+  private readonly fixed?: KeyPair | undefined;
 
   constructor(options: HandshakeOptions) {
     this.initiator = options.initiator;

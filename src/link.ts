@@ -111,7 +111,14 @@ class Relay {
   #keepalive?: NodeJS.Timeout;
   #waiting = new Set<(error?: Error) => void>();
 
-  constructor(readonly url: string, private readonly identity: KeyPair, private readonly timing: LinkTiming, private readonly handlers: RelayHandlers) {
+  // Fields rather than parameter properties: the T3 server's copy runs as TypeScript in Node.
+  readonly url: string;
+  private readonly identity: KeyPair;
+  private readonly timing: LinkTiming;
+  private readonly handlers: RelayHandlers;
+
+  constructor(url: string, identity: KeyPair, timing: LinkTiming, handlers: RelayHandlers) {
+    this.url = url; this.identity = identity; this.timing = timing; this.handlers = handlers;
     this.start();
   }
 

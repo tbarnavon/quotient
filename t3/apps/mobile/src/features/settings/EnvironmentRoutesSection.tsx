@@ -16,6 +16,7 @@ import {
   isPairedOverConnect,
   isRelayLearnedRoute,
   pendingRouteOrder,
+  routeEntry,
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
@@ -39,7 +40,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { StatusPill } from "../../components/StatusPill";
 import { environmentCatalog } from "../../connection/catalog";
 import { pairRouteDirectly } from "../../connection/onboarding";
+import { entryLinkAddress, forgetUnusedLink } from "../../connection/quotientLink";
+import { quotientLinkNative } from "../../connection/quotientLinkNative";
 import { cn } from "../../lib/cn";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -54,6 +58,7 @@ const REMOVE_SIZE = 20;
 const ROUTE_ICONS: Record<ConnectionRouteKind, AppSymbolName> = {
   relay: "cloud",
   loopback: "desktopcomputer",
+  link: { ios: "lock.shield", android: "lock" },
   lan: "wifi",
   tailnet: "point.3.connected.trianglepath.dotted",
   vpn: { ios: "lock.shield", android: "lock" },
@@ -156,7 +161,18 @@ export function EnvironmentRoutesSection({
           text: gt`Remove`,
           style: "destructive",
           onPress: () =>
-            void removeRoute({ environmentId, routeId: connectionRouteId(route.target) }),
+            void removeRoute({ environmentId, routeId: connectionRouteId(route.target) }).then(
+              (result) => {
+                const link = entryLinkAddress(routeEntry(entry, route));
+                return link === null || result._tag === "Failure"
+                  ? undefined
+                  : forgetUnusedLink(
+                      quotientLinkNative,
+                      link,
+                      appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.values(),
+                    ).catch(() => undefined);
+              },
+            ),
         },
       ],
     );

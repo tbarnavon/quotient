@@ -90,6 +90,8 @@ T3 Code's hosted relay (**T3 Connect**) is not used: it is a third-party service
 
 In the fork, T3 Connect is **removed from the code** (not just unused), so the apps never fall back to it. Pairing stays: one-time pairing links/QR codes, treated as passwords.
 
+**Pair a phone** (Settings → Sharing & access) is the usual way to add the Android app: it shows a QR code, and the phone then reaches the server from any network through the encrypted relay (`t3/apps/server/src/phoneLink/`), with no address, open port or VPN. The server is a peer on the relay with its own identity, apart from the core's [environment link](10-security.md#links-between-environments). The phone opens a port on itself, and each connection to it becomes a stream that the server connects to its own port, so the app speaks the normal T3 HTTP and WebSocket API. The relay comes from the settings, else `QUOTIENT_LINK_RELAY_URL`, `QUOTIENT_PUSH_RELAY_URL` or the URL built into the desktop app. Pairing with an address and code stays as the other way. A phone that already saved the computer by address can scan the code too: the relay becomes one more route, used when the saved address does not answer.
+
 The fork includes its **own builds of the desktop and mobile apps** (`apps/desktop`, `apps/mobile` are in the repo), so the clients always match the fork's server protocol instead of depending on the official apps.
 
 ## Push notifications

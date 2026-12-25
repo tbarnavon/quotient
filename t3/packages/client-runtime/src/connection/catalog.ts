@@ -34,6 +34,12 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      * holds it for the signed-in account, so signing out or switching accounts removes it.
      */
     pairedOver: Schema.optionalKey(Schema.Literal("t3-connect")),
+    /**
+     * The peer address of the phone's encrypted link to this host. The URLs then point at the
+     * link's loopback listener, whose port `ClientCapabilities.LinkedEndpoints` refreshes before
+     * each connect.
+     */
+    link: Schema.optionalKey(Schema.String),
   },
 ) {}
 

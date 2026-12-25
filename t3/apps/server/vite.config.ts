@@ -149,6 +149,10 @@ export default mergeConfig(
         js: "#!/usr/bin/env node\n",
       },
       define: {
+        // The relay "Pair a phone" uses when neither the environment nor the settings name one.
+        __QUOTIENT_BUILD_LINK_RELAY_URL__: JSON.stringify(
+          process.env.QUOTIENT_PUSH_RELAY_URL?.trim() ?? "",
+        ),
         __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
         __T3CODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.T3CODE_RELAY_URL?.trim() ?? ""),

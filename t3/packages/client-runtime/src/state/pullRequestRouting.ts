@@ -139,6 +139,14 @@ function isLocal(entry: ConnectionCatalogEntry): boolean {
         ? entry.profile.value.httpBaseUrl
         : undefined;
   if (url === undefined) return false;
+  // The phone's encrypted link listens on loopback, but the computer behind it is remote.
+  if (
+    Option.isSome(entry.profile) &&
+    entry.profile.value._tag === "BearerConnectionProfile" &&
+    entry.profile.value.link !== undefined
+  ) {
+    return false;
+  }
   try {
     return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
   } catch {

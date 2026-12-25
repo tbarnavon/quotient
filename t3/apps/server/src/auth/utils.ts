@@ -17,7 +17,12 @@ import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
+import { isTunnelPeer } from "../phoneLink/tunnelSockets.ts";
+
 const SESSION_COOKIE_NAME = "t3_session";
+
+/** What a client's address reads as when it came over the phone link. */
+export const PHONE_LINK_CLIENT_ADDRESS = "quotient-link";
 
 /** Cookies span ports; use separate names for servers sharing a hostname. */
 export function resolveSessionCookieName(input: {
@@ -158,6 +163,17 @@ function inferOs(userAgent: string | undefined): string | undefined {
   return undefined;
 }
 
+/** A paired phone behind the encrypted link: it connects from this machine but is remote. */
+function isPhoneLinkRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const source = request.source as {
+    readonly socket?: {
+      readonly remoteAddress?: string | undefined;
+      readonly remotePort?: number | undefined;
+    };
+  } | null;
+  return isTunnelPeer(source?.socket?.remoteAddress, source?.socket?.remotePort);
+}
+
 function readRemoteAddressFromSource(source: unknown): string | undefined {
   if (!source || typeof source !== "object") {
     return undefined;
@@ -178,6 +194,8 @@ const isLoopbackIpAddress = (address: string): boolean =>
 
 // A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
 function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
+  // Whatever the phone wrote in X-Forwarded-For is not believed.
+  if (isPhoneLinkRequest(request)) return PHONE_LINK_CLIENT_ADDRESS;
   const peer = readRemoteAddressFromSource(request.source);
   if (!peer || !isLoopbackIpAddress(peer)) {
     return peer;
@@ -191,7 +209,7 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
  * Cloudflare marks every request it carries; without that mark a tunnel looks like loopback.
  */
 export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
-  if (request.headers["cf-ray"] !== undefined) return false;
+  if (request.headers["cf-ray"] !== undefined || isPhoneLinkRequest(request)) return false;
   const address = resolveClientIpAddress(request);
   return (
     address !== undefined &&
@@ -206,6 +224,7 @@ export function isDirectRouteRequest(request: HttpServerRequest.HttpServerReques
 export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequest): boolean {
   const peer = readRemoteAddressFromSource(request.source);
   return (
+    !isPhoneLinkRequest(request) &&
     peer !== undefined &&
     (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
     request.headers["x-forwarded-for"] === undefined &&

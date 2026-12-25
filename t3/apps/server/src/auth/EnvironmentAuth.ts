@@ -5,6 +5,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
+  PHONE_LINK_PAIRING_LABEL,
   type AuthAccessTokenResult,
   type AuthBrowserSessionResult,
   type AuthClientMetadata,
@@ -1223,7 +1224,9 @@ export const make = Effect.gen(function* () {
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
                   client: {
                     ...requestMetadata,
-                    ...(grant.label ? { label: grant.label } : {}),
+                    ...(grant.label && grant.label !== PHONE_LINK_PAIRING_LABEL
+                      ? { label: grant.label }
+                      : {}),
                   },
                 })
                 .pipe(
@@ -1303,7 +1306,8 @@ export const make = Effect.gen(function* () {
           .filter(
             (pairingLink) =>
               !excludedSubjects.includes(pairingLink.subject) &&
-              !pairingLink.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX),
+              !pairingLink.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX) &&
+              pairingLink.label !== PHONE_LINK_PAIRING_LABEL,
           )
           .map((link) => ({ ...link, ...authScopeResponse(link.scopes) }))
           .toSorted(

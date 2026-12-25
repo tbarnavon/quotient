@@ -1,3 +1,4 @@
+import { PhoneLinkError, PhoneLinkInvitation, PhoneLinkStatus } from "./phoneLink.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -744,6 +745,11 @@ export const WS_METHODS = {
   serverUpdateQuotientGitHub: "server.updateQuotientGitHub",
   serverGetQuotientNetwork: "server.getQuotientNetwork",
   serverUpdateQuotientNetwork: "server.updateQuotientNetwork",
+  subscribePhoneLink: "server.subscribePhoneLink",
+  serverCreatePhoneInvitation: "server.createPhoneInvitation",
+  serverCancelPhoneInvitation: "server.cancelPhoneInvitation",
+  serverRemovePhone: "server.removePhone",
+  serverSetPhoneLinkRelay: "server.setPhoneLinkRelay",
   serverGetQuotientEnvironments: "server.getQuotientEnvironments",
   serverUpdateQuotientEnvironments: "server.updateQuotientEnvironments",
   serverGetQuotientMemory: "server.getQuotientMemory",
@@ -1470,6 +1476,39 @@ const WsServerUpdateQuotientNetworkRpc = Rpc.make(WS_METHODS.serverUpdateQuotien
   payload: Schema.Struct({ instanceId: ProviderInstanceId, change: QuotientNetworkChange }),
   success: QuotientNetworkView,
   error: QuotientSettingsRpcError,
+});
+
+const PhoneLinkRpcError = Schema.Union([PhoneLinkError, EnvironmentAuthorizationError]);
+
+const WsSubscribePhoneLinkRpc = Rpc.make(WS_METHODS.subscribePhoneLink, {
+  payload: Schema.Struct({}),
+  success: PhoneLinkStatus,
+  error: PhoneLinkRpcError,
+  stream: true,
+});
+
+const WsServerCreatePhoneInvitationRpc = Rpc.make(WS_METHODS.serverCreatePhoneInvitation, {
+  payload: Schema.Struct({}),
+  success: PhoneLinkInvitation,
+  error: PhoneLinkRpcError,
+});
+
+const WsServerCancelPhoneInvitationRpc = Rpc.make(WS_METHODS.serverCancelPhoneInvitation, {
+  payload: Schema.Struct({ id: Schema.String }),
+  success: Schema.Void,
+  error: PhoneLinkRpcError,
+});
+
+const WsServerRemovePhoneRpc = Rpc.make(WS_METHODS.serverRemovePhone, {
+  payload: Schema.Struct({ address: Schema.String }),
+  success: Schema.Void,
+  error: PhoneLinkRpcError,
+});
+
+const WsServerSetPhoneLinkRelayRpc = Rpc.make(WS_METHODS.serverSetPhoneLinkRelay, {
+  payload: Schema.Struct({ relayUrl: Schema.NullOr(Schema.String) }),
+  success: Schema.Void,
+  error: PhoneLinkRpcError,
 });
 
 const WsServerGetQuotientEnvironmentsRpc = Rpc.make(WS_METHODS.serverGetQuotientEnvironments, {
@@ -3078,6 +3117,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateQuotientGitHubRpc,
   WsServerGetQuotientNetworkRpc,
   WsServerUpdateQuotientNetworkRpc,
+  WsSubscribePhoneLinkRpc,
+  WsServerCreatePhoneInvitationRpc,
+  WsServerCancelPhoneInvitationRpc,
+  WsServerRemovePhoneRpc,
+  WsServerSetPhoneLinkRelayRpc,
   WsServerGetQuotientEnvironmentsRpc,
   WsServerUpdateQuotientEnvironmentsRpc,
   WsServerGetQuotientMemoryRpc,

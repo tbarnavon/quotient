@@ -11,9 +11,13 @@ import type {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { entryLinkAddress, forgetUnusedLink } from "../../connection/quotientLink";
+import { quotientLinkNative } from "../../connection/quotientLinkNative";
+import { appAtomRegistry } from "../../state/atom-registry";
 import {
   connectPairingUrl as connectPairingUrlAtom,
   updateBearerConnection,
@@ -110,7 +114,19 @@ export function useConnectionController() {
         clearTimeout(timeout);
       }
     }
-    return removeEnvironmentMutation(environmentId);
+    const link = entryLinkAddress(
+      appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId),
+    );
+    const result = await removeEnvironmentMutation(environmentId);
+    if (link !== null && AsyncResult.isSuccess(result)) {
+      // The computer keeps listing this phone until it is removed there too.
+      await forgetUnusedLink(
+        quotientLinkNative,
+        link,
+        appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.values(),
+      ).catch(() => undefined);
+    }
+    return result;
   };
   const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
     setEnvironmentEnabledMutation({ environmentId, enabled });

@@ -3,7 +3,11 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
+import {
+  hasSavedBearerRoute,
+  hostFreezeNotice,
+  isLinkedTarget,
+} from "@t3tools/client-runtime/connection";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -79,6 +83,11 @@ export function ConnectionEnvironmentRow(props: {
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
+  // Its saved address is this phone's own loopback listener, which says nothing to the user.
+  const linkedThroughRelay =
+    presentation !== null && isLinkedTarget(presentation.entry.target);
+  // Neither managed by T3 Connect nor linked: the URL is the user's to edit.
+  const editableUrl = !props.environment.isRelayManaged && !linkedThroughRelay;
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const enabled = props.environment.isEnabled && !unsupported;
   const statusLabel = connectionStatusLabel(props.environment, m);
@@ -144,7 +153,11 @@ export function ConnectionEnvironmentRow(props: {
               {props.environment.environmentLabel}
             </Text>
           </View>
-          {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
+          {linkedThroughRelay ? (
+            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+              {gt`Linked through the encrypted relay`}
+            </Text>
+          ) : editableUrl && props.environment.displayUrl.trim() ? (
             <Text className="text-xs text-foreground-muted" numberOfLines={1}>
               {props.environment.displayUrl}
             </Text>
@@ -258,6 +271,10 @@ export function ConnectionEnvironmentRow(props: {
             <Text className="text-sm text-foreground-muted">
               {gt`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`}
             </Text>
+          ) : linkedThroughRelay ? (
+            <Text className="text-sm text-foreground-muted">
+              {gt`Paired by QR code. This phone reaches the computer through the encrypted relay from any network, so there is no address to edit.`}
+            </Text>
           ) : (
             <ConnectionFormField
               label="URL"
@@ -272,7 +289,7 @@ export function ConnectionEnvironmentRow(props: {
 
           {Platform.OS === "android" ? (
             <View className="flex-row items-center justify-end gap-2">
-              {props.environment.isRelayManaged ? null : (
+              {!editableUrl ? null : (
                 <View className="flex-1">
                   <Button
                     label={gt`Save`}
@@ -300,7 +317,7 @@ export function ConnectionEnvironmentRow(props: {
             </View>
           ) : (
             <View className="flex-row justify-end gap-2">
-              {props.environment.isRelayManaged ? null : (
+              {!editableUrl ? null : (
                 <Pressable
                   className="min-h-[42px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3.5 py-2.5 active:opacity-70"
                   onPress={handleSave}

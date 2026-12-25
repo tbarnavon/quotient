@@ -1574,6 +1574,12 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "pair-phone",
+    title: msg("Pair a phone"),
+    to: "/settings/access",
+    searchTerms: [msg("QR code scan Android mobile app relay remote device")],
+  },
+  {
     id: "network-access",
     title: msg("Network access"),
     to: "/settings/access",

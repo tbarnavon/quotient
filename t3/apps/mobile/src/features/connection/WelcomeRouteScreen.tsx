@@ -43,7 +43,8 @@ export function WelcomeRouteScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ReactNavigation.RootParamList>>();
   const insets = useSafeAreaInsets();
   const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
-  const pair = gt`Connect locally instead`;
+  // A computer QR code connects from any network, through the encrypted relay.
+  const pair = gt`Pair with a QR code instead`;
   const focused = useIsFocused();
   const accountPresented = useAtomValue(accountSheetPresentedAtom);
   const colors = palettes[useControlTheme().colorScheme];
@@ -148,7 +149,7 @@ export function WelcomeRouteScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={pair}
-            accessibilityHint={gt`Pair with a QR code or address`}
+            accessibilityHint={gt`Scan the QR code your computer shows, or enter an address`}
             onPress={() => navigation.navigate("ConnectionsNew", { mode: "direct" })}
             className="mt-1.5 min-h-[54px] w-full items-center justify-center px-4 py-3 active:opacity-70"
           >

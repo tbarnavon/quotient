@@ -27,6 +27,14 @@ import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
 import { openAccount as openAccountSheet } from "../features/layout/account-presentation";
+import type { DevicePairing } from "@t3tools/shared/phoneLink";
+import {
+  connectDevicePairing,
+  entryLinkAddress,
+  type DevicePairingResult,
+} from "../connection/quotientLink";
+import { quotientLinkNative } from "../connection/quotientLinkNative";
+import { devicePhoneName } from "../lib/devicePhoneName";
 
 const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
   registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
@@ -59,12 +67,20 @@ export interface PairingOutcome {
 export async function pairEnvironment(
   pairingUrl: string,
   expectedEnvironmentId?: EnvironmentId,
+  linked?: {
+    readonly link: string;
+    readonly confirmKnown: (environment: { readonly label: string }) => Promise<boolean>;
+  },
 ): Promise<PairingOutcome> {
   const m = await getMessages();
   const result = await runAtomCommand(
     appAtomRegistry,
     connectPairingUrlCommand,
-    { pairingUrl, ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }) },
+    {
+      pairingUrl,
+      ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
+      ...linked,
+    },
     { reportFailure: false },
   );
   if (AsyncResult.isSuccess(result)) {
@@ -83,6 +99,45 @@ export async function pairEnvironment(
     return { ok: false, error: null };
   }
   return { ok: false, error: message };
+}
+
+/** Whether a saved environment reaches the computer through this link peer. */
+function savedLinkInUse(address: string): boolean {
+  for (const entry of appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.values()) {
+    if (entryLinkAddress(entry) === address) return true;
+  }
+  return false;
+}
+
+/** A computer saved by its address keeps it: the link becomes one more way to reach it. */
+async function confirmAddLink({ label }: { readonly label: string }): Promise<boolean> {
+  const m = await getMessages();
+  return new Promise((resolve) =>
+    Dialog.alert(
+      m(msg`${{ environment: label }} is already saved`),
+      m(
+        msg(
+          "Also connect to it through the encrypted relay? Its saved address stays, and the relay is used when that address cannot be reached. Only continue if you scanned the code on that computer.",
+        ),
+      ),
+      [
+        { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve(false) },
+        { text: m(msg("Add relay")), onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
+  );
+}
+
+/** Pairs this phone with the computer of a scanned or pasted `quotient-device:` text. */
+export function pairDevice(pairing: DevicePairing): Promise<DevicePairingResult> {
+  return connectDevicePairing(pairing, {
+    native: quotientLinkNative,
+    phoneName: devicePhoneName(),
+    redeem: ({ pairingUrl, link }) =>
+      pairEnvironment(pairingUrl, undefined, { link, confirmKnown: confirmAddLink }),
+    linkInUse: savedLinkInUse,
+  });
 }
 
 const remoteEnvironmentProjections = createRemoteEnvironmentProjectionAtoms({
@@ -182,6 +237,7 @@ export function useRemoteConnections() {
 
   const onConnectPress = (pairingUrl?: string, expectedEnvironmentId?: EnvironmentId) =>
     pairEnvironment(pairingUrl ?? connectionPairingUrl, expectedEnvironmentId);
+  const onPairDevice = pairDevice;
 
   const onReconnectEnvironment = useRetryEnvironment();
   const onSetEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
@@ -245,6 +301,7 @@ export function useRemoteConnections() {
     connectedEnvironmentCount: connectedEnvironments.length,
     onChangeConnectionPairingUrl,
     onConnectPress,
+    onPairDevice,
     onReconnectEnvironment,
     onSetEnvironmentEnabled,
     onSetEnvironmentPinned,

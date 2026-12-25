@@ -8,7 +8,7 @@ The phone gets an alert when a run needs approval, finishes or is blocked, and w
 
 ## Use a push relay
 
-With a maintainer-published APK built for a relay, set `QUOTIENT_PUSH_RELAY_URL` in your server's Compose `.env` to the same HTTPS URL and restart the client service with `docker compose up --detach client`. In the app, open **Settings → Notifications**, switch on the environment, and allow notifications. This setup needs Google Play services on the phone and uses the relay operator's Firebase project.
+With a maintainer-published APK built for a relay, set `QUOTIENT_PUSH_RELAY_URL` in your server's Compose `.env` to the same HTTPS URL and restart the client service with `docker compose up --detach client`. In the app, open **Settings → Notifications**, switch on the environment, and allow notifications. This setup needs Google Play services on the phone and uses the relay operator's Firebase project. The same relay URL also serves [Pair a phone](02-architecture.md) unless `QUOTIENT_LINK_RELAY_URL` names another; pairing by QR code needs no Google services.
 
 No hosted relay exists yet. To run your own relay, configure its Firebase project and build the APK with that project's `google-services.json`. Set the Android workflow's repository variable `QUOTIENT_PUSH_RELAY_URL` to the relay URL, or set that environment variable when building locally.
 

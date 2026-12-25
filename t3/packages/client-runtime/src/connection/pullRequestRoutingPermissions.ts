@@ -52,6 +52,9 @@ function routeConnectionKey(
     const { alias, hostname, username, port } = profile.target;
     return JSON.stringify([target._tag, target.environmentId, alias, hostname, username, port]);
   }
+  // A link's port changes, the computer behind it does not.
+  if (profile?._tag === "BearerConnectionProfile" && profile.link !== undefined)
+    return JSON.stringify([target._tag, target.environmentId, "link", profile.link]);
   const baseUrls =
     target._tag === "PrimaryConnectionTarget"
       ? [target.httpBaseUrl, target.wsBaseUrl]

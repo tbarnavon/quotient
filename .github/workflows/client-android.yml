@@ -127,7 +127,7 @@ jobs:
         # Android Gradle Plugin 9 creates only debug unit tests by default; release reuses the APK's build.
         run: |
           for wait in 60 180 0; do
-            ./gradlew :t3-agent-notifications:testReleaseUnitTest --no-daemon --max-workers=2 --build-cache \
+            ./gradlew :t3-agent-notifications:testReleaseUnitTest :t3-quotient-link:testReleaseUnitTest --no-daemon --max-workers=2 --build-cache \
               -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false 2>&1 | tee "$RUNNER_TEMP/native-tests.log" && exit 0
             # Maven Central sometimes refuses GitHub's shared addresses for a while. Real failures are not retried.
             grep -qE 'Received status code (429|5[0-9][0-9])' "$RUNNER_TEMP/native-tests.log" || break

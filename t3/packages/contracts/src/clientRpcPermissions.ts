@@ -47,6 +47,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverUpdateQuotientMemory]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateQuotientUsageData]: AuthSettingsWriteScope,
   [WS_METHODS.serverPrivateAndroidPush]: AuthOrchestrationOperateScope,
+  // The same grant that creates pairing links.
+  [WS_METHODS.subscribePhoneLink]: AuthAccessWriteScope,
+  [WS_METHODS.serverCreatePhoneInvitation]: AuthAccessWriteScope,
+  [WS_METHODS.serverCancelPhoneInvitation]: AuthAccessWriteScope,
+  [WS_METHODS.serverRemovePhone]: AuthAccessWriteScope,
+  [WS_METHODS.serverSetPhoneLinkRelay]: AuthAccessWriteScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsComment]: AuthSourceControlWriteScope,

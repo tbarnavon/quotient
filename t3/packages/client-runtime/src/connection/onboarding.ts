@@ -56,6 +56,7 @@ import {
   connectionRouteId,
   connectionRoutes,
   isRelayLearnedRoute,
+  linkedConnectionId,
   routeEntry,
   signsInThroughConnect,
   sshTargetKey,
@@ -66,6 +67,13 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  /** Saved with the profile when the address is the phone's encrypted link (`BearerConnectionProfile.link`). */
+  readonly link?: string;
+  /**
+   * Asked when the computer is saved already but not through this link. True adds the link as
+   * another route of it; without this, or with false, the pairing is refused.
+   */
+  readonly confirmKnown?: (environment: { readonly label: string }) => Promise<boolean>;
 }
 
 export interface SshConnectionInput {
@@ -162,7 +170,10 @@ const preparePairingRegistration = Effect.fn(
   ) {
     return yield* differentMachineError(descriptor.label);
   }
-  const connectionId = bearerConnectionId(descriptor.environmentId, target.httpBaseUrl);
+  const connectionId =
+    input.link === undefined
+      ? bearerConnectionId(descriptor.environmentId, target.httpBaseUrl)
+      : linkedConnectionId(descriptor.environmentId, input.link);
   const route = {
     target: new BearerConnectionTarget({
       environmentId: descriptor.environmentId,
@@ -175,12 +186,34 @@ const preparePairingRegistration = Effect.fn(
       label: descriptor.label,
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
+      ...(input.link === undefined ? {} : { link: input.link }),
     }),
   };
+  let knownAddressOnly = input.expectedEnvironmentId === undefined;
   // The registry checks again under its lease; this early check keeps a refused code unspent.
   if (input.expectedEnvironmentId === undefined) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
+    const { confirmKnown } = input;
+    yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) }).pipe(
+      Effect.catch((refused) =>
+        input.link === undefined || confirmKnown === undefined
+          ? Effect.fail(refused)
+          : Effect.promise(() => confirmKnown({ label: descriptor.label })).pipe(
+              Effect.flatMap((confirmed) =>
+                confirmed
+                  ? Effect.sync(() => {
+                      knownAddressOnly = false;
+                    })
+                  : Effect.fail(
+                      new ConnectionBlockedError({
+                        reason: "configuration",
+                        ...translatableDetail(msg("Pairing cancelled.")),
+                      }),
+                    ),
+              ),
+            ),
+      ),
+    );
   }
   const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
   // An outdated server is still saved so it can be updated from this client.
@@ -213,13 +246,14 @@ const preparePairingRegistration = Effect.fn(
           : mapRemoteEnvironmentError(error),
       ),
     );
-    return new BearerConnectionRegistration({
+    const registration = new BearerConnectionRegistration({
       ...route,
       credential: new DpopConnectionCredential({
         accessToken: access.access_token,
         expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
       }),
     });
+    return { registration, knownAddressOnly };
   }
   const access = yield* bootstrapRemoteBearerSession({
     httpBaseUrl: target.httpBaseUrl,
@@ -227,20 +261,20 @@ const preparePairingRegistration = Effect.fn(
     clientMetadata: presentation.metadata,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
 
-  return new BearerConnectionRegistration({
+  const registration = new BearerConnectionRegistration({
     ...route,
     credential: new BearerConnectionCredential({
       token: access.access_token,
     }),
   });
+  return { registration, knownAddressOnly };
 });
 
 const registerPairingConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerPairingConnection",
 )(function* (input: PairingConnectionInput) {
-  const registration = yield* preparePairingRegistration(input);
+  const { registration, knownAddressOnly } = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const knownAddressOnly = input.expectedEnvironmentId === undefined;
   if (!(yield* registry.register(registration, { knownAddressOnly }))) {
     return registration.target.environmentId;
   }
@@ -346,7 +380,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       )
       .pipe(Effect.ignore);
     // The code is redeemed only after the address answers as this environment.
-    const paired = yield* preparePairingRegistration({
+    const { registration: paired } = yield* preparePairingRegistration({
       host: learned.httpBaseUrl,
       pairingCode: issued.credential,
       expectedEnvironmentId: input.environmentId,
@@ -436,6 +470,16 @@ export const prepareBearerConnectionUpdate = Effect.fn(
     return yield* new ConnectionBlockedError({
       reason: "configuration",
       ...translatableDetail(msg("Only saved bearer environments can be edited.")),
+    });
+  }
+
+  // Its address is the link's own loopback listener, which the link keeps up to date.
+  if (entry.profile.value.link !== undefined) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg("This environment is reached through its encrypted link, so it has no address to edit."),
+      ),
     });
   }
 

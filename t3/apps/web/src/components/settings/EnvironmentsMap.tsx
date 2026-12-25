@@ -209,6 +209,8 @@ function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
       return "T3 Connect";
     case "loopback":
       return gt`This device`;
+    case "link":
+      return gt`Encrypted relay`;
     case "lan":
       return "LAN";
     case "tailnet":

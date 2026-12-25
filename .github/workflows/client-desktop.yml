@@ -112,6 +112,8 @@ jobs:
       T3CODE_DESKTOP_SIGNED: 'false'
       T3CODE_TELEMETRY_ENABLED: 'false'
       DO_NOT_TRACK: '1'
+      # Baked into the server as the default relay for "Pair a phone", as the Android build does.
+      QUOTIENT_PUSH_RELAY_URL: ${{ vars.QUOTIENT_PUSH_RELAY_URL }}
 
     steps:
       - uses: actions/checkout@v4

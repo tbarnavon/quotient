@@ -6,6 +6,8 @@ import {
   ModelCheatSheetError,
   PromptingError,
   QuotientSettingsError,
+  PHONE_LINK_PAIRING_LABEL,
+  PhoneLinkError,
 } from "@t3tools/contracts";
 import * as PrivateAndroidPush from "./notifications/PrivateAndroidPush.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
@@ -27,6 +29,7 @@ import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts"
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as PhoneLinks from "./phoneLink/PhoneLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
@@ -1246,6 +1249,11 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverUpdateQuotientGitHub,
   WS_METHODS.serverGetQuotientNetwork,
   WS_METHODS.serverUpdateQuotientNetwork,
+  WS_METHODS.subscribePhoneLink,
+  WS_METHODS.serverCreatePhoneInvitation,
+  WS_METHODS.serverCancelPhoneInvitation,
+  WS_METHODS.serverRemovePhone,
+  WS_METHODS.serverSetPhoneLinkRelay,
   WS_METHODS.serverGetQuotientEnvironments,
   WS_METHODS.serverUpdateQuotientEnvironments,
   WS_METHODS.serverGetQuotientMemory,
@@ -2285,6 +2293,14 @@ export const layerServerConfigWsRpc = (options: {
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const phoneLinks = yield* Effect.serviceOption(PhoneLinks.PhoneLinks);
+      const requirePhoneLinks = Effect.suspend(() =>
+        Option.isSome(phoneLinks)
+          ? Effect.succeed(phoneLinks.value)
+          : Effect.fail(
+              new PhoneLinkError({ detail: "Pairing a phone is not available on this server." }),
+            ),
+      );
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
       const deviceHostContext =
@@ -2636,6 +2652,18 @@ export const layerServerConfigWsRpc = (options: {
           }
           return yield* instance.updateQuotientNetwork(change);
         }),
+        [WS_METHODS.subscribePhoneLink]: () =>
+          Stream.unwrap(Effect.map(requirePhoneLinks, (links) => links.changes)),
+        [WS_METHODS.serverCreatePhoneInvitation]: () =>
+          Effect.flatMap(requirePhoneLinks, (links) =>
+            links.createInvitation(currentSession.scopes),
+          ),
+        [WS_METHODS.serverCancelPhoneInvitation]: ({ id }) =>
+          Effect.flatMap(requirePhoneLinks, (links) => links.cancelInvitation(id)),
+        [WS_METHODS.serverRemovePhone]: ({ address }) =>
+          Effect.flatMap(requirePhoneLinks, (links) => links.removePhone(address)),
+        [WS_METHODS.serverSetPhoneLinkRelay]: ({ relayUrl }) =>
+          Effect.flatMap(requirePhoneLinks, (links) => links.setRelayUrl(relayUrl)),
         [WS_METHODS.serverGetQuotientEnvironments]: Effect.fnUntraced(function* ({ instanceId }) {
           const instance = yield* providerInstances.getInstance(instanceId);
           if (!instance?.enabled || !instance.readQuotientEnvironments) {
@@ -3133,7 +3161,10 @@ export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
               // Each store subscribes only when consumed, so start both before the snapshot read.
               yield* Effect.forkScoped(
                 Stream.runForEach(bootstrapCredentials.streamChanges, (change) =>
-                  Queue.offer(liveBuffer, change),
+                  change.type === "pairingLinkUpserted" &&
+                  change.pairingLink.label === PHONE_LINK_PAIRING_LABEL
+                    ? Effect.void
+                    : Queue.offer(liveBuffer, change),
                 ),
                 { startImmediately: true },
               );
@@ -5211,6 +5242,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const privateAndroidPush = yield* PrivateAndroidPush.PrivateAndroidPush;
+    const phoneLinks = yield* Effect.serviceOption(PhoneLinks.PhoneLinks);
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5259,6 +5291,12 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(
+                Option.match(phoneLinks, {
+                  onNone: () => Layer.empty,
+                  onSome: (links) => Layer.succeed(PhoneLinks.PhoneLinks, links),
+                }),
+              ),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),

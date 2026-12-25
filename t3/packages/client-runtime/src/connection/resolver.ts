@@ -149,10 +149,18 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
+    const endpoint =
+      profile.link === undefined
+        ? { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl }
+        : yield* (yield* ClientCapabilities.LinkedEndpoints).resolve({
+            link: profile.link,
+            httpBaseUrl: profile.httpBaseUrl,
+            wsBaseUrl: profile.wsBaseUrl,
+          });
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
-        directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
+        directEndpoint: endpoint,
       });
       return { ...authorized, target } satisfies PreparedConnection;
     }
@@ -169,13 +177,13 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         ? yield* remote.authorizeDirectDpop({
             expectedEnvironmentId: target.environmentId,
             connectionId: credentialConnectionId(target.connectionId),
-            httpBaseUrl: profile.httpBaseUrl,
-            wsBaseUrl: profile.wsBaseUrl,
+            ...endpoint,
+            ...(profile.link === undefined ? {} : { linked: true }),
           })
         : yield* remote.authorizeBearer({
             expectedEnvironmentId: target.environmentId,
-            httpBaseUrl: profile.httpBaseUrl,
-            wsBaseUrl: profile.wsBaseUrl,
+            ...endpoint,
+            ...(profile.link === undefined ? {} : { linked: true }),
             bearerToken: credential.token,
             connectionMethod: "direct",
           });

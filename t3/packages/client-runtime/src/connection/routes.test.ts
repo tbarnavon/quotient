@@ -20,6 +20,9 @@ import {
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
+  findRouteToSameAddress,
+  connectionRouteAddress,
+  linkedConnectionId,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -351,5 +354,51 @@ describe("learned routes", () => {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
+  });
+});
+
+describe("a phone's encrypted link", () => {
+  const linked = (port: number, link = "peer-1"): ConnectionRoute => {
+    const connectionId = linkedConnectionId(ENVIRONMENT_ID, link);
+    return {
+      target: new BearerConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Desk",
+        connectionId,
+      }),
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId,
+          environmentId: ENVIRONMENT_ID,
+          label: "Desk",
+          httpBaseUrl: `http://127.0.0.1:${port}/`,
+          wsBaseUrl: `ws://127.0.0.1:${port}/`,
+          link,
+        }),
+      ),
+    };
+  };
+
+  it("is tried after the saved addresses and is not this device", () => {
+    const route = linked(4000);
+    expect(connectionRouteKind(route)).toBe("link");
+    expect(connectionRouteLabelText(route)).toBe("Encrypted relay");
+    expect(connectionRouteAddress(route)).toBeNull();
+    expect(upsertRoute([LAN, PUBLIC], route)).toEqual([LAN, PUBLIC, route]);
+    expect(
+      isDirectUploadConnection({ target: route.target, httpBaseUrl: "http://127.0.0.1:4000/" }),
+    ).toBe(false);
+  });
+
+  it("stays the same route when its port changes, and never matches another peer", () => {
+    const before = linked(4000);
+    const after = linked(5000);
+    expect(findRouteToSameAddress([LAN, before], after)).toBe(before);
+    expect(upsertRoute([LAN, before], after)).toEqual([LAN, after]);
+    expect(findRouteToSameAddress([before], linked(4000, "peer-2"))).toBeUndefined();
+    const key = (route: ConnectionRoute) =>
+      pullRequestRoutingConnectionKey({ ...route, enabled: true } as ConnectionCatalogEntry);
+    expect(key(after)).toBe(key(before));
+    expect(key(linked(4000, "peer-2"))).not.toBe(key(before));
   });
 });

@@ -375,7 +375,10 @@ export const make = Effect.gen(function* () {
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
-    if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
+    const profile = Option.getOrNull(route.profile);
+    // A linked route's saved port can be stale; `prepare` asks the link for the current one.
+    const linked = profile?._tag === "BearerConnectionProfile" && profile.link !== undefined;
+    if (httpBaseUrl === null || linked) return Effect.succeed<RouteCheck>("unchecked");
     return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },

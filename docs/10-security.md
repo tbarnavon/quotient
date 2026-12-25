@@ -33,6 +33,20 @@
 | Quota bursts from fan-out | Parallelism off by default; when on, capped by `max_workers` and still bound by the per-prompt budget |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |
 
+## Phones paired over the relay
+
+The QR code of [Pair a phone](02-architecture.md) holds a link invitation and a one-time pairing code. It works once and expires after 10 minutes; it is never logged or stored by the server. Creating it needs the permission to manage access, and the phone gets at most the standard scopes of the person who created it.
+
+| Risk | Mitigation |
+|---|---|
+| Someone else scans or copies the code | Handle it like a password. Closing the dialog cancels it, and the paired phone is listed by name |
+| The relay reads or forges traffic | The same end-to-end channels as between environments |
+| A phone's requests look local, because they arrive over loopback | Every tunnel socket is marked: such a request is not a direct or Tailscale route, and its `X-Forwarded-For` is ignored |
+| A paired phone sends malformed or huge data | Streams lead only to this server's own port and are bounded in number, size and rate |
+| A removed phone keeps its session | **Remove** ends the relay link only. Also revoke the phone under Authorized clients, above all if it could reach the server another way |
+
+Phone pairing is off when the server runs without sign-in or a policy refuses remote clients.
+
 ## Links between environments
 
 Two environments can pair and exchange encrypted messages through a relay (protocol: `docs/link.md` in the relay's repository). Quotient uses the link (`src/link.ts`, `src/remote.ts`) for [remote workers](06-delegation.md#remote-workers): the orchestrator of one environment runs a worker on another. It is **off until turned on in the settings**, and receiving work is off until it is allowed for each paired environment.

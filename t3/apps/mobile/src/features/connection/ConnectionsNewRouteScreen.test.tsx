@@ -9,6 +9,9 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
+    pairDevice: vi.fn(),
+    changePairingUrl: vi.fn(),
+    clipboard: "",
     isFocused: true,
     navigation: {
       canGoBack: () => true,
@@ -24,7 +27,19 @@ const { Children, harness } = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   ActivityIndicator: () => null,
   View: Children,
-  Pressable: Children,
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    onPress?: () => void;
+    accessibilityLabel?: string;
+  }) => (
+    <div role="button" aria-label={accessibilityLabel} onClick={onPress}>
+      {children}
+    </div>
+  ),
   Linking: { openSettings: vi.fn() },
   StyleSheet: { absoluteFill: {} },
 }));
@@ -53,6 +68,12 @@ vi.mock("expo-haptics", () => ({
   NotificationFeedbackType: { Success: "success", Error: "error" },
 }));
 vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
+vi.mock("../../components/ui/Button", () => ({
+  Button: ({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) => (
+    <button aria-label={label} disabled={disabled} onClick={onPress} />
+  ),
+}));
+vi.mock("expo-clipboard", () => ({ getStringAsync: async () => harness.clipboard }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -123,14 +144,115 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
     connectionPairingUrl: "",
     connectedEnvironments: [],
     pairingConnectionError: harness.pendingConnectionError,
-    onChangeConnectionPairingUrl: vi.fn(),
+    onChangeConnectionPairingUrl: harness.changePairingUrl,
     onConnectPress: harness.connectPress,
+    onPairDevice: harness.pairDevice,
     onSetEnvironmentEnabled: vi.fn(),
     onRemoveEnvironmentPress: vi.fn(),
   }),
 }));
 
+import { formatDevicePairing } from "@t3tools/shared/phoneLink";
+
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
+
+function button(container: HTMLElement, name: string): HTMLElement {
+  const found = [...container.querySelectorAll<HTMLElement>('button, [role="button"]')].find(
+    (element) => element.getAttribute("aria-label") === name || element.textContent === name,
+  );
+  if (found === undefined) throw new Error(`No button ${name}`);
+  return found;
+}
+
+function render() {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.pendingConnectionError = null;
+  harness.pairDevice.mockReset();
+  harness.connectPress.mockReset();
+  harness.changePairingUrl.mockReset();
+  harness.leaveSettingsPage.mockReset();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  return { container, root };
+}
+
+const DEVICE_TEXT = formatDevicePairing({ link: "quotient-link:eyJ2IjoxfQ", token: "secret-code" });
+
+it("connects a pasted computer link at once and returns to the opener", async () => {
+  vi.stubGlobal("__DEV__", false);
+  const { container, root } = render();
+  harness.clipboard = `  ${DEVICE_TEXT}\n`;
+  let settle: (value: unknown) => void = () => undefined;
+  harness.pairDevice.mockImplementation(() => new Promise((resolve) => (settle = resolve)));
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    await act(async () => button(container, "Paste link").click());
+    expect(harness.pairDevice).toHaveBeenCalledWith({
+      link: "quotient-link:eyJ2IjoxfQ",
+      token: "secret-code",
+    });
+    expect(container.textContent).toContain("Connecting to the computer through the encrypted relay");
+    // The password never goes into the stored pairing URL.
+    expect(harness.changePairingUrl).not.toHaveBeenCalled();
+    await act(async () => settle({ ok: true }));
+    expect(harness.leaveSettingsPage).toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("explains a native pairing failure in plain words", async () => {
+  vi.stubGlobal("__DEV__", false);
+  const { container, root } = render();
+  harness.clipboard = DEVICE_TEXT;
+  harness.pairDevice.mockResolvedValue({ ok: false, failure: { kind: "link", code: "ERR_LINK_RELAY" } });
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    await act(async () => button(container, "Paste link").click());
+    expect(container.textContent).toContain("The relay cannot be reached");
+    expect(harness.leaveSettingsPage).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("fills the address form from an older pairing link", async () => {
+  vi.stubGlobal("__DEV__", false);
+  const { container, root } = render();
+  harness.clipboard = "http://192.168.1.4:3773/pair#token=old-code";
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    await act(async () => button(container, "Paste link").click());
+    expect(harness.pairDevice).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
+      "http://192.168.1.4:3773",
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!.value).toBe(
+      "old-code",
+    );
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("opens the address form when the screen comes with an address", () => {
+  vi.stubGlobal("__DEV__", true);
+  const { container, root } = render();
+  try {
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{ params: { pairingUrl: "http://10.0.0.2:3773/pair#token=abc" } }}
+        />,
+      ),
+    );
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!.value).toBe(
+      "http://10.0.0.2:3773",
+    );
+  } finally {
+    act(() => root.unmount());
+  }
+});
 
 it("splits a pasted pairing link and preserves the code during address edits", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -141,6 +263,9 @@ it("splits a pasted pairing link and preserves the code during address edits", (
 
   try {
     act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    // Without a prefilled address, the address form waits behind its disclosure.
+    expect(container.querySelector('input[aria-label="Address"]')).toBeNull();
+    act(() => button(container, "Connect with an address").click());
     const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
     const code = container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
     const enter = (input: HTMLInputElement, value: string) => {

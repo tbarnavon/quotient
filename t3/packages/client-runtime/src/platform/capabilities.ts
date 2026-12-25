@@ -62,6 +62,31 @@ export class TimelineHistoryGaps extends Context.Reference<boolean>(
   { defaultValue: () => false },
 ) {}
 
+export interface LinkedEndpoint {
+  /** The link peer the saved bearer profile names (`BearerConnectionProfile.link`). */
+  readonly link: string;
+  readonly httpBaseUrl: string;
+  readonly wsBaseUrl: string;
+}
+
+/**
+ * Turns a saved address reached through the phone's encrypted link into the address to use
+ * now: the link's loopback port can change between launches. The default keeps the saved one,
+ * which is right for clients that have no link.
+ */
+export class LinkedEndpoints extends Context.Reference<{
+  readonly resolve: (
+    endpoint: LinkedEndpoint,
+  ) => Effect.Effect<
+    { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
+    ConnectionAttemptError
+  >;
+}>("@t3tools/client-runtime/platform/capabilities/LinkedEndpoints", {
+  defaultValue: () => ({
+    resolve: ({ httpBaseUrl, wsBaseUrl }) => Effect.succeed({ httpBaseUrl, wsBaseUrl }),
+  }),
+}) {}
+
 export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {

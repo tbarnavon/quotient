@@ -5,7 +5,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -27,6 +27,7 @@ import type { M } from "gt-i18n";
 export type ConnectionRouteKind =
   | "relay"
   | "loopback"
+  | "link"
   | "lan"
   | "tailnet"
   | "vpn"
@@ -45,6 +46,19 @@ export function connectionRouteId(target: ConnectionTarget): string {
     case "SshConnectionTarget":
       return target.connectionId;
   }
+}
+
+/** The id of a phone's encrypted link: stable, since its loopback port is not. */
+export function linkedConnectionId(environmentId: EnvironmentId, link: string): string {
+  return `bearer:${environmentId}:link:${link}`;
+}
+
+/** Whether the target's loopback address is a phone's encrypted link to a remote computer. */
+export function isLinkedTarget(target: ConnectionTarget): boolean {
+  return (
+    target._tag === "BearerConnectionTarget" &&
+    target.connectionId.startsWith(linkedConnectionId(target.environmentId, ""))
+  );
 }
 
 export function connectionRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
@@ -139,6 +153,7 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
       return "ssh";
     case "PrimaryConnectionTarget":
     case "BearerConnectionTarget": {
+      if (isLinkedTarget(route.target)) return "link";
       const hostname = routeHostname(route);
       if (hostname === null) return "public";
       const profile = Option.getOrNull(route.profile);
@@ -158,7 +173,8 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
  */
 export function routeKeepsItsHost(route: ConnectionRoute): boolean {
   if (routeHttpBaseUrl(route)?.startsWith("https:") === true) return true;
-  return connectionRouteKind(route) === "loopback";
+  const kind = connectionRouteKind(route);
+  return kind === "loopback" || kind === "link";
 }
 
 /**
@@ -174,6 +190,7 @@ export function isDirectUploadConnection(
 ): boolean {
   const tag = connection?.target._tag;
   if (tag !== "PrimaryConnectionTarget" && tag !== "BearerConnectionTarget") return false;
+  if (isLinkedTarget(connection!.target)) return false;
   try {
     const kind = directAddressKind(new URL(connection!.httpBaseUrl).hostname, tailscalePeer);
     return kind === "loopback" || kind === "tailnet" || kind === "vpn";
@@ -199,7 +216,8 @@ const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   vpn: 2,
   public: 3,
   ssh: 4,
-  relay: 5,
+  link: 5,
+  relay: 6,
 };
 
 export function insertRoute(
@@ -242,6 +260,7 @@ function routeAddressKey(route: ConnectionRoute): string | null {
   const profile = Option.getOrNull(route.profile);
   switch (profile?._tag) {
     case "BearerConnectionProfile":
+      if (profile.link !== undefined) return `link:${profile.link}`;
       return `bearer:${profile.httpBaseUrl.replace(/\/+$/, "")}`;
     case "SshConnectionProfile":
       return `ssh:${sshTargetKey(profile.target)}`;
@@ -259,6 +278,8 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mS
       return T3_CONNECT_NAME;
     case "loopback":
       return resolve(msg("This device"));
+    case "link":
+      return resolve(msg("Encrypted relay"));
     case "lan":
       return "LAN";
     case "tailnet":
@@ -280,7 +301,9 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mS
   }
 }
 
+/** The address to show, or null: a link's own loopback address says nothing to the user. */
 export function connectionRouteAddress(route: ConnectionRoute): string | null {
+  if (isLinkedTarget(route.target)) return null;
   if (route.target._tag === "SshConnectionTarget") {
     const profile = Option.getOrNull(route.profile);
     return profile?._tag === "SshConnectionProfile" ? profile.target.alias : null;

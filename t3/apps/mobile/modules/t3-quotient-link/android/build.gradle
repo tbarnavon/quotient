@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.t3tools.quotientlink'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.t3quotientlink'
+  defaultConfig {
+    versionCode 1
+    versionName '0.0.0'
+  }
+}
+
+dependencies {
+  implementation 'org.bouncycastle:bcprov-jdk18on:1.87'
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  testImplementation 'junit:junit:4.13.2'
+  // android.jar only has a stub of org.json in unit tests.
+  testImplementation 'org.json:json:20250517'
+}

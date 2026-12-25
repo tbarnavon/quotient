@@ -22,6 +22,9 @@ export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
   execute: (input: {
     readonly pairingUrl: string;
     readonly expectedEnvironmentId?: EnvironmentId;
+    /** The encrypted link's peer when `pairingUrl` is its loopback listener. */
+    readonly link?: string;
+    readonly confirmKnown?: (environment: { readonly label: string }) => Promise<boolean>;
   }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.registerPairing(input)),

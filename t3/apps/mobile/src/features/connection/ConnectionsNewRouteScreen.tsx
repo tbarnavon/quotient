@@ -16,7 +16,9 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
+import type { DevicePairing } from "@t3tools/shared/phoneLink";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -25,7 +27,9 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
-import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
+import { buildPairingUrl, parsePairingUrl } from "./pairing";
+import { classifyPairingText } from "../../connection/quotientLink";
+import { devicePairingFailureText } from "./devicePairingMessages";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
@@ -94,15 +98,22 @@ function PairingForm({
 }: PairingFormProps & { readonly account?: "loading" | "signed-in" | "signed-out" }) {
   const m = useMessages();
   const gt = useGT();
-  const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
+  const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress, onPairDevice } =
     useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  // The address form is the fallback; it starts open only when the screen came with an address.
+  const [addressOpen, setAddressOpen] = useState(() =>
+    Boolean(linked?.host || initialPairing.host),
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // A scanned or pasted computer QR code, connecting at once without another tap.
+  const [isPairingDevice, setIsPairingDevice] = useState(false);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
   const [ownAttempt, setOwnAttempt] = useState(false);
   const autoConnect = autoConnectReport(
@@ -110,7 +121,7 @@ function PairingForm({
     routePairingUrl,
     ownAttempt,
   );
-  const connecting = isSubmitting || autoConnect.connecting;
+  const connecting = isSubmitting || isPairingDevice || autoConnect.connecting;
   const pairingConnectionError = submitError ?? autoConnect.error;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
@@ -127,7 +138,8 @@ function PairingForm({
   const signInFirst = showSignIn && !routeFor && !routePairingUrl;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
-  const cameraActive = cameraPermission?.granted === true && screenFocused && !scannerPaused;
+  const cameraActive =
+    cameraPermission?.granted === true && screenFocused && !scannerPaused && !isPairingDevice;
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
@@ -171,21 +183,40 @@ function PairingForm({
     );
   };
 
-  const handleQrScan = ({ data }: { readonly data: string }) => {
-    if (scannerLocked) {
-      return;
+  const finishConnected = () => {
+    // Replacing with Home would nest it inside any sheet below; return to the opener.
+    if (!navigation.canGoBack()) {
+      navigation.dispatch(StackActions.replace("Home"));
+    } else {
+      // Added from the Settings list, the new environment shows on Environments.
+      leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
     }
+  };
 
-    setScannerLocked(true);
+  // The text is a password: it stays in this call, never in state, storage or navigation.
+  const connectDevice = async (pairing: DevicePairing) => {
+    setOwnAttempt(true);
+    setDeviceError(null);
+    setSubmitError(null);
+    setIsPairingDevice(true);
+    setScannerPaused(true);
+    const result = await onPairDevice(pairing);
+    if (!mountedRef.current) return;
+    setIsPairingDevice(false);
+    setScannerLocked(false);
+    if (!result.ok) setDeviceError(devicePairingFailureText(result.failure, m));
+    if (!navigation.isFocused()) return;
+    void Haptics.notificationAsync(
+      result.ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error,
+    );
+    if (result.ok) finishConnected();
+  };
 
+  /** A computer's QR code connects at once; an older pairing link fills the address form. */
+  const handlePairingText = (text: string): "connecting" | "filled" | "rejected" => {
+    let kind: ReturnType<typeof classifyPairingText>;
     try {
-      const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
-      onChangeConnectionPairingUrl(pairingUrl);
-      setScannerPaused(true);
-      setScannerLocked(false);
+      kind = classifyPairingText(text);
     } catch (error) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Dialog.alert(
@@ -194,16 +225,64 @@ function PairingForm({
           ? (errorDisplayMessage(error, m) ?? error.message)
           : gt`Scanned QR code was not recognized.`,
       );
+      return "rejected";
+    }
+    if (kind.kind === "device") {
+      void connectDevice(kind.pairing);
+      return "connecting";
+    }
+    if (kind.kind === "invalid-device") {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Dialog.alert(
+        gt`Invalid QR code`,
+        gt`This pairing code is damaged or incomplete. Show a new QR code on the computer and try again.`,
+      );
+      return "rejected";
+    }
+    const { host, code } = parsePairingUrl(kind.pairingUrl);
+    setHostInput(host);
+    setCodeInput(code);
+    setAddressOpen(true);
+    setDeviceError(null);
+    onChangeConnectionPairingUrl(kind.pairingUrl);
+    setScannerPaused(true);
+    return "filled";
+  };
+
+  const handleQrScan = ({ data }: { readonly data: string }) => {
+    if (scannerLocked || isPairingDevice) {
+      return;
+    }
+    setScannerLocked(true);
+    const outcome = handlePairingText(data);
+    // A connecting code unlocks the scanner once it settles.
+    if (outcome === "filled") setScannerLocked(false);
+    else if (outcome === "rejected") {
       setTimeout(() => {
         setScannerLocked(false);
       }, 600);
     }
   };
 
+  const handlePastePress = async () => {
+    if (connecting) return;
+    const text = await Clipboard.getStringAsync().catch(() => "");
+    if (!mountedRef.current) return;
+    if (text.trim().length === 0) {
+      Dialog.alert(
+        gt`Nothing to paste`,
+        gt`Copy the pairing link on the computer first: Settings → Sharing & access → “Pair a phone”.`,
+      );
+      return;
+    }
+    handlePairingText(text);
+  };
+
   const handleSubmit = async () => {
     const pairingUrl = buildPairingUrl(hostInput, codeInput);
     setOwnAttempt(true);
     setSubmitError(null);
+    setDeviceError(null);
     setIsSubmitting(true);
     onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
@@ -216,15 +295,7 @@ function PairingForm({
         ? Haptics.NotificationFeedbackType.Success
         : Haptics.NotificationFeedbackType.Error,
     );
-    if (outcome.ok) {
-      // Replacing with Home would nest it inside any sheet below; return to the opener.
-      if (!navigation.canGoBack()) {
-        navigation.dispatch(StackActions.replace("Home"));
-      } else {
-        // Added from the Settings list, the new environment shows on Environments.
-        leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
-      }
-    }
+    if (outcome.ok) finishConnected();
   };
 
   const signIn = showSignIn ? (
@@ -275,55 +346,107 @@ function PairingForm({
       >
         <View collapsable={false} className="gap-6.5">
           {signInFirst ? signIn : null}
-          <PairingScanCard
-            compact={signInFirst}
-            cameraActive={cameraActive}
-            onScan={handleQrScan}
-            onScanPress={() => void handleScanPress()}
-          />
+          <View collapsable={false} className="gap-2">
+            <PairingScanCard
+              compact={signInFirst}
+              cameraActive={cameraActive}
+              connecting={isPairingDevice}
+              onScan={handleQrScan}
+              onScanPress={() => void handleScanPress()}
+            />
+            <Button
+              fullWidth
+              tone="secondary"
+              icon={{ ios: "doc.on.clipboard", android: "content_paste" }}
+              label={gt`Paste link`}
+              accessibilityHint={gt`Connects with a pairing link copied on the computer`}
+              disabled={connecting}
+              onPress={() => void handlePastePress()}
+            />
+            {isPairingDevice || deviceError ? (
+              <View accessibilityLiveRegion="polite" className="flex-row items-center gap-2 px-4">
+                {isPairingDevice ? <ActivityIndicator size="small" /> : null}
+                <Text
+                  className={cn(
+                    "flex-1 text-sm leading-normal",
+                    isPairingDevice ? "text-foreground-muted" : "text-danger-foreground",
+                  )}
+                >
+                  {isPairingDevice
+                    ? gt`Connecting to the computer through the encrypted relay…`
+                    : deviceError}
+                </Text>
+              </View>
+            ) : null}
+          </View>
 
           <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
-              {gt`Or enter the address and code`}
-            </Text>
-            <View
-              collapsable={false}
-              className={cn(
-                "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
-                pairingConnectionError ? "border-danger-foreground" : "border-transparent",
-              )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: addressOpen }}
+              onPress={() => setAddressOpen((open) => !open)}
+              className="min-h-11 flex-row items-center justify-between gap-2 px-4 active:opacity-70"
             >
-              <PairingInputRow
-                label={gt`Address`}
-                keyboardType="url"
-                placeholder="192.168.1.100:3773"
-                value={hostInput}
-                onChangeText={handleHostChange}
+              <Text className="text-sm font-t3-medium text-foreground-muted">
+                {gt`Connect with an address`}
+              </Text>
+              <SymbolView
+                name="chevron.down"
+                size={12}
+                tintColorClassName="accent-icon-subtle"
+                type="monochrome"
+                style={{ transform: [{ rotate: addressOpen ? "180deg" : "0deg" }] }}
               />
-              <View className="ml-4 border-t border-border-subtle" />
-              <PairingInputRow
-                label={gt({ context: "pairing code field" })`Code`}
-                placeholder={gt`Pairing code`}
-                returnKeyType="go"
-                value={codeInput}
-                onChangeText={handleCodeChange}
-                onSubmitEditing={() => {
-                  if (!connectDisabled) void handleSubmit();
-                }}
-              />
-            </View>
-            <Text
-              accessibilityLiveRegion="polite"
-              className={cn(
-                "px-4 text-sm leading-normal",
-                pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
-              )}
-            >
-              {pairingConnectionError ??
-                (linked
-                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                  : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
-            </Text>
+            </Pressable>
+            {addressOpen ? (
+              <>
+                <View
+                  collapsable={false}
+                  className={cn(
+                    "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
+                    pairingConnectionError ? "border-danger-foreground" : "border-transparent",
+                  )}
+                >
+                  <PairingInputRow
+                    label={gt`Address`}
+                    keyboardType="url"
+                    placeholder="192.168.1.100:3773"
+                    value={hostInput}
+                    onChangeText={handleHostChange}
+                  />
+                  <View className="ml-4 border-t border-border-subtle" />
+                  <PairingInputRow
+                    label={gt({ context: "pairing code field" })`Code`}
+                    placeholder={gt`Pairing code`}
+                    returnKeyType="go"
+                    value={codeInput}
+                    onChangeText={handleCodeChange}
+                    onSubmitEditing={() => {
+                      if (!connectDisabled) void handleSubmit();
+                    }}
+                  />
+                </View>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  className={cn(
+                    "px-4 text-sm leading-normal",
+                    pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
+                  )}
+                >
+                  {pairingConnectionError ??
+                    (linked
+                      ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                      : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
+                </Text>
+              </>
+            ) : pairingConnectionError ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                className="px-4 text-sm leading-normal text-danger-foreground"
+              >
+                {pairingConnectionError}
+              </Text>
+            ) : null}
           </View>
 
           {account === "signed-in" ? <T3ConnectSection /> : null}
@@ -342,13 +465,15 @@ const SCAN_RETICLE_RADIUS = 28;
 function PairingScanCard(props: {
   readonly compact: boolean;
   readonly cameraActive: boolean;
+  /** A scanned computer QR code is connecting. */
+  readonly connecting?: boolean;
   readonly onScan: (result: { readonly data: string }) => void;
   readonly onScanPress: () => void;
 }) {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
-  const hint = gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
-  if (props.compact && !props.cameraActive) {
+  const hint = gt`On the computer, open Settings → Sharing & access → “Pair a phone”, then scan its QR code.`;
+  if (props.compact && !props.cameraActive && !props.connecting) {
     return (
       <View className="overflow-hidden rounded-[26px] border-continuous">
         <ListRow
@@ -362,9 +487,9 @@ function PairingScanCard(props: {
   }
   return (
     <Pressable
-      accessibilityRole={props.cameraActive ? undefined : "button"}
-      accessibilityLabel={props.cameraActive ? undefined : gt`Scan QR code`}
-      disabled={props.cameraActive}
+      accessibilityRole={props.cameraActive || props.connecting ? undefined : "button"}
+      accessibilityLabel={props.cameraActive || props.connecting ? undefined : gt`Scan QR code`}
+      disabled={props.cameraActive || props.connecting}
       onPress={props.onScanPress}
       className={cn(
         "overflow-hidden rounded-[26px] border-continuous",
@@ -416,7 +541,16 @@ function PairingScanCard(props: {
             width: SCAN_RETICLE_SIZE,
           }}
         >
-          {props.cameraActive ? null : (
+          {props.cameraActive ? null : props.connecting ? (
+            <>
+              <ActivityIndicator size="small" />
+              <Text
+                className={cn("font-t3-medium text-sm", light ? "text-black/70" : "text-white/80")}
+              >
+                {gt({ context: "connection status" })`Connecting`}
+              </Text>
+            </>
+          ) : (
             <>
               <SymbolView
                 name="qrcode.viewfinder"

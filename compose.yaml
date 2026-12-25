@@ -61,6 +61,8 @@ services:
       QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
       # Android notifications, off until a relay is given: docs/16-android-notifications.md
       QUOTIENT_PUSH_RELAY_URL: ${QUOTIENT_PUSH_RELAY_URL:-}
+      # "Pair a phone": the relay its encrypted link goes through.
+      QUOTIENT_LINK_RELAY_URL: ${QUOTIENT_LINK_RELAY_URL:-${QUOTIENT_PUSH_RELAY_URL:-}}
     volumes:
       - projects:/projects
       - scratch:/scratch
