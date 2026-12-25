@@ -74,6 +74,7 @@ import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayo
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { QuotientGitHubSection } from "./QuotientGitHubSection";
 import { QuotientMemorySection } from "./QuotientMemorySection";
+import { QuotientEnvironmentsSection } from "./QuotientEnvironmentsSection";
 import { QuotientNetworkSection } from "./QuotientNetworkSection";
 import { QuotientSettingsSection } from "./QuotientSettingsSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -1617,6 +1618,13 @@ export function ProviderInstanceCard({
             readOnly={readOnly}
           />
           <QuotientNetworkSection
+            environmentId={environmentId}
+            instanceId={instanceId}
+            readOnly={readOnly}
+          />
+          <QuotientEnvironmentsSection
+            // An invitation link belongs to the environment that made it.
+            key={`${environmentId}:${instanceId}`}
             environmentId={environmentId}
             instanceId={instanceId}
             readOnly={readOnly}

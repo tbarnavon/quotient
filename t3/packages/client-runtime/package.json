@@ -824,6 +824,10 @@
       "types": "./src/pullRequestSelection.ts",
       "default": "./src/pullRequestSelection.ts"
     },
+    "./quotient-environments": {
+      "types": "./src/quotientEnvironments.ts",
+      "default": "./src/quotientEnvironments.ts"
+    },
     "./quotient-network": {
       "types": "./src/quotientNetwork.ts",
       "default": "./src/quotientNetwork.ts"

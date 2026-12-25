@@ -70,6 +70,18 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 
 When a worker fails, escalates or surprises it, the orchestrator may record a short note about that model with `record_model_note` (global or for this project). Workers cannot. Notes wait for approval on the [model cheat sheet](14-model-cheat-sheet.md) before they reach any prompt.
 
+## Remote workers
+
+With two [paired environments](10-security.md#links-between-environments), the orchestrator of one can run a worker on the other, with that machine's files and model accounts. The conversation stays where it is, so its prompt cache is untouched; only the brief goes out, and progress and the final report come back.
+
+- `list_environments` shows each paired environment: whether it is online and accepts work, and its projects and models. `start_remote_worker` names the environment, a project (or none, for an empty workspace) and a model. Both tools exist only while the link is on and an environment is paired.
+- The first one of a chat for each environment asks for approval, in every permission mode.
+- The worker is then handled like a local one: `wait_worker`, `get_worker_status`, `ask_worker`, `redirect_worker`, `stop_worker`, the worker cap and the delegation budget. Its tokens count towards the turn's budget, but the calls are recorded only by the environment that made them.
+- On the other machine it can only run sandboxed commands, edit files of its folder and report. Nothing there waits for an approval. Attached images are not sent.
+- A lost connection does not fail the worker. After 10 minutes without contact it ends here with an error saying that the work may still be running there.
+
+Receiving work is turned on for each paired environment in the settings of the machine that does it.
+
 ## Research runs
 
 **Research now** on the cheat sheet starts an untracked orchestrator turn in a scratch chat. It may only start workers on CLIs with web search, and those workers can only `propose_model_profile`, `report_progress` and `escalate`. Findings need an https source and arrive pending. The run cannot raise its budget; it stops when the budget runs out.

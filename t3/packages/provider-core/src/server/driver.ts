@@ -21,6 +21,8 @@ import type {
   PromptingView,
   QuotientGitHubAction,
   QuotientGitHubView,
+  QuotientEnvironmentsChange,
+  QuotientEnvironmentsView,
   QuotientNetworkChange,
   QuotientNetworkView,
   QuotientMemoryChange,
@@ -120,6 +122,13 @@ export interface ProviderInstance {
   readonly updateQuotientNetwork?: (
     change: QuotientNetworkChange,
   ) => Effect.Effect<QuotientNetworkView, QuotientSettingsError>;
+  readonly readQuotientEnvironments?: () => Effect.Effect<
+    QuotientEnvironmentsView,
+    QuotientSettingsError
+  >;
+  readonly updateQuotientEnvironments?: (
+    change: QuotientEnvironmentsChange,
+  ) => Effect.Effect<QuotientEnvironmentsView, QuotientSettingsError>;
   readonly readQuotientMemory?: () => Effect.Effect<QuotientMemoryView, QuotientSettingsError>;
   readonly readQuotientUsageData?: () => Effect.Effect<QuotientUsageDataView, QuotientSettingsError>;
   readonly updateQuotientMemory?: (

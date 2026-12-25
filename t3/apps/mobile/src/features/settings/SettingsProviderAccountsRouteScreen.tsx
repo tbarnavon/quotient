@@ -42,6 +42,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { QuotientGitHub } from "./QuotientGitHub";
 import { QuotientMemory } from "./QuotientMemory";
+import { QuotientEnvironments } from "./QuotientEnvironments";
 import { QuotientNetwork } from "./QuotientNetwork";
 import { QuotientSettings } from "./QuotientSettings";
 import { CLAUDE_DRIVER } from "./claude-accounts";
@@ -132,6 +133,15 @@ export function SettingsProviderAccountsRouteScreen() {
                 {quotient.map((provider) => (
                   <QuotientNetwork
                     key={provider.instanceId}
+                    environment={environment}
+                    instanceId={provider.instanceId}
+                    titleSuffix={titleSuffix}
+                  />
+                ))}
+                {quotient.map((provider) => (
+                  <QuotientEnvironments
+                    // An invitation link belongs to the environment that made it.
+                    key={`${environment.environmentId}:${provider.instanceId}`}
                     environment={environment}
                     instanceId={provider.instanceId}
                     titleSuffix={titleSuffix}

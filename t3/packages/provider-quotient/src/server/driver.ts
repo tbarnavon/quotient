@@ -16,6 +16,8 @@ import {
   PromptingError,
   PromptingView,
   QuotientGitHubView,
+  QuotientEnvironmentsView,
+  type QuotientEnvironmentsChange,
   QuotientNetworkView,
   type QuotientNetworkChange,
   QuotientMemoryView,
@@ -83,6 +85,7 @@ import { applyUsageLimitsUpdate, makeUsageLimits } from "@t3tools/provider-core/
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -189,6 +192,9 @@ const decodeQuotientSettings = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientSettingsView),
 );
 const decodeQuotientGitHub = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientGitHubView));
+const decodeQuotientEnvironments = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(QuotientEnvironmentsView),
+);
 const decodeQuotientNetwork = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientNetworkView),
 );
@@ -1136,10 +1142,11 @@ const create = Effect.fn("QuotientDriver.create")(function* (
     decode: (body: string) => Effect.Effect<A, Schema.SchemaError>,
     fallback: string,
     missing?: string,
+    timeout: Duration.Input = "20 seconds",
   ) =>
     settingsRequest(build, fallback, missing).pipe(
       Effect.flatMap(decode),
-      Effect.timeout("20 seconds"),
+      Effect.timeout(timeout),
       Effect.provide(FetchHttpClient.layer),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
@@ -1188,6 +1195,24 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       decodeQuotientNetwork,
       "Quotient could not save the network access.",
       noNetworkSettings,
+    );
+  const noLinkedEnvironments = "Update the Quotient server to link environments.";
+  const readQuotientEnvironments = () =>
+    settingsCall(
+      (url) => Effect.succeed(HttpClientRequest.get(`${url}/settings/environments`)),
+      decodeQuotientEnvironments,
+      "Could not read the linked environments.",
+      noLinkedEnvironments,
+    );
+  const updateQuotientEnvironments = (change: QuotientEnvironmentsChange) =>
+    settingsCall(
+      (url) => settingsBody(HttpClientRequest.post(`${url}/settings/environments`), change),
+      decodeQuotientEnvironments,
+      "Quotient could not change the linked environments.",
+      // A change can answer 404 for an unknown environment or task, so the core's words are kept.
+      undefined,
+      // Pairing waits for the other computer to answer through the relay.
+      change.action === "accept" ? "60 seconds" : undefined,
     );
   const noProjectMemory = "Update the Quotient server to manage project notes.";
   const readQuotientMemory = () =>
@@ -1397,6 +1422,8 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           updateQuotientGitHub,
           readQuotientNetwork,
           updateQuotientNetwork,
+          readQuotientEnvironments,
+          updateQuotientEnvironments,
           readQuotientMemory,
           updateQuotientMemory,
           readQuotientUsageData,

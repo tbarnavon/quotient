@@ -1246,6 +1246,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverUpdateQuotientGitHub,
   WS_METHODS.serverGetQuotientNetwork,
   WS_METHODS.serverUpdateQuotientNetwork,
+  WS_METHODS.serverGetQuotientEnvironments,
+  WS_METHODS.serverUpdateQuotientEnvironments,
   WS_METHODS.serverGetQuotientMemory,
   WS_METHODS.serverUpdateQuotientMemory,
   WS_METHODS.serverGetQuotientUsageData,
@@ -2633,6 +2635,23 @@ export const layerServerConfigWsRpc = (options: {
             return yield* new QuotientSettingsError({ detail: noQuotientSettings });
           }
           return yield* instance.updateQuotientNetwork(change);
+        }),
+        [WS_METHODS.serverGetQuotientEnvironments]: Effect.fnUntraced(function* ({ instanceId }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientEnvironments) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.readQuotientEnvironments();
+        }),
+        [WS_METHODS.serverUpdateQuotientEnvironments]: Effect.fnUntraced(function* ({
+          instanceId,
+          change,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.updateQuotientEnvironments) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.updateQuotientEnvironments(change);
         }),
         [WS_METHODS.serverGetQuotientMemory]: Effect.fnUntraced(function* ({ instanceId }) {
           const instance = yield* providerInstances.getInstance(instanceId);

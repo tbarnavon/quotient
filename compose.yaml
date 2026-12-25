@@ -33,6 +33,9 @@ services:
     environment:
       QUOTIENT_TOKEN: ${QUOTIENT_TOKEN:?Set QUOTIENT_TOKEN to 32+ random characters}
       QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set a different spawner token}
+      # Links between environments, off until turned on in the settings.
+      QUOTIENT_LINK_RELAY_URL: ${QUOTIENT_LINK_RELAY_URL:-${QUOTIENT_PUSH_RELAY_URL:-}}
+      QUOTIENT_ENVIRONMENT_NAME: ${QUOTIENT_ENVIRONMENT_NAME:-}
     volumes:
       - projects:/projects
       - scratch:/scratch

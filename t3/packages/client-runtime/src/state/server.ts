@@ -1500,6 +1500,12 @@ export function createServerEnvironmentAtoms<R, E>(
     // Agents' approved requests add to it at any time.
     staleTimeMs: 0,
   });
+  const quotientEnvironments = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:quotient-environments",
+    tag: WS_METHODS.serverGetQuotientEnvironments,
+    // Pairings, relay connections and received work change at any time.
+    staleTimeMs: 0,
+  });
   const quotientMemory = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:quotient-memory",
     tag: WS_METHODS.serverGetQuotientMemory,
@@ -1979,6 +1985,21 @@ export function createServerEnvironmentAtoms<R, E>(
         Effect.sync(() =>
           registry.refresh(
             quotientNetwork({ environmentId, input: { instanceId: input.instanceId } }),
+          ),
+        ),
+    }),
+    quotientEnvironments,
+    updateQuotientEnvironments: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-quotient-environments",
+      tag: WS_METHODS.serverUpdateQuotientEnvironments,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(
+            quotientEnvironments({ environmentId, input: { instanceId: input.instanceId } }),
           ),
         ),
     }),

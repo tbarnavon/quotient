@@ -97,6 +97,87 @@ export const QuotientNetworkChange = Schema.Struct({
 });
 export type QuotientNetworkChange = typeof QuotientNetworkChange.Type;
 
+/** Another Quotient environment paired with this one, or asked to be. */
+export const QuotientLinkedEnvironment = Schema.Struct({
+  address: Schema.String,
+  name: Schema.String,
+  relay: Schema.String,
+  online: Schema.Boolean,
+  open: Schema.Boolean,
+  /** Whether its orchestrator may send work here. */
+  allowWork: Schema.Boolean,
+});
+export type QuotientLinkedEnvironment = typeof QuotientLinkedEnvironment.Type;
+
+export const QuotientRelayState = Schema.Literals([
+  "connecting",
+  "ready",
+  "waiting",
+  "replaced",
+  "closed",
+]);
+export type QuotientRelayState = typeof QuotientRelayState.Type;
+
+/** Work this environment received from a paired one. */
+export const QuotientLinkedTask = Schema.Struct({
+  id: Schema.String,
+  address: Schema.String,
+  environment: Schema.String,
+  title: Schema.String,
+  project: Schema.NullOr(Schema.String),
+  model: Schema.String,
+  status: Schema.Literals(["running", "ok", "error", "cancelled", "escalated"]),
+  startedAt: Schema.Number,
+  finishedAt: Schema.NullOr(Schema.Number),
+});
+export type QuotientLinkedTask = typeof QuotientLinkedTask.Type;
+
+export const QuotientEnvironmentsView = Schema.Struct({
+  enabled: Schema.Boolean,
+  name: Schema.String,
+  relay: Schema.NullOr(Schema.String),
+  address: Schema.NullOr(Schema.String),
+  relays: Schema.Array(
+    Schema.Struct({
+      relay: Schema.String,
+      state: QuotientRelayState,
+      error: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  invitation: Schema.NullOr(
+    Schema.Struct({
+      /** Epoch milliseconds. */
+      expiresAt: Schema.Number,
+      /** A secret, sent only in the answer to `invite`. */
+      link: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  environments: Schema.Array(QuotientLinkedEnvironment),
+  tasks: Schema.Array(QuotientLinkedTask),
+});
+export type QuotientEnvironmentsView = typeof QuotientEnvironmentsView.Type;
+
+export const QuotientEnvironmentsChange = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("configure"),
+    name: Schema.optionalKey(Schema.String),
+    relay: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+  Schema.Struct({ action: Schema.Literal("enable"), enabled: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("invite") }),
+  Schema.Struct({ action: Schema.Literal("cancel_invitation") }),
+  Schema.Struct({ action: Schema.Literal("accept"), link: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("forget"), address: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("allow_work"),
+    address: Schema.String,
+    allowed: Schema.Boolean,
+  }),
+  Schema.Struct({ action: Schema.Literal("reconnect") }),
+  Schema.Struct({ action: Schema.Literal("stop_task"), id: Schema.String }),
+]);
+export type QuotientEnvironmentsChange = typeof QuotientEnvironmentsChange.Type;
+
 /** What the orchestrator remembers about each project and rereads in every conversation there. */
 export const QuotientMemoryView = Schema.Struct({
   /** `project` is a workspace path, or "scratch" for chats without a project. */

@@ -2,7 +2,7 @@
 // The relay and everything it passes on are untrusted input.
 import { createHash, randomBytes, randomUUID, sign } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { chmodSync, closeSync, fchmodSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fchmodSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { CipherState, Handshake, keyPair, privateBytes, type KeyPair } from './link-noise.js';
@@ -271,8 +271,8 @@ const session = (keys: { send: CipherState; receive: CipherState }): Session => 
 export interface LinkOptions {
   /** Where the identity and the paired environments are kept, in `link.json`. */
   directory: string;
-  /** The relay invitations are made on. */
-  relay: string;
+  /** The relay invitations are made on. Without one, this environment can only accept invitations. */
+  relay?: string | null;
   /** The label the other environment shows. */
   name: string;
   timing?: Partial<LinkTiming>;
@@ -280,13 +280,28 @@ export interface LinkOptions {
 
 export interface PairedEnvironment { address: string; name: string; relay: string; online: boolean; open: boolean }
 
-export class Link extends EventEmitter<{ message: [address: string, data: Buffer]; change: [] }> {
+/** The pairings on disk, for while no link is open. Nothing is created. */
+export function storedEnvironments(directory: string): PairedEnvironment[] {
+  const path = join(directory, 'link.json');
+  if (!existsSync(path)) return [];
+  return loadFile(path).peers.filter(peer => !peer.pending).map(peer => ({ address: peer.address, name: peer.name, relay: peer.relay, online: false, open: false }));
+}
+
+/** Forgets a pairing while no link is open. */
+export function forgetStoredEnvironment(directory: string, address: string): void {
+  const path = join(directory, 'link.json');
+  if (!existsSync(path)) return;
+  const file = loadFile(path);
+  writeAtomic(path, { ...file, peers: file.peers.filter(peer => peer.address !== address) });
+}
+
+export class Link extends EventEmitter<{ message: [address: string, data: Buffer]; paired: [address: string]; change: [] }> {
   readonly address: string;
   readonly #file: string;
   readonly #identity: KeyPair;
   readonly #channelKey: KeyPair;
   readonly #stored: Stored;
-  readonly #home: string;
+  readonly #home: string | undefined;
   readonly #name: string;
   readonly #timing: LinkTiming;
   readonly #peers = new Map<string, Peer>();
@@ -299,7 +314,7 @@ export class Link extends EventEmitter<{ message: [address: string, data: Buffer
 
   constructor(options: LinkOptions) {
     super();
-    this.#home = relayUrl(options.relay);
+    this.#home = options.relay ? relayUrl(options.relay) : undefined;
     this.#name = label.parse(options.name);
     this.#timing = { ...defaults, ...options.timing };
     mkdirSync(options.directory, { recursive: true, mode: 0o700 });
@@ -313,13 +328,16 @@ export class Link extends EventEmitter<{ message: [address: string, data: Buffer
       if (!peer.pending) this.#peers.set(peer.address, peerState(peer.address, decode(peer.channel), peer.relay, peer.name));
     }
     if (this.#peers.size !== this.#stored.peers.length) this.#save();
-    this.#relay(this.#home);
+    if (this.#home) this.#relay(this.#home);
     for (const peer of this.#peers.values()) this.#relay(peer.relay);
   }
 
   list(): PairedEnvironment[] {
     return [...this.#peers.values()].filter(peer => !peer.pending).map(peer => ({ address: peer.address, name: peer.name, relay: peer.relay, online: this.#online(peer), open: !!peer.current }));
   }
+
+  /** When the open invitation stops working; undefined without one. */
+  get invitationExpires(): number | undefined { return this.#invitation?.expires; }
 
   relays(): RelayStatus[] {
     return [...this.#relays.values()].map(relay => ({ relay: relay.url, state: relay.state, ...(relay.error ? { error: relay.error } : {}) }));
@@ -347,6 +365,7 @@ export class Link extends EventEmitter<{ message: [address: string, data: Buffer
   }
 
   async createInvitation(): Promise<string> {
+    if (!this.#home) throw new Error('Set a relay before inviting another environment');
     this.cancelInvitation();
     const generation = this.#invitations;
     const relay = this.#relay(this.#home);
@@ -626,6 +645,7 @@ export class Link extends EventEmitter<{ message: [address: string, data: Buffer
   #paired(relay: Relay, peer: Peer): void {
     this.#allow(relay);
     this.#prune();
+    this.emit('paired', peer.address);
     if (this.#initiates(peer)) this.#start(peer);
     this.#change();
   }

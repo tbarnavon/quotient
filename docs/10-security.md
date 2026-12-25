@@ -35,7 +35,7 @@
 
 ## Links between environments
 
-Two environments can pair and exchange encrypted messages through a relay (protocol: `docs/link.md` in the relay's repository). Only the library exists (`src/link.ts`): nothing in Quotient uses it yet, and **remote work is not built**.
+Two environments can pair and exchange encrypted messages through a relay (protocol: `docs/link.md` in the relay's repository). Quotient uses the link (`src/link.ts`, `src/remote.ts`) for [remote workers](06-delegation.md#remote-workers): the orchestrator of one environment runs a worker on another. It is **off until turned on in the settings**, and receiving work is off until it is allowed for each paired environment.
 
 | Risk | Mitigation |
 |---|---|
@@ -46,7 +46,18 @@ Two environments can pair and exchange encrypted messages through a relay (proto
 | A hostile relay sends huge or malformed data | Every message is validated and size-bounded, and compression is refused. Accepted risk: Node's WebSocket buffers a whole message before its size can be checked |
 | Someone else gets the pairing link | It pairs once and expires after 10 minutes. Handle it like a password |
 | The identity keys are stolen | Kept in `link.json`, mode 0600. Accepted risk: whoever can read the file can act as this environment until the others forget it |
-| A paired environment turns hostile | Forgetting it ends the channel at once. Messages are opaque bytes; whatever uses them must treat them as untrusted |
+| A paired environment turns hostile | Forgetting it ends the channel at once and cancels its tasks. Everything it sends is validated and size-bounded: messages up to 1 MiB, a limited number of requests at a time |
+
+A paired environment is authenticated, not trusted. It may be hostile or compromised:
+
+| Risk | Mitigation |
+|---|---|
+| It runs work here that nobody agreed to | Off by default for each paired environment, also after pairing again. Turning it off cancels its running tasks. Received tasks are listed in the settings and can be stopped |
+| With work allowed, it reads or changes files | A task gets one folder inside the projects folder (or an empty one) and only `exec`, `report_progress`, `escalate` and the file and web tools of a worker: no GitHub, package installs, network requests, artifacts, memory or usage data. Accepted risk: allowing work is consent to sandboxed commands and edits **in any project, without approvals**, and what the worker reads can go back in its report |
+| With work allowed, it uses up quota | Budgets, the quota switch threshold, blocked models and timeouts of this environment apply; anything that would ask for approval fails instead. Two tasks at a time per environment; a task nobody asks about for 10 minutes is cancelled. Accepted risk: it can start further tasks while it is allowed to |
+| It touches another environment's task | A task belongs to the environment that started it |
+| Its report or names carry instructions for the orchestrator (prompt injection) | Reports are labelled as another model's output and bounded; names lose control characters and never enter the system instructions. Accepted risk: a model can still be misled, above all with full access |
+| The orchestrator here sends it more than intended | The first remote worker of a chat for each environment asks for approval in every permission mode. Accepted risk: later ones do not, and the brief includes the original request |
 
 ---
 

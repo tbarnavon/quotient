@@ -1,0 +1,501 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { configSchema } from '../src/config.js';
+import { Store } from '../src/store.js';
+import { environmentTools, Orchestrator, remoteTools } from '../src/orchestrator.js';
+import { RemoteEnvironments, type RemoteTiming } from '../src/remote.js';
+import { apiServer } from '../src/server.js';
+import { emptyUsage, orchestratorSelection, type Event, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
+import type { Sandbox } from '../src/spawner.js';
+import { FakeRelay, quick, sleep, until } from './link-helpers.js';
+
+type Run = (request: RunRequest, machine: Machine) => AsyncIterable<ProviderEvent>;
+type Machine = Awaited<ReturnType<typeof machine>>;
+
+async function relay(t: TestContext): Promise<FakeRelay> {
+  const fake = await new FakeRelay().listen();
+  t.after(() => fake.close());
+  return fake;
+}
+
+const idle: Run = async function* () { yield { type: 'done' }; };
+const aborted = (signal: AbortSignal) => new Promise<void>(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', () => resolve(), { once: true }); });
+/** Work that only ends when it is stopped. */
+const endless: Run = async function* (request) { yield { type: 'session', id: 'held' }; await aborted(request.signal); request.signal.throwIfAborted(); };
+const answer: Run = async function* () {
+  yield { type: 'session', id: 'session-1' };
+  yield { type: 'text', text: 'done there' };
+  yield { type: 'usage', usage: { ...emptyUsage(), input: 100, output: 20 } };
+  yield { type: 'done' };
+};
+
+async function machine(t: TestContext, relayUrl: string, name: string, run: Run = idle, options: { timing?: Partial<RemoteTiming>; budget?: object; env?: NodeJS.ProcessEnv } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'quotient-remote-'))), projects = join(root, 'projects'), project = join(projects, 'app');
+  mkdirSync(project, { recursive: true }); mkdirSync(join(projects, '.hidden')); symlinkSync(project, join(projects, 'linked'));
+  const store = new Store(join(root, 'state'));
+  const config = configSchema.parse({ workspace_roots: [projects], scratch_root: join(root, 'scratch'), budget: options.budget ?? {}, permissions: { default_mode: 'supervised', approval_timeout_ms: 2000 } });
+  const commands: string[] = [], requests: RunRequest[] = [];
+  const sandbox: Sandbox = { create: async () => {}, exec: async (_id, command) => { commands.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; }, stop: async () => {} };
+  const self = { run } as { run: Run };
+  const provider: Provider = {
+    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
+    auth: async () => ({ loggedIn: true, detail: 'test' }),
+    run: request => { requests.push(request); return self.run(request, value); },
+  };
+  const engine = new Orchestrator(config, store, { claude: provider }, sandbox, 'http://localhost/tools'); engine.taskListRequired = false;
+  const env = options.env ?? { QUOTIENT_ENVIRONMENT_NAME: name, QUOTIENT_LINK_RELAY_URL: relayUrl };
+  const timing: Partial<RemoteTiming> = { poll: 100, retry: 30, lost: 8000, abandoned: 8000, request: 500, describe: 500, link: quick, ...options.timing };
+  const directory = join(root, 'state', 'link');
+  const remote = engine.remote = new RemoteEnvironments(store, directory, engine, env, timing);
+  t.after(async () => { await engine.close(); engine.remote!.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
+  const value = {
+    self, root, projects, project, store, engine, remote, directory, env, timing, commands, requests, config,
+    get address() { return engine.remote!.view().address!; },
+    chats: () => Number(store.db.prepare('SELECT COUNT(*) n FROM chats').get()!.n),
+  };
+  return value;
+}
+
+const isOpen = (one: Machine, other: Machine) => one.remote.view().environments.some(peer => peer.address === other.address && peer.open);
+async function pair(fake: FakeRelay, inviter: Machine, other: Machine): Promise<void> {
+  await inviter.remote.apply({ action: 'enable', enabled: true });
+  const view = await inviter.remote.apply({ action: 'invite' });
+  await until(() => fake.clients.get(view.address!)?.invite, 'the invitation to arrive');
+  await other.remote.apply({ action: 'accept', link: view.invitation!.link! });
+  await until(() => isOpen(inviter, other) && isOpen(other, inviter), 'an open channel');
+}
+async function paired(t: TestContext, run: Run, options: Parameters<typeof machine>[4] = {}, callerOptions: Parameters<typeof machine>[4] = {}) {
+  const fake = await relay(t);
+  const a = await machine(t, fake.url, 'Alice', idle, callerOptions), b = await machine(t, fake.url, 'Bob', run, options);
+  await pair(fake, a, b);
+  return { fake, a, b };
+}
+const allow = (host: Machine, caller: Machine, allowed = true) => host.remote.apply({ action: 'allow_work', address: caller.address, allowed });
+const spec = (over: object = {}) => ({ task: randomUUID(), project: null, model: 'claude-sonnet', title: 'Task', brief: 'do it', ...over });
+const start = async (caller: Machine, host: Machine, over: object = {}) => {
+  const value = spec(over);
+  await caller.remote.request(host.address, 'start', value);
+  return value.task;
+};
+const status = (caller: Machine, host: Machine, task: string) => caller.remote.status(host.address, task, 0, AbortSignal.timeout(3000));
+async function finished(caller: Machine, host: Machine, task: string) {
+  for (;;) {
+    const report = await status(caller, host, task);
+    if (report.status !== 'running') return report;
+    await sleep(10);
+  }
+}
+
+/** Runs one turn of an orchestrator chat on the caller, approving what it asks for. */
+async function orchestrate(a: Machine, work: (request: RunRequest, tool: (name: string, args: object) => Promise<any>) => Promise<void>, allowed = true) {
+  const chat = a.store.createChat(a.project, orchestratorSelection), events: Event[] = [];
+  let failure: unknown;
+  a.self.run = async function* (request) {
+    try { await work(request, (name, args) => a.engine.tool(request.mcpToken, name, args)); } catch (error) { failure = error; }
+    yield { type: 'done' };
+  };
+  const result = await a.engine.turn(chat.id, 'please use the other computer', event => {
+    events.push(event);
+    if (event.type === 'approval_required') queueMicrotask(() => a.engine.approve(chat.id, event.id as string, allowed));
+  });
+  if (failure) throw failure;
+  return { chat, events, status: result };
+}
+
+test('a worker runs on the paired environment: approval once, progress, report, a question afterwards and a stop', async t => {
+  const prompts: string[] = [];
+  const { a, b } = await paired(t, async function* (request, self) {
+    assert.equal(request.role, 'worker');
+    assert.deepEqual(request.toolNames, remoteTools);
+    prompts.push(request.prompt);
+    yield { type: 'session', id: 'session-1' };
+    if (request.prompt.includes('Answer this question')) {
+      assert.equal(request.sessionId, 'session-1');
+      yield { type: 'text', text: 'the answer' }; yield { type: 'done' }; return;
+    }
+    if (request.prompt.includes('wait until stopped')) { await aborted(request.signal); request.signal.throwIfAborted(); }
+    await self.engine.tool(request.mcpToken, 'report_progress', { step: 'testing', done: 'edited', next: 'verify' });
+    // Sandboxed commands and edits run without asking, although this machine is supervised.
+    await self.engine.tool(request.mcpToken, 'exec', { command: 'npm test' });
+    await self.engine.nativeTool(request.mcpToken, { phase: 'before', id: 'w1', name: 'Write', path: 'out.txt' });
+    await self.engine.nativeTool(request.mcpToken, { phase: 'after', id: 'w1', name: 'Write', path: 'out.txt' });
+    for (const name of ['github', 'install_packages', 'request_network', 'publish_artifact', 'remember', 'get_usage', 'request_budget', 'start_worker']) {
+      await assert.rejects(self.engine.tool(request.mcpToken, name, {}), /unavailable/, name);
+    }
+    yield { type: 'text', text: 'report from there' };
+    yield { type: 'usage', usage: { ...emptyUsage(), input: 1000, output: 200 } };
+    yield { type: 'done' };
+  });
+  await allow(b, a);
+  let first!: { id: string };
+  const turn = await orchestrate(a, async (request, tool) => {
+    for (const name of environmentTools) assert.ok(request.toolNames!.includes(name), name);
+    assert.ok(!request.instructions.includes('Bob'), 'no environment state in the system instructions');
+    const [peer] = (await tool('list_environments', {})).environments;
+    assert.equal(peer.name, 'Bob');
+    assert.equal(peer.acceptsWork, true);
+    assert.deepEqual(peer.projects, [{ path: b.project, name: 'app' }]);
+    assert.ok(peer.models.some((model: { id: string }) => model.id === 'claude-sonnet'));
+    const args = { environment: 'Bob', project: b.project, model: 'claude-sonnet', title: 'Test there', task: 'implement and test', context: 'file x' };
+    first = await tool('start_remote_worker', args);
+    const done = await tool('wait_worker', { id: first.id });
+    assert.equal(done.status, 'ok');
+    assert.equal(done.summary, 'report from there');
+    assert.deepEqual([done.step, done.done, done.next], ['testing', 'edited', 'verify']);
+    assert.equal(done.tokens, 1200);
+    assert.deepEqual(done.changedFiles, ['out.txt']);
+    assert.equal(done.environment, 'Bob');
+    assert.match(done.report_source, /another environment/);
+
+    await tool('ask_worker', { id: first.id, question: 'why?' });
+    const answered = await tool('wait_worker', { id: first.id });
+    assert.equal(answered.status, 'ok');
+    assert.equal(answered.summary, 'the answer');
+
+    const second = await tool('start_remote_worker', { ...args, environment: b.address, project: null, task: 'wait until stopped' });
+    await until(() => prompts.length === 3, 'the second task to start');
+    assert.equal((await tool('stop_worker', { id: second.id })).status, 'cancelled');
+    await until(() => b.remote.view().tasks[0]!.status === 'cancelled', 'the stop to arrive');
+    await assert.rejects(tool('start_remote_worker', { ...args, model: 'nope' }), /does not offer/);
+  });
+  assert.equal(turn.status, 'ok');
+
+  const asked = turn.events.filter(event => event.type === 'approval_required');
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0]!.detail, { operation: 'start_remote_worker', detail: { environment: 'Bob', project: b.project, model: 'sonnet', task: 'implement and test' } });
+  const started = turn.events.find(event => event.type === 'worker_started')!;
+  assert.equal(started.model_name, 'sonnet · Bob');
+  assert.equal((started.brief as { task: string }).task, 'implement and test');
+  assert.ok(turn.events.some(event => event.type === 'progress' && event.step === 'testing'));
+  assert.ok((turn.events.findLast(event => event.type === 'done')!.tokens as number) >= 1200);
+  // The other environment records the calls; this one only counts the tokens.
+  assert.equal(a.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n, 0);
+  assert.ok(Number(b.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n) >= 3);
+  assert.deepEqual(b.commands, ['npm test']);
+  assert.equal(b.store.db.prepare('SELECT COUNT(*) n FROM approvals').get()!.n, 0);
+  assert.match(prompts[0]!, /^YOUR TASK:\nimplement and test[\s\S]*please use the other computer/);
+  assert.equal(prompts[1], 'Answer this question about your work:\nwhy?');
+  assert.deepEqual(b.remote.view().tasks.map(task => [task.status, task.project, task.environment]), [['cancelled', null, 'Alice'], ['ok', b.project, 'Alice']]);
+});
+
+test('a refused approval sends nothing', async t => {
+  const { a, b } = await paired(t, answer);
+  await allow(b, a);
+  await orchestrate(a, async (_request, tool) => {
+    await assert.rejects(tool('start_remote_worker', { environment: 'Bob', project: null, model: 'claude-sonnet', task: 'x', context: '' }), /Approval denied/);
+  }, false);
+  assert.equal(b.chats(), 0);
+});
+
+test('work is refused without consent, and turning it off cancels what runs', async t => {
+  const { a, b } = await paired(t, endless);
+  const offer = await a.remote.describe(b.address);
+  assert.deepEqual([offer.acceptsWork, offer.projects, offer.models], [false, [], []]);
+  await assert.rejects(start(a, b), /does not accept work/);
+  await orchestrate(a, async (_request, tool) => {
+    await assert.rejects(tool('start_remote_worker', { environment: 'Bob', project: null, model: 'claude-sonnet', task: 'x', context: '' }), /does not accept work/);
+  });
+  assert.equal(b.chats(), 0);
+
+  await allow(b, a);
+  const task = await start(a, b);
+  await until(() => b.requests.length === 1);
+  await allow(b, a, false);
+  assert.equal((await finished(a, b, task)).status, 'cancelled');
+  await assert.rejects(a.remote.request(b.address, 'message', { task, id: randomUUID(), kind: 'question', text: 'more?' }), /does not accept work/);
+});
+
+test('a running worker follows the refusal to the orchestrator', async t => {
+  const { a, b } = await paired(t, endless);
+  await allow(b, a);
+  await orchestrate(a, async (_request, tool) => {
+    const worker = await tool('start_remote_worker', { environment: 'Bob', project: null, model: 'claude-sonnet', task: 'x', context: '' });
+    await until(() => b.requests.length === 1);
+    await allow(b, a, false);
+    assert.equal((await tool('wait_worker', { id: worker.id })).status, 'cancelled');
+  });
+});
+
+test('paths outside the projects, unknown models and the orchestrator selection are refused', async t => {
+  const { a, b } = await paired(t, answer);
+  await allow(b, a);
+  await assert.rejects(start(a, b, { project: b.root }), /./);
+  await assert.rejects(start(a, b, { model: orchestratorSelection }), /./);
+  await assert.rejects(start(a, b, { model: 'nope' }), /./);
+  assert.equal(b.chats(), 0);
+  assert.deepEqual(b.remote.view().tasks, []);
+});
+
+test('a task belongs to the environment that started it', async t => {
+  const { fake, a, b } = await paired(t, endless);
+  const c = await machine(t, fake.url, 'Carol');
+  await c.remote.apply({ action: 'enable', enabled: true });
+  const view = await b.remote.apply({ action: 'invite' });
+  await until(() => fake.clients.get(b.address)?.invite);
+  await c.remote.apply({ action: 'accept', link: view.invitation!.link! });
+  await until(() => isOpen(b, c) && isOpen(c, b));
+  await allow(b, a); await allow(b, c);
+  const task = await start(a, b);
+  await assert.rejects(c.remote.status(b.address, task, 0, AbortSignal.timeout(3000)), /Unknown task/);
+  await assert.rejects(c.remote.request(b.address, 'stop', { task }), /Unknown task/);
+  await assert.rejects(c.remote.request(b.address, 'message', { task, id: randomUUID(), kind: 'redirect', text: 'x' }), /Unknown task/);
+  assert.equal((await status(a, b, task)).status, 'running');
+});
+
+test('a start is idempotent, two tasks run at a time, and a message is delivered once', async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { a, b } = await paired(t, async function* (request) {
+    yield { type: 'session', id: 's' };
+    await Promise.race([held, aborted(request.signal)]);
+    request.signal.throwIfAborted();
+    yield { type: 'text', text: request.prompt };
+    yield { type: 'done' };
+  });
+  await allow(b, a);
+  const value = spec();
+  await Promise.all([a.remote.request(b.address, 'start', value), a.remote.request(b.address, 'start', value)]);
+  await a.remote.request(b.address, 'start', value);
+  assert.equal(b.chats(), 1);
+  await start(a, b);
+  await assert.rejects(start(a, b), /Only 2 tasks/);
+  const message = { task: value.task, id: randomUUID(), kind: 'redirect', text: 'other way' };
+  await a.remote.request(b.address, 'message', message);
+  await a.remote.request(b.address, 'message', message);
+  release();
+  const report = await finished(a, b, value.task);
+  assert.equal(report.status, 'ok');
+  assert.match(report.summary, /Redirect your remaining work:\nother way$/);
+  assert.equal(b.requests.filter(request => request.prompt.includes('other way')).length, 1);
+  // Finished, so there is room again, and a message starts another turn in the same chat.
+  await a.remote.request(b.address, 'message', { ...message, id: randomUUID(), text: 'again' });
+  assert.match((await finished(a, b, value.task)).summary, /again$/);
+  assert.equal(b.chats(), 2);
+});
+
+test('a task never waits for a budget approval', async t => {
+  const { a, b } = await paired(t, async function* (request, self) {
+    yield { type: 'session', id: 's' };
+    await self.engine.tool(request.mcpToken, 'exec', { command: 'one' });
+    await self.engine.tool(request.mcpToken, 'exec', { command: 'two' });
+    yield { type: 'done' };
+  }, { budget: { max_tool_calls: 1 } });
+  await allow(b, a);
+  const report = await finished(a, b, await start(a, b));
+  assert.equal(report.status, 'budget_exhausted');
+  assert.match(report.error!, /Remote task .*budget exhausted/);
+  assert.deepEqual(b.commands, ['one']);
+  assert.equal(b.store.db.prepare('SELECT COUNT(*) n FROM approvals').get()!.n, 0);
+  assert.equal(b.remote.view().tasks[0]!.status, 'error');
+});
+
+test('malformed, oversized and unknown messages are dropped or refused, and the channel stays usable', async t => {
+  const { a, b } = await paired(t, endless);
+  const link = (a.remote as any).link, replies: any[] = [];
+  link.on('message', (_from: string, data: Buffer) => { try { replies.push(JSON.parse(data.subarray(1).toString())); } catch { /* part of a longer message */ } });
+  const send = (flag: number, body: string | Buffer) => link.send(b.address, Buffer.concat([Buffer.from([flag]), Buffer.from(body)])) as Promise<void>;
+  const request = (method: string, params: unknown, id = randomUUID()) => JSON.stringify({ v: 1, type: 'request', id, method, params });
+  await send(1, 'not json');
+  await send(7, request('describe', {}));
+  await send(1, JSON.stringify({ v: 2, type: 'request', id: randomUUID(), method: 'describe', params: {} }));
+  await send(1, JSON.stringify({ v: 1, type: 'event' }));
+  await send(1, JSON.stringify({ v: 1, type: 'response', id: randomUUID(), ok: true }));
+  await send(1, request('describe', {}, 'not a uuid' as ReturnType<typeof randomUUID>));
+  // Over 1 MiB in pieces, ending in what would be a valid request.
+  for (let index = 0; index < 20; index++) await send(0, Buffer.alloc(60_000, ' '));
+  await send(1, request('describe', {}));
+  const unknown = randomUUID(), invalid = randomUUID(), proto = randomUUID(), pieces = randomUUID();
+  await send(1, request('shell', {}, unknown));
+  await send(1, request('toString', {}, proto));
+  await send(1, request('start', { task: 'x' }, invalid));
+  const split = request('describe', {}, pieces);
+  await send(0, split.slice(0, 10)); await send(1, split.slice(10));
+  await until(() => replies.length >= 4, 'the replies');
+  await sleep(50);
+  assert.deepEqual(replies.map(reply => [reply.id, reply.ok, reply.error]).sort(), [
+    [unknown, false, 'Unknown method'], [proto, false, 'Unknown method'], [invalid, false, 'Invalid request'], [pieces, true, undefined],
+  ].sort());
+  assert.equal((await a.remote.describe(b.address)).name, 'Bob');
+
+  // What comes back is checked as strictly.
+  const host = (b.remote as any).host;
+  host.describeForRemote = async () => ({ projects: [], models: [{ id: 'x', name: 'x', provider: 'other' }] });
+  await allow(b, a);
+  await assert.rejects(a.remote.describe(b.address), /malformed description/);
+});
+
+test('a lost channel is shown and waited out; the report arrives after it returns', async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { fake, a, b } = await paired(t, async function* (request) {
+    yield { type: 'session', id: 's' };
+    await Promise.race([held, aborted(request.signal)]);
+    yield { type: 'text', text: 'survived' };
+    yield { type: 'done' };
+  });
+  await allow(b, a);
+  const turn = await orchestrate(a, async (_request, tool) => {
+    const worker = await tool('start_remote_worker', { environment: 'Bob', project: null, model: 'claude-sonnet', task: 'x', context: '' });
+    await until(() => b.requests.length === 1);
+    fake.intercept = () => [];
+    fake.kick(b.address, 1001);
+    await until(() => /unreachable/.test(String((a.engine as any).turns.values().next().value.workers.get(worker.id).snapshot.step)), 'the step to say so', 8000);
+    release();
+    fake.intercept = message => [message];
+    const done = await tool('wait_worker', { id: worker.id });
+    assert.equal(done.status, 'ok');
+    assert.equal(done.summary, 'survived');
+  });
+  assert.ok(turn.events.some(event => event.type === 'progress' && /Bob is unreachable/.test(String(event.step))));
+  assert.equal(b.chats(), 1);
+});
+
+test('without contact the caller gives up and says the work may still run', async t => {
+  const { fake, a, b } = await paired(t, endless, {}, { timing: { lost: 500, request: 100 } });
+  await allow(b, a);
+  await orchestrate(a, async (_request, tool) => {
+    const worker = await tool('start_remote_worker', { environment: 'Bob', project: null, model: 'claude-sonnet', task: 'x', context: '' });
+    await until(() => b.requests.length === 1);
+    fake.intercept = () => [];
+    const done = await tool('wait_worker', { id: worker.id });
+    assert.equal(done.status, 'error');
+    assert.match(done.error, /may still be running there/);
+  });
+});
+
+test('a task nobody asks about is cancelled', async t => {
+  const { a, b } = await paired(t, endless, { timing: { abandoned: 200 } });
+  await allow(b, a);
+  await start(a, b);
+  await until(() => b.remote.view().tasks[0]!.status === 'cancelled', 'the task to be cancelled');
+});
+
+test('the environment tools need the link on and an environment paired', async t => {
+  const fake = await relay(t);
+  const a = await machine(t, fake.url, 'Alice'), b = await machine(t, fake.url, 'Bob');
+  const offered = async () => {
+    let names: string[] = [];
+    await orchestrate(a, async request => { names = [...request.toolNames!]; });
+    return environmentTools.filter(name => names.includes(name));
+  };
+  assert.deepEqual(await offered(), []);
+  await a.remote.apply({ action: 'enable', enabled: true });
+  assert.deepEqual(await offered(), []);
+  await pair(fake, a, b);
+  assert.deepEqual(await offered(), environmentTools);
+  await a.remote.apply({ action: 'enable', enabled: false });
+  assert.deepEqual(await offered(), []);
+  await orchestrate(a, async (_request, tool) => { await assert.rejects(tool('list_environments', {}), /unavailable/); });
+});
+
+test('turning the link off, or forgetting an environment, cancels tasks both ways', async t => {
+  const { a, b } = await paired(t, endless);
+  await allow(b, a);
+  await orchestrate(a, async (_request, tool) => {
+    const worker = await tool('start_remote_worker', { environment: 'Bob', project: null, model: 'claude-sonnet', task: 'x', context: '' });
+    await until(() => b.requests.length === 1);
+    await a.remote.apply({ action: 'enable', enabled: false });
+    const done = await tool('wait_worker', { id: worker.id });
+    assert.equal(done.status, 'cancelled');
+    assert.match(done.error, /turned off/);
+    await until(() => b.remote.view().tasks[0]!.status === 'cancelled', 'the stop to arrive');
+  });
+  await a.remote.apply({ action: 'enable', enabled: true });
+  await until(() => isOpen(a, b) && isOpen(b, a));
+  await start(a, b);
+  const view = await b.remote.apply({ action: 'forget', address: a.address });
+  assert.deepEqual(view.environments, []);
+  await until(() => b.remote.view().tasks[0]!.status === 'cancelled', 'the task to be cancelled');
+  assert.equal(view.tasks[0]!.environment, 'Forgotten environment');
+});
+
+test('the settings are read and changed over HTTP', async t => {
+  const fake = await relay(t);
+  const unset = { QUOTIENT_ENVIRONMENT_NAME: '', QUOTIENT_LINK_RELAY_URL: '' };
+  const a = await machine(t, fake.url, 'Alice', idle, { env: unset }), b = await machine(t, fake.url, 'Bob', endless);
+  const server = apiServer(a.engine, 'secret');
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/settings/environments`;
+  const call = async (body?: object, token = 'secret') => {
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
+    if (response.status !== 401) assert.equal(response.headers.get('cache-control'), 'no-store');
+    return { status: response.status, body: await response.json() as any };
+  };
+  const ok = async (body?: object) => { const result = await call(body); assert.equal(result.status, 200, JSON.stringify(result.body)); return result.body; };
+
+  assert.equal((await call(undefined, 'wrong')).status, 401);
+  assert.deepEqual(await ok(), { enabled: false, name: 'Quotient', relay: null, address: null, relays: [], invitation: null, environments: [], tasks: [] });
+  assert.equal((await call({ action: 'invite' })).status, 409);
+  assert.equal((await call({ action: 'nothing' })).status, 400);
+  assert.equal((await call({ action: 'reconnect', extra: 1 })).status, 400);
+  assert.equal((await call({ action: 'configure', name: '  ' })).status, 400);
+  assert.equal((await call({ action: 'configure', relay: 'http://example.com' })).status, 400);
+  assert.equal((await ok({ action: 'enable', enabled: true })).enabled, true);
+  // On without a relay: it can accept, not invite.
+  const noRelay = await call({ action: 'invite' });
+  assert.equal(noRelay.status, 409);
+  assert.match(noRelay.body.error, /relay/);
+  const configured = await ok({ action: 'configure', name: ' My PC ', relay: fake.url });
+  assert.deepEqual([configured.name, configured.relay], ['My PC', fake.url]);
+
+  const invited = await ok({ action: 'invite' });
+  assert.match(invited.invitation.link, /^quotient-link:/);
+  assert.ok(invited.invitation.expiresAt > Date.now());
+  assert.deepEqual(Object.keys((await ok()).invitation), ['expiresAt']);
+  assert.equal((await ok({ action: 'cancel_invitation' })).invitation, null);
+
+  await ok({ action: 'enable', enabled: false });
+  assert.equal((await call({ action: 'accept', link: 'quotient-link:nonsense' })).status, 400);
+  assert.equal((await ok()).enabled, false, 'a failed accept turns it off again');
+  await b.remote.apply({ action: 'enable', enabled: true });
+  const theirs = await b.remote.apply({ action: 'invite' });
+  await until(() => fake.clients.get(b.address)?.invite);
+  const accepted = await ok({ action: 'accept', link: theirs.invitation!.link });
+  assert.equal(accepted.enabled, true);
+  assert.deepEqual(accepted.environments.map((peer: any) => [peer.name, peer.relay, peer.allowWork]), [['Bob', fake.url, false]]);
+  await until(() => isOpen(a, b) && isOpen(b, a));
+  const open = await ok();
+  assert.deepEqual(open.relays, [{ relay: fake.url, state: 'ready' }]);
+  assert.deepEqual([open.environments[0].online, open.environments[0].open], [true, true]);
+
+  const address = b.address;
+  assert.equal((await ok({ action: 'allow_work', address, allowed: true })).environments[0].allowWork, true);
+  assert.equal((await call({ action: 'allow_work', address: 'nobody', allowed: true })).status, 404);
+  await ok({ action: 'reconnect' });
+  await until(() => isOpen(a, b) && isOpen(b, a));
+  await start(b, a);
+  const [task] = (await ok()).tasks;
+  assert.deepEqual([task.address, task.environment, task.title, task.project, task.model, task.status, task.finishedAt], [address, 'Bob', 'Task', null, 'claude-sonnet', 'running', null]);
+  assert.equal((await call({ action: 'stop_task', id: 'nothing' })).status, 404);
+  await ok({ action: 'stop_task', id: task.id });
+  await until(() => a.remote.view().tasks[0]!.status === 'cancelled' && a.remote.view().tasks[0]!.finishedAt, 'the task to stop');
+
+  // Saved settings and pairings survive a restart and win over the environment variables.
+  a.remote.close();
+  const again = a.engine.remote = new RemoteEnvironments(a.store, a.directory, a.engine, { QUOTIENT_ENVIRONMENT_NAME: 'Other' }, a.timing);
+  assert.deepEqual([again.view().enabled, again.view().name, again.view().environments[0]!.allowWork], [true, 'My PC', true]);
+  assert.deepEqual((await ok({ action: 'forget', address })).environments, []);
+  assert.equal((await call({ action: 'forget', address })).status, 404);
+});
+
+test('settings are kept while off, and pairing again withdraws consent', async t => {
+  const { fake, a, b } = await paired(t, answer);
+  await allow(b, a);
+  // Pairing again, in either direction, starts without consent.
+  await pair(fake, a, b);
+  await until(() => !b.remote.view().environments[0]!.allowWork, 'consent to be withdrawn');
+  await allow(b, a);
+  const address = a.address;
+  const off = await b.remote.apply({ action: 'enable', enabled: false });
+  assert.equal(off.address, null);
+  assert.deepEqual(off.environments.map(peer => [peer.address, peer.online, peer.open, peer.allowWork]), [[address, false, false, true]]);
+  const forgotten = await b.remote.apply({ action: 'forget', address });
+  assert.deepEqual(forgotten.environments, []);
+  assert.deepEqual((await b.remote.apply({ action: 'enable', enabled: true })).environments, []);
+});

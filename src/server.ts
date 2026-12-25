@@ -150,6 +150,11 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         if (req.method === 'GET') return json(res, 200, await engine.networkView());
         if (req.method === 'PUT') return json(res, 200, await engine.updateNetwork(await body(req)));
       }
+      if (req.url === '/settings/environments' && engine.remote) {
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'GET') return json(res, 200, engine.remote.view());
+        if (req.method === 'POST') return json(res, 200, await engine.remote.apply(await body(req)));
+      }
       if (req.url === '/settings/usage-data') {
         res.setHeader('Cache-Control', 'no-store');
         if (req.method === 'PUT') updateUsageData(engine.store, await body(req));

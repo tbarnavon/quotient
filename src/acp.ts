@@ -453,7 +453,7 @@ export class AcpBridge {
           const calls = tools.get(scope) ?? []; tools.set(scope, calls);
           // Waiting gets no row: the worker's own rows show progress. Nor do a started worker that has a card and the recording of the task.
           // All stay listed so results still match; the last two get a row if they fail.
-          const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|ask|redirect|stop)_worker$/.test(String(e.name)));
+          const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|start_remote|ask|redirect|stop)_worker$/.test(String(e.name)));
           const tool = quiet || /(?:^|__)(?:wait_worker|get_worker_status)$/.test(String(e.name)) ? undefined : randomUUID();
           const named = toolTitle(String(e.name), e.input), title = e.role === 'worker' && !view ? `Worker: ${named}` : named, session = view?.card ?? id;
           calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(quiet ? { hidden: { title, input: e.input } } : {}) });

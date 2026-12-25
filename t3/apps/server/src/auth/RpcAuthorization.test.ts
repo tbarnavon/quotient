@@ -959,3 +959,54 @@ it.effect("requires provider management to send /logout through chat", () =>
     ]);
   }).pipe(Effect.scoped),
 );
+
+it.effect("lets readers see linked environments but not change them", () =>
+  Effect.gen(function* () {
+    const tested = [
+      WS_METHODS.serverGetQuotientEnvironments,
+      WS_METHODS.serverUpdateQuotientEnvironments,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const view = {
+      enabled: false,
+      name: "Desk",
+      relay: null,
+      address: null,
+      relays: [],
+      invitation: null,
+      environments: [],
+      tasks: [],
+    };
+    const changes: string[] = [];
+    const handlers = Layer.mergeAll(
+      group.toLayerHandler(WS_METHODS.serverGetQuotientEnvironments, () => Effect.succeed(view)),
+      group.toLayerHandler(WS_METHODS.serverUpdateQuotientEnvironments, ({ change }) =>
+        Effect.sync(() => {
+          changes.push(change.action);
+          return view;
+        }),
+      ),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    const instanceId = ProviderInstanceId.make("quotient");
+
+    expect(yield* reader[WS_METHODS.serverGetQuotientEnvironments]({ instanceId })).toEqual(view);
+    expect(
+      yield* reader[WS_METHODS.serverUpdateQuotientEnvironments]({
+        instanceId,
+        change: { action: "invite" },
+      }).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthSettingsWriteScope,
+    });
+    expect(changes).toEqual([]);
+  }),
+);

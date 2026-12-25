@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { GitHubAuth } from './github.js';
 import { parseArgs } from 'node:util';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { loadConfig, secret } from './config.js';
 import { capture } from './process.js';
 import { configureBundledAdapters, providers } from './provider-registry.js';
@@ -10,6 +10,7 @@ import { Store } from './store.js';
 import { DockerSpawner, SpawnerClient, spawnerServer } from './spawner.js';
 import { apiServer, listen } from './server.js';
 import { Orchestrator } from './orchestrator.js';
+import { RemoteEnvironments } from './remote.js';
 import { post, postTool } from './http.js';
 import { startGateway } from './gateway.js';
 import { AcpBridge, acpScope } from './acp.js';
@@ -120,6 +121,7 @@ async function main(): Promise<void> {
     try { await sessions.check(); } catch (error) { console.error(`Native model execution unavailable: ${(error as Error).message}. Usage lookup remains available.`); }
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
     const engine = new Orchestrator(config, store, providers(config, sessions, usageLookup), new SpawnerClient(config.spawner.url, secret('QUOTIENT_SPAWNER_TOKEN')), `${url}/tools`);
+    engine.remote = new RemoteEnvironments(store, join(config.data_dir, 'link'), engine);
     const nativeAuth = new NativeAuth(config, (provider, fresh) => engine.loggedIn(provider, fresh));
     const githubAuth = new GitHubAuth();
     const server = apiServer(engine, token, usageLookup, nativeAuth, githubAuth);
@@ -132,7 +134,7 @@ async function main(): Promise<void> {
     let closing = false;
     const shutdown = async () => {
       if (closing) return; closing = true;
-      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close(), claudeLogins.close()]); server.closeAllConnections(); store.close();
+      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close(), claudeLogins.close()]); engine.remote!.close(); server.closeAllConnections(); store.close();
     };
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
     return;

@@ -4,7 +4,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -277,6 +277,8 @@ export class DockerLocal {
         QUOTIENT_SPAWNER_TOKEN: spawner,
         QUOTIENT_LOCAL_PROJECTS: folder,
         QUOTIENT_LOCAL_PORT: String(config.port),
+        // What paired environments see this computer as.
+        QUOTIENT_LOCAL_NAME: hostname(),
       });
       if (process.platform === "linux")
         Object.assign(env, {

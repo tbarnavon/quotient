@@ -43,6 +43,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverUpdateQuotientSettings]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateQuotientGitHub]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateQuotientNetwork]: AuthSettingsWriteScope,
+  [WS_METHODS.serverUpdateQuotientEnvironments]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateQuotientMemory]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateQuotientUsageData]: AuthSettingsWriteScope,
   [WS_METHODS.serverPrivateAndroidPush]: AuthOrchestrationOperateScope,

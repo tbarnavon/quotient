@@ -14,7 +14,7 @@ const labels: Record<string, readonly [verb: string, ...fields: string[]]> = {
   exec: ['Run', 'command'], Read: ['Read', 'file_path'], Write: ['Write', 'file_path'], Edit: ['Edit', 'file_path'],
   NotebookEdit: ['Edit', 'notebook_path'], Glob: ['Find files', 'pattern'], Grep: ['Search for', 'pattern'],
   WebSearch: ['Search the web for', 'query'], WebFetch: ['Open', 'url'], github: ['Run gh', 'args'], github_git: ['Git', 'action', 'repo'],
-  install_packages: ['Install', 'packages'], request_network: ['Request network access to', 'sources', 'domains'], start_worker: ['Start worker', 'title'], get_usage: ['Check usage'], read_sql: ['Query usage'],
+  install_packages: ['Install', 'packages'], request_network: ['Request network access to', 'sources', 'domains'], start_worker: ['Start worker', 'title'], start_remote_worker: ['Start remote worker', 'title'], list_environments: ['List environments'], get_usage: ['Check usage'], read_sql: ['Query usage'],
 };
 export const ownToolName = (name: string): string => name.replace(/^mcp__quotient__/, '');
 // Edit tools and WebSearch stay 'other': T3's file change and web search rows drop the reason a call failed.
@@ -55,6 +55,7 @@ export function workerStats({ tokens, steps, files }: { tokens: number; steps: n
 const approvalTitles: Record<string, string> = {
   exec: 'Run this command?', github: 'Run this GitHub command?', 'git clone': 'Clone from GitHub?', 'git fetch': 'Fetch from GitHub?', 'git push': 'Push to GitHub?',
   Write: 'Write this file?', Edit: 'Edit this file?', NotebookEdit: 'Edit this notebook?', install_packages: 'Install packages?', request_network: 'Allow network access?',
+  start_remote_worker: 'Run a worker on another environment?',
 };
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const plain = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) ? value.map(plain).join(', ')

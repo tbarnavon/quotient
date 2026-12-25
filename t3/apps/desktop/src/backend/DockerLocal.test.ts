@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { it, expect, vi } from "vite-plus/test";
 import { DockerLocal, type Runner } from "./DockerLocal.ts";
 
@@ -103,6 +103,7 @@ it("handles spaces, port conflict, stop, restart and upgrades", async ({ onTestF
     calls.push(args);
     if (args.includes("up")) {
       expect(env.QUOTIENT_LOCAL_PROJECTS).toBe(folder);
+      expect(env.QUOTIENT_LOCAL_NAME).toBe(hostname());
       expect(env.QUOTIENT_LOCAL_PORT).toBe("4567");
       expect(env.QUOTIENT_TOKEN).not.toBe(env.QUOTIENT_SPAWNER_TOKEN);
       expect(args.join(" ")).not.toContain(env.QUOTIENT_TOKEN);

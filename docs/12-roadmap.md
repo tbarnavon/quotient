@@ -18,6 +18,7 @@
 | **8 — Model cheat sheet** | Per-model card with adapter capabilities, researched strengths, approved notes, measured results ([plan](14-model-cheat-sheet.md)) | **Done.** The model page includes adapter capability declarations, research, note review and recorded-task metrics. Live provider capability claims and comparative quality remain unverified. |
 | **9 — Prompting tab** | Versioned prompting guides, reviewed proposals, brief history and per-version results ([plan](15-prompting.md)) | **Done.** Versioned guides, reviewed proposals, brief history and per-version statistics are implemented. Live gains from changes to guides remain unverified. |
 | **10 — Autonomy** | Mandatory task list, resume after usage limits per project, project memory, quota forecast with a reset, usage alerts on Android, overview of running chats, recap of an old chat, answers from an Android notification | **Partly done.** Implemented with local tests. The screens, the alerts and the answers have yet to be checked on a device. |
+| **11 — Remote workers** | Pair environments through an encrypted link and run a worker on another one | **Partly done.** The core is implemented with local tests against a fake relay. A live test on two real machines is still open. |
 
 ---
 

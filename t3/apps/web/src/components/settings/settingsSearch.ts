@@ -1311,6 +1311,14 @@ const SETTINGS_SEARCH_ITEMS = [
     quotientProviderOnly: true,
   },
   {
+    id: "quotient-environments",
+    title: msg("Linked environments"),
+    to: "/settings/providers",
+    searchTerms: [msg("quotient pair link invite another computer relay remote work")],
+    providerSettingsOnly: true,
+    quotientProviderOnly: true,
+  },
+  {
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",

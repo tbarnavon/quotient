@@ -20,8 +20,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { QuotientSettings } from "../settings.ts";
 import {
   extractQuotientWorker,
@@ -67,6 +69,11 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     registration: undefined as { provider: string; model?: string } | undefined,
     nativeAuthAction: undefined as string | undefined,
     usageWindow: undefined as { from: number; to: number } | undefined,
+    environmentChanges: [] as unknown[],
+    /** How the core answers `/settings/environments`; without one it has no such route. */
+    environments: undefined as
+      | ((method: string | undefined, response: NodeHttp.ServerResponse) => void)
+      | undefined,
   };
   const server = NodeHttp.createServer((request, response) => {
     state.requests++;
@@ -81,6 +88,7 @@ const core = Effect.fn("QuotientTest.core")(function* () {
         "/usage/records",
         "/settings/native-provider",
         "/settings/native-auth/qoder",
+        "/settings/environments",
       ].includes(url.pathname)
     ) {
       response.writeHead(401);
@@ -93,6 +101,22 @@ const core = Effect.fn("QuotientTest.core")(function* () {
       return;
     }
     response.setHeader("Content-Type", "application/json");
+    if (url.pathname === "/settings/environments") {
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        if (body) state.environmentChanges.push(JSON.parse(body));
+        if (state.environments) state.environments(request.method, response);
+        else {
+          response.writeHead(404);
+          response.end();
+        }
+      });
+      return;
+    }
     if (url.pathname === "/usage/records") {
       const row = { session: "chat", ts: 1_000, input: 5, output: 7, cacheRead: 900_000, cacheWrite: 3 };
       response.end(
@@ -528,6 +552,93 @@ it.effect("reads the dashboard in the selected time zone and honors revoked usag
       true,
     );
     expect(state.requests).toBe(before);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+const linkedEnvironments = {
+  enabled: true,
+  name: "Desk",
+  relay: null,
+  address: "abc",
+  relays: [],
+  invitation: null,
+  environments: [],
+  tasks: [],
+};
+
+const linkingInstance = Effect.fn("QuotientTest.linkingInstance")(function* () {
+  const { config, state } = yield* core();
+  const instance = yield* QuotientDriver.create({
+    instanceId: ProviderInstanceId.make("quotient-linked-environments"),
+    displayName: undefined,
+    enabled: true,
+    environment: [],
+    config,
+  });
+  return { instance, state };
+});
+
+it.effect("reads and changes linked environments, passing on the core's refusals", () =>
+  Effect.gen(function* () {
+    const { instance, state } = yield* linkingInstance();
+    const missing = yield* Effect.flip(instance.readQuotientEnvironments!());
+    expect(missing.detail).toBe("Update the Quotient server to link environments.");
+
+    const methods: Array<string | undefined> = [];
+    state.environments = (method, response) => {
+      methods.push(method);
+      response.end(JSON.stringify(linkedEnvironments));
+    };
+    expect(yield* instance.readQuotientEnvironments!()).toEqual(linkedEnvironments);
+    const change = { action: "allow_work", address: "def", allowed: true } as const;
+    expect(yield* instance.updateQuotientEnvironments!(change)).toEqual(linkedEnvironments);
+    expect(methods).toEqual(["GET", "POST"]);
+    expect(state.environmentChanges).toEqual([change]);
+
+    state.environments = (_method, response) => {
+      response.writeHead(409);
+      response.end(JSON.stringify({ error: "This link has expired." }));
+    };
+    const refused = yield* Effect.flip(
+      instance.updateQuotientEnvironments!({ action: "accept", link: "quotient-link:x" }),
+    );
+    expect(refused.detail).toBe("This link has expired.");
+
+    state.environments = (_method, response) => {
+      response.writeHead(404);
+      response.end(JSON.stringify({ error: "Unknown environment" }));
+    };
+    const unknown = yield* Effect.flip(
+      instance.updateQuotientEnvironments!({ action: "forget", address: "def" }),
+    );
+    expect(unknown.detail).toBe("Unknown environment");
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("waits longer for pairing than for other environment changes", () =>
+  Effect.gen(function* () {
+    const { instance, state } = yield* linkingInstance();
+    let received = Promise.withResolvers<NodeHttp.ServerResponse>();
+    state.environments = (_method, response) => received.resolve(response);
+
+    const pairing = yield* Effect.forkChild(
+      instance.updateQuotientEnvironments!({ action: "accept", link: "quotient-link:x" }),
+    );
+    const held = yield* Effect.promise(() => received.promise);
+    yield* TestClock.adjust("35 seconds");
+    held.end(JSON.stringify(linkedEnvironments));
+    expect(yield* Fiber.join(pairing)).toEqual(linkedEnvironments);
+
+    received = Promise.withResolvers<NodeHttp.ServerResponse>();
+    const reconnecting = yield* Effect.forkChild(
+      Effect.flip(instance.updateQuotientEnvironments!({ action: "reconnect" })),
+    );
+    const unanswered = yield* Effect.promise(() => received.promise);
+    yield* TestClock.adjust("20 seconds");
+    expect((yield* Fiber.join(reconnecting)).detail).toBe(
+      "Quotient could not change the linked environments.",
+    );
+    unanswered.end();
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 
