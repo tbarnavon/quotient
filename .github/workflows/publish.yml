@@ -1,7 +1,7 @@
 name: Publish
 
 # The apps' update channels. Release: push a vX.Y.Z tag (or publish a GitHub release with one).
-# Preview: every push to main whose builds all succeed. Pull requests and other branches never get here.
+# Preview: every push to main whose builds succeed; Mac builds may be missing, as GitHub often has no Mac free. Pull requests and other branches never get here.
 on:
   push:
     branches: [main]
@@ -67,8 +67,13 @@ jobs:
 
   publish:
     needs: [version, desktop, android]
+    # A Preview does not wait for a working Mac build; the first step checks that nothing else is missing.
+    if: >-
+      !cancelled() && needs.version.result == 'success' && needs.android.result == 'success' &&
+      (needs.desktop.result == 'success' || needs.version.outputs.channel == 'preview')
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -78,6 +83,13 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       VERSION_CODE: ${{ needs.version.outputs.version_code }}
     steps:
+      - name: Allow only Mac builds to be missing
+        if: needs.desktop.result != 'success'
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.status == "completed" and .conclusion != "success") | .name' > "$RUNNER_TEMP/failed"
+          cat "$RUNNER_TEMP/failed"
+          ! grep --invert-match '^desktop / mac-' "$RUNNER_TEMP/failed"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -98,8 +110,13 @@ jobs:
           cp built/quotient-win-x64-unsigned/{*.exe,*.exe.blockmap,"$feed.yml"} assets/
           cp built/quotient-linux-x64-unsigned/{*.AppImage,*.deb,"$feed-linux.yml"} assets/
           # Unsigned Mac apps cannot replace themselves: the app only reads the version, which both builds share.
-          cp built/quotient-mac-arm64-unsigned/{*.dmg,"$feed-mac.yml"} assets/
-          cp built/quotient-mac-x64-unsigned/*.dmg assets/
+          # Without both, a Preview leaves them out and Macs wait for the next one.
+          if [ "$CHANNEL" = release ] || [ -d built/quotient-mac-arm64-unsigned -a -d built/quotient-mac-x64-unsigned ]; then
+            cp built/quotient-mac-arm64-unsigned/{*.dmg,"$feed-mac.yml"} assets/
+            cp built/quotient-mac-x64-unsigned/*.dmg assets/
+          else
+            echo '::warning::This Preview has no Mac build'
+          fi
           apks=(built/quotient-android-test-signed/*.apk)
           [ "${#apks[@]}" = 1 ]
           cp "${apks[0]}" "assets/Quotient-$VERSION-android-arm64.apk"
@@ -124,6 +141,10 @@ jobs:
       - name: Point the Preview channel at it
         if: env.CHANNEL == 'preview'
         run: |
+          # Running the Mac builds of an older Preview again must not point the apps back to it.
+          newest="$(gh release list --limit 200 --json tagName,isDraft --jq \
+            '[.[] | select(.isDraft | not) | .tagName | select(contains("-nightly.")) | split(".") | last | tonumber] | max')"
+          if [ "$newest" -gt "${VERSION##*.}" ]; then echo 'A newer Preview is out'; exit 0; fi
           mkdir feed
           jq --null-input --arg tag "$TAG" --arg name "Quotient $VERSION" --rawfile body "$RUNNER_TEMP/notes.md" \
             '{tag_name: $tag, name: $name, body: $body}' > feed/nightly.json

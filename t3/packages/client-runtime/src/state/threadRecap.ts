@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 
+import { threadTitleTextFromPrompt } from "../operations/threadTitle.ts";
 import type { EnvironmentThreadShell, ThreadStructure } from "./models.ts";
 import { findLatestTaskList } from "./taskList.ts";
 
@@ -75,7 +76,8 @@ export function resolveThreadRecap(input: {
 
   const list = findLatestTaskList(projection);
   const next = list?.steps.find((step) => step.status !== "completed")?.text ?? null;
-  const text = request.text.trim().replace(/\s+/g, " ");
+  // Files and other references read as their names, not as links.
+  const text = threadTitleTextFromPrompt(request.text);
   return {
     request: text.length > REQUEST_LENGTH ? `${text.slice(0, REQUEST_LENGTH).trimEnd()}…` : text,
     tasks:

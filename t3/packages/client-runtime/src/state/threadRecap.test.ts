@@ -34,6 +34,18 @@ describe("resolveThreadRecap", () => {
     });
   });
 
+  it("names an attached file instead of showing its link", () => {
+    const text = "[pasted-text.txt](t3-context://v1/file/file_d7678bc6-6e57-40c0-8bc2-8) It crashes";
+    const recap = resolveThreadRecap({
+      projection: projection({
+        messages: [{ role: "user", createdBy: "user", text, createdAt: at(21) }],
+      }),
+      lastSeenAt: openedAt - 10 * hour,
+      openedAt,
+    });
+    expect(recap?.request).toBe("pasted-text.txt It crashes");
+  });
+
   it("stays away after a short absence, on a first visit and once the user writes again", () => {
     const recap = (lastSeenAt: number | null, value = projection()) =>
       resolveThreadRecap({ projection: value, lastSeenAt, openedAt });
