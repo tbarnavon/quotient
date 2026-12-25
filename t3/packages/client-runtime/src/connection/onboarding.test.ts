@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import type { BearerConnectionRegistration } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { ConnectionBlockedError } from "./model.ts";
@@ -22,8 +23,10 @@ const ENVIRONMENT_ID = EnvironmentId.make("desk");
 const encodeDescriptor = Schema.encodeSync(Schema.fromJsonString(ExecutionEnvironmentDescriptor));
 
 /** A computer that is saved already, so any address it does not know is refused. */
-function harness() {
+function harness(options: { readonly saved?: boolean; readonly renewal?: boolean } = {}) {
   const redeemed: Array<string> = [];
+  /** Each redeemed code's URL, and whether it carried a DPoP proof. */
+  const exchanges: Array<{ readonly url: string; readonly dpop: boolean }> = [];
   const registered: Array<{
     readonly registration: BearerConnectionRegistration;
     readonly options: unknown;
@@ -35,13 +38,15 @@ function harness() {
           request,
           new Response(body, { headers: { "content-type": "application/json" } }),
         );
-      if (url.pathname === "/oauth/token") {
+      if (url.pathname.endsWith("/oauth/token")) {
         redeemed.push(url.origin);
+        const dpop = request.headers["dpop"] !== undefined;
+        exchanges.push({ url: url.toString(), dpop });
         return json(
           JSON.stringify({
             access_token: "token",
             issued_token_type: AuthAccessTokenType,
-            token_type: "Bearer",
+            token_type: dpop ? "DPoP" : "Bearer",
             expires_in: 3600,
             scope: "orchestration:read",
           }),
@@ -54,16 +59,24 @@ function harness() {
           platform: { os: "linux", arch: "x64" },
           serverVersion: "0.1.16",
           orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-          capabilities: { repositoryIdentity: true },
+          capabilities: {
+            repositoryIdentity: true,
+            ...(options.renewal === true ? { accessTokenRenewal: true } : {}),
+          },
         }),
       );
     }),
   );
   const registry = {
     assertKnownAddress: () =>
-      Effect.fail(
-        new ConnectionBlockedError({ reason: "configuration", detail: "which is already saved" }),
-      ),
+      options.saved === false
+        ? Effect.void
+        : Effect.fail(
+            new ConnectionBlockedError({
+              reason: "configuration",
+              detail: "which is already saved",
+            }),
+          ),
     register: (registration: BearerConnectionRegistration, options: unknown) =>
       Effect.sync(() => {
         registered.push({ registration, options });
@@ -95,11 +108,11 @@ function harness() {
     Effect.gen(function* () {
       const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
       return yield* onboarding.registerPairing({
-        pairingUrl: "http://127.0.0.1:41234/#token=code",
+        ...(input.host === undefined ? { pairingUrl: "http://127.0.0.1:41234/#token=code" } : {}),
         ...input,
       });
     }).pipe(Effect.provide(layer));
-  return { pair, redeemed, registered };
+  return { pair, redeemed, registered, exchanges };
 }
 
 describe("pairing a computer that is already saved", () => {
@@ -150,6 +163,44 @@ describe("pairing a computer that is already saved", () => {
       expect(error.message).toContain("already saved");
       expect(asked).toBe(false);
       expect(redeemed).toEqual([]);
+    }),
+  );
+});
+
+const signer = Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, {
+  thumbprint: Effect.succeed("thumb"),
+  createProof: () => Effect.succeed("proof"),
+});
+
+describe("pairing a computer through another server's path", () => {
+  it.effect("redeems the code under the path with a bearer token, and saves no secret", () =>
+    Effect.gen(function* () {
+      const { pair, registered, exchanges } = harness({ saved: false, renewal: true });
+      yield* pair({
+        host: "http://127.0.0.1:3773/device-link/s3cret/",
+        pairingCode: "code",
+        link: "peer-1",
+        savedHttpBaseUrl: "http://127.0.0.1:3773/device-link/",
+      }).pipe(Effect.provide(signer));
+      expect(exchanges).toEqual([
+        { url: "http://127.0.0.1:3773/device-link/s3cret/oauth/token", dpop: false },
+      ]);
+      const profile = registered[0]!.registration.profile;
+      expect(profile.link).toBe("peer-1");
+      expect(profile.httpBaseUrl).toBe("http://127.0.0.1:3773/device-link/");
+      expect(profile.wsBaseUrl).toBe("ws://127.0.0.1:3773/device-link/");
+      expect(JSON.stringify(registered)).not.toContain("s3cret");
+      expect(registered[0]!.registration.credential._tag).toBe("BearerConnectionCredential");
+    }),
+  );
+
+  it.effect("keeps DPoP for a phone's loopback link, which has no path", () =>
+    Effect.gen(function* () {
+      const { pair, registered, exchanges } = harness({ saved: false, renewal: true });
+      yield* pair({ link: "peer-1" }).pipe(Effect.provide(signer));
+      expect(exchanges).toEqual([{ url: "http://127.0.0.1:41234/oauth/token", dpop: true }]);
+      expect(registered[0]!.registration.profile.httpBaseUrl).toBe("http://127.0.0.1:41234/");
+      expect(registered[0]!.registration.credential._tag).toBe("DpopConnectionCredential");
     }),
   );
 });

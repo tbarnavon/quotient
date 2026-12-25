@@ -1,3 +1,4 @@
+import { endpointBasePath } from "@t3tools/shared/advertisedEndpoint";
 import { readHostedPairingRequest } from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
@@ -79,8 +80,10 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
 
     parsed.hash = "";
     parsed.search = "";
-    parsed.pathname = "/";
-    return { host: parsed.toString().replace(/\/$/, ""), code };
+    // A folder path, such as one through another computer, is part of the address.
+    parsed.pathname = endpointBasePath(parsed);
+    const host = parsed.toString();
+    return { host: parsed.pathname === "/" ? host.replace(/\/$/, "") : host, code };
   } catch {
     return { host: trimmed, code: "" };
   }

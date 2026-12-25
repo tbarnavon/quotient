@@ -271,7 +271,7 @@ function PairingForm({
     if (text.trim().length === 0) {
       Dialog.alert(
         gt`Nothing to paste`,
-        gt`Copy the pairing link on the computer first: Settings → Sharing & access → “Pair a phone”.`,
+        gt`Copy the pairing link on the computer first: Settings → Sharing & access → Devices → Add a device.`,
       );
       return;
     }
@@ -472,7 +472,7 @@ function PairingScanCard(props: {
 }) {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
-  const hint = gt`On the computer, open Settings → Sharing & access → “Pair a phone”, then scan its QR code.`;
+  const hint = gt`On the computer, open Settings → Sharing & access → Devices → Add a device, then scan its QR code.`;
   if (props.compact && !props.cameraActive && !props.connecting) {
     return (
       <View className="overflow-hidden rounded-[26px] border-continuous">

@@ -50,7 +50,8 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
           ? displayUrl.startsWith("https://")
             ? displayUrl.replace(/^https:/, "wss:")
             : displayUrl.replace(/^http:/, "ws:")
-          : new URL(socketUrl).origin;
+          : // The socket's folder, so a path prefix such as `/device-link/<secret>/` stays.
+            new URL(".", socketUrl).toString().replace(/\/$/, "");
       const authorization = prepared?.httpAuthorization ?? null;
       // Credentials follow the route in use, which may not be the preferred one.
       const relayManaged = prepared

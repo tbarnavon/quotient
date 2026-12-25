@@ -39,6 +39,10 @@ vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
 }));
+vi.mock(import("~/state/primaryEnvironment"), async (original) => ({
+  ...(await original()),
+  primaryEnvironmentIdAtom: Atom.make(null) as never,
+}));
 vi.mock(import("~/state/server"), async (original) => ({
   ...(await original()),
   primaryServerKeybindingsAtom: Atom.make([]) as never,
@@ -72,7 +76,8 @@ function setup() {
   return stubGlobal("desktopBridge", {});
 }
 
-const remoteCard = () => page.getByRole("button", { name: /Remote link/ });
+const linkCard = () => page.getByRole("button", { name: /Paste link/ });
+const remoteCard = () => page.getByRole("button", { name: /Address and code/ });
 const sshCard = () => page.getByRole("button", { name: /^SSH/ });
 
 async function openDialogOnSsh() {
@@ -84,9 +89,10 @@ async function openDialogOnSsh() {
 async function expectDefaultModeAfterReopen() {
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
+  await expect.element(linkCard()).toHaveAttribute("aria-pressed", "true");
+  await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "false");
   await expect.element(sshCard()).toHaveAttribute("aria-pressed", "false");
-  await expect.element(page.getByPlaceholder("backend.example.com")).toBeInTheDocument();
+  await expect.element(page.getByPlaceholder("quotient-device:…")).toBeInTheDocument();
 }
 
 describe("AddEnvironmentDialog", () => {
@@ -125,7 +131,7 @@ describe("AddEnvironmentDialog", () => {
     });
   });
 
-  it("reopens on Remote link after adding an SSH environment", async () => {
+  it("reopens on Paste link after adding an SSH environment", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
 

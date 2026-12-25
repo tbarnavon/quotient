@@ -9,6 +9,8 @@ import { RelayConnectionRegistration } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { RelayConnectionTarget } from "./model.ts";
 
+import * as AttachedComputers from "./attachedComputers.ts";
+import * as AttachedEndpoints from "./attachedEndpoints.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
@@ -217,6 +219,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
+      yield* AttachedComputers.provideEndpoints();
       yield* registry.start;
       yield* wakeBackedOffDiscoveredEnvironments().pipe(Effect.forkScoped);
       // Platform environments are applied first, or this machine's own environment, which the
@@ -233,6 +236,12 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
         Effect.ensuring(markPlatformApplied),
         Effect.forkScoped,
       );
+      // After the platform's own, which a paired computer may list back.
+      yield* Deferred.await(platformApplied).pipe(
+        Effect.timeoutOption("10 seconds"),
+        Effect.andThen(AttachedComputers.watch()),
+        Effect.forkScoped,
+      );
       yield* Deferred.await(platformApplied).pipe(
         Effect.timeoutOption("10 seconds"),
         Effect.andThen(adoptDiscoveredEnvironments()),
@@ -244,6 +253,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
     Layer.provideMerge(layerServerConfigSubscription),
+    Layer.provideMerge(AttachedEndpoints.layer),
     Layer.provideMerge(
       RemoteEnvironmentAuthorization.layerWithOptions(
         options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},

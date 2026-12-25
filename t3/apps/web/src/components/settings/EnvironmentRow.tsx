@@ -1,6 +1,7 @@
 import {
   type ConnectionTarget,
   connectionRouteId,
+  connectionRouteKind,
   connectionRouteLabelText,
   connectionRoutes,
 } from "@t3tools/client-runtime/connection";
@@ -44,6 +45,10 @@ export function environmentTransportLabel(
     return active === undefined
       ? connectionRouteLabelText(routes[0]!, resolve)
       : resolve(msg`via ${{ route: connectionRouteLabelText(active, resolve) }}`);
+  }
+  // Reached through the encrypted relay: its address is internal and says nothing to the user.
+  if (routes[0] !== undefined && connectionRouteKind(routes[0]) === "link") {
+    return connectionRouteLabelText(routes[0], resolve);
   }
   if (environment.relayManaged) return T3_CONNECT_NAME;
   if (isDesktopLocalConnectionTarget(entry.target)) return "WSL";

@@ -1,9 +1,12 @@
 // TCP streams over the encrypted link, one frame per link message:
-// 1 byte type, 4 bytes stream id (big endian), payload. The phone opens streams; each one is
-// connected to this server's own port and nothing else. A paired phone is still untrusted input.
+// 1 byte type, 4 bytes stream id (big endian), payload. A peer opens streams; each one is
+// connected to this server's own port and nothing else. A paired device is still untrusted input.
+// Between two computers both sides also dial: each takes the ids of its own half (the top bit),
+// so the two directions never collide. A phone only dials, with ids anywhere.
 // oxlint-disable effecttsgo/node-builtin-import -- the streams are plain TCP sockets.
 // oxlint-disable effecttsgo/global-timers -- a plain module beside link.ts, outside any runtime.
-import type * as NodeNet from "node:net";
+import * as NodeCrypto from "node:crypto";
+import * as NodeStream from "node:stream";
 
 export const FRAME = { open: 1, data: 2, end: 3, reset: 4, credit: 5 } as const;
 export const MAX_DATA = 32 * 1024;
@@ -66,17 +69,19 @@ class Inbound {
 
 interface Stream {
   readonly id: number;
-  readonly socket: NodeNet.Socket;
+  /** Made by this side, rather than opened by the peer. */
+  readonly dialed: boolean;
+  readonly socket: NodeStream.Duplex;
   connected: boolean;
   dead: boolean;
-  // Socket to phone.
+  // Socket to peer.
   credit: number;
   unacknowledged: number;
   pending: Buffer | undefined;
   socketEnded: boolean;
   sentEnd: boolean;
   pumping: boolean;
-  // Phone to socket.
+  // Peer to socket.
   readonly inbound: Inbound;
   /** Received and not yet acknowledged. */
   outstanding: number;
@@ -102,9 +107,19 @@ interface Peer {
 export interface PeerStreamsOptions {
   /** Rejects without a channel or with too much waiting, as `Link.send` does. */
   readonly send: (address: string, data: Buffer) => Promise<void>;
-  /** A new connection to this server, with `allowHalfOpen`. */
-  readonly connect: () => NodeNet.Socket;
+  /** A new connection to this server for a stream the peer opened, with `allowHalfOpen`. */
+  readonly connect: (address: string) => NodeStream.Duplex;
+  /** Whether the peer may open streams now; refused ones are reset. */
+  readonly accepts?: (address: string) => boolean;
+  /**
+   * The half of the ids this side dials a peer with, by top bit; undefined for a peer that is
+   * never dialed (a phone), whose opens may use any id.
+   */
+  readonly dialHalf?: (address: string) => 0 | 1 | undefined;
 }
+
+const TOP_BIT = 0x80000000;
+const inHalf = (id: number, half: 0 | 1) => (id >= TOP_BIT ? 1 : 0) === half;
 
 export class PeerStreams {
   private readonly peers = new Map<string, Peer>();
@@ -113,6 +128,43 @@ export class PeerStreams {
 
   constructor(options: PeerStreamsOptions) {
     this.options = options;
+  }
+
+  /**
+   * A new stream to the peer's own server, as a local duplex. Throws when it cannot be opened;
+   * a refusal by the peer destroys the duplex.
+   */
+  dial(address: string): NodeStream.Duplex {
+    const half = this.options.dialHalf?.(address);
+    if (half === undefined) throw new Error("This device cannot be opened.");
+    const peer = this.peer(address);
+    let dialed = 0;
+    for (const stream of peer.streams.values()) if (stream.dialed) dialed += 1;
+    if (dialed >= MAX_STREAMS) throw new Error("Too many connections to this device.");
+    let id: number;
+    do {
+      id = (NodeCrypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff) + (half === 1 ? TOP_BIT : 0);
+    } while (peer.streams.has(id) || peer.resets.has(id));
+    const [local, remote] = NodeStream.duplexPair({ allowHalfOpen: true });
+    // A pair does not pass a teardown on: each side takes the other's with it.
+    local.once("close", () => remote.destroy());
+    remote.once("close", () => local.destroy());
+    local.on("error", () => undefined);
+    const stream = this.stream(id, true, remote);
+    stream.connected = true;
+    peer.streams.set(id, stream);
+    this.attach(peer, stream);
+    this.send(peer, stream, frame(FRAME.open, id));
+    return local;
+  }
+
+  /** Ends the streams a peer opened, and keeps the ones this side dialed. */
+  closeOpenedBy(address: string): void {
+    const peer = this.peers.get(address);
+    if (peer === undefined) return;
+    for (const stream of [...peer.streams.values()]) {
+      if (!stream.dialed) this.fail(peer, stream);
+    }
   }
 
   /** How many streams of a peer are live. */
@@ -194,6 +246,9 @@ export class PeerStreams {
 
   private open(peer: Peer, id: number, payload: Buffer, existing: Stream | undefined): void {
     if (existing !== undefined) return this.fail(peer, existing);
+    const half = this.options.dialHalf?.(peer.address);
+    // A computer opens only in its own half; the other is where this side dials.
+    if (half !== undefined && inHalf(id, half)) return this.queueReset(peer, id);
     // A reset still waiting to go out would otherwise end the new stream.
     peer.resets.delete(id);
     const now = performance.now();
@@ -202,18 +257,37 @@ export class PeerStreams {
       peer.opens + ((now - peer.refilled) / 1000) * OPENS_PER_SECOND,
     );
     peer.refilled = now;
-    if (payload.length !== 0 || peer.streams.size >= MAX_STREAMS || peer.opens < 1) {
+    let opened = 0;
+    for (const stream of peer.streams.values()) if (!stream.dialed) opened += 1;
+    if (
+      payload.length !== 0 ||
+      opened >= MAX_STREAMS ||
+      peer.opens < 1 ||
+      this.options.accepts?.(peer.address) === false
+    ) {
       return this.queueReset(peer, id);
     }
     peer.opens -= 1;
-    let socket: NodeNet.Socket;
+    let socket: NodeStream.Duplex;
     try {
-      socket = this.options.connect();
+      socket = this.options.connect(peer.address);
     } catch {
       return this.queueReset(peer, id);
     }
-    const stream: Stream = {
+    const stream = this.stream(id, false, socket);
+    peer.streams.set(id, stream);
+    socket.once("connect", () => {
+      stream.connected = true;
+      (socket as { setNoDelay?: (value: boolean) => void }).setNoDelay?.(true);
+      this.write(peer, stream);
+    });
+    this.attach(peer, stream);
+  }
+
+  private stream(id: number, dialed: boolean, socket: NodeStream.Duplex): Stream {
+    return {
       id,
+      dialed,
       socket,
       connected: false,
       dead: false,
@@ -231,12 +305,10 @@ export class PeerStreams {
       ending: false,
       written: false,
     };
-    peer.streams.set(id, stream);
-    socket.once("connect", () => {
-      stream.connected = true;
-      socket.setNoDelay(true);
-      this.write(peer, stream);
-    });
+  }
+
+  private attach(peer: Peer, stream: Stream): void {
+    const socket = stream.socket;
     socket.on("data", (chunk: Buffer) => {
       socket.pause();
       stream.pending =

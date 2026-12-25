@@ -1,4 +1,11 @@
-import { PhoneLinkError, PhoneLinkInvitation, PhoneLinkStatus } from "./phoneLink.ts";
+import {
+  DeviceAccess,
+  DeviceEndpoint,
+  DeviceJoinInput,
+  DeviceLinkError,
+  DeviceLinkInvitation,
+  DeviceLinkStatus,
+} from "./deviceLink.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -745,11 +752,16 @@ export const WS_METHODS = {
   serverUpdateQuotientGitHub: "server.updateQuotientGitHub",
   serverGetQuotientNetwork: "server.getQuotientNetwork",
   serverUpdateQuotientNetwork: "server.updateQuotientNetwork",
-  subscribePhoneLink: "server.subscribePhoneLink",
-  serverCreatePhoneInvitation: "server.createPhoneInvitation",
-  serverCancelPhoneInvitation: "server.cancelPhoneInvitation",
-  serverRemovePhone: "server.removePhone",
-  serverSetPhoneLinkRelay: "server.setPhoneLinkRelay",
+  subscribeDeviceLink: "server.subscribeDeviceLink",
+  serverCreateDeviceInvitation: "server.createDeviceInvitation",
+  serverCancelDeviceInvitation: "server.cancelDeviceInvitation",
+  serverJoinDevice: "server.joinDevice",
+  serverOpenDevice: "server.openDevice",
+  serverResolveDeviceEndpoint: "server.resolveDeviceEndpoint",
+  serverSetDeviceAllowed: "server.setDeviceAllowed",
+  serverRemoveDevice: "server.removeDevice",
+  serverStopDeviceTask: "server.stopDeviceTask",
+  serverSetDeviceLinkRelay: "server.setDeviceLinkRelay",
   serverGetQuotientEnvironments: "server.getQuotientEnvironments",
   serverUpdateQuotientEnvironments: "server.updateQuotientEnvironments",
   serverGetQuotientMemory: "server.getQuotientMemory",
@@ -1478,37 +1490,71 @@ const WsServerUpdateQuotientNetworkRpc = Rpc.make(WS_METHODS.serverUpdateQuotien
   error: QuotientSettingsRpcError,
 });
 
-const PhoneLinkRpcError = Schema.Union([PhoneLinkError, EnvironmentAuthorizationError]);
+const DeviceLinkRpcError = Schema.Union([DeviceLinkError, EnvironmentAuthorizationError]);
 
-const WsSubscribePhoneLinkRpc = Rpc.make(WS_METHODS.subscribePhoneLink, {
+const WsSubscribeDeviceLinkRpc = Rpc.make(WS_METHODS.subscribeDeviceLink, {
   payload: Schema.Struct({}),
-  success: PhoneLinkStatus,
-  error: PhoneLinkRpcError,
+  success: DeviceLinkStatus,
+  error: DeviceLinkRpcError,
   stream: true,
 });
 
-const WsServerCreatePhoneInvitationRpc = Rpc.make(WS_METHODS.serverCreatePhoneInvitation, {
+const WsServerCreateDeviceInvitationRpc = Rpc.make(WS_METHODS.serverCreateDeviceInvitation, {
   payload: Schema.Struct({}),
-  success: PhoneLinkInvitation,
-  error: PhoneLinkRpcError,
+  success: DeviceLinkInvitation,
+  error: DeviceLinkRpcError,
 });
 
-const WsServerCancelPhoneInvitationRpc = Rpc.make(WS_METHODS.serverCancelPhoneInvitation, {
+const WsServerCancelDeviceInvitationRpc = Rpc.make(WS_METHODS.serverCancelDeviceInvitation, {
   payload: Schema.Struct({ id: Schema.String }),
   success: Schema.Void,
-  error: PhoneLinkRpcError,
+  error: DeviceLinkRpcError,
 });
 
-const WsServerRemovePhoneRpc = Rpc.make(WS_METHODS.serverRemovePhone, {
+/** Pairs this server with the computer behind a pairing text, and returns how to open it. */
+const WsServerJoinDeviceRpc = Rpc.make(WS_METHODS.serverJoinDevice, {
+  payload: DeviceJoinInput,
+  success: DeviceAccess,
+  error: DeviceLinkRpcError,
+});
+
+/** A fresh one-time code to open a paired computer that allows it. */
+const WsServerOpenDeviceRpc = Rpc.make(WS_METHODS.serverOpenDevice, {
+  payload: Schema.Struct({ address: Schema.String }),
+  success: DeviceAccess,
+  error: DeviceLinkRpcError,
+});
+
+/** Asked before each connect to a paired computer. It also waits for the encrypted channel. */
+const WsServerResolveDeviceEndpointRpc = Rpc.make(WS_METHODS.serverResolveDeviceEndpoint, {
+  payload: Schema.Struct({ address: Schema.String }),
+  success: DeviceEndpoint,
+  error: DeviceLinkRpcError,
+});
+
+const WsServerSetDeviceAllowedRpc = Rpc.make(WS_METHODS.serverSetDeviceAllowed, {
+  payload: Schema.Struct({ address: Schema.String, allowed: Schema.Boolean }),
+  success: Schema.Void,
+  error: DeviceLinkRpcError,
+});
+
+/** Ends the pairing, signs the device out here, and stops its work. */
+const WsServerRemoveDeviceRpc = Rpc.make(WS_METHODS.serverRemoveDevice, {
   payload: Schema.Struct({ address: Schema.String }),
   success: Schema.Void,
-  error: PhoneLinkRpcError,
+  error: DeviceLinkRpcError,
 });
 
-const WsServerSetPhoneLinkRelayRpc = Rpc.make(WS_METHODS.serverSetPhoneLinkRelay, {
+const WsServerStopDeviceTaskRpc = Rpc.make(WS_METHODS.serverStopDeviceTask, {
+  payload: Schema.Struct({ id: Schema.String }),
+  success: Schema.Void,
+  error: DeviceLinkRpcError,
+});
+
+const WsServerSetDeviceLinkRelayRpc = Rpc.make(WS_METHODS.serverSetDeviceLinkRelay, {
   payload: Schema.Struct({ relayUrl: Schema.NullOr(Schema.String) }),
   success: Schema.Void,
-  error: PhoneLinkRpcError,
+  error: DeviceLinkRpcError,
 });
 
 const WsServerGetQuotientEnvironmentsRpc = Rpc.make(WS_METHODS.serverGetQuotientEnvironments, {
@@ -3117,11 +3163,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateQuotientGitHubRpc,
   WsServerGetQuotientNetworkRpc,
   WsServerUpdateQuotientNetworkRpc,
-  WsSubscribePhoneLinkRpc,
-  WsServerCreatePhoneInvitationRpc,
-  WsServerCancelPhoneInvitationRpc,
-  WsServerRemovePhoneRpc,
-  WsServerSetPhoneLinkRelayRpc,
+  WsSubscribeDeviceLinkRpc,
+  WsServerCreateDeviceInvitationRpc,
+  WsServerCancelDeviceInvitationRpc,
+  WsServerJoinDeviceRpc,
+  WsServerOpenDeviceRpc,
+  WsServerResolveDeviceEndpointRpc,
+  WsServerSetDeviceAllowedRpc,
+  WsServerRemoveDeviceRpc,
+  WsServerStopDeviceTaskRpc,
+  WsServerSetDeviceLinkRelayRpc,
   WsServerGetQuotientEnvironmentsRpc,
   WsServerUpdateQuotientEnvironmentsRpc,
   WsServerGetQuotientMemoryRpc,

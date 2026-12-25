@@ -81,4 +81,24 @@ describe("remote", () => {
       readPairingAppLink(`https://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();
   });
+
+  it("keeps the path prefix of an address reached through another server", () => {
+    expect(
+      resolveRemotePairingTarget({
+        host: "https://desk.example/device-link/s3cret/",
+        pairingCode: "code",
+      }),
+    ).toEqual({
+      credential: "code",
+      httpBaseUrl: "https://desk.example/device-link/s3cret/",
+      wsBaseUrl: "wss://desk.example/device-link/s3cret/",
+    });
+    expect(
+      resolveRemotePairingTarget({ host: "http://127.0.0.1:4100", pairingCode: "code" }),
+    ).toEqual({
+      credential: "code",
+      httpBaseUrl: "http://127.0.0.1:4100/",
+      wsBaseUrl: "ws://127.0.0.1:4100/",
+    });
+  });
 });

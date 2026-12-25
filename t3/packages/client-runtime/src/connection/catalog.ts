@@ -35,11 +35,17 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      */
     pairedOver: Schema.optionalKey(Schema.Literal("t3-connect")),
     /**
-     * The peer address of the phone's encrypted link to this host. The URLs then point at the
-     * link's loopback listener, whose port `ClientCapabilities.LinkedEndpoints` refreshes before
+     * The address of this host on the encrypted relay. The URLs then point at a phone link's
+     * loopback listener, and `ClientCapabilities.LinkedEndpoints` gives the current one before
      * each connect.
      */
     link: Schema.optionalKey(Schema.String),
+    /**
+     * With `link`: the environment that is paired with this host and passes requests on to it.
+     * The URLs then point under its `/device-link/`, and `AttachedEndpoints` asks it for the
+     * current path before each connect.
+     */
+    via: Schema.optionalKey(EnvironmentId),
   },
 ) {}
 

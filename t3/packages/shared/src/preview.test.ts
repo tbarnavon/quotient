@@ -21,6 +21,15 @@ describe("previewPdfAssetUrl", () => {
     },
   );
 
+  it("keeps PDF bytes under the path of a computer reached through another server", () => {
+    expect(
+      previewPdfAssetUrl(
+        "http://127.0.0.1:14537/api/assets/signed-token/a.pdf?revision=2",
+        "http://127.0.0.1:3773/device-link/s3cret/",
+      ),
+    ).toBe("http://127.0.0.1:3773/device-link/s3cret/api/assets/signed-token/a.pdf?revision=2");
+  });
+
   it.each(["http://localhost:6497/api/assets/token/index.html", "https://example.com/paper.pdf"])(
     "leaves non-asset documents on their browser session: %s",
     (url) => {

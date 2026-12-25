@@ -1,4 +1,5 @@
 import type { ScheduledTaskWebhookEndpoint } from "@t3tools/contracts";
+import { endpointBasePath } from "@t3tools/shared/advertisedEndpoint";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -17,7 +18,9 @@ export function webhookAddress(
   if (endpoint.url !== null) {
     return { address: endpoint.url, copyable: true, note: null };
   }
-  if (httpBaseUrl === null) {
+  // An address under a path prefix leads through another computer's server and holds a secret
+  // that changes when that server restarts, so it is no address to give out.
+  if (httpBaseUrl === null || endpointBasePath(httpBaseUrl) !== "/") {
     return {
       address: endpoint.path,
       copyable: false,

@@ -1311,14 +1311,6 @@ const SETTINGS_SEARCH_ITEMS = [
     quotientProviderOnly: true,
   },
   {
-    id: "quotient-environments",
-    title: msg("Linked environments"),
-    to: "/settings/providers",
-    searchTerms: [msg("quotient pair link invite another computer relay remote work")],
-    providerSettingsOnly: true,
-    quotientProviderOnly: true,
-  },
-  {
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
@@ -1574,10 +1566,14 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
-    id: "pair-phone",
-    title: msg("Pair a phone"),
+    id: "devices-pairing",
+    title: msg("Devices"),
     to: "/settings/access",
-    searchTerms: [msg("QR code scan Android mobile app relay remote device")],
+    searchTerms: [
+      msg("pair phone add device QR code scan Android mobile app"),
+      msg("pair link another computer linked environments paste link invite"),
+      msg("relay encrypted remote workers orchestrator send work received work stop"),
+    ],
   },
   {
     id: "network-access",
@@ -1680,7 +1676,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "linked-environments",
     peerLinksOnly: true,
-    title: msg("Linked environments"),
+    title: msg("Links between servers"),
     to: "/settings/connections",
     targetId: "linked-environments",
     searchTerms: [msg("link peer another machine vps agents work there handoff pairing code")],

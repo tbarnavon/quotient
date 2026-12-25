@@ -118,7 +118,8 @@ import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
-import * as PhoneLinks from "./phoneLink/PhoneLinks.ts";
+import * as DeviceLinks from "./phoneLink/DeviceLinks.ts";
+import { interceptDeviceLinkRequests } from "./phoneLink/intercept.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
@@ -416,11 +417,14 @@ const layerHttpServer = Layer.unwrap(
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
     return NodeHttpServer.layer(
       () => {
-        const server = rejectRequestsUntilServing(
-          exemptLongUploadsFromRequestTimeout(
-            keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+        // Outermost, so paths to paired computers never reach request logging.
+        const server = interceptDeviceLinkRequests(
+          rejectRequestsUntilServing(
+            exemptLongUploadsFromRequestTimeout(
+              keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+            ),
+            () => Ref.getUnsafe(migrationProgress.current),
           ),
-          () => Ref.getUnsafe(migrationProgress.current),
         );
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
@@ -1430,8 +1434,8 @@ const layerMakeServer = Layer.unwrap(
 
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
-      // Above the services it pairs phones with, below the routes that manage it.
-      Layer.provideMerge(PhoneLinks.layer),
+      // Above the services it pairs devices with, below the routes that manage it.
+      Layer.provideMerge(DeviceLinks.layer),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),

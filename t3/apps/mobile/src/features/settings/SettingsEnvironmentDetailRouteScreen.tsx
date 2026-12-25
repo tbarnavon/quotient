@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { ListRow } from "../../components/ui/ListRow";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -239,6 +240,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onValueChange={(pinned) =>
                   void connections.onSetEnvironmentPinned(environmentId, pinned)
                 }
+              />
+            </SettingsSection>
+            <SettingsSection>
+              <ListRow
+                icon="iphone"
+                label={gt`Devices`}
+                description={gt`Pair phones and computers with ${{ environment: environment.environmentLabel }}`}
+                onPress={() => navigation.navigate("SettingsEnvironmentDevices", { environmentId })}
               />
             </SettingsSection>
             <EnvironmentRoutesSection

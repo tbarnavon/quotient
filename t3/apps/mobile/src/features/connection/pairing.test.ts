@@ -56,3 +56,18 @@ describe("parsePairingUrl", () => {
     });
   });
 });
+
+describe("an address under a folder path", () => {
+  it.each(["", "device-link/secret/"])("is kept when typed or parsed (%j)", (folder) => {
+    const address = `https://remote.example.com/${folder}`;
+    expect(resolveRemotePairingTarget({ pairingUrl: buildPairingUrl(address, "token") })).toEqual({
+      credential: "token",
+      httpBaseUrl: address,
+      wsBaseUrl: address.replace("https", "wss"),
+    });
+    expect(parsePairingUrl(`${address}#token=token`)).toEqual({
+      host: folder ? address : address.slice(0, -1),
+      code: "token",
+    });
+  });
+});

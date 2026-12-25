@@ -72,7 +72,7 @@ When a worker fails, escalates or surprises it, the orchestrator may record a sh
 
 ## Remote workers
 
-With two [paired environments](10-security.md#links-between-environments), the orchestrator of one can run a worker on the other, with that machine's files and model accounts. The conversation stays where it is, so its prompt cache is untouched; only the brief goes out, and progress and the final report come back.
+With two paired computers (Settings → Devices; see [Devices](10-security.md#devices-paired-over-the-relay)), the orchestrator of one can run a worker on the other, with that machine's files and model accounts. The conversation stays where it is, so its prompt cache is untouched; only the brief goes out, and progress and the final report come back.
 
 - `list_environments` shows each paired environment: whether it is online and accepts work, and its projects and models. `start_remote_worker` names the environment, a project (or none, for an empty workspace) and a model. Both tools exist only while the link is on and an environment is paired.
 - The first one of a chat for each environment asks for approval, in every permission mode.
@@ -80,7 +80,7 @@ With two [paired environments](10-security.md#links-between-environments), the o
 - On the other machine it can only run sandboxed commands, edit files of its folder and report. Nothing there waits for an approval. Attached images are not sent.
 - A lost connection does not fail the worker. After 10 minutes without contact it ends here with an error saying that the work may still be running there.
 
-Receiving work is turned on for each paired environment in the settings of the machine that does it.
+Pairing two computers under Devices pairs their cores automatically, once both have a Quotient core. Receiving work follows the device's **allowed** switch on the machine that does it; received tasks are listed under Devices and can be stopped there. Environments paired by hand in the core's own settings are left as they are.
 
 ## Research runs
 

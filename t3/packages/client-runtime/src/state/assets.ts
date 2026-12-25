@@ -26,6 +26,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
+import { resolveEnvironmentUrl } from "../environment/endpoint.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
 import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtime.ts";
 
@@ -295,7 +296,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     const asset = yield* registry
       .run(local.environmentId, minter.mint(input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
-    return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };
+    return { ...asset, relativeUrl: resolveEnvironmentUrl(asset.relativeUrl, local.httpBaseUrl) };
   });
   const createUrl = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:assets:create-url",

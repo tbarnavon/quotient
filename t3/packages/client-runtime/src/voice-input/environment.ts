@@ -4,6 +4,7 @@ import {
   speechPcm16ToFloat32,
   type SpeechPcm,
 } from "@t3tools/shared/speech";
+import { endpointBasePath } from "@t3tools/shared/advertisedEndpoint";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -35,6 +36,19 @@ import {
 } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { VoiceTranscriptionError } from "./transcription.ts";
+
+/**
+ * `pathname` on the server that answered `requestUrl`, under the path prefix of `httpBaseUrl`
+ * (such as `/device-link/<secret>/`) when the request went there.
+ */
+function endpointUnder(requestUrl: string, httpBaseUrl: string, pathname: string): string {
+  const prefix = endpointBasePath(httpBaseUrl);
+  const base = new URL(requestUrl);
+  return new URL(
+    (base.pathname.startsWith(prefix) ? prefix : "/") + pathname.replace(/^\/+/, ""),
+    base,
+  ).toString();
+}
 
 const INFERENCE_OR_DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
@@ -249,7 +263,7 @@ export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
     run: ({ client, headers }) => client.webSocketTicketFor({ headers, params: { use: "media" } }),
   }).pipe(
     Effect.map(({ ticket }) => {
-      const url = new URL(SPEECH_STREAM_PATH, endpoint);
+      const url = new URL(endpointUnder(endpoint, prepared.httpBaseUrl, SPEECH_STREAM_PATH));
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("wsTicket", Redacted.value(ticket));
       return url.toString();
@@ -510,7 +524,9 @@ export const startSpeechSynthesis = (
         : error,
     ),
     Effect.map(({ token }) => {
-      const url = new URL(SPEECH_SYNTHESIS_AUDIO_PATH, endpoint);
+      const url = new URL(
+        endpointUnder(endpoint, prepared.httpBaseUrl, SPEECH_SYNTHESIS_AUDIO_PATH),
+      );
       url.searchParams.set("token", token);
       return { url: url.toString(), token };
     }),

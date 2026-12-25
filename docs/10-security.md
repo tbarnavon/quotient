@@ -33,23 +33,33 @@
 | Quota bursts from fan-out | Parallelism off by default; when on, capped by `max_workers` and still bound by the per-prompt budget |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |
 
-## Phones paired over the relay
+## Devices paired over the relay
 
-The QR code of [Pair a phone](02-architecture.md) holds a link invitation and a one-time pairing code. It works once and expires after 10 minutes; it is never logged or stored by the server. Creating it needs the permission to manage access, and the phone gets at most the standard scopes of the person who created it.
+The QR code of [Devices](02-architecture.md) holds a link invitation and a one-time pairing code. It works once and expires after 10 minutes; it is never logged or stored by the server. Creating it needs the permission to manage access, and the device gets at most the standard scopes of the person who created it. A computer that joins by the code decides whether the inviting computer may use it in return, with at most the standard scopes of the person joining.
 
 | Risk | Mitigation |
 |---|---|
-| Someone else scans or copies the code | Handle it like a password. Closing the dialog cancels it, and the paired phone is listed by name |
+| Someone else scans or copies the code | Handle it like a password. Closing the dialog cancels it, and the paired device is listed by name |
 | The relay reads or forges traffic | The same end-to-end channels as between environments |
-| A phone's requests look local, because they arrive over loopback | Every tunnel socket is marked: such a request is not a direct or Tailscale route, and its `X-Forwarded-For` is ignored |
-| A paired phone sends malformed or huge data | Streams lead only to this server's own port and are bounded in number, size and rate |
-| A removed phone keeps its session | **Remove** ends the relay link only. Also revoke the phone under Authorized clients, above all if it could reach the server another way |
+| A device's requests look local, because they arrive over loopback | Every tunnel socket is marked with the device it carries: such a request is not a direct or Tailscale route, and its `X-Forwarded-For` is ignored |
+| A paired device sends malformed or huge data | Streams lead only to this server's own port and are bounded in number, size and rate. Two computers dial in separate halves of the stream ids |
+| A device that is no longer allowed keeps using this computer | **Allowed** off ends the streams it opened, refuses its requests except the device-to-device API, signs out the sessions issued over its tunnel (also a phone's) and turns its orchestrator's work off. **Remove** does the same, forgets the pairing and the core pairing made for it, and tells the other computer |
+| A paired computer pretends to be someone else, or asks for more | The device-to-device API (`/device-peer/v1/`) answers only requests that arrive over an open tunnel socket, and knows the caller only from that socket. Everything it sends is validated and bounded, names lose control characters, the routes are rate limited, and a one-time code for it never has more than standard client scopes and what its inviter held |
+| The other computer's pages act as this server | What comes back through `/device-link/<secret>/` is served from this server's origin, so cookies are never forwarded either way, `Service-Worker-Allowed` and similar headers are dropped, the other computer's CORS headers are replaced by this server's usual wildcard without credentials (the desktop app is another origin), and every response gets `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`. Those paths are answered before request logging and tracing, so the secret is not logged. They never lead anywhere but the paired computer's own server, and over a tunnel only a phone may use its own |
+| A core invitation reaches the wrong peer | It is made only for a paired computer that says it has a core and is not yet paired with this one, and handed over on its own tunnel. The core's single invitation slot is never taken from an invitation made by hand |
 
-Phone pairing is off when the server runs without sign-in or a policy refuses remote clients.
+**What a client can reach.** Any client of a computer, not only an administrator, can open the computers it is paired with and that allow it (the orchestrator there can use them too): seeing and opening them takes only the scope to operate; inviting, joining, allowing and removing take the scope to manage access. So **pairing a phone with one computer also gives it every computer that one is allowed to use**, and a client's reach is that of the computer it uses. The other computer issues a one-time code with no more than the standard scopes, what it granted this computer, and the asking client's own scopes; it counts all those clients as this computer, so disallowing or removing this computer there signs them all out. Each path secret belongs to one client session and one computer, lives only in memory, and ends with that session (revoked, expired, or signed out because its device was disallowed or removed here), cutting its open streams and WebSockets. A phone may use its own paths over its tunnel; a computer may not use any. It is **one hop only**: a client that came through another computer's tunnel sees no computers here and cannot open them, so pairings do not chain and B's clients never reach A's other computers.
+
+| Risk | Mitigation |
+|---|---|
+| A lost or shared phone reaches more than its own computer | Accepted risk, by design. Disallow or remove it on its computer: its sessions end, and with them every path it had |
+| A path secret leaks, for example from a client's memory | It works only for that client's session, ends with it, never over another computer's tunnel, and the other computer still needs its own token |
+
+Device pairing is off when the server runs without sign-in or a policy refuses remote clients.
 
 ## Links between environments
 
-Two environments can pair and exchange encrypted messages through a relay (protocol: `docs/link.md` in the relay's repository). Quotient uses the link (`src/link.ts`, `src/remote.ts`) for [remote workers](06-delegation.md#remote-workers): the orchestrator of one environment runs a worker on another. It is **off until turned on in the settings**, and receiving work is off until it is allowed for each paired environment.
+Two environments can pair and exchange encrypted messages through a relay (protocol: `docs/link.md` in the relay's repository). Quotient uses the link (`src/link.ts`, `src/remote.ts`) for [remote workers](06-delegation.md#remote-workers): the orchestrator of one environment runs a worker on another. Pairing two computers under [Devices](#devices-paired-over-the-relay) turns it on and pairs the two cores, with work allowed exactly when the device is allowed. Without that it is **off until turned on in the settings**, and receiving work is off until it is allowed for each paired environment.
 
 | Risk | Mitigation |
 |---|---|

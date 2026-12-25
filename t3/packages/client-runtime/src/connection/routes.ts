@@ -53,7 +53,24 @@ export function linkedConnectionId(environmentId: EnvironmentId, link: string): 
   return `bearer:${environmentId}:link:${link}`;
 }
 
-/** Whether the target's loopback address is a phone's encrypted link to a remote computer. */
+/** The id of a host reached through another environment that is paired with it. */
+export function attachedConnectionId(
+  environmentId: EnvironmentId,
+  link: string,
+  via: EnvironmentId,
+): string {
+  return `${linkedConnectionId(environmentId, link)}:via:${via}`;
+}
+
+export function isAttachedTarget(target: ConnectionTarget): boolean {
+  return (
+    isLinkedTarget(target) &&
+    target._tag === "BearerConnectionTarget" &&
+    target.connectionId.slice(linkedConnectionId(target.environmentId, "").length).includes(":via:")
+  );
+}
+
+/** Whether the target is a remote computer reached over the encrypted relay. */
 export function isLinkedTarget(target: ConnectionTarget): boolean {
   return (
     target._tag === "BearerConnectionTarget" &&

@@ -43,6 +43,7 @@ import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/trac
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { recordTunnelSession, requestDevice } from "../phoneLink/tunnelSockets.ts";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -296,6 +297,17 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    // A session issued over a paired device's tunnel is remembered for that device, so taking
+    // the device's permission away signs it out.
+    const rememberDeviceSession = (request: HttpServerRequest.HttpServerRequest, token: string) =>
+      requestDevice(request.source) === undefined
+        ? Effect.void
+        : sessions.verify(token).pipe(
+            Effect.tap((session) =>
+              Effect.sync(() => recordTunnelSession(request.source, session.sessionId)),
+            ),
+            Effect.ignore,
+          );
 
     return handlers
       .handle(
@@ -350,6 +362,7 @@ export const layer = HttpApiBuilder.group(
                 ? previousCredential.token
                 : undefined,
             );
+            yield* rememberDeviceSession(request, result.sessionToken);
             const cookieName = result.cookieName ?? sessions.cookieName;
             const selectedCookie = yield* Effect.fromResult(
               Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
@@ -426,13 +439,15 @@ export const layer = HttpApiBuilder.group(
                 yield* appendDpopChallengeHeader;
                 return yield* failEnvironmentAuthInvalid("invalid_credential");
               }
-              return yield* serverAuth.renewAccessToken(
+              const renewed = yield* serverAuth.renewAccessToken(
                 args.payload.subject_token,
                 proof.thumbprint,
                 proof.consume,
               );
+              yield* rememberDeviceSession(request, renewed.access_token);
+              return renewed;
             }
-            return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            const issued = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
               args.payload.subject_token,
               requestedScopes,
               deriveAuthClientMetadata({
@@ -449,6 +464,8 @@ export const layer = HttpApiBuilder.group(
                 ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
                 : undefined,
             );
+            yield* rememberDeviceSession(request, issued.access_token);
+            return issued;
           },
           traceRelayRequest,
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>

@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { ChevronsLeftRightEllipsisIcon, LinkIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -67,6 +67,13 @@ import {
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
+import { ensureLocalApi } from "../../localApi";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { useDeviceConnect, useDeviceConnectProblem } from "./useDeviceConnect";
+
+type ConnectionMode = "link" | "remote" | "ssh";
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -105,6 +112,11 @@ export function AddEnvironmentDialog({
     reportFailure: false,
   });
   const relayDiscoveryState = useRelayEnvironmentDiscovery();
+  const connectDevice = useDeviceConnect();
+  const deviceConnectProblem = useDeviceConnectProblem();
+  const hasPrimaryServer = useAtomValue(primaryEnvironmentIdAtom) !== null;
+  // Pasting a link adds a new computer, so it comes first unless a known machine is targeted.
+  const defaultMode: ConnectionMode = routeTarget || prefill ? "remote" : "link";
   const savedDesktopSshEnvironmentKeys = (() => {
     const keys = new Set<string>();
     for (const environment of savedEnvironments) {
@@ -122,7 +134,10 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
+  const [savedBackendMode, setSavedBackendMode] = useState<ConnectionMode>(defaultMode);
+  /** Another computer's pairing text. A password: it lives only here while the dialog is open. */
+  const [pastedLink, setPastedLink] = useState("");
+  const [allowBack, setAllowBack] = useState(true);
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
@@ -164,7 +179,9 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
-      setSavedBackendMode("remote");
+      setSavedBackendMode(defaultMode);
+      setPastedLink("");
+      setAllowBack(true);
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
       setSavedBackendSshHost("");
@@ -302,6 +319,40 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(false);
   };
 
+  const handlePasteLink = async () => {
+    const session = savedBackendSessionRef.current;
+    setIsAddingSavedBackend(true);
+    onErrorChange(null);
+    let declined = false;
+    const outcome = await connectDevice(
+      { _tag: "Join", text: pastedLink, allow: allowBack },
+      async ({ label }) => {
+        const confirmed = await ensureLocalApi().dialogs.confirm(
+          gt`${{ name: label }} is already in your environments. Also reach it through the encrypted relay?`,
+        );
+        declined = !confirmed;
+        return confirmed;
+      },
+    );
+    setIsAddingSavedBackend(false);
+    if (session !== savedBackendSessionRef.current) return;
+    if (outcome._tag === "Connected") {
+      handleOpenChange(false);
+      toastManager.add({
+        type: "success",
+        title: gt`${{ name: outcome.name }} added`,
+        description: gt`It is saved here and reconnects when the app starts.`,
+      });
+      return;
+    }
+    if (declined) {
+      handleOpenChange(false);
+      return;
+    }
+    const problem = deviceConnectProblem(outcome);
+    if (problem !== null) onErrorChange(problem);
+  };
+
   const handleSavedBackendSshFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && savedBackendSshHost.trim().length > 0) {
@@ -386,7 +437,7 @@ export function AddEnvironmentDialog({
     setSavedBackendHost(value);
   };
   const renderConnectionModeCard = (input: {
-    readonly mode: "remote" | "ssh";
+    readonly mode: ConnectionMode;
     readonly title: string;
     readonly description: string;
     readonly icon?: ReactNode;
@@ -528,6 +579,78 @@ export function AddEnvironmentDialog({
       >
         <PlusIcon className="size-3.5" />
         {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
+      </Button>
+    </div>
+  );
+  const renderLinkModeBody = () => (
+    <div className="space-y-4">
+      {hasPrimaryServer ? null : (
+        <Alert variant="info">
+          <AlertDescription>
+            <T>
+              Pasting a link works in the Quotient desktop app, or in Quotient opened from a
+              computer of your own. Here, use an address and code instead.
+            </T>
+          </AlertDescription>
+        </Alert>
+      )}
+      <label className="block">
+        <span className="mb-1.5 block text-xs font-medium text-foreground">
+          <T>Link from the other computer</T>
+        </span>
+        <Textarea
+          rows={3}
+          value={pastedLink}
+          onChange={(event) => {
+            setPastedLink(event.target.value);
+            onErrorChange(null);
+          }}
+          placeholder="quotient-device:…"
+          disabled={isAddingSavedBackend || !hasPrimaryServer}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+        <span className="mt-1 block text-2xs text-muted-foreground">
+          <T>
+            On the other computer, open Settings → Sharing & access → Devices, choose Add a device,
+            and copy the link.
+          </T>
+        </span>
+      </label>
+      <label className="flex items-start gap-3 rounded-md border border-border/60 p-3">
+        <Switch
+          checked={allowBack}
+          onCheckedChange={setAllowBack}
+          disabled={isAddingSavedBackend || !hasPrimaryServer}
+          className="mt-0.5"
+        />
+        <span className="min-w-0">
+          <span className="block text-sm font-medium text-foreground">
+            <T>Let that computer use this one too</T>
+          </span>
+          <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+            <T>
+              It can open this computer's projects and chats and send it work. Only for your own
+              devices.
+            </T>
+          </span>
+        </span>
+      </label>
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+      <Button
+        variant="outline"
+        className="w-full"
+        disabled={isAddingSavedBackend || !hasPrimaryServer}
+        onClick={() => void handlePasteLink()}
+      >
+        <PlusIcon className="size-3.5" />
+        {isAddingSavedBackend ? gt`Connecting…` : gt`Connect`}
       </Button>
     </div>
   );
@@ -699,15 +822,28 @@ export function AddEnvironmentDialog({
               ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
               : prefill
                 ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                : gt`Pair another environment to this client.`}
+                : gt`Add another computer so you can use it from here.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div
+              className={cn(
+                "grid gap-3",
+                routeTarget || prefill ? "sm:grid-cols-2" : "sm:grid-cols-3",
+              )}
+            >
+              {routeTarget || prefill
+                ? null
+                : renderConnectionModeCard({
+                    mode: "link",
+                    title: gt`Paste link`,
+                    description: gt`Paste the link another computer shows. Works on any network.`,
+                    icon: <LinkIcon aria-hidden className="size-4" />,
+                  })}
               {renderConnectionModeCard({
                 mode: "remote",
-                title: gt`Remote link`,
+                title: gt`Address and code`,
                 description: gt`Enter a backend host and pairing code.`,
                 icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
               })}
@@ -721,7 +857,11 @@ export function AddEnvironmentDialog({
                 : null}
             </div>
             <AnimatedHeight>
-              {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
+              {savedBackendMode === "ssh"
+                ? renderSshFields()
+                : savedBackendMode === "link"
+                  ? renderLinkModeBody()
+                  : renderRemoteModeBody()}
             </AnimatedHeight>
           </div>
         </DialogPanel>

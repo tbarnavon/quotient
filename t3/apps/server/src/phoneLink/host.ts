@@ -1,114 +1,257 @@
-// This server's own end of the encrypted link to paired phones. It is apart from the link of the
-// Quotient core: its own identity, in its own file, and it leads only to this server's port.
-// The relay is connected only while a phone is paired or an invitation is open.
+// This server's own end of the encrypted link to paired devices. It is apart from the link of the
+// Quotient core: its own identity, in its own file, and its streams lead only to this server's
+// port. A phone can open this computer. Two paired computers can each open the other, as far as
+// the other allows, and their Quotient cores are paired with each other (`corePairing.ts`).
+// The relay is connected only while a device is paired or an invitation is open.
 // oxlint-disable effecttsgo/node-builtin-import -- a Node boundary like link.ts, outside any runtime.
+// oxlint-disable effecttsgo/global-timers -- a plain module beside link.ts, outside any runtime.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
+import type * as NodeStream from "node:stream";
 
-import type {
-  PhoneLinkPhone,
-  PhoneLinkStatus,
-  PhoneLinkUnavailable,
+import {
+  AuthStandardClientScopes,
+  DEVICE_LINK_PATH_PREFIX,
+  type DeviceAccess,
+  type DeviceLinkStatus,
+  type DeviceLinkUnavailable,
+  EnvironmentId,
+  type LinkedDevice,
 } from "@t3tools/contracts";
+import { parseDevicePairing } from "@t3tools/shared/phoneLink";
 
+import { CorePairing, type CoreEnvironments, type CoreTiming } from "./corePairing.ts";
+import {
+  answer,
+  cleanText,
+  DEVICE_API_PREFIX,
+  encodeHello,
+  type Hello,
+  parseCode,
+  parseScopes,
+  parseCorePairing,
+  parseHello,
+  peerRequest,
+  PeerRequestError,
+  RateLimit,
+  readBody,
+} from "./deviceApi.ts";
+import { type DeviceRecord, DeviceStore, MAX_DEVICE_SESSIONS } from "./deviceStore.ts";
 import {
   forgetStoredEnvironment,
   Link,
   type LinkTiming,
+  type PairedEnvironment,
   relayUrl,
   storedEnvironments,
 } from "./link.ts";
+import { proxyRequest, proxyUpgrade } from "./proxy.ts";
 import { PeerStreams } from "./streams.ts";
-import { registerTunnelSocket } from "./tunnelSockets.ts";
+import { isTunnelPeer, registerTunnelSocket, requestDevice, requestSocket } from "./tunnelSockets.ts";
 
 const MAX_NAME = 80;
 const MAX_LINK_NAME = 200;
+const CHANNEL_WAIT_MS = 10_000;
+const API_TIMEOUT_MS = 15_000;
+/** The other core's acceptance waits for its relay, for up to a minute. */
+const CORE_PAIRING_TIMEOUT_MS = 75_000;
 
-/** A phone names itself: bounded, without control or direction-changing characters. */
-export function phoneName(name: string): string {
-  const clean = [...name.replace(/[\p{Cc}\p{Cf}]/gu, "")].slice(0, MAX_NAME).join("").trim();
-  return clean.length === 0 ? "Phone" : clean;
+/** A device names itself: bounded, without control or direction-changing characters. */
+export function phoneName(name: string, fallback = "Phone"): string {
+  const clean = cleanText(name, MAX_NAME);
+  return clean.length === 0 ? fallback : clean;
 }
 
-/** A connection to this server that its request checks know comes from a paired phone. */
-export function connectToServer(target: {
-  readonly host: string;
-  readonly port: number;
-}): NodeNet.Socket {
+/** A connection to this server that its request checks know comes from a paired device. */
+export function connectToServer(
+  target: { readonly host: string; readonly port: number },
+  device = "",
+): NodeNet.Socket {
   const socket = NodeNet.connect({ ...target, allowHalfOpen: true });
-  socket.once("connect", () => registerTunnelSocket(socket));
+  socket.once("connect", () => registerTunnelSocket(socket, device));
   return socket;
 }
 
-export interface PhoneLinkHostOptions {
-  /** Holds `link.json` and `settings.json`. */
+export interface DeviceLinkHostOptions {
+  /** Holds `link.json`, `settings.json` and `devices.json`. */
   readonly directory: string;
-  /** This computer's name, as the phone shows it. */
+  /** This computer's name, as the other device shows it. */
   readonly name: string;
   /** Where this server listens. */
   readonly target: { readonly host: string; readonly port: number };
   /** The relay from the environment or the build, used while none is saved. */
   readonly defaultRelayUrl: string | undefined;
-  readonly unavailable: PhoneLinkUnavailable | null;
+  readonly unavailable: DeviceLinkUnavailable | null;
+  /** This server's environment, as other computers learn it. */
+  readonly environmentId?: string;
+  /** A one-time pairing code of this server with these scopes, for a paired computer. */
+  readonly issueCode?: (scopes: ReadonlyArray<string>) => Promise<string>;
+  /** Signs out sessions of this server. */
+  readonly revokeSessions?: (ids: ReadonlyArray<string>) => Promise<void>;
+  /** This server's Quotient core, if it has one now. */
+  readonly core?: () => Promise<CoreEnvironments | undefined>;
   readonly timing?: Partial<LinkTiming>;
+  readonly coreTiming?: Partial<CoreTiming>;
+  /** How long opening a computer waits for the encrypted channel. */
+  readonly channelWait?: number;
+  /**
+   * Calls `invalid` once a session of this server is revoked or expires; returns a cancel. The
+   * paths a client was given end with its session.
+   */
+  readonly watchSession?: (
+    sessionId: string,
+    proofKeyThumbprint: string | undefined,
+    invalid: () => void,
+  ) => () => void;
+}
+
+/** The client of this server that asks: its session and what it may do. */
+export interface DeviceCaller {
+  readonly sessionId: string;
+  readonly scopes: ReadonlyArray<string>;
+  readonly proofKeyThumbprint?: string | undefined;
+}
+
+/** A path to a paired computer, given to one client session. */
+interface PathEntry {
+  readonly secret: string;
+  readonly address: string;
+  readonly sessionId: string;
+  /** Its open streams, cut when the path ends. */
+  readonly streams: Set<NodeStream.Duplex>;
 }
 
 interface Invitation {
   readonly id: string;
   readonly expiresAt: number;
-  /** Withdraws the pairing code, when no phone used the invitation. */
+  /** What a computer that pairs through it may be given. */
+  readonly scopes: ReadonlyArray<string>;
+  /** Withdraws the pairing code, when no device used the invitation. */
   readonly discard: () => void;
 }
 
-export class PhoneLinkHost {
+/** The address inside a link invitation, read without trusting it. */
+function invitationAddress(text: string): string | undefined {
+  const prefix = "quotient-link:";
+  if (!text.startsWith(prefix)) return undefined;
+  try {
+    const value = JSON.parse(Buffer.from(text.slice(prefix.length), "base64url").toString("utf8"));
+    return typeof value?.address === "string" ? value.address : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const standardScopes = (scopes: ReadonlyArray<string>) =>
+  AuthStandardClientScopes.filter((scope) => scopes.includes(scope));
+
+export class DeviceLinkHost {
   private link: Link | undefined;
   private linkRelay: string | null = null;
   private readonly streams: PeerStreams;
+  private readonly store: DeviceStore;
+  private readonly pairing: CorePairing;
+  private readonly limit = new RateLimit(30, 0.5);
   private invitation: Invitation | undefined;
-  private paired: PhoneLinkStatus["paired"] = null;
+  private paired: DeviceLinkStatus["paired"] = null;
+  private joining: string | undefined;
   private generation = 0;
   private creating = 0;
   private failure: string | null = null;
   private closed = false;
   private readonly listeners = new Set<() => void>();
+  /** Per client session and paired computer, the secret of its path here. In memory only. */
+  private readonly paths = new Map<string, PathEntry>();
+  private readonly bySecret = new Map<string, PathEntry>();
+  /** Per client session with a path, the cancel of its watch. */
+  private readonly watches = new Map<string, () => void>();
+  private readonly open = new Set<string>();
+  private readonly announcing = new Map<string, Promise<void>>();
+  private readonly again = new Set<string>();
 
-  private readonly options: PhoneLinkHostOptions;
+  private readonly options: DeviceLinkHostOptions;
 
-  constructor(options: PhoneLinkHostOptions) {
+  constructor(options: DeviceLinkHostOptions) {
     this.options = options;
+    this.store = new DeviceStore(options.directory);
     this.streams = new PeerStreams({
       send: (address, data) =>
         this.link === undefined
           ? Promise.reject(new Error("The link is closed"))
           : this.link.send(address, data),
-      connect: () => connectToServer(options.target),
+      connect: (address) => connectToServer(options.target, address),
+      // A phone that is not allowed gets no stream; a computer still reaches the device API.
+      accepts: (address) => {
+        if (!this.isPaired(address)) return false;
+        const record = this.record(address);
+        return record.kind === "computer" || record.allowed;
+      },
+      dialHalf: (address) =>
+        this.link !== undefined && this.record(address).kind === "computer"
+          ? this.link.address < address
+            ? 0
+            : 1
+          : undefined,
     });
+    this.pairing = new CorePairing(
+      {
+        core: async () => (options.core === undefined ? undefined : options.core()),
+        ownAddress: () => this.link?.address,
+        computers: () =>
+          this.peers()
+            .filter((peer) => this.record(peer.address).kind === "computer")
+            .map((peer) => ({ address: peer.address, record: this.record(peer.address), open: peer.open })),
+        record: (address) => (this.isPaired(address) ? this.record(address) : undefined),
+        update: (address, change) => {
+          if (this.isPaired(address)) this.store.set(address, change);
+        },
+        name: () => options.name,
+        relay: () => this.relay().url,
+        sendInvitation: async (address, link, core) => {
+          await this.call(address, "core-pair", { link, address: core }, CORE_PAIRING_TIMEOUT_MS);
+        },
+        announce: (address) => void this.announce(address).catch(() => undefined),
+        changed: () => this.changed(),
+        watched: () => this.listeners.size > 0,
+      },
+      options.coreTiming,
+    );
   }
 
-  /** Connects again for the phones paired before. */
+  /** Connects again for the devices paired before. */
   start(): void {
     if (this.options.unavailable !== null || this.closed) return;
     try {
-      if (storedEnvironments(this.options.directory).length > 0) this.open(this.relay().url);
+      const stored = storedEnvironments(this.options.directory);
+      this.store.keepOnly(stored.map((peer) => peer.address));
+      if (stored.length > 0) this.openLink(this.relay().url);
     } catch (error) {
       this.failure = message(error);
     }
+    this.pairing.poke();
     this.changed();
   }
 
-  status(): PhoneLinkStatus {
+  /**
+   * The status as one client sees it. A client that came through another computer's tunnel is
+   * given no computers here: one hop only.
+   */
+  statusFor(caller: DeviceCaller): DeviceLinkStatus {
+    const status = this.status();
+    return this.throughComputer(caller)
+      ? { ...status, devices: status.devices.filter((device) => device.kind !== "computer") }
+      : status;
+  }
+
+  status(): DeviceLinkStatus {
     const { url, source, error } = this.relay();
-    let phones: ReadonlyArray<PhoneLinkPhone> = [];
+    let devices: ReadonlyArray<LinkedDevice> = [];
     let failure = this.failure ?? error;
     try {
-      phones = (this.link?.list() ?? storedEnvironments(this.options.directory)).map((peer) => ({
-        address: peer.address,
-        name: phoneName(peer.name),
-        online: peer.online,
-        connected: peer.open,
-      }));
+      devices = this.peers().map((peer) => this.describe(peer));
     } catch (cause) {
       failure = message(cause);
     }
@@ -120,17 +263,20 @@ export class PhoneLinkHost {
       relaySource: source,
       connection: relay === undefined || relay.state === "closed" ? "off" : relay.state,
       error: failure ?? relay?.error ?? null,
-      phones,
+      devices,
       invitation:
         this.invitation === undefined
           ? null
           : { id: this.invitation.id, expiresAt: this.invitation.expiresAt },
       paired: this.paired,
+      tasks: [...this.pairing.tasks()],
     };
   }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
+    // The tasks are read while someone watches.
+    if (this.listeners.size === 1) this.pairing.poke();
     return () => this.listeners.delete(listener);
   }
 
@@ -152,16 +298,17 @@ export class PhoneLinkHost {
   }
 
   /**
-   * A new invitation, replacing any open one. `discard` is called once if it ends without a phone,
-   * also when this rejects.
+   * A new invitation, replacing any open one. `discard` is called once if it ends without a
+   * device, also when this rejects. A computer that pairs through it may be given `scopes`.
    */
   async createInvitation(
     discard: () => void,
+    scopes: ReadonlyArray<string> = [],
   ): Promise<{ readonly id: string; readonly link: string; readonly expiresAt: number }> {
     let kept = false;
     try {
       if (this.options.unavailable !== null || this.closed) {
-        throw new Error("Pairing a phone is not available on this server.");
+        throw new Error("Pairing a device is not available on this server.");
       }
       const relay = this.relay().url;
       if (relay === null) throw new Error("Set a relay address first.");
@@ -171,7 +318,7 @@ export class PhoneLinkHost {
       let text: string;
       let link: Link;
       try {
-        link = this.open(relay);
+        link = this.openLink(relay);
         text = await link.createInvitation();
       } finally {
         this.creating -= 1;
@@ -181,7 +328,7 @@ export class PhoneLinkHost {
         throw new Error("The invitation was replaced or cancelled.");
       }
       const id = NodeCrypto.randomUUID();
-      this.invitation = { id, expiresAt, discard };
+      this.invitation = { id, expiresAt, discard, scopes: standardScopes(scopes) };
       kept = true;
       this.failure = null;
       this.changed();
@@ -206,23 +353,542 @@ export class PhoneLinkHost {
     this.changed();
   }
 
-  /** Forgets a phone and ends its streams at once. */
-  removePhone(address: string): void {
+  /**
+   * Pairs with the computer that made a pairing text. `allow` lets it use this one, with at most
+   * `scopes`. The text's own code is handed back, to open that computer through this server.
+   */
+  async joinDevice(
+    text: string,
+    allow: boolean,
+    caller: DeviceCaller,
+  ): Promise<DeviceAccess> {
+    const scopes = caller.scopes;
+    this.requireDirect(caller);
+    const pairing = parseDevicePairing(text);
+    if (pairing === null) throw new Error("This is not a pairing code from Quotient.");
+    if (this.options.unavailable !== null || this.closed) {
+      throw new Error("Pairing a device is not available on this server.");
+    }
+    const expected = invitationAddress(pairing.link);
+    if (expected === undefined) throw new Error("This is not a pairing code from Quotient.");
+    if (this.link?.address === expected) throw new Error("This pairing code was made here.");
+    const granted = allow ? standardScopes(scopes) : [];
+    this.creating += 1;
+    this.joining = expected;
+    let address: string;
+    try {
+      const link = this.link ?? this.openLink(this.relay().url);
+      address = await link.acceptInvitation(pairing.link);
+    } catch (error) {
+      throw new Error(`Could not pair: ${message(error)}`, { cause: error });
+    } finally {
+      this.joining = undefined;
+      this.creating -= 1;
+      this.release();
+    }
+    this.store.set(address, {
+      kind: "computer",
+      allowed: allow,
+      allowsThis: true,
+      scopes: granted,
+      removedByPeer: false,
+    });
+    this.changed();
+    await this.waitOpen(address);
+    await this.announce(address);
+    const record = this.record(address);
+    if (record.environmentId === null) {
+      throw new Error(
+        "Paired, but the other computer did not answer. Open it from Devices once it is online.",
+      );
+    }
+    return {
+      address,
+      name: this.nameOf(address, "computer"),
+      environmentId: EnvironmentId.make(record.environmentId),
+      path: this.endpoint(address, caller),
+      credential: pairing.token,
+    };
+  }
+
+  /**
+   * A fresh one-time code of a paired computer that allows this one, with no more than the
+   * caller's own standard scopes.
+   */
+  async openDevice(address: string, caller: DeviceCaller): Promise<DeviceAccess> {
+    this.requireDirect(caller);
+    const record = this.usableComputer(address);
+    const scopes = standardScopes(caller.scopes);
+    if (scopes.length === 0) throw new Error("This session cannot open other computers.");
+    await this.waitOpen(address);
+    let credential: string | null;
+    try {
+      credential = parseCode(await this.call(address, "code", { scopes }, API_TIMEOUT_MS));
+    } catch (error) {
+      if (error instanceof PeerRequestError && error.status === 403) {
+        throw new Error("That computer does not let this one open it.", { cause: error });
+      }
+      throw error;
+    }
+    if (credential === null) throw new Error("The other computer sent a malformed answer.");
+    const environmentId = this.record(address).environmentId ?? record.environmentId;
+    if (environmentId === null) throw new Error("The other computer has not said who it is yet.");
+    return {
+      address,
+      name: this.nameOf(address, "computer"),
+      environmentId: EnvironmentId.make(environmentId),
+      path: this.endpoint(address, caller),
+      credential,
+    };
+  }
+
+  /** The path that leads to a paired computer, once its channel is open. */
+  async resolveEndpoint(address: string, caller: DeviceCaller): Promise<{ readonly path: string }> {
+    this.requireDirect(caller);
+    this.usableComputer(address);
+    await this.waitOpen(address);
+    return { path: this.endpoint(address, caller) };
+  }
+
+  /** The one permission of a device here: opening this computer and sending it work. */
+  async setAllowed(address: string, allowed: boolean): Promise<void> {
+    this.requirePaired(address);
+    this.store.set(address, { allowed });
+    if (!allowed) {
+      this.streams.closeOpenedBy(address);
+      await this.revoke(address);
+    }
+    this.changed();
+    const errors: Array<string> = [];
+    await this.pairing.applyAllowed(address).catch((error) => errors.push(message(error)));
+    if (this.record(address).kind === "computer") {
+      await this.announce(address).catch(() => undefined);
+    }
+    if (errors.length > 0) {
+      throw new Error(`Saved, but the orchestrator could not be changed: ${errors[0]}`);
+    }
+  }
+
+  /** Ends a pairing: signs the device out, stops its work and tells it, if it is online. */
+  async removeDevice(address: string): Promise<void> {
+    this.requirePaired(address);
+    const record = this.record(address);
+    if (record.kind === "computer" && this.isOpen(address)) {
+      await this.call(address, "removed", {}, 3000).catch(() => undefined);
+    }
     this.streams.closePeer(address);
+    await this.revoke(address).catch(() => undefined);
+    let coreError: string | undefined;
+    await this.pairing.forget(address, record).catch((error) => {
+      coreError = message(error);
+    });
     if (this.link === undefined) forgetStoredEnvironment(this.options.directory, address);
     else this.link.forget(address);
+    this.store.delete(address);
+    this.dropPaths((entry) => entry.address === address);
+    this.limit.forget(address);
+    this.open.delete(address);
     if (this.paired?.address === address) this.paired = null;
     this.release();
     this.changed();
+    if (coreError !== undefined) {
+      throw new Error(`Removed, but the orchestrator still lists it: ${coreError}`);
+    }
+  }
+
+  /** Kept for the phone release: removing a phone is removing a device. */
+  removePhone(address: string): Promise<void> {
+    return this.removeDevice(address);
+  }
+
+  stopTask(id: string): Promise<void> {
+    return this.pairing.stopTask(id);
+  }
+
+  /** Remembers a session this server issued over a device's tunnel. */
+  recordSession(device: string, sessionId: string): void {
+    if (!this.isPaired(device)) return;
+    const record = this.record(device);
+    if (!record.allowed) {
+      void this.options.revokeSessions?.([sessionId]).catch(() => undefined);
+      return;
+    }
+    this.store.set(device, {
+      sessions: [...record.sessions.filter((id) => id !== sessionId), sessionId].slice(
+        -MAX_DEVICE_SESSIONS,
+      ),
+    });
+  }
+
+  /**
+   * Takes the requests that are this module's: the paths to paired computers, the device API,
+   * and every request over the tunnel of a device that is not allowed. False leaves it to the app.
+   */
+  handleRequest(request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse): boolean {
+    const url = request.url ?? "";
+    const socket = requestSocket(request);
+    const tunneled = isTunnelPeer(socket?.remoteAddress, socket?.remotePort);
+    if (url.startsWith(DEVICE_LINK_PATH_PREFIX)) {
+      proxyRequest((secret) => this.dialSecret(secret, request, tunneled), request, response);
+      return true;
+    }
+    const device = tunneled ? requestDevice(request) : undefined;
+    if (url.startsWith(DEVICE_API_PREFIX)) {
+      if (device === undefined) {
+        request.resume();
+        answer(response, 404);
+      } else {
+        void this.api(device, request, response).catch(() => answer(response, 500));
+      }
+      return true;
+    }
+    if (tunneled && (device === undefined || !this.permits(device))) {
+      request.resume();
+      answer(response, 403, { error: "This computer does not let yours use it." });
+      return true;
+    }
+    return false;
+  }
+
+  handleUpgrade(request: NodeHttp.IncomingMessage, socket: NodeStream.Duplex, head: Buffer): boolean {
+    const url = request.url ?? "";
+    const peer = requestSocket(request);
+    const tunneled = isTunnelPeer(peer?.remoteAddress, peer?.remotePort);
+    const reject = (status: string) => {
+      socket.on("error", () => undefined);
+      socket.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+      return true;
+    };
+    if (url.startsWith(DEVICE_LINK_PATH_PREFIX)) {
+      proxyUpgrade((secret) => this.dialSecret(secret, request, tunneled), request, socket, head);
+      return true;
+    }
+    if (url.startsWith(DEVICE_API_PREFIX)) return reject("404 Not Found");
+    if (tunneled) {
+      const device = requestDevice(request);
+      if (device === undefined || !this.permits(device)) return reject("403 Forbidden");
+    }
+    return false;
   }
 
   close(): void {
     if (this.closed) return;
     this.cancelInvitation();
     this.closed = true;
+    this.dropPaths(() => true);
+    this.pairing.close();
     this.shut();
     this.listeners.clear();
   }
+
+  // The device API, as the other computer calls it.
+
+  private async api(
+    device: string,
+    request: NodeHttp.IncomingMessage,
+    response: NodeHttp.ServerResponse,
+  ): Promise<void> {
+    if (!this.isPaired(device)) {
+      request.resume();
+      return answer(response, 404);
+    }
+    if (!this.limit.take(device)) {
+      request.resume();
+      return answer(response, 429, { error: "Too many requests." });
+    }
+    if (request.method !== "POST") {
+      request.resume();
+      return answer(response, 405);
+    }
+    let body: unknown;
+    try {
+      body = await readBody(request);
+    } catch {
+      return answer(response, 400, { error: "Malformed request." });
+    }
+    const route = (request.url ?? "").slice(DEVICE_API_PREFIX.length).split("?")[0];
+    switch (route) {
+      case "hello": {
+        const hello = parseHello(body);
+        if (hello === null) return answer(response, 400, { error: "Malformed request." });
+        this.applyHello(device, hello);
+        return answer(response, 200, encodeHello(this.hello(device)));
+      }
+      case "code": {
+        const record = this.record(device);
+        // Never more than standard scopes, what it was given here, and what its client holds.
+        const requested = parseScopes(body);
+        const scopes = standardScopes(record.scopes).filter(
+          (scope) => requested === undefined || requested.includes(scope),
+        );
+        if (record.kind !== "computer" || !record.allowed || scopes.length === 0) {
+          return answer(response, 403, { error: "This computer does not let yours open it." });
+        }
+        if (this.options.issueCode === undefined) return answer(response, 503);
+        const credential = await this.options.issueCode(scopes).catch(() => undefined);
+        return credential === undefined
+          ? answer(response, 503, { error: "Could not create a pairing code." })
+          : answer(response, 200, { credential });
+      }
+      case "core-pair": {
+        const pairing = parseCorePairing(body);
+        if (pairing === null) return answer(response, 400, { error: "Malformed request." });
+        try {
+          await this.pairing.accept(device, pairing.link, pairing.address);
+          return answer(response, 200, {});
+        } catch (error) {
+          return answer(response, 409, { error: cleanText(message(error), 200) });
+        }
+      }
+      case "removed": {
+        if (this.record(device).kind === "computer") {
+          this.store.set(device, { removedByPeer: true, allowsThis: false });
+          this.changed();
+        }
+        return answer(response, 200, {});
+      }
+      default:
+        return answer(response, 404);
+    }
+  }
+
+  private applyHello(device: string, hello: Hello): void {
+    this.store.set(device, {
+      kind: "computer",
+      environmentId: hello.environmentId,
+      allowsThis: hello.allowed,
+      core: hello.core,
+      coreKnown: !hello.coreUnknown,
+      removedByPeer: false,
+    });
+    this.pairing.poke();
+    this.changed();
+  }
+
+  private hello(device: string): Hello {
+    const record = this.record(device);
+    const core = this.pairing.coreFor(record);
+    return {
+      kind: "computer",
+      environmentId: this.options.environmentId ?? "",
+      allowed: record.allowed,
+      core: core ?? null,
+      coreUnknown: core === undefined,
+    };
+  }
+
+  /** Tells a paired computer about this one, and learns about it from the answer. */
+  private announce(address: string): Promise<void> {
+    const running = this.announcing.get(address);
+    if (running !== undefined) {
+      this.again.add(address);
+      return running;
+    }
+    const run = (async () => {
+      // Listed before it starts, so that no caller waits on a run that is already over.
+      await Promise.resolve();
+      try {
+        do {
+          this.again.delete(address);
+          if (!this.isPaired(address) || this.record(address).kind !== "computer") return;
+          if (this.record(address).removedByPeer || !this.isOpen(address)) return;
+          const answerValue = await this.call(
+            address,
+            "hello",
+            encodeHello(this.hello(address)),
+            API_TIMEOUT_MS,
+          );
+          const hello = parseHello(answerValue);
+          if (hello !== null) this.applyHello(address, hello);
+        } while (this.again.has(address));
+      } finally {
+        this.announcing.delete(address);
+      }
+    })();
+    this.announcing.set(address, run);
+    return run;
+  }
+
+  private call(address: string, path: string, body: unknown, timeout: number): Promise<unknown> {
+    return peerRequest(() => this.streams.dial(address), path, body, timeout);
+  }
+
+  // Devices.
+
+  private peers(): ReadonlyArray<PairedEnvironment> {
+    return this.link?.list() ?? storedEnvironments(this.options.directory);
+  }
+
+  private isPaired(address: string): boolean {
+    return this.peers().some((peer) => peer.address === address);
+  }
+
+  private record(address: string): DeviceRecord {
+    return this.store.get(address);
+  }
+
+  private permits(device: string): boolean {
+    return this.isPaired(device) && this.record(device).allowed;
+  }
+
+  private isOpen(address: string): boolean {
+    return this.link?.list().some((peer) => peer.address === address && peer.open) === true;
+  }
+
+  private nameOf(address: string, kind: "phone" | "computer"): string {
+    const peer = this.peers().find((entry) => entry.address === address);
+    return phoneName(peer?.name ?? "", kind === "phone" ? "Phone" : "Computer");
+  }
+
+  private describe(peer: PairedEnvironment): LinkedDevice {
+    const record = this.record(peer.address);
+    const computer = record.kind === "computer";
+    return {
+      address: peer.address,
+      name: this.nameOf(peer.address, record.kind),
+      kind: record.kind,
+      online: peer.online,
+      connected: peer.open,
+      allowed: record.allowed,
+      allowsThis: computer ? (record.removedByPeer ? false : record.allowsThis) : null,
+      environmentId:
+        computer && record.environmentId !== null ? EnvironmentId.make(record.environmentId) : null,
+      orchestrator: computer ? this.pairing.state(record) : null,
+    };
+  }
+
+  private requirePaired(address: string): void {
+    if (!this.isPaired(address)) throw new Error("This device is not paired.");
+  }
+
+  private usableComputer(address: string): DeviceRecord {
+    this.requirePaired(address);
+    const record = this.record(address);
+    if (record.kind !== "computer") throw new Error("A phone has nothing to open.");
+    if (record.removedByPeer) throw new Error("That computer ended the pairing. Remove it here.");
+    return record;
+  }
+
+  private async revoke(address: string): Promise<void> {
+    const sessions = this.record(address).sessions;
+    if (sessions.length === 0) return;
+    await this.options.revokeSessions?.(sessions);
+    if (this.isPaired(address)) this.store.set(address, { sessions: [] });
+  }
+
+  private waitOpen(address: string): Promise<void> {
+    const wait = this.options.channelWait ?? CHANNEL_WAIT_MS;
+    if (this.isOpen(address)) return Promise.resolve();
+    this.link?.reconnect();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        unsubscribe();
+        reject(new Error("That computer is not reachable right now. Is it online?"));
+      }, wait);
+      const unsubscribe = this.subscribe(() => {
+        if (!this.isOpen(address)) return;
+        clearTimeout(timer);
+        unsubscribe();
+        resolve();
+      });
+    });
+  }
+
+  /** Sessions issued over a device's tunnel, by session. */
+  private sessionDevice(sessionId: string): string | undefined {
+    return this.peers()
+      .map((peer) => peer.address)
+      .find((address) => this.record(address).sessions.includes(sessionId));
+  }
+
+  /** Whether a client came through another computer: it gets no further computers here. */
+  private throughComputer(caller: DeviceCaller): boolean {
+    const device = this.sessionDevice(caller.sessionId);
+    return device !== undefined && this.record(device).kind === "computer";
+  }
+
+  private requireDirect(caller: DeviceCaller): void {
+    if (this.throughComputer(caller)) {
+      throw new Error(
+        "You reached this computer through another one, so its other computers cannot be opened from here.",
+      );
+    }
+  }
+
+  private endpoint(address: string, caller: DeviceCaller): string {
+    const key = `${caller.sessionId}\n${address}`;
+    let entry = this.paths.get(key);
+    if (entry === undefined) {
+      entry = {
+        secret: NodeCrypto.randomBytes(32).toString("base64url"),
+        address,
+        sessionId: caller.sessionId,
+        streams: new Set(),
+      };
+      this.paths.set(key, entry);
+      this.bySecret.set(entry.secret, entry);
+    }
+    if (!this.watches.has(caller.sessionId) && this.options.watchSession !== undefined) {
+      const sessionId = caller.sessionId;
+      // Set before watching: a session that is already gone calls back at once.
+      this.watches.set(sessionId, () => undefined);
+      const cancel = this.options.watchSession(sessionId, caller.proofKeyThumbprint, () =>
+        this.dropPaths((candidate) => candidate.sessionId === sessionId),
+      );
+      if (this.watches.has(sessionId)) this.watches.set(sessionId, cancel);
+      else cancel();
+    }
+    return `${DEVICE_LINK_PATH_PREFIX}${entry.secret}/`;
+  }
+
+  /** Ends paths, with their open streams and WebSockets, and the watches nothing needs now. */
+  private dropPaths(which: (entry: PathEntry) => boolean): void {
+    for (const [key, entry] of [...this.paths]) {
+      if (!which(entry)) continue;
+      this.paths.delete(key);
+      this.bySecret.delete(entry.secret);
+      for (const stream of entry.streams) stream.destroy();
+      entry.streams.clear();
+    }
+    const live = new Set([...this.paths.values()].map((entry) => entry.sessionId));
+    for (const [sessionId, cancel] of [...this.watches]) {
+      if (live.has(sessionId)) continue;
+      this.watches.delete(sessionId);
+      cancel();
+    }
+  }
+
+  private dialSecret(
+    secret: string,
+    request: NodeHttp.IncomingMessage,
+    tunneled: boolean,
+  ): (() => NodeStream.Duplex) | undefined {
+    if (secret === "") return undefined;
+    const entry = this.bySecret.get(secret);
+    if (entry === undefined || this.link === undefined || !this.isPaired(entry.address)) {
+      return undefined;
+    }
+    const record = this.record(entry.address);
+    if (record.kind !== "computer" || record.removedByPeer) return undefined;
+    if (tunneled) {
+      // Over a tunnel only the allowed phone whose session holds the path; never a computer.
+      const device = requestDevice(request);
+      if (device === undefined || !this.permits(device) || this.record(device).kind !== "phone") {
+        return undefined;
+      }
+      if (this.sessionDevice(entry.sessionId) !== device) return undefined;
+    }
+    return () => {
+      const stream = this.streams.dial(entry.address);
+      entry.streams.add(stream);
+      stream.once("close", () => entry.streams.delete(stream));
+      // A path that ended meanwhile takes no new stream.
+      if (this.bySecret.get(secret) !== entry) stream.destroy();
+      return stream;
+    };
+  }
+
+  // The link.
 
   private relay(): {
     readonly url: string | null;
@@ -256,7 +922,7 @@ export class PhoneLinkHost {
     NodeFS.mkdirSync(this.options.directory, { recursive: true, mode: 0o700 });
   }
 
-  private open(relay: string | null): Link {
+  private openLink(relay: string | null): Link {
     if (this.link !== undefined && this.linkRelay === relay) return this.link;
     this.shut();
     const link = new Link({
@@ -271,9 +937,13 @@ export class PhoneLinkHost {
       if (this.link === link) this.streams.receive(address, data);
     });
     link.on("paired", (address) => {
+      if (this.link !== link || address === this.joining) return;
       const invitation = this.invitation;
-      if (this.link !== link || invitation === undefined) return;
+      if (invitation === undefined) return;
       this.invitation = undefined;
+      // Paired again: whatever was known of it before is not carried over.
+      this.store.delete(address);
+      this.store.set(address, { kind: "phone", allowed: true, scopes: invitation.scopes });
       const name = link.list().find((peer) => peer.address === address)?.name ?? "";
       this.paired = { invitationId: invitation.id, address, name: phoneName(name) };
       this.changed();
@@ -289,6 +959,16 @@ export class PhoneLinkHost {
       for (const address of this.streams.addresses()) {
         if (!open.has(address)) this.streams.closePeer(address);
       }
+      for (const address of open) {
+        if (this.open.has(address)) continue;
+        // Going online is announced, and may let the orchestrators pair.
+        if (this.record(address).kind === "computer") {
+          void this.announce(address).catch(() => undefined);
+          this.pairing.poke();
+        }
+      }
+      this.open.clear();
+      for (const address of open) this.open.add(address);
       const invitation = this.invitation;
       if (invitation !== undefined && link.invitationExpires === undefined) {
         this.invitation = undefined;
@@ -300,7 +980,7 @@ export class PhoneLinkHost {
     return link;
   }
 
-  /** Closes the link when no phone and no invitation needs it. */
+  /** Closes the link when no device and no invitation needs it. */
   private release(): void {
     if (
       this.link !== undefined &&
@@ -316,6 +996,7 @@ export class PhoneLinkHost {
     const link = this.link;
     this.link = undefined;
     this.linkRelay = null;
+    this.open.clear();
     this.streams.close();
     link?.close();
   }

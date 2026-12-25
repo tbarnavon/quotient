@@ -80,6 +80,20 @@ function makeHarness() {
 }
 
 describe("remote environment projections", () => {
+  it.each(["", "/device-link/secret"])("keeps the socket's path prefix (%j)", (prefix) => {
+    const harness = makeHarness();
+    harness.registry.set(
+      harness.preparedConnectionAtom(ENVIRONMENT_ID),
+      Option.some({
+        ...prepared(ENVIRONMENT_ID, "host", "token"),
+        socketUrl: `wss://host.example.test${prefix}/ws?token=redacted`,
+      }),
+    );
+    expect(
+      harness.registry.get(harness.projections.savedConnectionAtom(ENVIRONMENT_ID))?.wsBaseUrl,
+    ).toBe(`wss://host.example.test${prefix}`);
+  });
+
   it("shares each environment projection and invalidates only changed inputs", () => {
     const harness = makeHarness();
     const firstConsumer = Atom.make((get) =>

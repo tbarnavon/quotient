@@ -39,4 +39,12 @@ describe("environment HTTP API clients", () => {
       );
     }),
   );
+
+  it("keep a base URL's path prefix and share nothing with the bare origin", () => {
+    const prefixed = makeEnvironmentHttpApiUrlBuilder("https://a.test/device-link/s3cret/");
+    expect(prefixed).not.toBe(makeEnvironmentHttpApiUrlBuilder("https://a.test/"));
+    expect(prefixed.metadata.descriptor()).toBe(
+      "https://a.test/device-link/s3cret/.well-known/t3/environment",
+    );
+  });
 });

@@ -332,4 +332,55 @@ describe("remote environment authorization", () => {
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
     }),
   );
+
+  it.effect("keeps a base URL's path prefix for the code, the ticket and the socket", () =>
+    Effect.gen(function* () {
+      const base = "https://desk.example/device-link/s3cret/";
+      const fetch = recordedFetch(
+        Response.json({ access_token: "token", token_type: "Bearer", expires_in: 60, scope: "" }),
+        Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+      );
+
+      yield* bootstrapRemoteBearerSession({
+        httpBaseUrl: base,
+        credential: "pairing-token",
+        scopes: ["orchestration:read"],
+      }).pipe(provideRemoteHttp(fetch.fetchFn), Effect.ignore);
+      const url = new URL(
+        yield* resolveRemoteWebSocketConnectionUrl({
+          wsBaseUrl: "wss://desk.example/device-link/s3cret/",
+          httpBaseUrl: base,
+          bearerToken: "bearer-token",
+        }).pipe(provideRemoteHttp(fetch.fetchFn)),
+      );
+
+      expect(String(fetch.calls[0]?.[0])).toBe(
+        "https://desk.example/device-link/s3cret/oauth/token",
+      );
+      expect(String(fetch.calls[1]?.[0])).toBe(
+        "https://desk.example/device-link/s3cret/api/auth/websocket-ticket/rpc",
+      );
+      expect(`${url.origin}${url.pathname}`).toBe("wss://desk.example/device-link/s3cret/ws");
+      expect(url.searchParams.get("wsTicket")).toBe("ws-ticket");
+    }),
+  );
+
+  it.effect("puts the socket at /ws for a base without a path, as before", () =>
+    Effect.gen(function* () {
+      const fetch = recordedFetch(
+        Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+      );
+      const url = new URL(
+        yield* resolveRemoteWebSocketConnectionUrl({
+          wsBaseUrl: "ws://127.0.0.1:4100",
+          httpBaseUrl: "http://127.0.0.1:4100",
+          bearerToken: "bearer-token",
+        }).pipe(provideRemoteHttp(fetch.fetchFn)),
+      );
+      expect(String(fetch.calls[0]?.[0])).toBe(
+        "http://127.0.0.1:4100/api/auth/websocket-ticket/rpc",
+      );
+      expect(`${url.origin}${url.pathname}`).toBe("ws://127.0.0.1:4100/ws");
+    }),
+  );
 });

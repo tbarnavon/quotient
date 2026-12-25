@@ -22,6 +22,7 @@ import {
 } from "../authorization/remote.ts";
 import {
   deriveWsBaseUrl,
+  endpointBasePath,
   environmentEndpointUrl,
   normalizeHttpBaseUrl,
 } from "../environment/endpoint.ts";
@@ -53,6 +54,7 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import { executeConnectedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import {
+  attachedConnectionId,
   connectionRouteId,
   connectionRoutes,
   isRelayLearnedRoute,
@@ -74,6 +76,14 @@ export interface PairingConnectionInput {
    * another route of it; without this, or with false, the pairing is refused.
    */
   readonly confirmKnown?: (environment: { readonly label: string }) => Promise<boolean>;
+  /**
+   * With `link`: the address to save instead of the one paired through, when that one holds a
+   * secret, such as a server's `/device-link/<secret>/` path. The address to use is asked for
+   * before each connect, so the saved one is never used to connect.
+   */
+  readonly savedHttpBaseUrl?: string;
+  /** With `link`: the environment that passes requests on to this computer. */
+  readonly via?: EnvironmentId;
 }
 
 export interface SshConnectionInput {
@@ -173,7 +183,23 @@ const preparePairingRegistration = Effect.fn(
   const connectionId =
     input.link === undefined
       ? bearerConnectionId(descriptor.environmentId, target.httpBaseUrl)
-      : linkedConnectionId(descriptor.environmentId, input.link);
+      : input.via === undefined
+        ? linkedConnectionId(descriptor.environmentId, input.link)
+        : attachedConnectionId(descriptor.environmentId, input.link, input.via);
+  const saved =
+    input.link === undefined || input.savedHttpBaseUrl === undefined
+      ? { httpBaseUrl: target.httpBaseUrl, wsBaseUrl: target.wsBaseUrl }
+      : yield* Effect.try({
+          try: () => ({
+            httpBaseUrl: normalizeHttpBaseUrl(input.savedHttpBaseUrl!),
+            wsBaseUrl: deriveWsBaseUrl(input.savedHttpBaseUrl!),
+          }),
+          catch: () =>
+            new ConnectionBlockedError({
+              reason: "configuration",
+              ...translatableDetail(msg("The environment URL is invalid.")),
+            }),
+        });
   const route = {
     target: new BearerConnectionTarget({
       environmentId: descriptor.environmentId,
@@ -184,14 +210,15 @@ const preparePairingRegistration = Effect.fn(
       connectionId,
       environmentId: descriptor.environmentId,
       label: descriptor.label,
-      httpBaseUrl: target.httpBaseUrl,
-      wsBaseUrl: target.wsBaseUrl,
+      ...saved,
       ...(input.link === undefined ? {} : { link: input.link }),
+      ...(input.link === undefined || input.via === undefined ? {} : { via: input.via }),
     }),
   };
-  let knownAddressOnly = input.expectedEnvironmentId === undefined;
+  // A computer found through another environment never joins one saved over another address.
+  let knownAddressOnly = input.expectedEnvironmentId === undefined || input.via !== undefined;
   // The registry checks again under its lease; this early check keeps a refused code unspent.
-  if (input.expectedEnvironmentId === undefined) {
+  if (knownAddressOnly) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const { confirmKnown } = input;
     yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) }).pipe(
@@ -222,9 +249,13 @@ const preparePairingRegistration = Effect.fn(
   }
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
+  // A proof names the URL it signs, and a host reached under another server's path prefix sees
+  // its own path instead, so there the code is redeemed for a bearer token.
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
   const dpopProof =
-    descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
+    descriptor.capabilities.accessTokenRenewal === true &&
+    Option.isSome(signer) &&
+    endpointBasePath(target.httpBaseUrl) === "/"
       ? yield* signer.value
           .createProof({
             method: "POST",

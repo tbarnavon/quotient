@@ -12,6 +12,7 @@ import {
   type EnvironmentScopeRequiredError,
 } from "@t3tools/contracts";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import { endpointBasePath } from "@t3tools/shared/advertisedEndpoint";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -100,9 +101,10 @@ export const layerRemoteHttpClient = (
     HttpObservability.layer,
   );
 
+/** The API's base: the environment's origin, under its path prefix when it has one. */
 const remoteApiBaseUrl = (httpBaseUrl: string): string => {
   const url = new URL(httpBaseUrl);
-  url.pathname = "/";
+  url.pathname = endpointBasePath(url);
   url.search = "";
   url.hash = "";
   return url.toString();

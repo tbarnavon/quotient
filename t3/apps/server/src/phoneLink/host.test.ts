@@ -13,9 +13,9 @@ import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
   isTailscalePeerRequest,
-  PHONE_LINK_CLIENT_ADDRESS,
+  DEVICE_LINK_CLIENT_ADDRESS,
 } from "../auth/utils.ts";
-import { PhoneLinkHost, phoneName, type PhoneLinkHostOptions } from "./host.ts";
+import { DeviceLinkHost, phoneName, type DeviceLinkHostOptions } from "./host.ts";
 import { Link, type LinkTiming } from "./link.ts";
 import { frame, FRAME } from "./streams.ts";
 import { TestRelay } from "./testRelay.ts";
@@ -48,8 +48,8 @@ async function relay(): Promise<TestRelay> {
   return server;
 }
 
-function host(options: Partial<PhoneLinkHostOptions> = {}): PhoneLinkHost {
-  const value = new PhoneLinkHost({
+function host(options: Partial<DeviceLinkHostOptions> = {}): DeviceLinkHost {
+  const value = new DeviceLinkHost({
     directory: temporaryDirectory(),
     name: "Computer",
     target: { host: "127.0.0.1", port: 9 },
@@ -220,14 +220,25 @@ describe("a paired phone", () => {
     const frames: Array<Buffer> = [];
     phone.on("message", (_address, data) => frames.push(data));
     const computer = await phone.acceptInvitation(invitation.link);
-    await until(() => value.status().phones[0]?.connected === true);
+    await until(() => value.status().devices[0]?.connected === true);
     await until(() => phone.list()[0]?.open === true);
 
     expect(value.status()).toMatchObject({
       invitation: null,
       connection: "ready",
       paired: { invitationId: invitation.id, name: "Ann's Pixel" },
-      phones: [{ name: "Ann's Pixel", online: true, connected: true }],
+      devices: [
+        {
+          name: "Ann's Pixel",
+          kind: "phone",
+          online: true,
+          connected: true,
+          allowed: true,
+          allowsThis: null,
+          environmentId: null,
+          orchestrator: null,
+        },
+      ],
     });
     expect(discard).not.toHaveBeenCalled();
 
@@ -239,7 +250,7 @@ describe("a paired phone", () => {
     ).toString();
     expect(response).toContain("200 OK");
     expect(JSON.parse(response.slice(response.indexOf("{"), response.lastIndexOf("}") + 1))).toEqual(
-      { direct: false, tailscale: false, address: PHONE_LINK_CLIENT_ADDRESS },
+      { direct: false, tailscale: false, address: DEVICE_LINK_CLIENT_ADDRESS },
     );
 
     // The same request from a real local client keeps its local treatment.
@@ -255,8 +266,8 @@ describe("a paired phone", () => {
     });
     expect(JSON.parse(local)).toMatchObject({ direct: true, address: "100.100.1.1" });
 
-    value.removePhone(value.status().phones[0]!.address);
-    expect(value.status()).toMatchObject({ phones: [], paired: null, connection: "off" });
+    await value.removeDevice(value.status().devices[0]!.address);
+    expect(value.status()).toMatchObject({ devices: [], paired: null, connection: "off" });
     expect(discard).not.toHaveBeenCalled();
   });
 

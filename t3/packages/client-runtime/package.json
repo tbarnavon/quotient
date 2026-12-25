@@ -276,9 +276,9 @@
       "types": "./src/state/revisionedQuery.ts",
       "default": "./src/state/revisionedQuery.ts"
     },
-    "./state/phoneLink": {
-      "types": "./src/state/phoneLink.ts",
-      "default": "./src/state/phoneLink.ts"
+    "./state/deviceLink": {
+      "types": "./src/state/deviceLink.ts",
+      "default": "./src/state/deviceLink.ts"
     },
     "./state/auth": {
       "types": "./src/state/auth.ts",

@@ -1,4 +1,5 @@
 import type { ServerConfig } from "@t3tools/contracts";
+import { endpointBasePath } from "@t3tools/shared/advertisedEndpoint";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mSource, msg } from "gt-i18n";
@@ -196,7 +197,7 @@ function mcpUrlFromBase(httpBaseUrl: string): string | null {
   } catch {
     return null;
   }
-  url.pathname = "/mcp";
+  url.pathname = `${endpointBasePath(url)}mcp`;
   url.search = "";
   url.hash = "";
   return url.toString();
@@ -209,7 +210,10 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
     case "RelayConnectionTarget":
       return null;
     case "BearerConnectionTarget":
-      return Option.isSome(entry.profile) && entry.profile.value._tag === "BearerConnectionProfile"
+      // A computer reached through the encrypted relay has no address of its own to show.
+      return Option.isSome(entry.profile) &&
+        entry.profile.value._tag === "BearerConnectionProfile" &&
+        entry.profile.value.link === undefined
         ? entry.profile.value.httpBaseUrl
         : null;
     case "SshConnectionTarget":

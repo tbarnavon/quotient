@@ -44,7 +44,12 @@ import {
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+  useSettingsSearchTargetId,
+} from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
@@ -54,7 +59,7 @@ import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
-import { PhoneLinkSection } from "./PhoneLinkSection";
+import { DevicesSection } from "./DevicesSection";
 import { textDirection } from "~/textDirection";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -282,6 +287,8 @@ function ConnectionsSettingsContent({
   readonly accessEnvironmentPicker?: ReactNode;
 }) {
   const searchableSetting = useSearchableSetting();
+  const isLinkedEnvironmentsSearchTarget =
+    useSettingsSearchTargetId() === searchableSetting("linked-environments").id;
   const gt = useGT();
   const m = useMessages();
   const desktopBridge = window.desktopBridge;
@@ -1323,7 +1330,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       {renameDialog}
       {accessEnvironmentId !== null ? (
         <>
-          {canWriteAccess ? <PhoneLinkSection environmentId={accessEnvironmentId} /> : null}
+          {canWriteAccess ? <DevicesSection environmentId={accessEnvironmentId} /> : null}
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={
@@ -1981,16 +1988,26 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           }}
         />
       ) : null}
-      {environmentsView === "list"
-        ? peerLinkHosts.map((environment, index) => (
-            <LinkedEnvironmentsSettings
-              key={environment.environmentId}
-              environmentId={environment.environmentId}
-              environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
-              isSearchTarget={index === 0}
-            />
-          ))
-        : null}
+      {environmentsView === "list" && peerLinkHosts.length > 0 ? (
+        // Links one server makes to another for its agents, not the devices paired in Sharing &
+        // access, so they wait under a fold.
+        <details className="group" open={isLinkedEnvironmentsSearchTarget || undefined}>
+          <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md text-muted-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <T>Advanced: links between servers</T>
+            <ChevronRightIcon aria-hidden className="size-3 group-open:rotate-90" />
+          </summary>
+          <div className="space-y-6 pt-2">
+            {peerLinkHosts.map((environment, index) => (
+              <LinkedEnvironmentsSettings
+                key={environment.environmentId}
+                environmentId={environment.environmentId}
+                environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
+                isSearchTarget={index === 0}
+              />
+            ))}
+          </div>
+        </details>
+      ) : null}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
     </SettingsPageContainer>

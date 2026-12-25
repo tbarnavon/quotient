@@ -1,3 +1,4 @@
+import { endpointBasePath } from "@t3tools/shared/advertisedEndpoint";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -231,6 +232,12 @@ export const linkEnvironmentToCloudWithPreference = Effect.fn(
     });
   }
   const { environmentId, httpBaseUrl, target } = prepared.value;
+  // Reached through another computer: there is no address here that T3 Connect could publish.
+  if (endpointBasePath(httpBaseUrl) !== "/") {
+    return yield* new CloudEnvironmentLinkError({
+      message: m(msg("Set up T3 Connect for this computer on the computer itself.")),
+    });
+  }
   const wsBaseUrl =
     target._tag === "PrimaryConnectionTarget"
       ? target.wsBaseUrl

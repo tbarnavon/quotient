@@ -20,6 +20,50 @@ export interface CreateAdvertisedEndpointInput {
   readonly description?: string;
 }
 
+/**
+ * The path a base URL puts in front of every endpoint of its environment, always ending in "/".
+ * A base reached through another server, such as `https://host/device-link/<secret>/`, keeps its
+ * path; a path that does not end in "/" names a page rather than a folder, and counts as "/", as
+ * does a bare origin.
+ */
+export function endpointBasePath(baseUrl: string | URL): string {
+  const pathname = (typeof baseUrl === "string" ? new URL(baseUrl) : baseUrl).pathname;
+  return pathname.endsWith("/") && pathname.startsWith("/") ? pathname : "/";
+}
+
+/** An environment endpoint (`/oauth/token`) under the base URL's path, without query or hash. */
+export function environmentEndpointUrl(baseUrl: string, pathname: string): string {
+  const url = new URL(baseUrl);
+  url.pathname = endpointBasePath(url) + pathname.replace(/^\/+/, "");
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+/**
+ * Resolves a URL the environment returned, such as `/api/assets/…`, against its base URL. A
+ * root-relative one stays under the base's path, so it reaches the same environment.
+ */
+export function resolveEnvironmentUrl(relativeUrl: string, baseUrl: string): string {
+  const base = new URL(baseUrl);
+  if (relativeUrl.startsWith("/") && !relativeUrl.startsWith("//")) {
+    return new URL(endpointBasePath(base) + relativeUrl.slice(1), base).toString();
+  }
+  return new URL(relativeUrl, base).toString();
+}
+
+/**
+ * The environment's RPC socket. A base whose path ends in "/" (`ws://host/`, or
+ * `wss://host/device-link/<secret>/`) gets `ws` under it; any other path is the socket itself.
+ */
+export function environmentSocketUrl(wsBaseUrl: string): URL {
+  const url = new URL(wsBaseUrl);
+  if (url.pathname === "" || url.pathname.endsWith("/")) {
+    url.pathname = `${url.pathname === "" ? "/" : url.pathname}ws`;
+  }
+  return url;
+}
+
 export function normalizeHttpBaseUrl(rawValue: string): string {
   const url = new URL(rawValue);
   if (url.protocol === "ws:") {
@@ -32,7 +76,8 @@ export function normalizeHttpBaseUrl(rawValue: string): string {
     throw new Error(`Endpoint must use HTTP or HTTPS. Received ${url.protocol}`);
   }
 
-  url.pathname = "/";
+  // A base reached under a path, such as through another server, keeps it.
+  url.pathname = endpointBasePath(url);
   url.search = "";
   url.hash = "";
   return url.toString();

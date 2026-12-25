@@ -248,9 +248,20 @@ const runStory = Effect.fn("ClientStory.run")(function* (
     yield* registerHost(ref);
   }
 
+  /** A host passes `/device-link/<environmentId>.<n>/` on to that other host. */
+  const throughDeviceLink = (rawUrl: string): string => {
+    const url = new URL(rawUrl);
+    const match = /^\/device-link\/([^/]+)\.\d+(\/.*)$/u.exec(url.pathname);
+    const target = match === null ? undefined : hosts.get(EnvironmentId.make(match[1]!));
+    if (match === null || target === undefined) return rawUrl;
+    const base = new URL(url.protocol.startsWith("ws") ? target.wsBaseUrl : target.httpBaseUrl);
+    return new URL(`${match[2]}${url.search}`, base).toString();
+  };
+
   const fetchFn: typeof globalThis.fetch = (input, init) => {
-    const rawUrl =
-      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const rawUrl = throughDeviceLink(
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+    );
     const url = new URL(rawUrl);
     if (url.origin === relay.origin) {
       return relay.handleFetch(url, init ?? {});
@@ -271,7 +282,8 @@ const runStory = Effect.fn("ClientStory.run")(function* (
     );
   };
 
-  const webSocketConstructor: Socket.WebSocketConstructor["Service"] = (url, wsOptions) => {
+  const webSocketConstructor: Socket.WebSocketConstructor["Service"] = (rawUrl, wsOptions) => {
+    const url = throughDeviceLink(rawUrl);
     const origin = normalizeOrigin(url);
     let host = hostByOrigin.get(origin);
     if (host === undefined) {

@@ -158,12 +158,12 @@ export function LinkedEnvironmentsSettings({
       }
     >
       {links.error ? (
-        <SettingsRow title={gt`Could not load linked environments`} description={links.error} />
+        <SettingsRow title={gt`Could not load server links`} description={links.error} />
       ) : !links.data ? (
-        <SettingsRow title={gt`Loading linked environments…`} role="status" />
+        <SettingsRow title={gt`Loading server links…`} role="status" />
       ) : links.data.links.length === 0 ? (
         <SettingsRow
-          title={gt`No linked environments`}
+          title={gt`No server links`}
           description={gt`Link another machine running Quotient, such as a VPS, so agents here can launch and drive threads there.`}
         />
       ) : (

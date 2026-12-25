@@ -50,8 +50,10 @@ import {
   appendOrchestrationProtocol,
   orchestrationProtocolCompatibilityError,
 } from "./compatibility.ts";
+import { AttachedEndpoints } from "./attachedEndpoints.ts";
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { environmentSocketUrl } from "../environment/endpoint.ts";
 
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
@@ -82,10 +84,7 @@ function primarySocketUrl(
   clientMetadata: AuthClientPresentationMetadata | undefined,
   owners: ClientOwnerParams,
 ): string {
-  const url = new URL(target.wsBaseUrl);
-  if (url.pathname === "" || url.pathname === "/") {
-    url.pathname = "/ws";
-  }
+  const url = environmentSocketUrl(target.wsBaseUrl);
   appendClientConnectionParams(url, clientMetadata, "direct", owners);
   return url.toString();
 }
@@ -127,6 +126,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const attached = Option.getOrUndefined(yield* Effect.serviceOption(AttachedEndpoints));
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
@@ -149,10 +149,18 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
+    if (profile.via !== undefined && attached?.resolve === undefined) {
+      return yield* new ConnectionBlockedError({
+        reason: "unsupported",
+        ...translatableDetail(msg("This app cannot reach computers through another one.")),
+      });
+    }
     const endpoint =
       profile.link === undefined
         ? { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl }
-        : yield* (yield* ClientCapabilities.LinkedEndpoints).resolve({
+        : profile.via !== undefined && attached?.resolve !== undefined
+          ? yield* attached.resolve({ via: profile.via, link: profile.link })
+          : yield* (yield* ClientCapabilities.LinkedEndpoints).resolve({
             link: profile.link,
             httpBaseUrl: profile.httpBaseUrl,
             wsBaseUrl: profile.wsBaseUrl,

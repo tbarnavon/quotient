@@ -118,7 +118,6 @@ describe("searchSettings", () => {
       ).map((item) => item.id);
       expect(ids.includes("quotient-github")).toBe(hasQuotientProvider);
       expect(ids.includes("quotient-network")).toBe(hasQuotientProvider);
-      expect(ids.includes("quotient-environments")).toBe(hasQuotientProvider);
       expect(ids.includes("quotient-orchestrator-model")).toBe(hasQuotientProvider);
       expect(ids.includes("quotient-backup-orchestrator")).toBe(hasQuotientProvider);
     }
@@ -171,7 +170,6 @@ describe("searchSettings", () => {
       "quotient-orchestrator-settings",
       "quotient-github",
       "quotient-network",
-      "quotient-environments",
       "source-control-writing-style",
       "t3-connect",
       "hold-webhooks-while-offline",
@@ -229,5 +227,14 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "project")).toBe(true);
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
+  });
+
+  it("finds the Devices section by the words people use for it", () => {
+    for (const query of ["linked environments", "pair phone", "relay", "remote workers"]) {
+      expect(searchSettings(query).map((item) => item.id)).toContain("devices-pairing");
+    }
+    expect(searchSettings("devices").find((item) => item.id === "devices-pairing")).toMatchObject({
+      to: "/settings/access",
+    });
   });
 });
