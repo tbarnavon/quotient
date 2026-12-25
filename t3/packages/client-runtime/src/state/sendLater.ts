@@ -74,9 +74,10 @@ export function threadSendLaterTasks(
   tasks: ReadonlyArray<ScheduledTask>,
   threadId: ThreadId,
 ): ReadonlyArray<ScheduledTask> {
+  // filter() already copies, and Hermes lacks toSorted.
   return tasks
     .filter((task) => task.threadId === threadId && isSendLaterTask(task))
-    .toSorted((a, b) => sendLaterTime(a).localeCompare(sendLaterTime(b)));
+    .sort((a, b) => sendLaterTime(a).localeCompare(sendLaterTime(b)));
 }
 
 export function sendLaterTime(task: Pick<ScheduledTask, "schedule">): string {
