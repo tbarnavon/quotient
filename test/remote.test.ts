@@ -653,7 +653,8 @@ test('images are refused from a peer without consent, when invalid or when too l
   };
   await assert.rejects(startWith(Buffer.from('not an image').toString('base64'), ['image/png']), /not a valid image\/png/);
   await assert.rejects(startWith(image.data, ['image/jpeg']), /not a valid image\/jpeg/);
-  await assert.rejects(startWith(image.data.slice(0, -2) + '==', ['image/png']), /not a valid/);
+  // Bits left over after the last byte: never what an encoder writes, whatever the random bytes.
+  await assert.rejects(startWith(image.data.slice(0, -3) + 'B==', ['image/png']), /not a valid/);
   await assert.rejects(startWith(image.data, ['image/png'], image.data.length + 4), /incomplete/);
   await assert.rejects(startWith(image.data, ['image/png', 'image/png']), /missing or expired/);
   await assert.rejects(startWith('', ['image/png']), /missing or expired/);
