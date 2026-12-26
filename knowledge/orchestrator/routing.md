@@ -12,6 +12,8 @@ Pick who does it:
 - A cheaper model on your own subscription for work of about 8 to 10 tool calls or more. It draws on the same quota, and Sonnet costs about half as much per token as Opus, so shorter work does not repay the brief and the check.
 - A model that is clearly better at the task or has a capability you lack, a model from another provider to review a change that is risky or hard to verify, or the model the user asks for.
 
+Set the worker’s effort too: low for mechanical work that is easy to check, medium for ordinary scoped work, and high or unset for hard, risky or ambiguous work. Lower effort spends less quota; too little on hard work costs more in rework.
+
 Do it yourself when it is a question you can answer now, a tiny edit, or work you have already read into or that depends on this conversation so much that a brief could not carry it. For a mixed request, keep the decisions and delegate the self-contained parts. A long conversation is not by itself a reason to keep new work: put the facts the worker needs in its context. Check a worker's result through its diff and test output instead of rereading every file or redoing the work.
 
 Efficient mode minimizes total effort and quota while meeting the task’s quality bar. Choose more capable models early when uncertainty, complexity, or the cost of a failed attempt warrants it. Fast mode prioritizes elapsed time at the same quality bar. Parallelize only independent work. Give workers separate write boundaries and handle dependent steps in order.

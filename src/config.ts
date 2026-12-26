@@ -88,6 +88,14 @@ export const configSchema = z.object({
     switch_percent: z.number().min(1).max(100).default(90),
     budget_thresholds: z.array(z.number().int().min(1).max(99)).default([50, 80]),
   }).strict().default(() => ({ step_percent: 5, switch_percent: 90, budget_thresholds: [50, 80] })),
+  compaction: z.object({
+    /** Claude and Codex compact near this many context tokens; 0 leaves the CLI's default. */
+    auto_tokens: z.number().int().min(0).max(1_000_000).refine(n => n === 0 || n >= 100_000, 'must be 0 or at least 100000').default(200_000),
+    /** Compacts a large idle Claude chat while its prompt cache is still warm. */
+    idle: z.boolean().default(true),
+    idle_minutes: z.number().int().min(1).max(55).default(50),
+    idle_tokens: z.number().int().min(1000).default(150_000),
+  }).strict().default(() => ({ auto_tokens: 200_000, idle: true, idle_minutes: 50, idle_tokens: 150_000 })),
   // Download-only internet access for sandboxes. Absent means none.
   gateway: z.object({ directory: absolutePath.max(maxDirectory) }).strict().optional(),
   spawner: z.object({

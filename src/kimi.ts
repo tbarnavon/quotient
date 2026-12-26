@@ -21,6 +21,10 @@ const sessionUpdate = z.object({ sessionId: z.string(), update: z.object({
   // A message chunk carries one block; a tool call carries a list.
   toolCallId: z.string().optional(), rawOutput: z.unknown().optional(), content: z.unknown().optional(),
 }) });
+/** Kimi lists the thinking levels of the chosen model; one it does not list is refused. */
+const thinkingOptions = z.object({ configOptions: z.array(z.object({ id: z.string(), options: z.array(z.unknown()).optional() })) });
+const offersThinking = (result: unknown, effort: string): boolean => Boolean(thinkingOptions.safeParse(result).data?.configOptions
+  .some(option => option.id === 'thinking' && option.options?.some(value => (value as { value?: unknown } | null)?.value === effort)));
 const textBlock = z.object({ type: z.literal('text'), text: z.string() });
 const toolContent = z.object({ content: textBlock });
 
@@ -99,6 +103,8 @@ export class KimiProvider implements Provider {
           yield { type: 'session', id };
           request(3, 'session/set_config_option', { sessionId: id, configId: 'model', value: launch.model ?? r.model });
         } else if (message.id === 3) {
+          // Nothing waits for this answer: the level was just listed as offered.
+          if (r.effort && offersThinking(message.result, r.effort)) request(100, 'session/set_config_option', { sessionId: id, configId: 'thinking', value: r.effort });
           request(4, 'session/set_mode', { sessionId: id, modeId: 'default' });
         } else if (message.id === 4) {
           const images = acceptsImages ? r.images ?? [] : [];

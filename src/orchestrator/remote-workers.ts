@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { RemoteRefusal, type RemoteKind, type RemoteReport, type RemoteRun, type RemoteSpec } from '../remote.js';
 import { workerTitle } from '../worker-view.js';
 import type { RunWorker } from '../orchestrator-run.js';
-import type { Event, PromptImage, Provider } from '../types.js';
+import type { Effort, Event, PromptImage, Provider } from '../types.js';
 import { readsImages } from '../images.js';
 import { modelName, type Worker, type RemoteTurn, type TurnImages, type Turn, type Context, type Host } from './types.js';
 import { TurnLog } from './turn-log.js';
@@ -78,11 +78,12 @@ export class RemoteWorkers {
     const id = randomUUID(), label = `${offered.name} · ${peer.name}`, title = workerTitle(args.title, args.task);
     // The marked ID keeps these workers out of the local models' routing record.
     const model: Model = { id: `${offered.id} · ${peer.name}`, name: label, model: offered.id, provider: offered.provider as Model['provider'], relative_cost: 1 };
-    const checkpoint: RunWorker | undefined = t.run ? { id, model: model.id, task: args.task.slice(0, 500), reason: args.reason, status: 'queued', step: 'recon', done: '', next: '', summary: '', changedFiles: [] } : undefined;
+    const effort = args.effort ? { effort: args.effort as Effort } : {};
+    const checkpoint: RunWorker | undefined = t.run ? { id, model: model.id, task: args.task.slice(0, 500), reason: args.reason, ...effort, status: 'queued', step: 'recon', done: '', next: '', summary: '', changedFiles: [] } : undefined;
     if (checkpoint && t.run) { t.run.workers.push(checkpoint); this.log.saveRun(t); }
     t.delegations++;
-    const w: Worker = { model, ...(checkpoint ? { checkpoint } : {}), ...(args.reason ? { reason: args.reason } : {}), snapshot: { id, model: offered.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [] }, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: args.task_type, budgetThreshold: 0,
-      remote: { address: peer.address, environment: peer.name, start: { task: id, project: args.project, model: offered.id, title, brief: brief(t.original, args.task, args.context) + (unsent ? `\n\n[Quotient: ${unsent} Do not guess their content.]` : ''),
+    const w: Worker = { model, ...(checkpoint ? { checkpoint } : {}), ...(args.reason ? { reason: args.reason } : {}), snapshot: { id, model: offered.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...effort }, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: args.task_type, budgetThreshold: 0,
+      remote: { address: peer.address, environment: peer.name, start: { task: id, project: args.project, model: offered.id, title, ...effort, brief: brief(t.original, args.task, args.context) + (unsent ? `\n\n[Quotient: ${unsent} Do not guess their content.]` : ''),
         ...(sent.length ? { images: sent.map(image => image.mimeType) } : {}), ...(offer.images && omitted ? { omitted } : {}) }, images: sent, sent: { pieces: 0 }, started: false, revision: 0, tokens: 0, messageImages: Boolean(offer.messageImages), vision: offered.vision !== false },
       given: { images: [...images], omitted } };
     t.workers.set(id, w);
@@ -193,7 +194,7 @@ export class RemoteWorkers {
     const chat = await this.host.createChat(spec.project ?? undefined, model.id, undefined, false);
     // close() has already stopped the running turns, so a new one would outlive it.
     if (this.host.closing) throw new HttpError(503, 'This environment is shutting down');
-    const state: RemoteTurn = { queue: [], started: false, snapshot: { id: randomUUID(), model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [] } };
+    const state: RemoteTurn = { queue: [], started: false, snapshot: { id: randomUUID(), model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...(spec.effort ? { effort: spec.effort } : {}) } };
     let controller = new AbortController(), running = false, messages = 0;
     const drive = (prompt: string, attached?: TurnImages) => {
       running = true; controller = new AbortController();

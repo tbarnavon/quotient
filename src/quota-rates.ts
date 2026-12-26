@@ -1,4 +1,5 @@
 import type { Store } from './store.js';
+import { tokenWeights } from './token-weights.js';
 import { usageBaselines } from './usage-data.js';
 
 /**
@@ -13,9 +14,6 @@ export type QuotaRate = {
   tokens: number; cacheReadShare: number; intervals: number; percentObserved: number;
   confidence: 'low' | 'medium' | 'high';
 };
-
-// An assumption, not a measurement: list-price ratios between token kinds, relative to input.
-const weights = { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 };
 
 const minute = 60_000;
 const snapshotReach = 10 * minute;
@@ -90,6 +88,8 @@ function busyIntervals(store: Store, from: number, to: number) {
   for (const c of calls) {
     const raw = c.input + c.output + c.cacheRead + c.cacheWrite;
     const unknown = Boolean(c.estimated) || raw === 0;
+    // An assumption, not a measurement: the model’s list-price ratios say what each kind of token weighs.
+    const weights = tokenWeights(c.model);
     const weighted = c.input * weights.input + c.output * weights.output
       + c.cacheRead * weights.cacheRead + c.cacheWrite * weights.cacheWrite;
     add(c.cli, c.account, { start: c.ts - c.duration_ms, end: c.ts, unknown,

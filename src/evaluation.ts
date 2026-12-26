@@ -129,7 +129,7 @@ export async function evaluate(engine: Orchestrator, raw: unknown, signal: Abort
       if (tokens >= input.max_tokens) { status = 'budget_exhausted'; break runs; }
       const chat = await engine.createChat(undefined, model), began = Date.now();
       const sample: Sample = { runId, ts: began, caseId: entry.id, size: entry.size, mode, model, worker: input.worker, routingFingerprint: engine.evaluationRoutingFingerprint(model, input.worker, mode), chatId: chat.id, status: 'error', quality: 'not_run', tokens: 0, measuredTokens: 0, estimatedTokens: 0, fullyMeasured: true, parentTokens: 0, workerTokens: 0, delegations: 0, escalations: 0, duration_ms: 0, quotaBefore: engine.store.quotas(), quotaAfter: [], accounts: {} };
-      // Budget units, where cache reads count a tenth, as in the turn's own limit.
+      // Budget units, where cache reads count at the model's rate, as in the turn's own limit.
       let observed = 0, reported = 0;
       const budget = { parent: 0, worker: 0 };
       const sink = (event: Event) => {
@@ -137,7 +137,7 @@ export async function evaluate(engine: Orchestrator, raw: unknown, signal: Abort
         if (event.type === 'worker_done' && String(event.status).startsWith('escalated')) sample.escalations++;
         if (event.type === 'call_usage') {
           const usage = totalUsage(event.usage as Usage);
-          const units = budgetUsage(event.usage as Usage);
+          const units = budgetUsage(event.usage as Usage, event.model as string | undefined);
           reported += units;
           budget[event.role === 'orchestrator' ? 'parent' : 'worker'] += units;
           if (event.actual) sample.measuredTokens += usage;

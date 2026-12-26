@@ -16,6 +16,7 @@ import { QuotaRouting } from './quota-room.js';
 import { ModelCalls } from './model-call.js';
 import { RemoteWorkers } from './remote-workers.js';
 import { Handoff } from './handoff.js';
+import { IdleCompaction } from './idle-compaction.js';
 import { pendingSummary } from './chat-record.js';
 
 const researchPerItem = { tokens: 60_000, toolCalls: 15, ms: 5 * 60_000 };
@@ -24,7 +25,7 @@ export class TurnRunner {
   constructor(private readonly config: Config, private readonly store: Store, private readonly providers: Record<string, Provider>,
     private readonly sandbox: Sandbox, private readonly turns: Map<string, Turn>, private readonly notes: Map<string, QuotaNotes>,
     private readonly log: TurnLog, private readonly approvals: Approvals, private readonly runtimes: Runtimes, private readonly models: ModelCatalog,
-    private readonly quota: QuotaRouting, private readonly calls: ModelCalls, private readonly remotes: RemoteWorkers, private readonly handovers: Handoff, private readonly host: Host) {}
+    private readonly quota: QuotaRouting, private readonly calls: ModelCalls, private readonly remotes: RemoteWorkers, private readonly handovers: Handoff, private readonly idle: IdleCompaction, private readonly host: Host) {}
   async run(chatId: string, prompt: string, sink: (event: Event) => void, signal?: AbortSignal, taskType: TaskType = 'general', operation?: GenerationOperation, evaluation?: EvaluationTurn, resume = false, research?: ResearchTurn, attached: TurnImages = { images: [], omitted: 0 }, remote?: RemoteTurn, excerpt?: string): Promise<string> {
     const chat = this.store.chat(chatId);
     if (!chat) throw new HttpError(404, 'Unknown chat');
@@ -76,6 +77,8 @@ export class TurnRunner {
       t.budget.timeout_ms = Math.max(t.budget.timeout_ms, researchPerItem.ms * items);
     }
     this.turns.set(chatId, t);
+    // A new message always goes to the original session, never waits for a compaction.
+    this.idle.cancel(chatId);
     // Refresh login checks in the background so the routing catalog can leave out logged-out CLIs.
     for (const provider of Object.keys(this.providers) as Model['provider'][]) void this.models.loggedIn(provider);
     const idle = this.runtimes.idleTimers.get(chatId); if (idle) clearTimeout(idle); this.runtimes.idleTimers.delete(chatId);
@@ -147,6 +150,7 @@ export class TurnRunner {
       // A resumed run goes on with its own list; a new request starts with a new one.
       if (checkpoint && lastTasks) t.tasks = lastTasks;
       if (lastTasks) request += carriedTasks(lastTasks);
+      if (tracked && chat.session_id) request += this.idle.note(chatId, chat.session_id);
       const accounts = orchestratorMode && !operation && !evaluation && !research && !remote ? this.quota.accountPreference(t) : undefined;
       if (accounts) request += `\n\n[Quotient: ${accounts}]`;
       let coordinator = selected;
@@ -225,6 +229,7 @@ export class TurnRunner {
         t.sink({ type: 'orchestrator_run', activity: orchestratorRunActivity(t.run) });
       } else this.store.finishPrompt(t.id, t.status);
       this.turns.delete(chatId);
+      if (tracked && !remote) this.idle.schedule(t);
       if (chat.model === orchestratorSelection && !operation && !evaluation && !research) this.log.emit(t, { type: 'orchestrator_summary', promptId: t.id, summary: this.summary(t, t.failover?.used ? t.failover.backup : selected) });
       this.log.emit(t, { type: 'done', status: t.status, tokens: t.tokens, delegations: t.delegations, budget: t.budget });
     }
@@ -281,7 +286,7 @@ export class TurnRunner {
   continuation(attempts: OrchestratorRun[]): string {
     const workers = attempts.flatMap(run => run.workers).sort((a, b) => Number(b.status === 'ok') - Number(a.status === 'ok'))
       .slice(0, 16).map(worker => ({
-        model: worker.model, task: worker.task.slice(0, 300), status: worker.status, done: worker.done.slice(0, 400),
+        model: worker.model, effort: worker.effort, task: worker.task.slice(0, 300), status: worker.status, done: worker.done.slice(0, 400),
         summary: worker.summary.slice(-1200), next: worker.next.slice(0, 400), changedFiles: worker.changedFiles.slice(-8),
         error: worker.error?.slice(0, 300),
         needsReview: Boolean(worker.pendingEffect || worker.needsReview),

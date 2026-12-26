@@ -3,7 +3,7 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export type QueryResult = { rows: Record<string, unknown>[]; truncated: boolean };
-const tables = new Set(['calls', 'conversations', 'quota_snapshots']);
+const tables = new Set(['calls', 'conversations', 'quota_snapshots', 'tool_results']);
 const promptColumns = new Set(['id', 'chat_id', 'ts', 'total_tokens', 'status', 'task_type']);
 const functions = new Set(['count', 'sum', 'avg', 'min', 'max', 'total', 'round', 'coalesce', 'nullif', 'ifnull', 'abs', 'lower', 'upper', 'length', 'substr', 'substring', 'date', 'time', 'datetime', 'julianday', 'strftime', 'unixepoch']);
 

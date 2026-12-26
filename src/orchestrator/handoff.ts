@@ -94,12 +94,12 @@ export class Handoff {
     try {
       const uid = this.store.sessionIdentity(identity, t.chat.workspace, model.provider, model.account);
       // The same instructions and tool list as the session's last call, so its cache still counts.
-      const instructions = await this.calls.guidance(t, model, 'orchestrator');
+      const { system: instructions, fresh } = this.calls.instructionPlan(model.provider, await this.calls.guidance(t, model, 'orchestrator'), sessionId);
       id = this.store.conversation(t.id, model.provider, model.model, 'handoff', model.account, t.taskType, model.id);
       const combined = AbortSignal.any([signal, AbortSignal.timeout(summaryMs)]);
       const context: Context = { id, uid, turn: t, provider: model.provider, nativeFiles: provider.capabilities.nativeFiles, model, role: 'orchestrator', signal: combined, busy: false, failures: new Map(), toolUse: newToolUse(), summaryOnly: true };
       this.contexts.set(token, context);
-      for await (const event of provider.run({ model: model.model, prompt, instructions, cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId, mcpUrl: this.host.toolUrl, mcpToken: token, toolNames: this.allowed(context), role: 'orchestrator', signal: combined })) {
+      for await (const event of provider.run({ model: model.model, prompt, instructions, ...(fresh ? { freshPrompt: true } : {}), cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId, mcpUrl: this.host.toolUrl, mcpToken: token, toolNames: this.allowed(context), role: 'orchestrator', signal: combined })) {
         t.silence?.refresh();
         if (event.type === 'text') output += event.text;
         if (event.type === 'session') session = event.id;
@@ -122,12 +122,12 @@ export class Handoff {
       if (id) {
         if (!measured) usage = { input: Math.ceil(prompt.length / 4), output: Math.ceil(output.length / 4), cacheRead: 0, cacheWrite: 0, estimated: true };
         this.store.finishConversation(id, failed ? 'error' : 'ok', session, usage, Date.now() - started, measured, credits);
-        this.budgets.account(t, budgetUsage(usage));
+        this.budgets.account(t, budgetUsage(usage, model.model));
         const total = usage.estimated ? t.estimatedUsage : t.measuredUsage;
         for (const key of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) total[key] += usage[key];
         const route = t.routeUsage.get('handoff') ?? { tokens: 0, estimatedTokens: 0 };
         t.routeUsage.set('handoff', { tokens: route.tokens + totalUsage(usage), estimatedTokens: route.estimatedTokens + (usage.estimated ? totalUsage(usage) : 0) });
-        this.log.emit(t, { type: 'call_usage', conversationId: id, role: 'handoff', usage, actual: measured && !usage.estimated });
+        this.log.emit(t, { type: 'call_usage', conversationId: id, role: 'handoff', model: model.model, usage, actual: measured && !usage.estimated });
       }
     }
     return !failed && output.trim() ? output.trim() : undefined;

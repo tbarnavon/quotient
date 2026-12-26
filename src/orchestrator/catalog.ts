@@ -379,7 +379,7 @@ export class ModelCatalog {
       features: { handoff_excerpt: true } };
   }
   forPrompt(t: Pick<Turn, 'orchestratorMode' | 'research' | 'operation' | 'evaluation'> & { chat: Pick<Chat, 'workspace_kind'> & Partial<Pick<Chat, 'workspace' | 'id'>> }, role: 'orchestrator' | 'worker'): (Model & {
-    credit_multiplier?: number; free?: boolean; cheat_sheet?: PromptCheatSheet;
+    credit_multiplier?: number; free?: boolean; cheat_sheet?: PromptCheatSheet; /** The entry of the same model that carries the cheat sheet. */ cheat_sheet_of?: string;
     relative_cost_basis?: 'configured' | 'measured' | NonNullable<EvaluationCostFactor['basis']>; relative_cost_cases?: number;
   })[] {
     const blocked = this.cheatSheet.blocked();
@@ -399,13 +399,17 @@ export class ModelCatalog {
       ? this.store.chatEvaluationCosts(t.chat.id, // An evaluation result wins over what ordinary tasks show.
         () => new Map([...taskCostFactors(this.store, this.config.models), ...this.cheatSheet.evaluationCostFactors(this.config.models)]))
       : undefined;
+    // Accounts of one model share its cheat sheet, so only the first entry carries it.
+    const sent = new Map<string, string>();
     return models.map(model => {
       const cost = factors && this.routingCost(model, factors);
-      const cheatSheet: PromptCheatSheet | undefined = context.get(modelKeyString(modelKeyOf(model)));
+      const key = modelKeyString(modelKeyOf(model)), first = sent.get(key);
+      const cheatSheet: PromptCheatSheet | undefined = context.get(key);
+      if (cheatSheet && !first) sent.set(key, model.id);
       return {
         ...model,
         ...(cost ? { relative_cost: cost.value, relative_cost_basis: cost.basis, relative_cost_cases: cost.cases } : {}),
-        ...(cheatSheet ? { cheat_sheet: cheatSheet } : {}),
+        ...(cheatSheet ? first ? { cheat_sheet_of: first } : { cheat_sheet: cheatSheet } : {}),
       };
     });
   }

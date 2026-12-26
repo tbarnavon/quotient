@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { Config } from './config.js';
 import { authorized, body, failure, HttpError, json, post, postTool } from './http.js';
 import { killGroup } from './process.js';
+import { boundedOutput, captureBytes } from './output.js';
 import { gatewayControl, type GatewayControl } from './gateway.js';
 import type { NetworkPolicy } from './network-rules.js';
 
@@ -47,21 +48,17 @@ export type DockerRunner = (args: string[], timeout: number, signal?: AbortSigna
 export const dockerRun: DockerRunner = async (args, timeout, signal) => {
   signal?.throwIfAborted();
   const child = spawn('docker', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  let stdout = '', stderr = '', bytes = 0, truncated = false, timedOut = false;
-  const append = (data: Buffer, error: boolean) => {
-    const left = Math.max(0, 256 * 1024 - bytes);
-    bytes += data.length;
-    if (bytes > 256 * 1024) truncated = true;
-    if (error) stderr += data.subarray(0, left).toString(); else stdout += data.subarray(0, left).toString();
-  };
-  child.stdout.on('data', d => append(d, false)); child.stderr.on('data', d => append(d, true));
+  // The core decides what a model sees; here only memory is bounded.
+  const stdout = boundedOutput(), stderr = boundedOutput();
+  let timedOut = false;
+  child.stdout.on('data', d => stdout.push(d)); child.stderr.on('data', d => stderr.push(d));
   const stop = () => killGroup(child.pid, 'SIGKILL');
   const timer = setTimeout(() => { timedOut = true; stop(); }, timeout);
   signal?.addEventListener('abort', stop, { once: true });
   try {
     return await new Promise<CommandResult>((resolve, reject) => {
       child.on('error', reject);
-      child.on('close', exitCode => resolve({ stdout, stderr, exitCode, timedOut, truncated }));
+      child.on('close', exitCode => resolve({ stdout: stdout.text(), stderr: stderr.text(), exitCode, timedOut, truncated: stdout.dropped() || stderr.dropped() }));
     });
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
 };
@@ -443,17 +440,18 @@ export interface Sandbox {
 export class SpawnerClient implements Sandbox {
   constructor(private url: string, private token: string) {}
   /** A stopped command holds its sandbox until cleanup ends. The refused request had no effect, so wait and repeat it. */
-  private async send<T>(request: object, signal?: AbortSignal): Promise<T> {
+  private async send<T>(request: object, signal?: AbortSignal, maxBytes?: number): Promise<T> {
     for (const deadline = Date.now() + 75000; ; await delay(250, undefined, { signal })) {
       // Not post: fetch gives up after 5 minutes without response headers, and a command may run longer.
-      try { return await postTool(this.url, this.token, request, signal) as T; }
+      try { return await postTool(this.url, this.token, request, signal, maxBytes) as T; }
       catch (error) {
         if (!(error instanceof HttpError && error.status === 409 && error.message.includes('Sandbox operation already running')) || Date.now() > deadline) throw error;
       }
     }
   }
   async create(id: string, path: string, owner: SandboxOwner, signal?: AbortSignal): Promise<void> { await this.send({ action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid, ...(owner.resources ? { resources: owner.resources } : {}) }, signal); }
-  exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return this.send({ action: 'exec', id, command, timeout_ms: timeout }, signal); }
+  // Two captured streams can grow six times in JSON.
+  exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return this.send({ action: 'exec', id, command, timeout_ms: timeout }, signal, 13 * captureBytes); }
   packages(path: string, signal?: AbortSignal): Promise<PackageStatus> { return post(this.url, this.token, { action: 'packages', workspace: path }, signal); }
   install(path: string, packages: string[], signal?: AbortSignal): Promise<InstallResult> { return post(this.url, this.token, { action: 'install', workspace: path, packages, wait_ms: 120000 }, signal); }
   network(policy?: NetworkPolicy, signal?: AbortSignal): Promise<{ available: boolean }> { return post(this.url, this.token, { action: 'network', ...(policy ? { policy } : {}) }, signal ?? AbortSignal.timeout(20000)); }

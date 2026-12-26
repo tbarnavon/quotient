@@ -23,6 +23,17 @@ export function sessionEnv(home: string): NodeJS.ProcessEnv {
   };
 }
 
+/** Claude compacts about this far below the window it is given (400k compacts near 367k, 1M near 967k). */
+const compactMargin = 33_000;
+/** What a Claude run adds to the session environment. Claude caps the window at the model's own, so small models are safe. */
+export function claudeRunEnv(r: Pick<RunRequest, 'cacheTtl' | 'role'>, autoCompactTokens: number): NodeJS.ProcessEnv {
+  return {
+    ...(autoCompactTokens ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(autoCompactTokens + compactMargin) } : {}),
+    // The orchestrator waits for workers far longer than five minutes.
+    ...(r.cacheTtl === '5m' && r.role !== 'orchestrator' ? { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' } : {}),
+  };
+}
+
 export function sessionIdentity(identity: string, provider: string, account?: string): string {
   if (provider === 'claude' && !account) return identity;
   const hex = createHash('sha256').update(JSON.stringify([identity, provider, account ?? 'default'])).digest('hex').slice(0, 32);
@@ -188,7 +199,7 @@ export class LinuxSessions implements SessionRuntime {
     if (claude) await this.logins?.fresh(credentialHome);
     for (const name of loginFiles) await copyLoginFile(home, credentialHome, name, uid, claude);
     if (claude) await syncClaudeLogin(home, credentialHome, uid);
-    const env = sessionEnv(home);
+    const env = { ...sessionEnv(home), ...(claude ? claudeRunEnv(r, this.config.compaction.auto_tokens) : {}) };
     let cwd = path;
     if (!claude) {
       cwd = join(root, `${uid}.cwd`);
@@ -219,7 +230,7 @@ export class LinuxSessions implements SessionRuntime {
     }
     const helper = codex ? await codexHelper(executable) : undefined;
     const launcherArgs = [String(uid), String(this.config.spawner.gid), cwd, home];
-    const providerArgs = args({ ...r, cwd, isolatedHome: home, imagePaths });
+    const providerArgs = args({ ...r, cwd, isolatedHome: home, imagePaths, autoCompactTokens: this.config.compaction.auto_tokens });
     return { command: this.config.sessions.launcher, args: [...launcherArgs, ...(nodeCli
       ? ['--node-cli', executable, nodeCli.root, '--permission', '--allow-fs-read=*', `--allow-fs-write=${home}`, nodeCli.entry]
       : helper ? ['--with-helper', executable, helper] : [codex ? '--single-executable' : '--', executable]), ...providerArgs], env, home, cwd, model: kimi?.model,

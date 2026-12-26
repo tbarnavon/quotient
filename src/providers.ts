@@ -80,7 +80,8 @@ export function claudeEvents(e: Json, execCalls = new Set<unknown>()): ProviderE
     if (e.message?.usage) events.push({ type: 'usage', usage: parseUsage(e.message.usage), scope: 'request' });
     return events;
   }
-  if (e.type === 'user') return (e.message?.content ?? []).filter((b: Json) => b.type === 'tool_result').map((b: Json) => toolResult(b.tool_use_id, Boolean(b.is_error), b.content, execCalls.has(b.tool_use_id)));
+  // Claude's own messages, such as a compaction summary, may hold plain text.
+  if (e.type === 'user') return (Array.isArray(e.message?.content) ? e.message.content : []).filter((b: Json) => b.type === 'tool_result').map((b: Json) => toolResult(b.tool_use_id, Boolean(b.is_error), b.content, execCalls.has(b.tool_use_id)));
   if (e.type === 'rate_limit_event') {
     const q = e.rate_limit_info ?? {};
     const result: ProviderEvent[] = [{ type: 'quota', quota: quotaEvent(q.rateLimitType ?? 'unknown', q) }];
@@ -94,7 +95,9 @@ export function claudeEvents(e: Json, execCalls = new Set<unknown>()): ProviderE
       const message = Array.isArray(e.errors) ? e.errors.join('; ') : String(e.errors ?? e.result ?? e.subtype ?? 'Provider failed');
       result.push({ type: 'error', message, ...providerLimit(message, e) });
     }
-    result.push({ type: 'done' });
+    const models = Object.values(e.modelUsage ?? {}) as Json[];
+    const sum = (key: string) => models.reduce((total, model) => total + tokens(model?.[key]), 0);
+    result.push({ type: 'done', ...(models.length ? { totals: { input: sum('inputTokens'), output: sum('outputTokens'), cacheRead: sum('cacheReadInputTokens'), cacheWrite: sum('cacheCreationInputTokens'), estimated: false } } : {}) });
     return result;
   }
   return [];
@@ -130,6 +133,15 @@ export function userMessage(r: RunRequest): string {
   const images = (r.images ?? []).map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mimeType, data: image.data } }));
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: r.prompt }, ...images] } })}\n`;
 }
+/** The summary a compaction puts in place of the conversation, which the stream reports as a message of Claude's own. */
+export function compactSummary(e: Json): string | undefined {
+  if (e.type !== 'user' || !(e.isSynthetic || e.isCompactSummary)) return undefined;
+  const content = e.message?.content;
+  const text = (typeof content === 'string' ? content : Array.isArray(content) ? content.map((part: Json) => part?.type === 'text' ? part.text : '').join('\n') : '').trim();
+  return text && !text.startsWith('<local-command') ? text : undefined;
+}
+/** Older models without an effort level; the flag is left out for them. */
+const noEffort = /claude-3|haiku-4|sonnet-4(?!-6)|opus-4(?!-[6-9])/;
 export function claudeArgs(r: RunRequest): string[] {
   const mcp = JSON.stringify({ mcpServers: { quotient: { timeout: cliToolMs, command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role, ...(r.toolNames ? { QUOTIENT_MCP_TOOLS: r.toolNames.join(',') } : {}) } } } });
   if (!r.isolatedHome) throw new Error('Native file tools require an isolated CLI session');
@@ -138,13 +150,19 @@ export function claudeArgs(r: RunRequest): string[] {
   const connection = Buffer.from(JSON.stringify({ url: new URL('/native-tools', r.mcpUrl).href, token: r.mcpToken })).toString('base64');
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const hook = (phase: string) => ({ matcher: 'Read|Write|Edit|Glob|Grep|NotebookEdit', hooks: [{ type: 'command', command: [process.execPath, fileURLToPath(new URL('./native-hook.js', import.meta.url)), connection, phase].map(quote).join(' '), timeout: cliToolMs / 1000 }] });
+  // A compaction must change nothing: every tool is refused, while the model still sees the same ones.
+  const refuse = { matcher: '', hooks: [{ type: 'command', command: "echo 'Tools are disabled while compacting' >&2; exit 2" }] };
+  const hooks = r.compact ? { PreToolUse: [refuse] } : { PreToolUse: [hook('before')], PostToolUse: [hook('after')], PostToolUseFailure: [hook('after')] };
   return ['-p', ...(r.images?.length ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--verbose', '--model', r.model,
     '--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--tools', `${files},${web}`, '--disallowedTools', 'Bash,PowerShell,Agent,Task,Skill',
-    '--strict-mcp-config', '--mcp-config', mcp, '--allowedTools', `${files},${web},mcp__quotient__*`,
-    '--setting-sources', '', '--settings', JSON.stringify({ hooks: { PreToolUse: [hook('before')], PostToolUse: [hook('after')], PostToolUseFailure: [hook('after')] }, permissions: { deny: ['Read(//sessions/**)', 'Read(//home/**)', 'Read(//data/**)', 'Read(//github/**)', 'Read(**/.credentials.json)', 'Write(**/.credentials.json)', 'Edit(**/.credentials.json)'] } }),
-    '--disable-slash-commands', '--no-chrome', '--system-prompt-snapshot', 'off', '--append-system-prompt', r.instructions,
-    ...(r.sessionId ? ['--resume', r.sessionId] : [])];
+    '--strict-mcp-config', '--mcp-config', mcp, ...(r.compact ? [] : ['--allowedTools', `${files},${web},mcp__quotient__*`]),
+    '--setting-sources', '', '--settings', JSON.stringify({ hooks, permissions: { deny: ['Read(//sessions/**)', 'Read(//home/**)', 'Read(//data/**)', 'Read(//github/**)', 'Read(**/.credentials.json)', 'Write(**/.credentials.json)', 'Edit(**/.credentials.json)'] } }),
+    // /compact is a slash command.
+    ...(r.compact ? [] : ['--disable-slash-commands']), '--no-chrome', '--system-prompt-snapshot', r.freshPrompt ? 'off' : 'on', '--append-system-prompt', r.instructions,
+    ...(r.effort && !noEffort.test(r.model) ? ['--effort', r.effort] : []),
+    // The fork leaves the original session as it is until the summary is accepted.
+    ...(r.sessionId ? ['--resume', r.sessionId, ...(r.compact ? ['--fork-session'] : [])] : [])];
 }
 export function codexArgs(r: RunRequest): string[] {
   if (!r.isolatedHome) throw new Error('Codex requires an isolated CLI session');
@@ -158,6 +176,9 @@ export function codexArgs(r: RunRequest): string[] {
     `features.image_generation=${Boolean(r.generateImage)}`, `web_search="${r.generateImage ? 'disabled' : 'live'}"`,
     'approval_policy="never"', 'sandbox_mode="read-only"',
     'forced_login_method="chatgpt"', 'cli_auth_credentials_store="file"', 'check_for_update_on_startup=false',
+    // Codex itself caps this at 90% of the model's window.
+    ...(r.autoCompactTokens ? [`model_auto_compact_token_limit=${r.autoCompactTokens}`] : []),
+    ...(r.effort ? [`model_reasoning_effort="${r.effort}"`] : []),
     ...(r.generateImage ? [] : [`mcp_servers.quotient.url=${JSON.stringify(new URL('/codex-tools', r.mcpUrl).href)}`,
     'mcp_servers.quotient.bearer_token_env_var="QUOTIENT_MCP_TOKEN"',
     'mcp_servers.quotient.required=true', `mcp_servers.quotient.tool_timeout_sec=${cliToolMs / 1000}`,
@@ -198,10 +219,14 @@ export class CliProvider implements Provider {
       // A check that failed is asked again by the next run.
     }, () => { this.threadTotals = undefined; return false; });
   }
+  async version(): Promise<string | undefined> {
+    return await capture(this.command, ['--version'], 10000, providerEnv()).then(out => /\d+\.\d+\.\d+/.exec(out)?.[0], () => undefined);
+  }
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
     if (!this.sessions) { yield { type: 'error', message: 'Isolated CLI session runtime unavailable; no same-user fallback', unavailable: 'launch' }; return; }
-    const prompt = this.name === 'claude' ? (r.images?.length ? userMessage(r) : r.prompt) : `${r.instructions}\n\n${r.prompt}`;
+    const prompt = this.name === 'claude' ? (r.compact ? `/compact ${r.prompt}` : r.images?.length ? userMessage(r) : r.prompt) : `${r.instructions}\n\n${r.prompt}`;
     let done = false;
+    let boundary = false, summarised = false;
     let claudeResultFailed = false;
     let codexTurnFailed = false;
     let accounted = emptyUsage();
@@ -217,6 +242,11 @@ export class CliProvider implements Provider {
         try { parsed = JSON.parse(line); } catch { throw new Error('Provider emitted invalid JSON'); }
         const event = assistantBlock(parsed, messages);
         if (!event) continue;
+        if (r.compact) {
+          if (event.type === 'system' && event.subtype === 'compact_boundary') boundary = true;
+          const summary = boundary && !summarised ? compactSummary(event) : undefined;
+          if (summary) { summarised = true; yield { type: 'summary', text: summary }; }
+        }
         for (const normalized of (this.name === 'claude' ? claudeEvents(event, execCalls) : codexEvents(event))) {
           if (normalized.type === 'usage' && this.name === 'claude') {
             const u = normalized.usage;

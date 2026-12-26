@@ -1,0 +1,93 @@
+# Cache and compaction
+
+[← Output rules](output-rules.md) · [Index](../../README.md) · [CLI settings →](cli-settings.md)
+
+---
+
+Checked 2026-12-26 for Claude Code 2.1.354 and Codex 0.174.0, the versions in the Dockerfile.
+
+## Prices
+
+Relative to the model's input price ([source](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)):
+
+| Model | Cache read | 5-minute write | 1-hour write |
+|---|---|---|---|
+| Opus 5.6, Opus 5.5, Sonnet 5.6 | 0.05× | 1.25× | 2× |
+| Haiku 5.5 | 0.1× | 1.25× | 2× |
+
+Rebuilding a context once costs as much as reading it 25–40 times.
+
+## What keeps and what breaks the cache
+
+From the [Claude Code docs](https://code.claude.com/docs/en/prompt-caching). The cache matches from the start of the request, so a change invalidates everything after it.
+
+| Breaks it | Keeps it |
+|---|---|
+| Another model | Anything added at the end |
+| Adding or removing a loaded tool | Editing files already read |
+| A changed system prompt, with the snapshot off | Another effort level, on 5.5 and later models with a subscription |
+| Compaction (conversation part only) | |
+| A pause longer than the cache lifetime | |
+
+- `-p` runs count as the main conversation. On a subscription, within plan limits, they get **one hour**. Beyond plan limits they get five minutes.
+- `usage.cache_creation` shows which lifetime was used: `ephemeral_1h_input_tokens` or `ephemeral_5m_input_tokens`.
+
+**System prompt snapshot.** By default a resumed session keeps its first system prompt until compaction. Quotient passes `--system-prompt-snapshot off`, so changed notes, guides or limits apply at once and rebuild the cache. Turning it on saves those rebuilds but delays such changes.
+
+**Five-minute cache for workers.** Writes cost 1.25× instead of 2×. One pause over five minutes, such as a long build, rewrites the whole context and can cancel the gain. The orchestrator waits up to 50 minutes, so it must keep one hour.
+
+## Compacting idle chats
+
+The largest avoidable cost found: resuming after an hour rewrites about 247k tokens.
+
+**Plan to test**
+
+1. About 50 minutes after a turn, if the context is above about 150k tokens and nothing is running, resume the session once with the usual flags and send `/compact` with instructions.
+2. Check that the result is a real summary. Otherwise go back to the original session.
+3. Optionally add a note of up to 4 KB with open tasks, decisions, files and checks, as deja-vu does.
+
+**Estimate, in weighted tokens, for a 247k context**
+
+| | Cost |
+|---|---|
+| Cold resume | about 494k |
+| Warm compaction | about 42k |
+| Resume with an assumed 40k compacted context | about 80k |
+
+- That is about 75% less per cold resume, or up to 10–15% of orchestrator cost.
+- If the user never returns, 42k is wasted. It pays off when more than about 1 in 10 idle chats are resumed.
+- Part of the 247k is new content, so the real saving will be lower.
+
+**What is known**
+
+| Point | Source |
+|---|---|
+| `/compact` works through `claude -p --resume` | [Issue with steps](https://github.com/anthropics/claude-code/issues/96261) |
+| `--disable-slash-commands`, which Quotient passes, blocks it: "isn't available in this environment" | [Issue 101927](https://github.com/anthropics/claude-code/issues/101927), seen on 2.1.299 |
+| Claude Code's own idle compaction does not cover `-p` runs | [Settings](https://code.claude.com/docs/en/settings-reference) |
+| Kept: system prompt, `CLAUDE.md`, a summary, paths of up to five recently changed files | [Context window](https://code.claude.com/docs/en/context-window) |
+| Warm, the summary request reads the cache. Cold, it reprocesses everything | [Prompt caching](https://code.claude.com/docs/en/prompt-caching) |
+
+**Bugs to guard against**
+
+- Sonnet 5 sometimes [treats the compaction request as an injection](https://github.com/anthropics/claude-code/issues/96261) and stores an unrelated answer as the summary. The history is lost.
+- From 2.1.355, compaction can [stall for hours](https://github.com/anthropics/claude-code/issues/120240). The reporter saw no stall on 2.1.354.
+
+**Not confirmed**
+
+- Whether dropping `--disable-slash-commands` for that one run keeps the cache warm. Check `cache_read_input_tokens` on one test chat.
+- Whether instructions after `/compact` work with `-p`.
+- How to return safely to the original session. Working on a forked copy may help.
+
+**Other triggers:** a smaller automatic window ([settings](cli-settings.md#claude-code)), or compactly's method, where a small model decides that a new task has started. The second needs an extra model call.
+
+## Codex
+
+- `codex exec` has [no compact command](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/cli.rs).
+- `model_auto_compact_token_limit` is [at most 90% of the window](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/protocol/src/openai_models.rs), which is also the default.
+- `model_post_turn_compact_threshold_percent` compacts after the final answer. It is [off by default](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/config/src/config_toml.rs). It adds time to the turn and may compact sessions nobody resumes.
+- Local compaction keeps a summary and up to 20k tokens of recent user messages ([source](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/compact.rs)).
+
+---
+
+[← Output rules](output-rules.md) · [Index](../../README.md) · [CLI settings →](cli-settings.md)

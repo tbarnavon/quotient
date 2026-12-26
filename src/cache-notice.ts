@@ -28,7 +28,8 @@ export class CacheWatch {
 
   /** `resumed` is the session the call continues; a new session has no cache to lose. */
   constructor(saved: CacheState | undefined, private readonly resumed: string | undefined,
-    private readonly call: { provider: string; model: string; instructions: string; tools: string }, private readonly save: (state: CacheState) => void) {
+    /** `instructions` is the system prompt passed; `kept` says the session goes on with its recorded one instead. */
+    private readonly call: { provider: string; model: string; instructions: string; tools: string; kept?: boolean }, private readonly save: (state: CacheState) => void) {
     if (saved && saved.session === resumed) this.previous = saved;
     this.session = resumed;
   }
@@ -76,7 +77,7 @@ export class CacheWatch {
     const causes = [
       ...(previous.model !== this.call.model ? ['the model changed'] : []),
       // Codex and Kimi get the instructions as part of each message, so a change leaves the cache alone.
-      ...(['claude', 'qoder'].includes(this.call.provider) && previous.instructions !== this.call.instructions ? ['Quotient’s instructions to the model changed'] : []),
+      ...(['claude', 'qoder'].includes(this.call.provider) && !this.call.kept && previous.instructions !== this.call.instructions ? ['Quotient’s instructions to the model changed'] : []),
       ...(previous.tools !== this.call.tools ? ['the list of tools changed'] : []),
       ...(this.call.provider === 'claude' && this.started - previous.at > claudeCacheMs ? ['more than an hour passed since the last message'] : []),
     ];

@@ -45,7 +45,7 @@ export async function post<T>(url: string, token: string, value: unknown, signal
   return JSON.parse(text) as T;
 }
 /** Calls an endpoint that may take hours, such as a tool waiting for the user. fetch gives up after 5 minutes without response headers. */
-export async function postTool(url: string, token: string, value: unknown, signal = AbortSignal.timeout(toolCallMs)): Promise<unknown> {
+export async function postTool(url: string, token: string, value: unknown, signal = AbortSignal.timeout(toolCallMs), maxBytes = 2 * 1024 * 1024): Promise<unknown> {
   const data = JSON.stringify(value);
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
     const req = request(url, { method: 'POST', agent: false, signal,
@@ -57,7 +57,7 @@ export async function postTool(url: string, token: string, value: unknown, signa
   const chunks: Buffer[] = []; let size = 0;
   for await (const chunk of response as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > 2 * 1024 * 1024) throw new Error('Service response exceeds 2 MiB');
+    if (size > maxBytes) throw new Error(`Service response exceeds ${Math.round(maxBytes / 1024 ** 2)} MiB`);
     chunks.push(chunk);
   }
   const text = Buffer.concat(chunks).toString('utf8'), status = response.statusCode ?? 500;

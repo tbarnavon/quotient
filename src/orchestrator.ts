@@ -28,6 +28,7 @@ import { RemoteWorkers } from './orchestrator/remote-workers.js';
 import { ModelResearch } from './orchestrator/research.js';
 import { KnowledgeViews } from './orchestrator/knowledge-views.js';
 import { Handoff } from './orchestrator/handoff.js';
+import { IdleCompaction } from './orchestrator/idle-compaction.js';
 import { TurnRunner } from './orchestrator/turn-runner.js';
 import { allowedTools } from './orchestrator/tool-schemas.js';
 import { ToolDispatcher } from './orchestrator/tools/dispatcher.js';
@@ -61,6 +62,7 @@ export class Orchestrator {
   readonly settings: UserSettingsStore;
   readonly network: NetworkStore;
   readonly memory: MemoryStore;
+  readonly idleCompaction: IdleCompaction;
   private readonly turns = new Map<string, Turn>();
   private readonly contexts = new Map<string, Context>();
   private readonly notes = new Map<string, QuotaNotes>();
@@ -102,9 +104,10 @@ export class Orchestrator {
     this.images = new ImageGeneration(config, store, providers, this.cheatSheet, this.quota, this.approvals, budgets, this.workers, this.log, this);
     this.research = new ModelResearch(config, store, providers, this.models, this.quota, this.cheatSheet, this.prompting, this.turns, this);
     this.views = new KnowledgeViews(config, store, providers, this.models, this.quota, this.cheatSheet, this.prompting, this.research, this);
+    this.idleCompaction = new IdleCompaction(config, store, providers, this.models, this.quota, this.turns, this);
     this.runner = new TurnRunner(config, store, providers, sandbox, this.turns, this.notes, this.log, this.approvals, this.runtimes, this.models,
       this.quota, this.calls, this.remotes,
-      new Handoff(store, providers, this.contexts, this.log, budgets, this.models, this.quota, this.calls, allowed, this.turns, this), this);
+      new Handoff(store, providers, this.contexts, this.log, budgets, this.models, this.quota, this.calls, allowed, this.turns, this), this.idleCompaction, this);
     this.dispatcher = new ToolDispatcher({ config, store, providers, sandbox, host: this, log: this.log, approvals: this.approvals, budgets, runtimes: this.runtimes,
       models: this.models, quota: this.quota, workers: this.workers, images: this.images, remotes: this.remotes, cheatSheet: this.cheatSheet,
       prompting: this.prompting, memory: this.memory }, this.contexts, allowed);
@@ -298,6 +301,7 @@ export class Orchestrator {
     this.closing = true;
     this.research.stopTimer();
     this.models.stopRefresh();
+    await this.idleCompaction.close();
     await this.research.settle();
     await this.models.settle();
     for (const t of this.turns.values()) {

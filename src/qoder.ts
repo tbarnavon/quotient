@@ -17,6 +17,7 @@ export function qoderArgs(r: RunRequest): string[] {
     '--permission-mode', 'dont_ask', ...allowed.flatMap(tool => ['--allowed-tools', tool]), '--allowed-mcp-server-names', 'quotient',
     '--strict-mcp-config', '--mcp-config', join(r.isolatedHome, 'quotient-mcp.json'),
     '--setting-sources', '', '--settings', JSON.stringify({ disableAllHooks: true, general: { enableAutoUpdate: false }, security: { folderTrust: { enabled: false } } }),
+    ...(r.effort ? ['--reasoning-effort', r.effort] : []),
     '--system-prompt', r.instructions, '--model', r.model, '--input-format', 'stream-json', '--output-format', 'stream-json',
     ...(r.sessionId ? ['--resume', r.sessionId] : []), '--tools', 'WebSearch', 'WebFetch', '--print'];
 }

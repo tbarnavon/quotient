@@ -66,7 +66,7 @@ export function taskCostFactors(store: Store, models: readonly Model[], now = Da
     const subscription = task.account === 'default' ? task.cli : `${task.cli}/${task.account}`;
     if (task.credits !== null) add(credits, subscription, task.taskType, key, task.credits);
     if (task.estimated) continue;
-    add(tokens, task.cli, task.taskType, key, budgetUsage({ ...task, estimated: false }));
+    add(tokens, task.cli, task.taskType, key, budgetUsage({ ...task, estimated: false }, task.model));
     const raw = task.input + task.output + task.cacheRead + task.cacheWrite;
     for (const rate of rates) if (rate.subscription === subscription && rate.model === task.model) {
       add(quota, `${subscription} ${rate.window}`, task.taskType, key, raw * rate.percentPerMillion / 1e6);

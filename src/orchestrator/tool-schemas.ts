@@ -6,7 +6,7 @@ import { networkDomain, networkSourceId } from '../settings.js';
 import { noteText } from '../memory.js';
 import { proposedGuide, proposedGuideChange } from '../prompting.js';
 import { maxExecMs, packageList } from '../spawner.js';
-import { taskTypes } from '../types.js';
+import { efforts, taskTypes } from '../types.js';
 import type { Turn, Context } from './types.js';
 
 export const toolSchemas = {
@@ -20,15 +20,18 @@ export const toolSchemas = {
   github_git: githubGitSchema,
   wait_github_run: waitRunSchema,
   set_github_secret: secretSchema,
-  get_usage: z.object({}).strict(),
+  get_usage: z.object({ detail: z.boolean().optional().describe('Also the all-time usage history and the model catalog; long') }).strict(),
+  read_output: z.object({ id: z.uuid(), offset: z.number().int().min(1).optional().describe('First line, from 1'), limit: z.number().int().min(1).max(5000).optional().describe('500 by default'), pattern: z.string().min(1).max(1000).optional().describe('Only lines containing this exact text; not a regular expression') }).strict(),
   read_sql: z.object({ sql: z.string().min(1).max(10000) }).strict(),
   publish_artifact: z.object({ path: z.string().min(1).max(4096) }).strict(),
   generate_image: z.object({ prompt: z.string().trim().min(1).max(8000), path: z.string().min(1).max(1024).optional(), reference_paths: z.array(z.string().min(1).max(4096)).max(5).optional(), use_attached_images: z.boolean().optional() }).strict(),
   record_task: z.object({ task_type: z.enum(taskTypes), summary: z.string().min(1).max(4000) }).strict(),
   request_budget: z.object({ max_tokens: z.number().int().min(100).max(10000000).optional(), max_tool_calls: z.number().int().min(1).max(10000).optional(), max_delegations: z.number().int().min(1).max(100).optional(), reason: z.string().min(1).max(2000) }).strict(),
-  start_worker: z.object({ model: z.string(), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code'), keep_account: z.boolean().optional().describe('Only when the user asked for the account of this model ID; otherwise Quotient picks the account of the same model with the most room') }).strict(),
+  start_worker: z.object({ model: z.string(), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code'), effort: z.enum(efforts).optional().describe('Reasoning effort, for every call of this worker: low for mechanical, easily checked work; medium for ordinary scoped work; high or unset for hard, risky or ambiguous work. Unset uses the CLI default'), keep_account: z.boolean().optional().describe('Only when the user asked for the account of this model ID; otherwise Quotient picks the account of the same model with the most room'),
+    short: z.boolean().optional().describe('Only for a task expected to finish quickly, with no command that runs over five minutes: it then uses a cheaper five-minute prompt cache. Default false'),
+  }).strict(),
   list_environments: z.object({}).strict(),
-  start_remote_worker: z.object({ environment: z.string().min(1).max(200), project: z.string().min(1).max(4096).nullable(), model: z.string().min(1).max(200), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code') }).strict(),
+  start_remote_worker: z.object({ environment: z.string().min(1).max(200), project: z.string().min(1).max(4096).nullable(), model: z.string().min(1).max(200), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code'), effort: z.enum(efforts).optional().describe('Reasoning effort, for every call of this worker: low for mechanical, easily checked work; medium for ordinary scoped work; high or unset for hard, risky or ambiguous work. Unset uses the CLI default') }).strict(),
   pause_for_quota: z.object({ model: z.string(), reason: z.string().trim().min(1).max(500) }).strict(),
   record_quota_decision: z.object({ reason: z.string().trim().min(1).max(500) }).strict(),
   get_worker_status: z.object({ id: z.uuid() }).strict(),
@@ -48,14 +51,14 @@ export const toolSchemas = {
 };
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
-export const workerTools = ['exec', 'install_packages', 'request_network', 'github', 'github_git', 'wait_github_run', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
-export const directTools = ['show_ui', 'remember', 'exec', 'install_packages', 'request_network', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
+export const workerTools = ['exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'wait_github_run', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
+export const directTools = ['show_ui', 'remember', 'exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
 /** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image, network access or memory. */
 const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'remember', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'install_packages', 'request_network'].includes(name));
 /** Work the orchestrator may only start once it has written its task list for the turn. */
 export const listedWork = ['start_worker', 'start_remote_worker', 'exec', 'install_packages', 'github', 'github_git', 'set_github_secret', 'publish_artifact', 'generate_image'];
 /** Work from another environment stays in its sandbox and workspace: nothing that reaches further or asks the user. */
-export const remoteTools = ['exec', 'report_progress', 'escalate'];
+export const remoteTools = ['exec', 'read_output', 'report_progress', 'escalate'];
 /** Only offered while there is an environment to reach, so nobody else pays for them in their prompts. */
 export const environmentTools = ['list_environments', 'start_remote_worker'];
 export const orchestratorTools = [...directTools, 'update_tasks', 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];

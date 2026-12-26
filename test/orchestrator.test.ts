@@ -398,7 +398,7 @@ test('worker messages run at turn boundaries with stable identity, session and a
         await s.engine.nativeTool(r.mcpToken, { phase: 'after', id: 'file', name: 'Write', path: 'result.txt' });
         ready.resolve(); await release.promise;
       } else {
-        assert.equal(r.sessionId, 'worker-session'); assert.match(r.prompt, /ORIGINAL USER PROMPT/);
+        assert.equal(r.sessionId, 'worker-session'); assert.doesNotMatch(r.prompt, /ORIGINAL USER PROMPT/);
         assert.match(r.prompt, workerCalls === 2 ? /What did you verify/ : /Also check edge cases/);
       }
       yield { type: 'usage', usage: { ...emptyUsage(), input: 10 } }; yield { type: 'text', text: `reply ${workerCalls}` }; yield { type: 'done' }; return;

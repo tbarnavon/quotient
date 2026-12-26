@@ -109,10 +109,11 @@ async function orchestrate(a: Machine, work: (request: RunRequest, tool: (name: 
 }
 
 test('a worker runs on the paired environment: approval once, progress, report, a question afterwards and a stop', async t => {
-  const prompts: string[] = [];
+  const prompts: string[] = [], efforts: (string | undefined)[] = [];
   const { a, b } = await paired(t, async function* (request, self) {
     assert.equal(request.role, 'worker');
     assert.deepEqual(request.toolNames, remoteTools);
+    efforts.push(request.effort);
     prompts.push(request.prompt);
     yield { type: 'session', id: 'session-1' };
     if (request.prompt.includes('Answer this question')) {
@@ -142,7 +143,7 @@ test('a worker runs on the paired environment: approval once, progress, report, 
     assert.equal(peer.acceptsWork, true);
     assert.deepEqual(peer.projects, [{ path: b.project, name: 'app' }]);
     assert.ok(peer.models.some((model: { id: string }) => model.id === 'claude-sonnet'));
-    const args = { environment: 'Bob', project: b.project, model: 'claude-sonnet', title: 'Test there', task: 'implement and test', context: 'file x' };
+    const args = { environment: 'Bob', project: b.project, model: 'claude-sonnet', title: 'Test there', task: 'implement and test', context: 'file x', effort: 'medium' };
     first = await tool('start_remote_worker', args);
     const done = await tool('wait_worker', { id: first.id });
     assert.equal(done.status, 'ok');
@@ -178,6 +179,8 @@ test('a worker runs on the paired environment: approval once, progress, report, 
   assert.equal(a.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n, 0);
   assert.ok(Number(b.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n) >= 3);
   assert.deepEqual(b.commands, ['npm test']);
+  // Both calls of the first worker, and the second worker, carry the effort to the other environment.
+  assert.deepEqual(efforts, ['medium', 'medium', 'medium']);
   assert.equal(b.store.db.prepare('SELECT COUNT(*) n FROM approvals').get()!.n, 0);
   assert.match(prompts[0]!, /^YOUR TASK:\nimplement and test[\s\S]*please use the other computer/);
   assert.equal(prompts[1], 'Answer this question about your work:\nwhy?');

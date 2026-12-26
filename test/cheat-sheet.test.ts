@@ -149,7 +149,7 @@ test('blocked models are hidden from routing, refused as workers and skipped by 
   let s: ReturnType<typeof setup>;
   s = setup(t, async function* (r) {
     if (r.role === 'orchestrator') {
-      const usage = await s.engine.tool(r.mcpToken, 'get_usage', {}) as { models: { id: string }[] };
+      const usage = await s.engine.tool(r.mcpToken, 'get_usage', { detail: true }) as { models: { id: string }[] };
       assert.equal(usage.models.some(model => model.id === 'claude-sonnet'), false);
       await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: 'x', context: 'y', task_type: 'general' }), /blocked by the operator/);
     }

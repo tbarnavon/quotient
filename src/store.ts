@@ -10,6 +10,8 @@ import { interruptedRun, type OrchestratorRun } from './orchestrator-run.js';
 import { qoderQuotaMaxAgeMs, type SubscriptionUsage } from './usage-lookup.js';
 import type { Model } from './config.js';
 import type { CacheState } from './cache-notice.js';
+import type { HeldInstructions } from './instruction-notes.js';
+import type { IdleRecord } from './orchestrator/idle-compaction.js';
 
 export type RuntimeMode = 'supervised' | 'auto-edits' | 'full-access';
 export type Chat = { id: string; workspace: string; model: string; session_id: string | null; created_at: number; runtime_mode: RuntimeMode | null; workspace_kind: 'project' | 'scratch'; session_key: string | null; orchestrator_mode: OrchestratorMode };
@@ -25,6 +27,9 @@ export type EvaluationSample = {
 
 /** `basis` is set when the factor comes from finished tasks rather than an evaluation. */
 export type EvaluationCostFactor = { factor: number; cases: number; basis?: 'measured_quota' | 'measured_credits' | 'measured_tokens' };
+
+/** Bytes of originals one chat may hold. Chats are not deleted, so this bounds each one. */
+export const outputsPerChat = 32 * 1024 * 1024;
 
 export class Store {
   readonly db: DatabaseSync;
@@ -142,6 +147,15 @@ export class Store {
       );
       PRAGMA user_version=16; COMMIT;`);
     if (version < 17) this.db.exec('BEGIN; CREATE TABLE IF NOT EXISTS cache_state(chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,payload TEXT NOT NULL); PRAGMA user_version=17; COMMIT;');
+    if (version < 18) this.db.exec(`BEGIN;
+      CREATE TABLE IF NOT EXISTS session_instructions(session TEXT PRIMARY KEY,payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS idle_compaction(chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,payload TEXT NOT NULL);
+      PRAGMA user_version=18; COMMIT;`);
+    // Not behind user_version: these only ever add, so they cannot collide with another step.
+    // A row whose output is NULL was evicted; it stays so that its id can say so.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS tool_outputs(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,ts INTEGER NOT NULL,bytes INTEGER NOT NULL,output BLOB);
+      CREATE INDEX IF NOT EXISTS tool_outputs_chat ON tool_outputs(chat_id);
+      CREATE TABLE IF NOT EXISTS tool_results(id INTEGER PRIMARY KEY,ts INTEGER NOT NULL,tool TEXT NOT NULL,role TEXT NOT NULL,conversation_id TEXT NOT NULL,raw_chars INTEGER NOT NULL,returned_chars INTEGER NOT NULL);`);
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {
@@ -249,6 +263,36 @@ export class Store {
   }
   saveCacheState(chat: string, state: CacheState): void {
     this.db.prepare('INSERT INTO cache_state(chat_id,payload) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET payload=excluded.payload').run(chat, JSON.stringify(state));
+  }
+  sessionInstructions(session: string): HeldInstructions | undefined {
+    const row = this.db.prepare('SELECT payload FROM session_instructions WHERE session=?').get(session);
+    return row ? JSON.parse(String(row.payload)) as HeldInstructions : undefined;
+  }
+  saveSessionInstructions(session: string, held: HeldInstructions): void {
+    this.db.prepare('INSERT INTO session_instructions(session,payload) VALUES(?,?) ON CONFLICT(session) DO UPDATE SET payload=excluded.payload').run(session, JSON.stringify(held));
+  }
+  idleRecord(chat: string): IdleRecord | undefined {
+    const row = this.db.prepare('SELECT payload FROM idle_compaction WHERE chat_id=?').get(chat);
+    return row ? JSON.parse(String(row.payload)) as IdleRecord : undefined;
+  }
+  idleRecords(): { chat: string; record: IdleRecord }[] {
+    return this.db.prepare('SELECT chat_id,payload FROM idle_compaction').all().map(row => ({ chat: String(row.chat_id), record: JSON.parse(String(row.payload)) as IdleRecord }));
+  }
+  saveIdleRecord(chat: string, record: IdleRecord): void {
+    this.db.prepare('INSERT INTO idle_compaction(chat_id,payload) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET payload=excluded.payload').run(chat, JSON.stringify(record));
+  }
+  /** The CLI version idle compaction was found not to work with. */
+  idleCompactionDisabled(): string | undefined { return this.db.prepare("SELECT value FROM server_preferences WHERE key='idle_compaction_disabled'").get()?.value as string | undefined; }
+  disableIdleCompaction(version: string): void { this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('idle_compaction_disabled',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(version); }
+  /** Moves a chat to another session, only if it still has the expected one; `also` is saved with it or not at all. */
+  replaceSession(chat: string, from: string, key: string, to: string, also: () => void): boolean {
+    this.db.exec('BEGIN');
+    try {
+      const moved = this.db.prepare('UPDATE chats SET session_id=? WHERE id=? AND session_id=? AND session_key=?').run(to, chat, from, key).changes > 0;
+      if (moved) also();
+      this.db.exec('COMMIT');
+      return moved;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
   prompt(chat: string, text: string, taskType = 'general'): string {
     const id = randomUUID();
@@ -359,10 +403,10 @@ export class Store {
       .all(chat).map(row => ({ promptId: String(row.promptId), event: JSON.parse(String(row.payload)) }));
   }
   lastPromptAt(chat: string): number { return Number(this.db.prepare('SELECT MAX(ts) AS ts FROM prompts WHERE chat_id=?').get(chat)?.ts ?? 0); }
-  /** The model that last ran the chat's session. */
+  /** The model that last ran the chat's session, an idle compaction included. */
   lastCoordinator(chat: string, session: string): { provider: string; modelId: string | null } | undefined {
     const row = this.db.prepare(`SELECT v.cli AS provider,v.model_id AS modelId FROM conversations v JOIN prompts p ON p.id=v.prompt_id
-      WHERE p.chat_id=? AND v.role='orchestrator' AND v.session_id=? ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1`).get(chat, session);
+      WHERE p.chat_id=? AND v.role IN ('orchestrator','compaction') AND v.session_id=? ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1`).get(chat, session);
     return row ? { provider: String(row.provider), modelId: row.modelId === null ? null : String(row.modelId) } : undefined;
   }
   quota(q: Quota): void {
@@ -439,6 +483,27 @@ export class Store {
   addArtifact(artifact: Artifact): void { this.db.prepare('INSERT INTO artifacts VALUES(?,?,?,?,?,?,?,?)').run(artifact.id, artifact.chat_id, artifact.filename, artifact.mime, artifact.size, artifact.sha256, artifact.created_at, artifact.kind); }
   artifact(id: string): Artifact | undefined { return this.db.prepare('SELECT * FROM artifacts WHERE id=?').get(id) as Artifact | undefined; }
   artifacts(chat: string): Artifact[] { return this.db.prepare('SELECT * FROM artifacts WHERE chat_id=? ORDER BY created_at DESC,rowid DESC LIMIT 200').all(chat) as Artifact[]; }
+  /** Keeps the original of a shortened tool output for this chat. Past the chat's cap the oldest go first. */
+  keepOutput(chat: string, text: string, cap = outputsPerChat): string {
+    const id = randomUUID(), output = Buffer.from(text);
+    this.db.prepare('INSERT INTO tool_outputs(id,chat_id,ts,bytes,output) VALUES(?,?,?,?,?)').run(id, chat, Date.now(), output.length, output);
+    this.db.prepare(`UPDATE tool_outputs SET output=NULL,bytes=0 WHERE id<>? AND id IN (SELECT id FROM
+      (SELECT id,SUM(bytes) OVER (ORDER BY rowid DESC) AS newer FROM tool_outputs WHERE chat_id=? AND output IS NOT NULL) WHERE newer>?)`).run(id, chat, cap);
+    return id;
+  }
+  /** Only the chat that made an output finds it. `text` is null once it was evicted. */
+  keptOutput(chat: string, id: string): { text: string | null } | undefined {
+    const row = this.db.prepare('SELECT output FROM tool_outputs WHERE id=? AND chat_id=?').get(id, chat);
+    return row && { text: row.output === null ? null : Buffer.from(row.output as Uint8Array).toString('utf8') };
+  }
+  /** Sizes only, never content. */
+  recordToolResult(tool: string, role: string, conversation: string, rawChars: number, returnedChars: number): void {
+    this.db.prepare('INSERT INTO tool_results(ts,tool,role,conversation_id,raw_chars,returned_chars) VALUES(?,?,?,?,?,?)').run(Date.now(), tool, role, conversation, rawChars, returnedChars);
+  }
+  toolResultTotals(from = 0, to = Date.now()): { tool: string; calls: number; raw_chars: number; returned_chars: number }[] {
+    return this.db.prepare(`SELECT tool,COUNT(*) AS calls,SUM(raw_chars) AS raw_chars,SUM(returned_chars) AS returned_chars
+      FROM tool_results WHERE ts BETWEEN ? AND ? GROUP BY tool ORDER BY returned_chars DESC,tool`).all(from, to) as ReturnType<Store['toolResultTotals']>;
+  }
   close(): void { this.db.close(); }
 }
 

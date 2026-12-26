@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { HttpError } from './http.js';
 import { capture, killGroup } from './process.js';
 import type { CommandResult } from './spawner.js';
+import { boundedOutput, dropProgress, stripControl } from './output.js';
 
 const repoName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/, 'Use owner/name');
 const branchName = z.string().max(200).regex(/^(?![-/.])(?!.*(?:\.\.|\/\/|\/\.|@\{|\.lock(?:\/|$)))[A-Za-z0-9_./@+#=-]+(?<![/.])$/, 'Unsupported branch name');
@@ -228,12 +229,13 @@ function githubStatus(): Promise<string> {
 export type SandboxRun = (command: string, timeout: number) => Promise<CommandResult>;
 type Output = { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean };
 const notSignedIn = 'GitHub is not signed in. Ask the user to sign in under Settings → Providers → Quotient → GitHub, then retry.';
-const maxOutput = 128 * 1024;
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const redact = (text: string) => text.replace(/\b(?:gh[a-z]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[REDACTED]');
-/** Keeps both ends: listings start with what matters, CI logs end with it. */
-function clip(text: string): string {
-  return text.length <= maxOutput ? text : `${text.slice(0, maxOutput / 4)}\n[… output shortened …]\n${text.slice(-maxOutput * 3 / 4)}`;
+/** The end of an error message. What is cut off is stored, when the caller can store it. */
+function lastPart(text: string, keep?: (original: string) => string): string {
+  const all = stripControl(text).trim();
+  if (all.length <= 2000) return all;
+  return `[… ${all.length - 2000} characters omitted${keep ? `; read_output id ${keep(all)}` : ''} …]\n${all.slice(-2000)}`;
 }
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
@@ -245,7 +247,7 @@ type JobInfo = { id: number; name: string; status: string; conclusion: string | 
 export type RunReport = {
   returned_because: 'completed' | 'job_failed' | 'max_wait' | 'not_found' | 'user_message';
   run_id?: number; workflow?: string | null; status?: string; conclusion?: string | null; url?: string; commit?: string;
-  jobs?: { name: string; status: string; conclusion: string | null; seconds: number | null; url?: string; failed_steps?: string[]; annotations?: string[]; log_excerpt?: string }[];
+  jobs?: { name: string; status: string; conclusion: string | null; seconds: number | null; url?: string; failed_steps?: string[]; annotations?: string[]; log_excerpt?: string; log_omitted?: string; log_output_id?: string }[];
   jobs_total?: number; other_runs?: { run_id: number; workflow: string | null; status: string; conclusion: string | null }[];
   message?: string; last_error?: string;
 };
@@ -258,6 +260,8 @@ export type RunWait = {
   intervalMs?: number;
   /** A run appears a little after its push or dispatch. */
   findMs?: number;
+  /** Stores a log that was shortened and returns its id. */
+  keep?: (log: string) => string;
 };
 /** The run is not there, or not yet. */
 class RunMissing extends Error {}
@@ -267,7 +271,8 @@ const rateLimited = /rate limit|HTTP 429|abuse detection/i;
 const excerptLines = 40, excerptChars = 2500;
 /** The end of a failed job's log: up to its last error marker, without timestamps and colours. */
 export function logExcerpt(log: string): string {
-  const lines = log.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map(line => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, '').slice(0, 300)).filter(Boolean);
+  const lines = dropProgress(stripControl(log).split('\n').map(line => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, '')).join('\n'))
+    .split('\n').map(line => line.slice(0, 300)).filter(Boolean);
   const error = lines.findLastIndex(line => line.includes('##[error]'));
   const end = error < 0 ? lines.length : error + 1;
   return lines.slice(Math.max(0, end - excerptLines), end).join('\n').slice(-excerptChars);
@@ -283,7 +288,7 @@ export class GitHub {
     try {
       const result = await this.spawn('gh', args.args, home, signal, args.timeout_ms, { input: args.input, env: args.repo ? { GH_REPO: args.repo } : {} });
       if (result.exitCode === 4 || /gh auth login/.test(result.stderr)) throw new HttpError(401, notSignedIn);
-      return { ...result, stdout: clip(result.stdout), stderr: clip(result.stderr) };
+      return result;
     } finally { await rm(home, { recursive: true, force: true }); }
   }
 
@@ -349,7 +354,7 @@ export class GitHub {
         };
         const done = run.status === 'completed';
         if (done || (failed.length && !args.until_complete)) {
-          await this.explainFailures(args.repo, failed.slice(0, 3), last, signal);
+          await this.explainFailures(args.repo, failed.slice(0, 3), last, signal, wait.keep);
           return { ...last, returned_because: done ? 'completed' : 'job_failed' };
         }
       } catch (error) {
@@ -381,16 +386,21 @@ export class GitHub {
   }
 
   /** A short reason for each failed job. The report stands without it, so its errors are ignored. */
-  private async explainFailures(repo: string, failed: JobInfo[], report: RunReport, signal: AbortSignal): Promise<void> {
+  private async explainFailures(repo: string, failed: JobInfo[], report: RunReport, signal: AbortSignal, keep?: RunWait['keep']): Promise<void> {
     await Promise.all(failed.map(async (job, index) => {
       const entry = report.jobs![index]!;
       const [annotations, log] = await Promise.all([
         this.api(`repos/${repo}/check-runs/${job.id}/annotations`, '[.[] | select(.annotation_level == "failure") | "\\(.path):\\(.start_line) \\(.message)"] | .[0:5]', signal)
           .then(text => (JSON.parse(text) as string[]).map(line => line.slice(0, 300))).catch(() => []),
-        this.api(`repos/${repo}/actions/jobs/${job.id}/logs`, undefined, signal).then(logExcerpt).catch(() => ''),
+        this.api(`repos/${repo}/actions/jobs/${job.id}/logs`, undefined, signal).catch(() => ''),
       ]);
       if (annotations.length) entry.annotations = annotations;
-      if (log) entry.log_excerpt = log;
+      const excerpt = logExcerpt(log), size = log.trim().length;
+      if (!excerpt) return;
+      entry.log_excerpt = excerpt;
+      if (size <= excerpt.length) return;
+      entry.log_omitted = `${size - excerpt.length} of ${size} characters of the log left out (earlier and later lines, timestamps, and lines past 300 characters)`;
+      if (keep) entry.log_output_id = keep(log);
     }));
     signal.throwIfAborted();
   }
@@ -399,12 +409,12 @@ export class GitHub {
    * The checkout is written by untrusted code, so git never runs in it with the credential: its config and hooks
    * could run commands. A clean repository here borrows only its object store, and the sandbox applies the results.
    */
-  async git(args: z.infer<typeof githubGitSchema>, workspace: string, sandbox: SandboxRun, signal: AbortSignal): Promise<unknown> {
+  async git(args: z.infer<typeof githubGitSchema>, workspace: string, sandbox: SandboxRun, signal: AbortSignal, keep?: (original: string) => string): Promise<unknown> {
     if (args.action === 'push' && !args.branch) throw new HttpError(400, 'Name the branch to push');
     const directory = quote(args.directory === '.' ? '.' : `./${args.directory}`);
     const local = async (script: string, timeout = 120000): Promise<string> => {
       const result = await sandbox(`set -e; git() { command git -c safe.directory='*' "$@"; }; cd -- ${directory}; ${script}`, timeout);
-      if (result.exitCode !== 0 || result.timedOut) throw new HttpError(400, `git in the workspace ${result.timedOut ? 'timed out' : 'failed'}: ${result.stderr.trim().slice(-2000)}`);
+      if (result.exitCode !== 0 || result.timedOut) throw new HttpError(400, `git in the workspace ${result.timedOut ? 'timed out' : 'failed'}: ${lastPart(result.stderr, keep)}`);
       return result.stdout.trim();
     };
     const url = this.options.remote?.(args.repo) ?? `https://github.com/${args.repo}.git`;
@@ -419,7 +429,7 @@ export class GitHub {
       ], home, signal, 300000, options);
       if (result.exitCode === 0 && !result.timedOut) return result.stdout.trim();
       if (/could not read Username|Authentication failed/.test(result.stderr)) throw new HttpError(401, notSignedIn);
-      throw new HttpError(400, `git ${gitArgs[0]} ${result.timedOut ? 'timed out' : 'failed'}: ${`${result.stderr}\n${result.stdout}`.trim().slice(-2000)}`);
+      throw new HttpError(400, `git ${gitArgs[0]} ${result.timedOut ? 'timed out' : 'failed'}: ${lastPart(`${result.stderr}\n${result.stdout}`, keep)}`);
     };
     try {
       if (args.action === 'clone') {
@@ -479,10 +489,11 @@ awk 'FILENAME==ARGV[1] { have[$1]=1; next } $1=="update" || !($2 in have) { prin
       const child = spawn(command, args, { cwd: home, detached: true, stdio: ['pipe', file?.fd ?? 'pipe', 'pipe'], env: {
         ...githubEnv(home), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', ...options.env,
       } });
-      let stdout = '', stderr = '', timedOut = false;
-      const append = (previous: string, chunk: string) => { const next = previous + chunk; return next.length > 8 * 1024 * 1024 ? next.slice(-4 * 1024 * 1024) : next; };
-      child.stdout?.setEncoding('utf8').on('data', chunk => { stdout = append(stdout, chunk); });
-      child.stderr!.setEncoding('utf8').on('data', chunk => { stderr = append(stderr, chunk); });
+      // git's ref lists are parsed, so they keep the room they had.
+      const stdout = boundedOutput(8 * 1024 * 1024), stderr = boundedOutput(8 * 1024 * 1024);
+      let timedOut = false;
+      child.stdout?.on('data', chunk => stdout.push(chunk));
+      child.stderr!.on('data', chunk => stderr.push(chunk));
       child.stdin!.on('error', () => {}); child.stdin!.end(options.input ?? '');
       const stop = () => killGroup(child.pid, 'SIGKILL');
       const timer = setTimeout(() => { timedOut = true; stop(); }, timeout);
@@ -493,7 +504,7 @@ awk 'FILENAME==ARGV[1] { have[$1]=1; next } $1=="update" || !($2 in have) { prin
           child.on('close', resolve);
         });
         signal.throwIfAborted();
-        return { stdout: redact(stdout), stderr: redact(stderr), exitCode, timedOut };
+        return { stdout: redact(stdout.text()), stderr: redact(stderr.text()), exitCode, timedOut };
       } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
     } finally { await file?.close(); }
   }

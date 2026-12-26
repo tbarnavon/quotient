@@ -9,13 +9,13 @@ import { HttpError } from './http.js';
 import { imageType } from './images.js';
 import { forgetStoredEnvironment, Link, MAX_PLAINTEXT, relayUrl, storedEnvironments, type LinkTiming, type PairedEnvironment } from './link.js';
 import type { Store } from './store.js';
-import { imageLimits, imageTypes, type PromptImage } from './types.js';
+import { imageLimits, imageTypes, type PromptImage, efforts, type Effort } from './types.js';
 
 const maxMessage = 1024 * 1024, maxRequests = 16, maxRunningPerPeer = 2, keptTasks = 100, shownTasks = 20;
 // A message holds 1 MiB and a relay keeps only 4 MiB waiting, so images go ahead of their task in pieces, one at a time.
 const imageChunk = 256 * 1024;
 
-export type RemoteSpec = { project: string | null; model: string; title: string; brief: string; images?: PromptImage[]; omitted?: number };
+export type RemoteSpec = { project: string | null; model: string; title: string; brief: string; images?: PromptImage[]; omitted?: number; effort?: Effort };
 export type RemoteKind = 'question' | 'redirect';
 /** `images` is missing from environments that cannot receive them, `messageImages` from those that only take them at the start. */
 export type RemoteDescription = { name: string; acceptsWork: boolean; images?: boolean | undefined; messageImages?: boolean | undefined; backups?: boolean | undefined; projects: { path: string; name: string }[]; models: { id: string; name: string; provider: string; vision?: boolean | undefined }[] };
@@ -43,7 +43,9 @@ const methods = {
   image: z.object({ task: uuid, message: uuid.optional(), index: z.number().int().min(0).max(imageLimits.count - 1), offset: z.number().int().min(0).max(imageLimits.each),
     size: z.number().int().min(1).max(imageLimits.each), data: text(imageChunk).regex(/^[A-Za-z0-9+/=]+$/) }),
   start: z.object({ task: uuid, project: text(4096).nullable(), model: text(200).min(1), title: text(80), brief: text(600_000).min(1),
-    images: z.array(z.enum(imageTypes)).max(imageLimits.count).optional(), omitted: z.number().int().min(0).max(1_000_000).optional() }),
+    images: z.array(z.enum(imageTypes)).max(imageLimits.count).optional(), omitted: z.number().int().min(0).max(1_000_000).optional(),
+    // Older environments drop fields they do not know, so they run at their default.
+    effort: z.enum(efforts).optional() }),
   status: z.object({ task: uuid, since: z.number().int().nonnegative() }),
   message: z.object({ task: uuid, id: uuid, kind: z.enum(['question', 'redirect']), text: text(16_000).min(1), images: z.array(z.enum(imageTypes)).max(imageLimits.count).optional() }),
   stop: z.object({ task: uuid }),
@@ -535,7 +537,7 @@ export class RemoteEnvironments {
     this.tasks.set(key, task);
     for (const [old, entry] of this.tasks) { if (this.tasks.size <= keptTasks) break; if (!this.running(entry)) this.tasks.delete(old); }
     task.starting = this.host.runRemote({ project: spec.project, model: spec.model, title: task.title, brief: spec.brief,
-      ...(images.length ? { images } : {}), ...(spec.omitted ? { omitted: spec.omitted } : {}) }, () => this.bump(task)).then(run => {
+      ...(images.length ? { images } : {}), ...(spec.omitted ? { omitted: spec.omitted } : {}), ...(spec.effort ? { effort: spec.effort } : {}) }, () => this.bump(task)).then(run => {
       task.run = run;
       // Consent can be withdrawn while the task is being prepared.
       if (task.stopped) run.stop(task.stopped);

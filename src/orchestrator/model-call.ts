@@ -1,4 +1,5 @@
 import { readsImages } from '../images.js';
+import { ownToolName } from '../worker-view.js';
 import { randomBytes } from 'node:crypto';
 import type { Config, Model } from '../config.js';
 import { ModelCheatSheet, modelKeyOf, modelKeyString } from '../cheat-sheet.js';
@@ -8,9 +9,10 @@ import { MemoryStore, memoryGuidance, memoryKey } from '../memory.js';
 import { PromptingGuides } from '../prompting.js';
 import { futureReset } from '../provider-limits.js';
 import { CacheWatch, cacheHash } from '../cache-notice.js';
+import { compactedInstructions, planInstructions } from '../instruction-notes.js';
 import { unavailableCause, unavailableReasons } from '../failover.js';
 import { Store, QuotaNotes } from '../store.js';
-import { budgetUsage, emptyUsage, loginRejected, totalUsage, type ProviderEvent, type PromptImage, type Usage, type Provider } from '../types.js';
+import { budgetUsage, emptyUsage, loginRejected, totalUsage, type ProviderEvent, type PromptImage, type Usage, type Provider, type RunRequest } from '../types.js';
 import { brokenReason, isQuotientTool, newToolUse } from './provider-health.js';
 import { SteerInterrupt, quotaApplies, evaluationInstructions, type Worker, type CoordinatorWork, type TurnImages, type Turn, type Context, type Host } from './types.js';
 import { TurnLog } from './turn-log.js';
@@ -50,6 +52,11 @@ export class ModelCalls {
       + (role === 'orchestrator' && this.remotes.reachable(t) ? environmentGuidance : '')
       + (role === 'orchestrator' && !t.operation && !t.evaluation && !t.research ? memoryGuidance(this.memory.notes(await memoryKey(t.chat.workspace, this.config))) : '');
   }
+  /** The system prompt for a call of `session`, and the note that brings a kept one up to date. */
+  instructionPlan(provider: string, guidance: string, session: string | undefined) {
+    // Other CLIs get the current instructions with every call.
+    return planInstructions(provider === 'claude' && session ? this.store.sessionInstructions(session) : undefined, provider === 'claude' && session !== undefined, guidance);
+  }
   async call(t: Turn, model: Model, prompt: string, role: 'orchestrator' | 'worker', signal: AbortSignal, worker?: Worker,
     // A resumed worker session holds what it was given; a message brings only what is new.
     attached: TurnImages = worker?.sessionId ? { images: [], omitted: 0 } : t.attached): Promise<void> {
@@ -74,24 +81,40 @@ export class ModelCalls {
     const subscription = model.account ? `${model.provider}/${model.account}` : model.provider;
     let usage: Usage = emptyUsage(), hasUsage = false, credits: number | undefined, session: string | undefined, status = 'ok', output = '';
     let rejectedByProvider = false;
+    // A worker's report is its final message; what it said between tool calls only shows while it works.
+    let message = '', earlier = '';
     let lost = false;
     const started = Date.now();
     const toolNames = this.allowed(context), resumed = role === 'orchestrator' ? t.chat.session_id ?? undefined : worker?.sessionId;
+    const plan = this.instructionPlan(model.provider, guidance, resumed);
+    prompt += plan.note;
+    let held = plan.next, reached = false;
     const cache = role === 'orchestrator' && !t.operation && !t.evaluation && !t.research && !t.remote
-      ? new CacheWatch(this.store.cacheState(t.chat.id), resumed, { provider: model.provider, model: model.model, instructions: cacheHash(guidance), tools: cacheHash(JSON.stringify(toolNames)) }, state => this.store.saveCacheState(t.chat.id, state))
+      ? new CacheWatch(this.store.cacheState(t.chat.id), resumed, { provider: model.provider, model: model.model, instructions: cacheHash(plan.system), tools: cacheHash(JSON.stringify(toolNames)), kept: model.provider === 'claude' && resumed !== undefined && !plan.fresh }, state => this.store.saveCacheState(t.chat.id, state))
       : undefined;
     usage = { ...emptyUsage(), input: Math.ceil((prompt.length + guidance.length) / 4), estimated: true };
-    this.budgets.account(t, budgetUsage(usage));
-    if (worker) this.workers.usage(t, worker, budgetUsage(usage));
+    this.budgets.account(t, budgetUsage(usage, model.model));
+    if (worker) this.workers.usage(t, worker, budgetUsage(usage, model.model));
     try {
       if (t.tokens >= t.budget.max_tokens) await this.budgets.check(t, signal);
-      for await (let event of provider.run({ model: model.model, prompt, ...(images.length ? { images } : {}), instructions: guidance, cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId: resumed, mcpUrl: this.host.toolUrl, mcpToken: token, toolNames, role, signal })) {
+      const request: RunRequest = { model: model.model, prompt, ...(images.length ? { images } : {}), instructions: plan.system, ...(plan.fresh ? { freshPrompt: true } : {}), ...(worker?.short && model.provider === 'claude' ? { cacheTtl: '5m' } : {}), ...(worker?.snapshot.effort ? { effort: worker.snapshot.effort } : {}), cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId: resumed, mcpUrl: this.host.toolUrl, mcpToken: token, toolNames, role, signal };
+      for await (let event of provider.run(request)) {
         signal.throwIfAborted();
         const use = context.toolUse;
         if (event.type === 'tools_unavailable') use.serverFailed = true;
         if (event.type === 'tool' && event.call !== undefined && isQuotientTool(event.name, toolNames)) use.calls.add(event.call);
         if (event.type === 'tool_result' && event.call !== undefined && use.calls.delete(event.call)) { if (event.error) use.refused++; else use.succeeded++; }
         const cacheLost = cache?.see(event);
+        // A progress report may come after the final message, which must not be lost to it.
+        if (event.type === 'tool' && ownToolName(event.name) !== 'report_progress') { if (message.trim()) earlier = message; message = ''; }
+        if (model.provider === 'claude') {
+          // A note counts as sent once the model answered; a call that never reached it sends it again.
+          if (event.type === 'compacted') held = compactedInstructions(plan.system);
+          reached ||= event.type === 'compacted' || event.type === 'text' || event.type === 'tool' || (event.type === 'usage' && totalUsage(event.usage) > 0);
+          const current = session ?? resumed;
+          if (reached && current) this.store.saveSessionInstructions(current, held);
+          if (!worker && current && event.type === 'done') t.resumable = { session: current, modelId: model.id, sessionKey: `${model.provider}/${model.account ?? 'default'}`, instructions: plan.system, fresh: plan.fresh && held.fresh, tools: toolNames, effort: request.effort, totals: event.totals };
+        }
         if (!worker) this.recordWork(t.work, event);
         if (event.type === 'session') {
           session = event.id;
@@ -102,8 +125,8 @@ export class ModelCalls {
           else if (worker) worker.sessionId = session;
         }
         if (event.type === 'text') {
-          output += event.text;
-          if (worker) worker.snapshot.summary = output.slice(-32000);
+          output += event.text; message += event.text;
+          if (worker && !worker.snapshot.status.startsWith('escalated')) worker.snapshot.summary = output.slice(-32000);
           if (!hasUsage) {
             const estimate = Math.ceil(output.length / 4);
             const delta = estimate - usage.output;
@@ -114,11 +137,11 @@ export class ModelCalls {
         }
         if (event.type === 'usage') {
           if (!hasUsage) {
-            this.budgets.account(t, -budgetUsage(usage));
-            if (worker) this.workers.usage(t, worker, -budgetUsage(usage));
+            this.budgets.account(t, -budgetUsage(usage, model.model));
+            if (worker) this.workers.usage(t, worker, -budgetUsage(usage, model.model));
             usage = emptyUsage();
           }
-          const delta = budgetUsage(event.usage);
+          const delta = budgetUsage(event.usage, model.model);
           usage = { input: usage.input + event.usage.input, output: usage.output + event.usage.output, cacheRead: usage.cacheRead + event.usage.cacheRead, cacheWrite: usage.cacheWrite + event.usage.cacheWrite, estimated: usage.estimated || event.usage.estimated };
           hasUsage = true; this.budgets.account(t, delta);
           if (worker) this.workers.usage(t, worker, delta);
@@ -205,6 +228,8 @@ export class ModelCalls {
         else if (t.status === 'ok') t.status = 'error';
       }
       this.contexts.delete(token);
+      // An escalation report is the summary already, whatever the worker wrote around it.
+      if (worker && output && !worker.snapshot.status.startsWith('escalated')) worker.snapshot.summary = (message.trim() ? message : earlier || output).slice(-32000);
       if (t.status === 'budget_exhausted') status = 'budget_exhausted';
       if (!hasUsage) this.log.emit(t, { type: 'usage_total', tokens: t.tokens, budget: t.budget, estimated: true });
       this.store.finishConversation(id, status, session, usage, Date.now() - started, hasUsage, credits);
@@ -216,7 +241,7 @@ export class ModelCalls {
       const aggregate = hasUsage && !usage.estimated ? t.measuredUsage : t.estimatedUsage;
       for (const key of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) aggregate[key] += usage[key];
       if (status === 'quota_hit') t.quotaHolds++;
-      this.log.emit(t, { type: 'call_usage', conversationId: id, role, usage, actual: hasUsage && !usage.estimated, ...(worker ? { workerId: worker.snapshot.id } : {}) });
+      this.log.emit(t, { type: 'call_usage', conversationId: id, role, model: model.model, usage, actual: hasUsage && !usage.estimated, ...(worker ? { workerId: worker.snapshot.id } : {}) });
       if (worker) {
         if (worker.snapshot.status === 'running') worker.snapshot.status = status;
         this.log.saveWorker(t, worker);

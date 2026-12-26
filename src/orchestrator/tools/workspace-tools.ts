@@ -9,10 +9,19 @@ import { Artifacts } from '../../artifacts.js';
 import { type Sandbox } from '../../spawner.js';
 import { yieldToSteer, type Context } from '../types.js';
 import { toolSchemas } from '../tool-schemas.js';
-import type { ToolHandler, ToolDeps } from './handler.js';
+import { readPage, shapeOutput } from '../../output.js';
+import { commandFilter, githubFilter } from '../../output-filters.js';
+import { rawSizes, type ToolHandler, type ToolDeps } from './handler.js';
 
 /** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
 const orchestratorFailureLimit = 8;
+/** Originals belong to the chat, whichever of its agents ran the tool. */
+const keeper = (deps: ToolDeps, ctx: Context) => (original: string): string => deps.store.keepOutput(ctx.turn.chat.id, original);
+/** Remembers what the result would have been, so that the saving can be measured. */
+function measured<T extends object>(result: T, raw: unknown, extra = 0): T {
+  rawSizes.set(result, JSON.stringify(raw).length + extra);
+  return result;
+}
 async function waitForRun(deps: ToolDeps, ctx: Context, args: z.output<typeof waitRunSchema>): Promise<RunReport> {
   const t = ctx.turn, steer = new AbortController();
   await deps.approvals.toolPermission(ctx, 'github', { command: 'gh run view', repo: args.repo }, false);
@@ -20,14 +29,15 @@ async function waitForRun(deps: ToolDeps, ctx: Context, args: z.output<typeof wa
   const listens = ctx.role === 'orchestrator';
   if (listens) { t.onSteer = () => steer.abort(); if (t.steers.length) steer.abort(); }
   const alive = deps.workers.keepAlive(ctx);
-  let report: RunReport;
+  let report: RunReport, extra = 0;
+  const keep = (log: string) => { extra += log.length; return keeper(deps, ctx)(log); };
   try {
-    report = await deps.host.github.waitForRun(args, { signal: ctx.signal, wake: steer.signal, intervalMs: deps.host.runPollMs, findMs: deps.host.runFindMs,
+    report = await deps.host.github.waitForRun(args, { signal: ctx.signal, wake: steer.signal, intervalMs: deps.host.runPollMs, findMs: deps.host.runFindMs, keep,
       maxMs: ctx.provider === 'claude' ? deps.host.claudeWaitMs : deps.host.workerWaitMs });
   } finally { alive(); if (listens) t.onSteer = undefined; }
   if (report.returned_because === 'user_message') yieldToSteer(ctx);
   if (ctx.worker) deps.workers.progress(t, ctx.worker, 'wait_github_run');
-  return report;
+  return measured(report, report, extra);
 }
 /** Asks every time, even with full access: installs are the one sandbox operation with network access. */
 async function installPackages(deps: ToolDeps, ctx: Context, packages: string[], reason: string): Promise<unknown> {
@@ -115,7 +125,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       try {
         const result = await deps.host.github.run(githubSchema.parse(args), ctx.signal);
         completed = result.exitCode === 0 && !result.timedOut;
-        return result;
+        return measured(shapeOutput(result, keeper(deps, ctx), githubFilter(args.args)), result);
       } finally {
         alive();
         if (writes) deps.log.markEffect(ctx, undefined, !completed);
@@ -152,13 +162,19 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
           const output = await deps.runtimes.exec(ctx, runtimeId, command, args.timeout_ms);
           if (output.timedOut) await deps.runtimes.discard(t, runtimeId);
           return output;
-        }, ctx.signal);
+        }, ctx.signal, keeper(deps, ctx));
         completed = true;
         return result;
       } finally {
         deps.log.markEffect(ctx, undefined, !completed);
         if (ctx.worker) deps.workers.progress(t, ctx.worker, 'github_git');
       }
+    },
+    read_output: async (ctx, args) => {
+      const kept = deps.store.keptOutput(ctx.turn.chat.id, args.id);
+      if (!kept) throw new HttpError(404, 'No stored output of this chat has that id');
+      if (kept.text === null) throw new HttpError(410, 'That output was evicted: this chat reached its limit for stored outputs. Run the command again if it is safe to repeat');
+      return readPage(args.id, kept.text, args.offset, args.limit, args.pattern);
     },
     generate_image: async (ctx, args) => await deps.images.generate(ctx, args as z.output<typeof toolSchemas.generate_image>),
     install_packages: async (ctx, args) => await installPackages(deps, ctx, [...new Set<string>(args.packages)], args.reason),
@@ -179,6 +195,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
     } finally { alive(); }
     deps.log.markEffect(ctx, undefined, result.exitCode !== 0 || result.timedOut || ctx.signal.aborted);
     if (result.timedOut) await deps.runtimes.discard(t, runtimeId);
+    const shaped = shapeOutput(result, keeper(deps, ctx), commandFilter(command));
     // A silent exit 1 is how grep, diff and test answer "no".
     const answeredNo = result.exitCode === 1 && !result.timedOut && !result.stderr.trim();
     const failed = (result.exitCode !== 0 || result.timedOut) && !answeredNo;
@@ -188,7 +205,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       if (count > 1) t.retries++;
       if (ctx.worker) ctx.worker.snapshot.failures++;
       if (count >= 3 && !ctx.worker && count < orchestratorFailureLimit) {
-        return { ...result, notice: `This is failure ${count} in a row with the same problem. Change approach or explain the blocker to the user; the chat stops at ${orchestratorFailureLimit}.` };
+        return measured({ ...shaped, notice: `This is failure ${count} in a row with the same problem. Change approach or explain the blocker to the user; the chat stops at ${orchestratorFailureLimit}.` }, result);
       }
       if (count >= 3) {
         deps.log.emit(t, { type: ctx.worker ? 'worker_alert' : 'execution_alert', ...(ctx.worker ? { workerId: ctx.worker.snapshot.id } : {}), kind: 'repeated_failure', failures: count });
@@ -197,7 +214,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       }
     } else for (const key of ctx.failures.keys()) if (key.startsWith('exec:')) ctx.failures.delete(key);
     if (ctx.worker) deps.workers.progress(t, ctx.worker, 'exec');
-    return result;
+    return measured(shaped, result);
     },
   };
 }

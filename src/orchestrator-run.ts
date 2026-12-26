@@ -1,4 +1,4 @@
-import type { OrchestratorMode } from './types.js';
+import type { Effort, OrchestratorMode } from './types.js';
 
 export const resumeOrchestratorRun = 'Continue where you left off.';
 export class OrchestratorRunInterrupted extends Error {}
@@ -8,6 +8,8 @@ export type RunWorker = {
   model: string;
   task: string;
   reason?: string;
+  /** Reasoning effort the worker was started with. */
+  effort?: Effort;
   status: string;
   step: string;
   done: string;

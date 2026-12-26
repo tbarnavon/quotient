@@ -1,6 +1,6 @@
 import type { Config, Model } from '../config.js';
 import { HttpError } from '../http.js';
-import { originalForWorker } from '../prompts.js';
+import { originalSince } from '../prompts.js';
 import { PromptingGuides } from '../prompting.js';
 import type { Worker, Turn, Context } from './types.js';
 import { TurnLog } from './turn-log.js';
@@ -41,8 +41,10 @@ export class Workers {
       const message = w.queue.shift()!;
       w.snapshot.status = 'running'; this.progress(t, w); this.log.saveWorker(t, w);
       this.log.emit(t, { type: 'worker_message_delivered', workerId: w.snapshot.id, messageId: message.id, kind: message.kind, text: message.text });
-      // A received task's request is its brief, which the session already holds.
-      await this.calls.call(t, model, `${message.kind === 'question' ? 'Answer this question about your work' : 'Redirect your remaining work'}:\n${message.text}${t.remote ? '' : `\n\n${originalForWorker(t.original)}`}`, 'worker', signal, w, { images: message.images ?? [], omitted: 0 });
+      // The session holds the request from its brief. A received task's request is that brief.
+      const added = t.remote ? '' : originalSince(w.original, t.original);
+      w.original = t.original;
+      await this.calls.call(t, model, `${message.kind === 'question' ? 'Answer this question about your work' : 'Redirect your remaining work'}:\n${message.text}${added}`, 'worker', signal, w, { images: message.images ?? [], omitted: 0 });
     }
   }
   drive(t: Turn, w: Worker, model: Model, initial?: string): void {

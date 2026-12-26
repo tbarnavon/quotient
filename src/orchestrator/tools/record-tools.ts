@@ -40,9 +40,11 @@ export function recordTools(deps: ToolDeps): Record<string, ToolHandler> {
       return { recorded: true };
     },
     read_sql: async (ctx, args) => await readUsageSql(deps.store.path, args.sql, ctx.signal),
-    get_usage: async (ctx) => {
+    get_usage: async (ctx, args) => {
       const t = ctx.turn;
-      return { ...deps.store.usage() as object, quotaRates: recentQuotaRates(deps.store), quotaForecasts: quotaForecasts(deps.store), prompt: { tokens: t.tokens, delegations: t.delegations, budget: t.budget }, models: deps.models.forPrompt(t, ctx.role), account_preference: ctx.role === 'orchestrator' && t.orchestratorMode ? deps.quota.accountPreference(t) : undefined };
+      // The history and catalog are long and stay in the conversation, so they come only on request.
+      const all = args.detail ? { ...deps.store.usage() as object, models: deps.models.forPrompt(t, ctx.role) } : { quotas: deps.store.quotas() };
+      return { ...all, quotaRates: recentQuotaRates(deps.store), quotaForecasts: quotaForecasts(deps.store), prompt: { tokens: t.tokens, delegations: t.delegations, budget: t.budget }, account_preference: ctx.role === 'orchestrator' && t.orchestratorMode ? deps.quota.accountPreference(t) : undefined };
     },
     remember: async (ctx, args) => {
       const t = ctx.turn;

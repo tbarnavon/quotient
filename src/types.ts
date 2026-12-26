@@ -1,3 +1,4 @@
+import { tokenWeights } from './token-weights.js';
 export const taskTypes = ['general', 'code', 'research', 'vision', 'review', 'analysis'] as const;
 export type TaskType = typeof taskTypes[number];
 export const generationOperations = ['commit', 'pr', 'branch', 'title', 'review', 'transcription'] as const;
@@ -10,9 +11,12 @@ export const emptyUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cac
 export const totalUsage = (u: Usage): number => u.input + u.output + u.cacheRead + u.cacheWrite;
 /**
  * Tokens counted against a turn's budget. Every agent step re-reads the cached context, so a
- * long tool loop piles up cache reads that cost a tenth of fresh input; they count at that rate.
+ * long tool loop piles up cache reads that cost a fraction of fresh input; they count at the model’s
+ * rate (a twentieth for current Opus and Sonnet, a tenth for Haiku and when the model is not known).
  */
-export const budgetUsage = (u: Usage): number => u.input + u.output + u.cacheWrite + Math.ceil(u.cacheRead / 10);
+export const budgetUsage = (u: Usage, model?: string): number =>
+  // Divided by a whole number, so that rounding up is exact.
+  u.input + u.output + u.cacheWrite + Math.ceil(u.cacheRead / Math.round(1 / tokenWeights(model).cacheRead));
 export type Quota = { subscription: string; window: string; percent: number | null; resetsAt: number | null; limited: boolean; source: string };
 /** A sandbox command's result as the chat shows it; `failed` does not change what the model was told. */
 export type ExecOutput = { output: string; exitCode?: number; failed: boolean };
@@ -25,6 +29,8 @@ export type ProviderEvent =
   | { type: 'usage'; usage: Usage; scope?: 'request' | 'thread' }
   /** The CLI replaced earlier context with a summary. */
   | { type: 'compacted' }
+  /** That summary, reported only by a `compact` run. */
+  | { type: 'summary'; text: string }
   /** The CLI could not connect to Quotient's tool server. */
   | { type: 'tools_unavailable' }
   /** Subscription credits one model request used, for providers that bill in credits. */
@@ -33,12 +39,15 @@ export type ProviderEvent =
   /** The image a `generateImage` request made. */
   | { type: 'image'; data: Buffer }
   | { type: 'error'; message: string; rateLimited?: boolean; resetAt?: number; unavailable?: 'launch' | 'crash' }
-  | { type: 'done' };
+  /** `totals` counts every request of the session so far, compactions included, where the CLI says. */
+  | { type: 'done'; totals?: Usage };
 export const imageTypes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 /** An image attached to a prompt; `data` is base64. */
 export type PromptImage = { mimeType: typeof imageTypes[number]; data: string };
 /** Base64 characters. Claude refuses larger images and requests, and one refused image would break the whole session. */
 export const imageLimits = { count: 20, each: 5_000_000, total: 20_000_000 } as const;
+export const efforts = ['low', 'medium', 'high'] as const;
+export type Effort = typeof efforts[number];
 export type RunRequest = {
   model: string; prompt: string; instructions: string; cwd: string; sessionId?: string; identity?: string;
   isolatedHome?: string; provider?: string; account?: string;
@@ -48,6 +57,16 @@ export type RunRequest = {
   imagePaths?: readonly string[];
   /** Only make one image: no Quotient tools and no web. */
   generateImage?: true;
+  /** Reasoning effort; without it the CLI's default applies. */
+  effort?: Effort;
+  /** A shorter prompt cache for short sessions, where the CLI supports it. */
+  cacheTtl?: '5m';
+  /** Summarise the session instead of answering; `prompt` holds what the summary must keep. */
+  compact?: true;
+  /** Claude only: rebuild the system prompt from `instructions` instead of reusing the session's recorded one. */
+  freshPrompt?: true;
+  /** Context size at which the CLI compacts by itself; 0 or absent leaves its default. */
+  autoCompactTokens?: number;
   mcpUrl: string; mcpToken: string; role: 'orchestrator' | 'worker'; signal: AbortSignal;
 };
 export type ProviderCapabilities = { canOrchestrate: boolean; nativeFiles: boolean; nativeSubagents: boolean; compact: boolean; image: boolean; audio: boolean; embeddedContext: boolean; webSearch: boolean; generatesImages?: boolean };
@@ -55,6 +74,8 @@ export interface Provider {
   readonly capabilities: ProviderCapabilities;
   listModels?(account?: string): Promise<Array<{ model: string; name: string; relative_cost?: number; creditMultiplier?: number }>>;
   readLimits?(account?: string): Promise<Quota[]>;
+  /** The installed CLI's version. */
+  version?(): Promise<string | undefined>;
   run(request: RunRequest): AsyncIterable<ProviderEvent>;
   auth(account?: string): Promise<{ loggedIn: boolean; detail: string; plan?: string; account?: string }>;
 }

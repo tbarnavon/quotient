@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { HttpError } from '../../http.js';
 import { yieldToSteer, subscriptionOf, type Context } from '../types.js';
 import { toolSchemas, listedWork, ownWorkTools } from '../tool-schemas.js';
-import type { ToolHandler, ToolDeps } from './handler.js';
+import { rawSizes, type ToolHandler, type ToolDeps } from './handler.js';
 import { workspaceTools } from './workspace-tools.js';
 import { workerToolHandlers } from './worker-tools.js';
 import { recordTools } from './record-tools.js';
@@ -110,10 +110,23 @@ export class ToolDispatcher {
   async tool(token: string, name: string, raw: unknown): Promise<unknown> {
     const ctx = this.contexts.get(token);
     if (ctx) ctx.toolUse.reached++;
-    const result = await this.runTool(token, name, raw);
+    let result: unknown;
+    try { result = await this.runTool(token, name, raw); }
+    catch (error) {
+      // A refusal is read by the model too.
+      if (ctx) this.measure(ctx, name, (error instanceof Error ? error.message : String(error)).length);
+      throw error;
+    }
     if (ctx) this.deps.models.clearBroken(subscriptionOf(ctx.model));
     const note = ctx && ownWorkTools.includes(name) ? this.deps.quota.delegationReminder(ctx) : undefined;
-    return note ? { ...result as object, quotient_note: note } : result;
+    const returned = note ? { ...result as object, quotient_note: note } : result;
+    if (ctx) this.measure(ctx, name, JSON.stringify(returned)?.length ?? 0, result && typeof result === 'object' ? rawSizes.get(result) : undefined);
+    return returned;
+  }
+  /** Sizes only. A failure to record them must not cost the call its result. */
+  private measure(ctx: Context, name: string, returned: number, raw = returned): void {
+    try { this.deps.store.recordToolResult(Object.hasOwn(toolSchemas, name) ? name : 'unknown', ctx.role, ctx.id, raw, returned); }
+    catch (error) { console.error(`Could not record a tool result size: ${String(error)}`); }
   }
   private async runTool(token: string, name: string, raw: unknown): Promise<unknown> {
     const ctx = this.contexts.get(token);
@@ -128,7 +141,7 @@ export class ToolDispatcher {
     yieldToSteer(ctx);
     if (listedWork.includes(name)) this.requireTasks(ctx, name);
     let settle!: () => void;
-    if (ctx.role === 'orchestrator' && t.active.size && !['wait_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'stop_worker', 'update_tasks', 'list_environments', ...(t.maxWorkers > 1 ? ['start_worker', 'start_remote_worker', 'get_usage'] : [])].includes(name)) throw new HttpError(409, 'Wait for the current worker before doing other work');
+    if (ctx.role === 'orchestrator' && t.active.size && !['read_output', 'wait_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'stop_worker', 'update_tasks', 'list_environments', ...(t.maxWorkers > 1 ? ['start_worker', 'start_remote_worker', 'get_usage'] : [])].includes(name)) throw new HttpError(409, 'Wait for the current worker before doing other work');
     ctx.busy = true;
     ctx.settled = new Promise<void>(resolve => { settle = resolve; });
     try {

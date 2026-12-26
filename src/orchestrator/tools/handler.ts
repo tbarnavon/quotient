@@ -21,5 +21,7 @@ export interface ToolDeps {
   log: TurnLog; approvals: Approvals; budgets: Budgets; runtimes: Runtimes; models: ModelCatalog; quota: QuotaRouting;
   workers: Workers; images: ImageGeneration; remotes: RemoteWorkers; cheatSheet: ModelCheatSheet; prompting: PromptingGuides; memory: MemoryStore;
 }
+/** For a result that was made smaller: the characters it would have had. Kept beside it, so the model sees nothing of it. */
+export const rawSizes = new WeakMap<object, number>();
 /** Runs one tool for a model. `args` already passed the tool's schema in toolSchemas; `name` is the tool called. */
 export type ToolHandler = (ctx: Context, args: Record<string, any>, name: string) => Promise<unknown>;

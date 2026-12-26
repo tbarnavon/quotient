@@ -104,7 +104,7 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
       if (t.research && !deps.providers[model.provider].capabilities.webSearch) throw new HttpError(400, `${model.provider} cannot search the web; choose a researcher whose CLI has web search`);
       const id = randomUUID();
       const checkpoint: RunWorker | undefined = t.run ? {
-        id, model: model.id, task: args.task.slice(0, 500), reason: args.reason, status: 'queued', step: 'recon',
+        id, model: model.id, task: args.task.slice(0, 500), reason: args.reason, ...(args.effort ? { effort: args.effort } : {}), status: 'queued', step: 'recon',
         done: '', next: '', summary: '', changedFiles: [],
       } : undefined;
       const blocked = deps.quota.blocking(model);
@@ -135,7 +135,7 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
           ? `Continued with ${model.id} after a quota block. ${args.reason}`
           : `Continued with ${model.id} after a quota block.`;
       }
-      const w: Worker = { model: { ...model }, ...(checkpoint ? { checkpoint } : {}), ...(args.reason ? { reason: args.reason } : {}), snapshot: { id, model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [] }, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: args.task_type, budgetThreshold: 0, given: { images: [...t.attached.images], omitted: t.attached.omitted } };
+      const w: Worker = { ...(args.short ? { short: true } : {}), model: { ...model }, ...(checkpoint ? { checkpoint } : {}), ...(args.reason ? { reason: args.reason } : {}), snapshot: { id, model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...(args.effort ? { effort: args.effort } : {}) }, original: t.original, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: args.task_type, budgetThreshold: 0, given: { images: [...t.attached.images], omitted: t.attached.omitted } };
       t.workers.set(w.snapshot.id, w);
       if (!t.research) {
         deps.prompting.recordBrief({

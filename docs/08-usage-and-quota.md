@@ -52,7 +52,21 @@ Access: read-only SQL tool for the orchestrator ("what used the most this week?"
 
 ### Percent per million tokens (estimate)
 
-`quotaRates` (`src/quota-rates.ts`) fits, for each subscription, window and model, how many percent of the window 1M tokens use. Overlapping calls are merged into busy intervals, the snapshot rise around each is read, and non-negative least squares splits it between models. Tokens are weighted by list-price ratios (input 1, output 5, cache read 0.1, cache write 1.25), an assumption; the raw rate then follows each model's own cache mix. It is in `get_usage` and on the Usage pages (at least the last 30 days).
+`quotaRates` (`src/quota-rates.ts`) fits, for each subscription, window and model, how many percent of the window 1M tokens use. Overlapping calls are merged into busy intervals, the snapshot rise around each is read, and non-negative least squares splits it between models. Tokens are weighted by each model's list-price ratios, an assumption; the raw rate then follows each model's own cache mix. It is in `get_usage` and on the Usage pages (at least the last 30 days).
+
+The weights are in `src/token-weights.ts`, relative to input (December 2026):
+
+| Model | Output | Cache read | Cache write |
+|---|---|---|---|
+| Claude Opus and Sonnet 5.5 and 5.6 | 5 | 0.05 | 2 (1 hour), 1.25 (5 minutes) |
+| Claude Fable and Mythos 5.1 and 5.2 | 5 | 0.025 | 2 / 1.25 |
+| Claude Haiku 5.5 and other Claude models | 5 | 0.1 | 2 / 1.25 |
+| GPT 6.2 and 6.3 Astra, 6.1 and 6.2 Sol, 6.1 Terra | 5 | 0.05 | 1.25 |
+| GPT 5.4 to 5.6 | 6 | 0.1 | 1.25 |
+| GPT 5.1 and 5.2 | 8 | 0.1 | 1.25 |
+| Everything else, including Kimi | 5 | 0.1 | 1.25 |
+
+Calls do not record the cache lifetime, so Claude writes are weighed at the one-hour price. The per-prompt budget counts tokens, not price: only cache reads are scaled down, to the model's read weight, and cache writes count once.
 
 Limits:
 
