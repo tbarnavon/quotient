@@ -10,12 +10,12 @@ Base: a **stripped fork of [T3 Code](https://github.com/pingdotgg/t3code)** (MIT
 VM (Docker)
 ├── orchestrator container          (long-lived)
 │     ├── T3 Code fork: server   ← desktop app + phone app connect here
-│     ├── CLIs: claude, codex, gemini, qoder   ← all logins live here, and only here
+│     ├── CLIs: claude, codex, qoder, kimi     ← all logins live here, and only here
 │     ├── MCP: spawner   → start / exec / stop sandbox containers (one per chat at a time)
 │     ├── MCP: usage     → read/write usage.db
 │     └── orchestrator instructions: routing, prompt rewriting, delegation brief (provider-neutral)
 │
-├── spawner                          only component with Docker access (whitelisted actions, per-chat lock: 1 running worker per chat)
+├── spawner                          only component with Docker access (whitelisted actions, per-chat lock: max_workers running workers, 1 by default)
 │
 ├── gateway                          download-only internet for sandboxes, per-project allow list; no Docker, logins or data
 │
@@ -26,7 +26,7 @@ VM (Docker)
 │     ├── knowledge/                 models.md, prompting guides, orchestrator instructions
 │     └── usage.db
 │
-└── updater (cron, weekly)           proposes diffs to knowledge/ → I approve
+└── weekly research (opt-in)         proposes model notes and guide changes → I approve
 ```
 
 ## Local environment

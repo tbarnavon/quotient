@@ -24,11 +24,16 @@ import kotlinx.coroutines.withContext
 
 private const val ERR_DOWNLOAD = "ERR_APP_UPDATE_DOWNLOAD"
 private const val ERR_INSTALL = "ERR_APP_UPDATE_INSTALL"
+// app-updates.ts knows this code.
+private const val ERR_SIGNATURE = "ERR_APP_UPDATE_SIGNATURE"
+private const val OTHER_SIGNATURE = "The installed app has another signature. Uninstall it, then install the new version by hand"
 
 class T3AppUpdateModule : Module() {
   private val context: Context
     get() = appContext.reactContext?.applicationContext ?: throw CodedException(ERR_INSTALL, "The app is not ready", null)
   private val apk get() = File(context.cacheDir, "app-update/update.apk")
+  // The download Android refused for its signature. Offering it again can only fail again.
+  private val preferences get() = context.getSharedPreferences("t3-app-update", Context.MODE_PRIVATE)
 
   override fun definition() = ModuleDefinition {
     Name("T3AppUpdate")
@@ -49,6 +54,15 @@ class T3AppUpdateModule : Module() {
   }
 
   private fun download(url: String, size: Long, sha256: String) {
+    if (preferences.getString("refused", null) == sha256) throw CodedException(ERR_SIGNATURE, OTHER_SIGNATURE, null)
+    fetch(url, size, sha256)
+    // Android checks this too, but only after asking the user. Signatures are left to Android, which also knows
+    // whether a new signing key is allowed to replace the installed one.
+    val name = context.packageManager.getPackageArchiveInfo(apk.path, 0)?.packageName
+    if (name != null && name != context.packageName) throw CodedException(ERR_DOWNLOAD, "The download is another app ($name)", null)
+  }
+
+  private fun fetch(url: String, size: Long, sha256: String) {
     val target = apk
     if (target.length() == size && hash(target) == sha256) return
     target.parentFile?.mkdirs()
@@ -122,11 +136,16 @@ class T3AppUpdateModule : Module() {
         context.unregisterReceiver(this)
         if (status == PackageInstaller.STATUS_SUCCESS) return promise.resolve(null)
         runCatching { installer.abandonSession(id) }
+        val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        // Other conflicts (a permission or provider another app holds) can be solved, so those are tried again.
+        if (status == PackageInstaller.STATUS_FAILURE_CONFLICT && detail?.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") == true) {
+          preferences.edit().putString("refused", hash(file)).apply()
+          return promise.reject(ERR_SIGNATURE, OTHER_SIGNATURE, null)
+        }
         val message = when (status) {
           PackageInstaller.STATUS_FAILURE_ABORTED -> "The installation was cancelled"
           PackageInstaller.STATUS_FAILURE_STORAGE -> "There is not enough free space"
-          PackageInstaller.STATUS_FAILURE_CONFLICT -> "The installed app has another signature. Uninstall it, then install the new version by hand"
-          else -> intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Android refused the installation"
+          else -> detail ?: "Android refused the installation"
         }
         promise.reject(ERR_INSTALL, message, null)
       }

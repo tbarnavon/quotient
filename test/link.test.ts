@@ -191,8 +191,12 @@ test('a lost channel is recovered on either side, and 0x13 is not sent to strang
   const { fake, a, b, initiator, responder } = await paired(t);
   for (const [victim, other] of [[responder, initiator], [initiator, responder]] as const) {
     const starts = count(fake, initiator.link.address, 0x11), lost = count(fake, responder.link.address, 0x13);
+    // The initiator stays open on its old keys until the new ones are confirmed, and what it sends on them is lost.
+    let switched = false;
+    initiator.link.on('change', () => { if (open(initiator.link, responder.link)) switched = true; });
     fake.deliver({ from: other.link.address, to: victim.link.address, payload: Buffer.concat([Buffer.from([0x20]), Buffer.alloc(40, 9)]) });
     await until(() => count(fake, initiator.link.address, 0x11) > starts, 'a new handshake');
+    await until(() => switched, 'the new keys');
     await connected(a, b);
     await exchange(a, b, `recovered ${victim === responder}`);
     if (victim === responder) assert.ok(count(fake, responder.link.address, 0x13) > lost);

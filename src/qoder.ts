@@ -6,11 +6,15 @@ import { assistantBlock, claudeEvents, parseUsage, userMessage, processFailure }
 import { savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
 
+// dont_ask refuses everything that is not allowed by name, even tools of a server marked as trusted.
+// The CLI may reach MCP tools through mcp_list, mcp_get and mcp_call; quotient is the only server they can see.
+const allowed = ['mcp__quotient__*', 'mcp_list', 'mcp_get', 'mcp_call', 'WebSearch', 'WebFetch'];
+
 export function qoderArgs(r: RunRequest): string[] {
   if (!r.isolatedHome) throw new Error('Qoder requires an isolated CLI session');
   if (r.sessionId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(r.sessionId)) throw new Error('Invalid Qoder session ID');
   return ['--config-dir', join(r.isolatedHome, '.qoder'), '--cwd', r.cwd,
-    '--permission-mode', 'dont_ask', '--allowed-mcp-server-names', 'quotient',
+    '--permission-mode', 'dont_ask', ...allowed.flatMap(tool => ['--allowed-tools', tool]), '--allowed-mcp-server-names', 'quotient',
     '--strict-mcp-config', '--mcp-config', join(r.isolatedHome, 'quotient-mcp.json'),
     '--setting-sources', '', '--settings', JSON.stringify({ disableAllHooks: true, general: { enableAutoUpdate: false }, security: { folderTrust: { enabled: false } } }),
     '--system-prompt', r.instructions, '--model', r.model, '--input-format', 'stream-json', '--output-format', 'stream-json',

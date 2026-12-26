@@ -9,8 +9,9 @@ async function main(): Promise<void> {
     if (Buffer.byteLength(text) > 1024 * 1024) throw new Error('Hook input limit');
   }
   const input = JSON.parse(text);
-  await postTool(url, token, { phase, id: input.tool_use_id, name: input.tool_name, path: input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? input.tool_input?.path, failed: input.hook_event_name === 'PostToolUseFailure' });
-  process.stdout.write('{}\n');
+  const reply = await postTool(url, token, { phase, id: input.tool_use_id, name: input.tool_name, path: input.tool_input?.file_path ?? input.tool_input?.notebook_path ?? input.tool_input?.path, failed: input.hook_event_name === 'PostToolUseFailure' }) as { note?: string };
+  // Claude shows this beside the tool's result.
+  process.stdout.write(`${JSON.stringify(reply.note ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: reply.note } } : {})}\n`);
 }
 main().catch(() => {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Native file operation denied by the active session policy' } }) + '\n');

@@ -56,6 +56,7 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
       onForegroundStay: vi.fn((apply: () => void) => {
         foregroundStayCallbacks.push(apply);
       }),
+      showInstallRefused: vi.fn(async () => {}),
       ...overrides,
     },
   };
@@ -135,6 +136,25 @@ describe("runAppUpdateCheck", () => {
     await vi.waitFor(() => expect(confirmInstallNow).toHaveBeenCalledWith(false));
     expect(backgroundCallbacks).toEqual([]);
     expect(client.reloadAsync).not.toHaveBeenCalled();
+  });
+
+  it("says why a refused signature did not install, even after the prompt nobody waits for", async () => {
+    const refused = Object.assign(new Error("Reinstall it"), { code: "ERR_APP_UPDATE_SIGNATURE" });
+    const client = {
+      ...makeAvailableUpdateClient({
+        reloadAsync: vi.fn(async () => {
+          throw refused;
+        }),
+      }),
+      installsSilently: () => false,
+    };
+    const { environment } = makeUpdateEnvironment();
+
+    await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral(), environment });
+
+    await vi.waitFor(() =>
+      expect(environment.showInstallRefused).toHaveBeenCalledExactlyOnceWith("Reinstall it"),
+    );
   });
 
   it("leaves the download for later on mobile data unless the user asked", async () => {

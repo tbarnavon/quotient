@@ -3,7 +3,7 @@
 //   Release: a vX.Y.Z tag, published as a normal GitHub release.
 //   Preview: every successful build of the default branch, published as a prerelease. Its version uses the
 //            "nightly" identifier because the desktop updater already knows that channel by this name.
-// Usage: release.mjs version | android <apk> <output> | outdated     (tags or releases are read from stdin)
+// Usage: release.mjs version | android <apk> <output> | signer | outdated     (tags, manifests or releases are read from stdin)
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -45,8 +45,20 @@ export function outdatedPreviews(releases, keep = kept) {
 }
 
 /** What the Android app reads to find, download and check its update. */
-export function androidManifest({ tag, version, versionCode, file, data }) {
-  return { tag, version, versionCode, file, size: data.length, sha256: createHash('sha256').update(data).digest('hex') };
+export function androidManifest({ tag, version, versionCode, file, data, signer }) {
+  return { tag, version, versionCode, file, size: data.length, sha256: createHash('sha256').update(data).digest('hex'), ...(signer ? { signer } : {}) };
+}
+
+/**
+ * Installed apps only take updates signed with the key they already have. `signer` is recorded in the manifest of
+ * every APK published with the private key (empty for development signing), so once one is out, a build without
+ * that key stops here instead of reaching phones that would refuse it.
+ */
+export function checkSigner(published, signer) {
+  const used = published.map(manifest => manifest.signer).find(value => value && value !== signer);
+  if (!used) return;
+  throw new Error(`An APK signed with certificate ${used} is already published, but this one is signed with ${signer || 'the public development key'}. `
+    + 'Phones would refuse it. Set the QUOTIENT_ANDROID_KEYSTORE secrets to the original key (docs/18-releases.md).');
 }
 
 function main([command, ...args]) {
@@ -61,11 +73,13 @@ function main([command, ...args]) {
   } else if (command === 'android' && args.length === 2) {
     const [apk, output] = args;
     if (!statSync(apk).isFile()) throw new Error(`${apk} is not a file`);
-    const manifest = androidManifest({ tag: env.TAG, version: env.VERSION, versionCode: Number(env.VERSION_CODE), file: basename(apk), data: readFileSync(apk) });
+    const manifest = androidManifest({ tag: env.TAG, version: env.VERSION, versionCode: Number(env.VERSION_CODE), file: basename(apk), data: readFileSync(apk), signer: env.ANDROID_SIGNER });
     writeFileSync(output, `${JSON.stringify(manifest)}\n`);
+  } else if (command === 'signer') {
+    checkSigner(JSON.parse(readFileSync(0, 'utf8')), env.ANDROID_SIGNER ?? '');
   } else if (command === 'outdated') {
     process.stdout.write(outdatedPreviews(JSON.parse(readFileSync(0, 'utf8'))).map(tag => `${tag}\n`).join(''));
-  } else throw new Error('Usage: release.mjs version | android <apk> <output> | outdated');
+  } else throw new Error('Usage: release.mjs version | android <apk> <output> | signer | outdated');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));

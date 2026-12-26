@@ -6,3 +6,7 @@ quotient.yaml
 *.db
 *.db-shm
 *.db-wal
+# The Android signing key must never be committed (docs/18-releases.md).
+*.p12
+*.jks
+*.keystore

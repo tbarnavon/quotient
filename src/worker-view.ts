@@ -1,6 +1,6 @@
 const field = (input: unknown, name: string): string => {
   const value = input && typeof input === 'object' ? (input as Record<string, unknown>)[name] : undefined;
-  return Array.isArray(value) ? value.map(String).join(['packages', 'sources', 'domains'].includes(name) ? ', ' : ' ') : typeof value === 'string' ? value : '';
+  return Array.isArray(value) ? value.map(String).join(['packages', 'sources', 'domains'].includes(name) ? ', ' : ' ') : typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
 };
 const firstLine = (text: string, limit: number): string => {
   const line = text.trim().split('\n', 1)[0]!.trim();
@@ -13,7 +13,7 @@ const commandLine = (command: string): string => command.split('\n').map(line =>
 const labels: Record<string, readonly [verb: string, ...fields: string[]]> = {
   exec: ['Run', 'command'], Read: ['Read', 'file_path'], Write: ['Write', 'file_path'], Edit: ['Edit', 'file_path'],
   NotebookEdit: ['Edit', 'notebook_path'], Glob: ['Find files', 'pattern'], Grep: ['Search for', 'pattern'],
-  WebSearch: ['Search the web for', 'query'], WebFetch: ['Open', 'url'], github: ['Run gh', 'args'], github_git: ['Git', 'action', 'repo'],
+  WebSearch: ['Search the web for', 'query'], WebFetch: ['Open', 'url'], github: ['Run gh', 'args'], wait_github_run: ['Wait for GitHub run', 'repo', 'run_id', 'branch', 'commit', 'workflow'], github_git: ['Git', 'action', 'repo'],
   generate_image: ['Make image:', 'prompt'], install_packages: ['Install', 'packages'], request_network: ['Request network access to', 'sources', 'domains'], start_worker: ['Start worker', 'title'], start_remote_worker: ['Start remote worker', 'title'], list_environments: ['List environments'], get_usage: ['Check usage'], read_sql: ['Query usage'],
 };
 export const ownToolName = (name: string): string => name.replace(/^mcp__quotient__/, '');

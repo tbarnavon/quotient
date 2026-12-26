@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { GitHubAuth } from './github.js';
+import { backupCommand, heartbeat } from './backup.js';
 import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
 import { loadConfig, secret } from './config.js';
@@ -49,6 +50,9 @@ npm start -- <command> [options]
                           Use --fork-home PATH to persist isolated client state
   local-credential        Print a one-time owner pairing credential of the running fork as JSON
                           (--fork-home PATH, default /fork-state)
+  backup [now|health]     Back up the server's state on a schedule, once, or report whether that works
+  restore list            List the backups
+  restore FILE --yes      Put a backup back while the other services are stopped (docs/19-backup.md)
 
 Options: --config PATH (default quotient.yaml), --url URL, --model ID, --orchestrator-mode efficient|fast
 Tokens: QUOTIENT_TOKEN and QUOTIENT_SPAWNER_TOKEN (32+ characters each).
@@ -61,7 +65,7 @@ async function main(): Promise<void> {
     connection: { type: 'string' }, dev: { type: 'boolean' }, port: { type: 'string' }, host: { type: 'string' }, 'fork-home': { type: 'string' },
     'no-browser': { type: 'boolean' }, lan: { type: 'boolean' }, 'tailscale-serve': { type: 'boolean' }, provider: { type: 'string' }, account: { type: 'string' },
     cases: { type: 'string', multiple: true }, sizes: { type: 'string', multiple: true }, modes: { type: 'string', multiple: true },
-    run: { type: 'boolean' }, orchestrators: { type: 'string' }, worker: { type: 'string' }, 'max-tokens': { type: 'string' }, 'timeout-ms': { type: 'string' },
+    run: { type: 'boolean' }, yes: { type: 'boolean' }, orchestrators: { type: 'string' }, worker: { type: 'string' }, 'max-tokens': { type: 'string' }, 'timeout-ms': { type: 'string' },
   } });
   const command = positionals[0];
   if (!command || values.help) { console.log(help); return; }
@@ -76,6 +80,8 @@ async function main(): Promise<void> {
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     await bridge.run(process.stdin); return;
   }
+  // Before the configuration: these need only the volumes, and no token.
+  if (command === 'backup' || command === 'restore') { await backupCommand(command, positionals.slice(1), values.yes ?? false); return; }
   if (command === 'local-credential') {
     // Before the configuration: it needs only the running server's state, and stdout is the credential alone.
     console.log(JSON.stringify({ credential: await localCredential(values['fork-home'] ?? '/fork-state') })); return;
@@ -113,10 +119,15 @@ async function main(): Promise<void> {
     const home = configureFork(config, values.config ?? process.env.QUOTIENT_CONFIG ?? 'quotient.yaml', url, token, values['fork-home']);
     if (command === 't3-setup') { console.log(`Fork configured at ${home}; API credentials remain server-side`); return; }
     const args = [...(values.port ? ['--port', values.port] : []), ...(values.host ? ['--host', values.host] : []), ...(values['no-browser'] ? ['--no-browser'] : []), ...(values.lan ? ['--lan'] : []), ...(values['tailscale-serve'] ? ['--tailscale-serve'] : [])];
-    await launchFork(home, args, values.dev ?? false, config.workspace_roots[0]!); return;
+    const alive = heartbeat(home);
+    try { await launchFork(home, args, values.dev ?? false, config.workspace_roots[0]!); }
+    finally { await alive(); }
+    return;
   }
   if (command === 'serve') {
     const store = new Store(config.data_dir);
+    // Tells a restore that the database is in use.
+    const alive = heartbeat(config.data_dir);
     const sessions = new LinuxSessions(config, store, claudeLogins);
     try { await sessions.check(); } catch (error) { console.error(`Native model execution unavailable: ${(error as Error).message}. Usage lookup remains available.`); }
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
@@ -134,7 +145,7 @@ async function main(): Promise<void> {
     let closing = false;
     const shutdown = async () => {
       if (closing) return; closing = true;
-      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close(), claudeLogins.close()]); engine.remote!.close(); server.closeAllConnections(); store.close();
+      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close(), claudeLogins.close()]); engine.remote!.close(); server.closeAllConnections(); store.close(); await alive();
     };
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
     return;

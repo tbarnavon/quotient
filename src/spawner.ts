@@ -7,7 +7,7 @@ import { hostname } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { Config } from './config.js';
-import { authorized, body, failure, HttpError, json, post } from './http.js';
+import { authorized, body, failure, HttpError, json, post, postTool } from './http.js';
 import { killGroup } from './process.js';
 import { gatewayControl, type GatewayControl } from './gateway.js';
 import type { NetworkPolicy } from './network-rules.js';
@@ -151,10 +151,12 @@ export type InstallResult = { status: 'installed'; packages: string[] } | { stat
 /** `pending` is an install that is running, or that failed and has not been reported yet. */
 export type PackageStatus = { installed: string[]; pending?: string[] };
 const samePackages = (a: string[], b: string[]) => a.length === b.length && a.every(name => b.includes(name));
+/** Long enough for a test suite or a build, so nobody has to poll one in the background. */
+export const maxExecMs = 10 * 60_000;
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), id: z.uuid(), chat_id: z.uuid(), role: z.enum(['orchestrator', 'worker']), workspace: z.string(), uid: z.number().int().min(200001).max(265535),
     resources: z.object({ cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict().optional() }).strict(),
-  z.object({ action: z.literal('exec'), id: z.uuid(), command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(120000).default(30000) }).strict(),
+  z.object({ action: z.literal('exec'), id: z.uuid(), command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(maxExecMs).default(30000) }).strict(),
   z.object({ action: z.literal('stop'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('packages'), workspace: z.string() }).strict(),
   z.object({ action: z.literal('network'), policy: z.object({ global: z.array(z.string().max(255)), projects: z.record(z.string(), z.array(z.string().max(255))) }).strict().optional() }).strict(),
@@ -434,7 +436,8 @@ export class SpawnerClient implements Sandbox {
   /** A stopped command holds its sandbox until cleanup ends. The refused request had no effect, so wait and repeat it. */
   private async send<T>(request: object, signal?: AbortSignal): Promise<T> {
     for (const deadline = Date.now() + 75000; ; await delay(250, undefined, { signal })) {
-      try { return await post<T>(this.url, this.token, request, signal); }
+      // Not post: fetch gives up after 5 minutes without response headers, and a command may run longer.
+      try { return await postTool(this.url, this.token, request, signal) as T; }
       catch (error) {
         if (!(error instanceof HttpError && error.status === 409 && error.message.includes('Sandbox operation already running')) || Date.now() > deadline) throw error;
       }

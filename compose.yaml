@@ -91,6 +91,68 @@ services:
       - gateway:/gateway
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [default]
+  # Copies the server's state once a day: docs/19-backup.md
+  backup:
+    build:
+      context: .
+      target: base
+    init: true
+    restart: unless-stopped
+    command: ["node", "dist/src/cli.js", "backup"]
+    # New volumes get their owners from the first image that has the folder, which this one does not.
+    depends_on: [orchestrator]
+    environment:
+      QUOTIENT_BACKUP_ENABLED: ${QUOTIENT_BACKUP_ENABLED:-true}
+      QUOTIENT_BACKUP_INTERVAL_HOURS: ${QUOTIENT_BACKUP_INTERVAL_HOURS:-24}
+      QUOTIENT_BACKUP_KEEP: ${QUOTIENT_BACKUP_KEEP:-7}
+      QUOTIENT_BACKUP_INCLUDE_PROJECTS: ${QUOTIENT_BACKUP_INCLUDE_PROJECTS:-false}
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp"]
+    # Root, to read the files of every session; it can write nowhere but the backups.
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - projects:/projects:ro
+      - data:/data:ro
+      - claude-home:/home/node:ro
+      - sessions:/sessions:ro
+      - fork-state:/fork-state:ro
+      - github:/github:ro
+      # The `backups` volume, or a folder of the server named by QUOTIENT_BACKUP_PATH.
+      - ${QUOTIENT_BACKUP_PATH:-backups}:/backups
+    healthcheck:
+      test: ["CMD", "node", "dist/src/cli.js", "backup", "health"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+  # Run by hand, with everything else stopped: docker compose run --rm restore <file> --yes
+  restore:
+    build:
+      context: .
+      target: base
+    profiles: [restore]
+    init: true
+    restart: "no"
+    entrypoint: ["node", "dist/src/cli.js", "restore"]
+    command: ["list"]
+    network_mode: none
+    read_only: true
+    tmpfs: ["/tmp"]
+    # Writes the files back with their owners and modes.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - projects:/projects
+      - data:/data
+      - claude-home:/home/node
+      - sessions:/sessions
+      - fork-state:/fork-state
+      - github:/github
+      - ${QUOTIENT_BACKUP_PATH:-backups}:/backups
 volumes:
   projects:
   scratch:
@@ -100,6 +162,7 @@ volumes:
   fork-state:
   github:
   gateway:
+  backups:
 networks:
   client:
   egress:

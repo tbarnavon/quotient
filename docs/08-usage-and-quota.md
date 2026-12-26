@@ -10,7 +10,7 @@ Every call goes through the orchestrator, which records usage from each CLI's JS
 |---|---|
 | Claude Code | `claude -p --output-format json` (+ session logs as backup) |
 | Codex | `codex exec --json` turn events |
-| Gemini CLI | `--output-format json` → `stats` |
+| Kimi Code | No token counts over ACP, so tokens are estimated from text length and flagged `estimated` |
 | Qoder | Credits per request from `stream-json` assistant messages. Its CLI sets token counts to zero, so tokens are estimated from text length and flagged `estimated` |
 
 > Field names change between CLI versions — verify at build time.

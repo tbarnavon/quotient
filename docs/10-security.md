@@ -70,7 +70,7 @@ Two environments can pair and exchange encrypted messages through a relay (proto
 | A hostile relay sends huge or malformed data | Every message is validated and size-bounded, and compression is refused. Accepted risk: Node's WebSocket buffers a whole message before its size can be checked |
 | Someone else gets the pairing link | It pairs once and expires after 10 minutes. Handle it like a password |
 | The identity keys are stolen | Kept in `link.json`, mode 0600. Accepted risk: whoever can read the file can act as this environment until the others forget it |
-| A paired environment turns hostile | Forgetting it ends the channel at once and cancels its tasks. Everything it sends is validated and size-bounded: messages up to 1 MiB, a limited number of requests at a time |
+| A paired environment turns hostile | Forgetting it ends the channel at once and cancels its tasks. Everything it sends is validated and size-bounded: messages up to 1 MiB, a limited number of requests at a time. Images for a task arrive in pieces before it starts, only from an environment allowed to send work, at most 20 and 20 million base64 characters per task. Their count, size, encoding and real content are checked, and unfinished uploads are dropped |
 
 A paired environment is authenticated, not trusted. It may be hostile or compromised:
 
@@ -81,7 +81,7 @@ A paired environment is authenticated, not trusted. It may be hostile or comprom
 | With work allowed, it uses up quota | Budgets, the quota switch threshold, blocked models and timeouts of this environment apply; anything that would ask for approval fails instead. Two tasks at a time per environment; a task nobody asks about for 10 minutes is cancelled. Accepted risk: it can start further tasks while it is allowed to |
 | It touches another environment's task | A task belongs to the environment that started it |
 | Its report or names carry instructions for the orchestrator (prompt injection) | Reports are labelled as another model's output and bounded; names lose control characters and never enter the system instructions. Accepted risk: a model can still be misled, above all with full access |
-| The orchestrator here sends it more than intended | The first remote worker of a chat for each environment asks for approval in every permission mode. Accepted risk: later ones do not, and the brief includes the original request |
+| The orchestrator here sends it more than intended | The first remote worker of a chat for each environment asks for approval in every permission mode, naming the number of attached images it sends, and asks again before images are sent for the first time. Accepted risk: later ones do not, images attached later included, and the brief includes the original request |
 
 ---
 

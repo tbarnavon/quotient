@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import { Store } from '../src/store.js';
 import { environmentTools, Orchestrator, remoteTools } from '../src/orchestrator.js';
 import { RemoteEnvironments, type RemoteTiming } from '../src/remote.js';
 import { apiServer } from '../src/server.js';
-import { emptyUsage, orchestratorSelection, type Event, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
+import { emptyUsage, imageLimits, orchestratorSelection, type Event, type PromptImage, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
 import type { Sandbox } from '../src/spawner.js';
 import { FakeRelay, quick, sleep, until } from './link-helpers.js';
 
@@ -34,7 +34,7 @@ const answer: Run = async function* () {
   yield { type: 'done' };
 };
 
-async function machine(t: TestContext, relayUrl: string, name: string, run: Run = idle, options: { timing?: Partial<RemoteTiming>; budget?: object; env?: NodeJS.ProcessEnv } = {}) {
+async function machine(t: TestContext, relayUrl: string, name: string, run: Run = idle, options: { timing?: Partial<RemoteTiming>; budget?: object; env?: NodeJS.ProcessEnv; image?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'quotient-remote-'))), projects = join(root, 'projects'), project = join(projects, 'app');
   mkdirSync(project, { recursive: true }); mkdirSync(join(projects, '.hidden')); symlinkSync(project, join(projects, 'linked'));
   const store = new Store(join(root, 'state'));
@@ -43,7 +43,7 @@ async function machine(t: TestContext, relayUrl: string, name: string, run: Run 
   const sandbox: Sandbox = { create: async () => {}, exec: async (_id, command) => { commands.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; }, stop: async () => {} };
   const self = { run } as { run: Run };
   const provider: Provider = {
-    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
+    capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: options.image ?? false, audio: false, embeddedContext: false, webSearch: true },
     auth: async () => ({ loggedIn: true, detail: 'test' }),
     run: request => { requests.push(request); return self.run(request, value); },
   };
@@ -92,8 +92,9 @@ async function finished(caller: Machine, host: Machine, task: string) {
 }
 
 /** Runs one turn of an orchestrator chat on the caller, approving what it asks for. */
-async function orchestrate(a: Machine, work: (request: RunRequest, tool: (name: string, args: object) => Promise<any>) => Promise<void>, allowed = true) {
-  const chat = a.store.createChat(a.project, orchestratorSelection), events: Event[] = [];
+async function orchestrate(a: Machine, work: (request: RunRequest, tool: (name: string, args: object) => Promise<any>) => Promise<void>, allowed = true,
+  { chat = a.store.createChat(a.project, orchestratorSelection), images = [] as PromptImage[], omitted = 0 } = {}) {
+  const events: Event[] = [];
   let failure: unknown;
   a.self.run = async function* (request) {
     try { await work(request, (name, args) => a.engine.tool(request.mcpToken, name, args)); } catch (error) { failure = error; }
@@ -102,7 +103,7 @@ async function orchestrate(a: Machine, work: (request: RunRequest, tool: (name: 
   const result = await a.engine.turn(chat.id, 'please use the other computer', event => {
     events.push(event);
     if (event.type === 'approval_required') queueMicrotask(() => a.engine.approve(chat.id, event.id as string, allowed));
-  });
+  }, undefined, 'general', undefined, undefined, false, undefined, { images, omitted });
   if (failure) throw failure;
   return { chat, events, status: result };
 }
@@ -498,4 +499,145 @@ test('settings are kept while off, and pairing again withdraws consent', async t
   const forgotten = await b.remote.apply({ action: 'forget', address });
   assert.deepEqual(forgotten.environments, []);
   assert.deepEqual((await b.remote.apply({ action: 'enable', enabled: true })).environments, []);
+});
+
+/** A PNG as far as its first bytes go, with `length` base64 characters. */
+const png = (length = 64): PromptImage => ({ mimeType: 'image/png', data: Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(length / 4 * 3 - 8)]).toString('base64') });
+const uploads = (host: Machine): number => (host.remote as any).uploads.size;
+const startArgs = { environment: 'Bob', project: null, model: 'claude-sonnet', task: 'look', context: '' };
+const remoteRun = async (tool: (name: string, args: object) => Promise<any>) => {
+  const worker = await tool('start_remote_worker', startArgs);
+  assert.equal((await tool('wait_worker', { id: worker.id })).status, 'ok');
+  return worker;
+};
+const approvals = (events: Event[]) => events.filter(event => event.type === 'approval_required').map(event => (event.detail as { detail: { images?: number } }).detail.images);
+
+test('attached images reach a remote worker intact, and sending them is approved on its own', async t => {
+  const { a, b } = await paired(t, answer, { image: true });
+  await allow(b, a);
+  const first = await orchestrate(a, async (_request, tool) => { await remoteRun(tool); });
+  assert.deepEqual(approvals(first.events), [undefined]);
+  assert.equal(b.requests[0]!.images, undefined);
+
+  // Together far over what one link message holds.
+  const images = [png(imageLimits.each), png(imageLimits.each), { mimeType: 'image/jpeg' as const, data: Buffer.from('ffd8ffe000104a46', 'hex').toString('base64') }];
+  const second = await orchestrate(a, async (_request, tool) => {
+    const worker = await remoteRun(tool);
+    assert.equal(worker.images_not_sent, undefined);
+    await tool('ask_worker', { id: worker.id, question: 'and?' });
+    await tool('wait_worker', { id: worker.id });
+    await remoteRun(tool);
+  }, true, { chat: first.chat, images, omitted: 1 });
+  // Asked again although the chat already had an approval without images, and only once.
+  assert.deepEqual(approvals(second.events), [3]);
+  const [, work, question, again] = b.requests;
+  assert.deepEqual(work!.images, images);
+  assert.match(work!.prompt, /3 attached image\(s\) are included/);
+  assert.match(work!.prompt, /1 attached image\(s\) were not delivered: over the size/);
+  // The resumed session already holds them.
+  assert.equal(question!.images, undefined);
+  assert.deepEqual(again!.images, images);
+  assert.equal(uploads(b), 0);
+
+  const third = await orchestrate(a, async (_request, tool) => { await remoteRun(tool); }, true, { chat: first.chat });
+  assert.deepEqual(approvals(third.events), [], 'an approval with images covers work without them');
+});
+
+test('a remote model without vision is told that images were left out', async t => {
+  const { a, b } = await paired(t, answer);
+  await allow(b, a);
+  await orchestrate(a, async (_request, tool) => { await remoteRun(tool); }, true, { images: [png()] });
+  assert.equal(b.requests[0]!.images, undefined);
+  assert.match(b.requests[0]!.prompt, /1 attached image\(s\) were not delivered because this model cannot read images/);
+});
+
+test('an older environment gets the work without the images, and the result says so', async t => {
+  const { a, b } = await paired(t, answer, { image: true });
+  await allow(b, a);
+  const host = b.remote as any, serve = host.serve.bind(host), methods: string[] = [];
+  host.serve = async (address: string, method: string, params: object) => {
+    methods.push(method);
+    if (method === 'start') assert.deepEqual(Object.keys(params).sort(), ['brief', 'model', 'project', 'task', 'title']);
+    const result = await serve(address, method, params);
+    if (method === 'describe') delete result.images;
+    return result;
+  };
+  const turn = await orchestrate(a, async (_request, tool) => {
+    assert.match((await remoteRun(tool)).images_not_sent, /2 attached image\(s\) were not sent: Bob runs a version/);
+  }, true, { images: [png(), png()] });
+  assert.deepEqual(approvals(turn.events), [undefined]);
+  assert.ok(!methods.includes('image'));
+  assert.equal(b.requests[0]!.images, undefined);
+  assert.match(b.requests[0]!.prompt, /2 attached image\(s\) were not sent[^\]]*Do not guess/);
+});
+
+test('a lost answer does not repeat an image or a task', async t => {
+  const { a, b } = await paired(t, answer, { image: true });
+  await allow(b, a);
+  const request = a.remote.request.bind(a.remote), lost = new Set(['image', 'start']);
+  a.remote.request = async (...args: Parameters<typeof request>) => {
+    const result = await request(...args);
+    // The other side did it, but this side never hears so.
+    if (lost.delete(args[1])) throw new Error('The other environment did not answer');
+    return result;
+  };
+  const images = [png(700_000), png()];
+  await orchestrate(a, async (_request, tool) => { await remoteRun(tool); }, true, { images });
+  assert.equal(lost.size, 0);
+  assert.equal(b.chats(), 1);
+  assert.equal(b.requests.length, 1);
+  assert.deepEqual(b.requests[0]!.images, images);
+});
+
+test('images are refused from a peer without consent, when invalid or when too large', async t => {
+  const { a, b } = await paired(t, answer, { image: true });
+  const image = png(), send = (task: string, over: object = {}) => a.remote.request(b.address, 'image', { task, index: 0, offset: 0, size: image.data.length, data: image.data, ...over });
+  await assert.rejects(send(randomUUID()), /does not accept work/);
+  await allow(b, a);
+  await assert.rejects(send(randomUUID(), { size: imageLimits.each + 1 }), /Invalid request/);
+  await assert.rejects(send(randomUUID(), { index: imageLimits.count }), /Invalid request/);
+  await assert.rejects(send(randomUUID(), { data: '<html>' }), /Invalid request/);
+  await assert.rejects(send(randomUUID(), { index: 1 }), /out of order/);
+  await assert.rejects(send(randomUUID(), { offset: 4 }), /out of order/);
+  await assert.rejects(send(randomUUID(), { size: 4 }), /out of order/);
+  assert.equal(uploads(b), 0);
+
+  const startWith = async (data: string, images: string[], size = data.length) => {
+    const task = randomUUID();
+    if (data) await send(task, { data, size });
+    await a.remote.request(b.address, 'start', spec({ task, images }));
+  };
+  await assert.rejects(startWith(Buffer.from('not an image').toString('base64'), ['image/png']), /not a valid image\/png/);
+  await assert.rejects(startWith(image.data, ['image/jpeg']), /not a valid image\/jpeg/);
+  await assert.rejects(startWith(image.data.slice(0, -2) + '==', ['image/png']), /not a valid/);
+  await assert.rejects(startWith(image.data, ['image/png'], image.data.length + 4), /incomplete/);
+  await assert.rejects(startWith(image.data, ['image/png', 'image/png']), /missing or expired/);
+  await assert.rejects(startWith('', ['image/png']), /missing or expired/);
+  await assert.rejects(startWith(image.data, ['image/svg+xml']), /Invalid request/);
+  assert.equal(b.chats(), 0);
+});
+
+test('the total size of uploaded images is bounded', async t => {
+  const { a, b } = await paired(t, answer);
+  await allow(b, a);
+  const task = randomUUID(), data = 'A'.repeat(256 * 1024);
+  const send = (index: number, offset: number, size: number) => a.remote.request(b.address, 'image', { task, index, offset, size, data: data.slice(0, Math.min(data.length, size - offset)) });
+  // Four images of the largest size make the total; one more does not fit.
+  for (let index = 0; index < 4; index++) for (let offset = 0; offset < imageLimits.each; offset += data.length) await send(index, offset, imageLimits.each);
+  await assert.rejects(send(4, 0, 4), /too large together/);
+});
+
+test('unfinished uploads are bounded and cleaned up', async t => {
+  const { a, b } = await paired(t, endless, { timing: { abandoned: 300 } });
+  await allow(b, a);
+  const image = png(), send = (task = randomUUID()) => a.remote.request(b.address, 'image', { task, index: 0, offset: 0, size: image.data.length + 4, data: image.data }).then(() => task);
+  const first = await send();
+  await send();
+  await assert.rejects(send(), /Only 2 tasks/);
+  await a.remote.request(b.address, 'stop', { task: first });
+  assert.equal(uploads(b), 1);
+  await until(() => uploads(b) === 0, 'the abandoned upload to go');
+  await send();
+  await allow(b, a, false);
+  assert.equal(uploads(b), 0);
 });

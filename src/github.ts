@@ -3,6 +3,7 @@ import { access, mkdtemp, open, realpath, rm, unlink, writeFile } from 'node:fs/
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { HttpError } from './http.js';
 import { capture, killGroup } from './process.js';
@@ -25,6 +26,14 @@ export const githubGitSchema = z.object({
   branch: branchName.optional(),
   force: z.boolean().default(false),
 }).strict();
+export const waitRunSchema = z.object({
+  repo: repoName,
+  run_id: z.number().int().positive().optional(),
+  commit: z.string().regex(/^[a-fA-F0-9]{7,40}$/, 'Use a commit SHA').optional(),
+  branch: branchName.optional(),
+  workflow: z.string().min(1).max(200).optional().describe('Workflow name, file name or ID'),
+  until_complete: z.boolean().optional().describe('Keep waiting after a job has failed'),
+}).strict().refine(args => args.run_id !== undefined || args.commit !== undefined || args.branch !== undefined, 'Give run_id, commit or branch');
 
 const readCommands = new Set([
   'pr list', 'pr view', 'pr diff', 'pr checks', 'issue list', 'issue view', 'run list', 'run view', 'workflow list', 'workflow view',
@@ -182,6 +191,39 @@ function inside(root: string, path: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
+type RunInfo = { id: number; name: string | null; status: string; conclusion: string | null; html_url: string; path: string | null; head_sha: string; head_branch: string | null; event: string; workflow_id: number };
+type JobInfo = { id: number; name: string; status: string; conclusion: string | null; started_at: string | null; completed_at: string | null; html_url: string; steps: { name: string; number: number }[] };
+export type RunReport = {
+  returned_because: 'completed' | 'job_failed' | 'max_wait' | 'not_found' | 'user_message';
+  run_id?: number; workflow?: string | null; status?: string; conclusion?: string | null; url?: string; commit?: string;
+  jobs?: { name: string; status: string; conclusion: string | null; seconds: number | null; url?: string; failed_steps?: string[]; annotations?: string[]; log_excerpt?: string }[];
+  jobs_total?: number; other_runs?: { run_id: number; workflow: string | null; status: string; conclusion: string | null }[];
+  message?: string; last_error?: string;
+};
+export type RunWait = {
+  /** Ends the call with an error: the turn is over. */
+  signal: AbortSignal;
+  /** Ends the wait with what is known: the user sent a message. */
+  wake?: AbortSignal;
+  maxMs: number;
+  intervalMs?: number;
+  /** A run appears a little after its push or dispatch. */
+  findMs?: number;
+};
+/** The run is not there, or not yet. */
+class RunMissing extends Error {}
+const runFields = '{id,name,status,conclusion,html_url,path,head_sha,head_branch,event,workflow_id}';
+const failedConclusions = new Set(['failure', 'timed_out', 'startup_failure']);
+const rateLimited = /rate limit|HTTP 429|abuse detection/i;
+const excerptLines = 40, excerptChars = 2500;
+/** The end of a failed job's log: up to its last error marker, without timestamps and colours. */
+export function logExcerpt(log: string): string {
+  const lines = log.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map(line => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, '').slice(0, 300)).filter(Boolean);
+  const error = lines.findLastIndex(line => line.includes('##[error]'));
+  const end = error < 0 ? lines.length : error + 1;
+  return lines.slice(Math.max(0, end - excerptLines), end).join('\n').slice(-excerptChars);
+}
+
 /** Runs the GitHub CLI and authenticated git transfers in the core. The credential never reaches a model or a sandbox. */
 export class GitHub {
   constructor(private options: { remote?: (repo: string) => string; protocol?: string } = {}) {}
@@ -194,6 +236,100 @@ export class GitHub {
       if (result.exitCode === 4 || /gh auth login/.test(result.stderr)) throw new HttpError(401, notSignedIn);
       return { ...result, stdout: clip(result.stdout), stderr: clip(result.stderr) };
     } finally { await rm(home, { recursive: true, force: true }); }
+  }
+
+  private async api(path: string, jq: string | undefined, signal: AbortSignal): Promise<string> {
+    const result = await this.run(githubSchema.parse({ args: ['api', path, ...(jq ? ['--jq', jq] : [])], timeout_ms: 30000 }), signal);
+    if (result.exitCode === 0 && !result.timedOut) return result.stdout;
+    throw new Error(result.timedOut ? 'GitHub did not answer in time' : result.stderr.trim().slice(-500) || `gh exited with ${result.exitCode}`);
+  }
+
+  /**
+   * Waits for an Actions run in the core, so that the model is not called again for every look.
+   * Errors that may pass are retried with backoff until the wait ends.
+   */
+  async waitForRun(args: z.infer<typeof waitRunSchema>, wait: RunWait): Promise<RunReport> {
+    const { signal } = wait, interval = wait.intervalMs ?? 20_000, findMs = wait.findMs ?? 90_000;
+    const started = Date.now(), until = started + wait.maxMs;
+    const wake = wait.wake ? AbortSignal.any([signal, wait.wake]) : signal;
+    const get = async <T>(path: string, jq: string): Promise<T> => JSON.parse(await this.api(`repos/${args.repo}/${path}`, jq, signal)) as T;
+    let runId = args.run_id, commit = args.commit?.toLowerCase(), others: RunReport['other_runs'];
+    let last: RunReport | undefined, lastError: string | undefined, errors = 0;
+    for (;;) {
+      signal.throwIfAborted();
+      let pause = interval;
+      try {
+        if (runId === undefined) {
+          if (commit && commit.length < 40) commit = (await get<{ sha: string }>(`commits/${commit}`, '{sha}')).sha;
+          const query = commit ? `head_sha=${commit}` : `branch=${encodeURIComponent(args.branch!)}`;
+          const runs = (await get<RunInfo[]>(`actions/runs?${query}&per_page=50`, `[.workflow_runs[] | ${runFields}]`)).filter(run =>
+            (!args.branch || run.head_branch === args.branch) && (!args.workflow || run.name === args.workflow
+              || String(run.workflow_id) === args.workflow || run.path === args.workflow || run.path?.split('/').at(-1) === args.workflow));
+          if (!runs.length) throw new RunMissing('No matching run');
+          // GitHub lists the newest first.
+          runId = runs[0]!.id;
+          others = runs.slice(1, 6).map(run => ({ run_id: run.id, workflow: run.name, status: run.status, conclusion: run.conclusion }));
+        }
+        const run = await get<RunInfo>(`actions/runs/${runId}`, runFields);
+        const { total, jobs } = await get<{ total: number; jobs: JobInfo[] }>(`actions/runs/${runId}/jobs?filter=latest&per_page=100`,
+          '{total: .total_count, jobs: [.jobs[] | {id,name,status,conclusion,started_at,completed_at,html_url,steps: [.steps[]? | select(.conclusion == "failure" or .conclusion == "timed_out") | {name,number}]}]}');
+        errors = 0; lastError = undefined;
+        const failed = jobs.filter(job => failedConclusions.has(job.conclusion ?? ''));
+        // Failed jobs first, so that a long matrix cannot push them off the end.
+        const listed = [...failed, ...jobs.filter(job => !failed.includes(job))].slice(0, 40);
+        last = {
+          returned_because: 'max_wait', run_id: run.id, workflow: run.name, status: run.status, conclusion: run.conclusion, url: run.html_url, commit: run.head_sha,
+          jobs: listed.map(job => ({ name: job.name, status: job.status, conclusion: job.conclusion,
+            seconds: job.started_at && job.completed_at ? Math.max(0, Math.round((Date.parse(job.completed_at) - Date.parse(job.started_at)) / 1000)) : null,
+            ...(failed.includes(job) ? { url: job.html_url, failed_steps: job.steps.map(step => step.name) } : {}) })),
+          ...(total > listed.length ? { jobs_total: total } : {}), ...(others?.length ? { other_runs: others } : {}),
+        };
+        const done = run.status === 'completed';
+        if (done || (failed.length && !args.until_complete)) {
+          await this.explainFailures(args.repo, failed.slice(0, 3), last, signal);
+          return { ...last, returned_because: done ? 'completed' : 'job_failed' };
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        // Not signed in, or gh is missing: waiting does not help.
+        if (error instanceof HttpError) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        const limited = rateLimited.test(message);
+        const missing = error instanceof RunMissing || /HTTP (?:404|422)/.test(message);
+        if (!limited && !missing && /HTTP 4\d\d/.test(message)) throw new HttpError(400, message);
+        lastError = message;
+        if (missing && !last) {
+          if (Date.now() - started >= Math.min(findMs, wait.maxMs)) {
+            return { returned_because: 'not_found', message: `No such run in ${args.repo} after waiting ${Math.round((Date.now() - started) / 1000)} s. Check the repository, run ID, commit, branch and workflow.`, last_error: message.slice(0, 300) };
+          }
+          pause = Math.min(interval, 5000);
+        } else {
+          // A limit lasts longer than a passing fault.
+          pause = Math.min(Math.max(limited ? 60_000 : 0, interval * 2 ** errors++), 120_000);
+        }
+      }
+      const stopped = Boolean(wait.wake?.aborted);
+      if (stopped || Date.now() >= until) {
+        return { ...last, returned_because: stopped ? 'user_message' : 'max_wait', ...(lastError ? { last_error: lastError.slice(0, 300) } : {}),
+          ...(last ? {} : { message: 'The run could not be read yet. Call again to keep waiting.' }) };
+      }
+      await delay(Math.min(pause, until - Date.now()), undefined, { signal: wake }).catch(() => undefined);
+    }
+  }
+
+  /** A short reason for each failed job. The report stands without it, so its errors are ignored. */
+  private async explainFailures(repo: string, failed: JobInfo[], report: RunReport, signal: AbortSignal): Promise<void> {
+    await Promise.all(failed.map(async (job, index) => {
+      const entry = report.jobs![index]!;
+      const [annotations, log] = await Promise.all([
+        this.api(`repos/${repo}/check-runs/${job.id}/annotations`, '[.[] | select(.annotation_level == "failure") | "\\(.path):\\(.start_line) \\(.message)"] | .[0:5]', signal)
+          .then(text => (JSON.parse(text) as string[]).map(line => line.slice(0, 300))).catch(() => []),
+        this.api(`repos/${repo}/actions/jobs/${job.id}/logs`, undefined, signal).then(logExcerpt).catch(() => ''),
+      ]);
+      if (annotations.length) entry.annotations = annotations;
+      if (log) entry.log_excerpt = log;
+    }));
+    signal.throwIfAborted();
   }
 
   /**
@@ -214,6 +350,8 @@ export class GitHub {
     const git = async (gitArgs: string[], options: { input?: string; output?: string } = {}): Promise<string> => {
       const result = await this.spawn('git', [
         '-c', 'credential.helper=', '-c', 'credential.https://github.com.helper=!gh auth git-credential', '-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0',
+        // Above this size git streams a push in chunks, which GitHub answered with 401 for a login that works.
+        '-c', `http.postBuffer=${64 * 1024 * 1024}`,
         '-c', 'protocol.allow=never', '-c', `protocol.${this.options.protocol ?? 'https'}.allow=always`, '--git-dir', join(home, 'repo'), ...gitArgs,
       ], home, signal, 300000, options);
       if (result.exitCode === 0 && !result.timedOut) return result.stdout.trim();

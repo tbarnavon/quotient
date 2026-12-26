@@ -17,7 +17,7 @@ pnpm run build:desktop:bundle
 
 Run the client server with `npm run fork:start` from the parent project after configuring and launching the Quotient core. This uses a dedicated `.quotient/t3` home and never seeds from the live T3 database. Keep its pairing links and credential files private. Do not run the upstream release/update commands for this fork.
 
-The web/server and desktop bundles have been built locally. Native desktop installers and a signed Android APK have not been built or tested. Android uses `dev.quotient.app`, the `quotient` scheme, and no upstream EAS project or OTA updates.
+GitHub Actions builds the desktop installers and the Android APK; [releases](../docs/18-releases.md) describes how they are signed and published. Android uses `dev.quotient.app`, the `quotient` scheme, and no upstream EAS project or OTA updates.
 
 ## Attribution
 

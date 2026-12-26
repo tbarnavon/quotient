@@ -4,14 +4,19 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { HttpError } from './http.js';
+import { imageType } from './images.js';
 import { forgetStoredEnvironment, Link, MAX_PLAINTEXT, relayUrl, storedEnvironments, type LinkTiming, type PairedEnvironment } from './link.js';
 import type { Store } from './store.js';
+import { imageLimits, imageTypes, type PromptImage } from './types.js';
 
 const maxMessage = 1024 * 1024, maxRequests = 16, maxRunningPerPeer = 2, keptTasks = 100, shownTasks = 20;
+// A message holds 1 MiB and a relay keeps only 4 MiB waiting, so images go ahead of their task in pieces, one at a time.
+const imageChunk = 256 * 1024;
 
-export type RemoteSpec = { project: string | null; model: string; title: string; brief: string };
+export type RemoteSpec = { project: string | null; model: string; title: string; brief: string; images?: PromptImage[]; omitted?: number };
 export type RemoteKind = 'question' | 'redirect';
-export type RemoteDescription = { name: string; acceptsWork: boolean; projects: { path: string; name: string }[]; models: { id: string; name: string; provider: string }[] };
+/** `images` is missing from environments that cannot receive them. */
+export type RemoteDescription = { name: string; acceptsWork: boolean; images?: boolean | undefined; projects: { path: string; name: string }[]; models: { id: string; name: string; provider: string }[] };
 /** A received task as the machine that runs it sees it. */
 export interface RemoteRun {
   readonly running: boolean;
@@ -33,7 +38,10 @@ const uuid = z.uuid();
 const text = (max: number) => z.string().max(max);
 const methods = {
   describe: z.object({}),
-  start: z.object({ task: uuid, project: text(4096).nullable(), model: text(200).min(1), title: text(80), brief: text(600_000).min(1) }),
+  image: z.object({ task: uuid, index: z.number().int().min(0).max(imageLimits.count - 1), offset: z.number().int().min(0).max(imageLimits.each),
+    size: z.number().int().min(1).max(imageLimits.each), data: text(imageChunk).regex(/^[A-Za-z0-9+/=]+$/) }),
+  start: z.object({ task: uuid, project: text(4096).nullable(), model: text(200).min(1), title: text(80), brief: text(600_000).min(1),
+    images: z.array(z.enum(imageTypes)).max(imageLimits.count).optional(), omitted: z.number().int().min(0).max(1_000_000).optional() }),
   status: z.object({ task: uuid, since: z.number().int().nonnegative() }),
   message: z.object({ task: uuid, id: uuid, kind: z.enum(['question', 'redirect']), text: text(16_000).min(1) }),
   stop: z.object({ task: uuid }),
@@ -44,7 +52,7 @@ const envelope = z.discriminatedUnion('type', [
   z.object({ v: z.literal(1), type: z.literal('response'), id: uuid, ok: z.boolean(), result: z.unknown().optional(), error: text(2000).optional() }),
 ]);
 const description = z.object({
-  name: text(400), acceptsWork: z.boolean(),
+  name: text(400), acceptsWork: z.boolean(), images: z.boolean().optional(),
   projects: z.array(z.object({ path: text(4096), name: text(400) })).max(200),
   models: z.array(z.object({ id: text(200), name: text(200), provider: z.enum(['claude', 'codex', 'qoder', 'kimi']) })).max(256),
 });
@@ -92,6 +100,8 @@ type Task = {
   id: string; address: string; remoteId: string; title: string; project: string | null; model: string; startedAt: number; finishedAt: number | null;
   run?: RemoteRun; starting?: Promise<void>; stopped?: string; revision: number; seen: number; waiters: Set<() => void>; messages: Set<string>;
 };
+/** Images that arrived for a task that has not started yet. */
+type Upload = { address: string; images: { size: number; data: string }[]; seen: number };
 type Pending = { address: string; resolve(value: unknown): void; reject(error: Error): void };
 
 export class RemoteEnvironments {
@@ -101,6 +111,7 @@ export class RemoteEnvironments {
   private readonly incoming = new Map<string, number>();
   private readonly partial = new Map<string, { parts: Buffer[]; size: number; dropped: boolean }>();
   private readonly tasks = new Map<string, Task>();
+  private readonly uploads = new Map<string, Upload>();
   /** Workers this environment follows on others, so they can be cancelled with the pairing. */
   private readonly followers = new Set<{ address: string; cancel(reason: string): void }>();
   private readonly sweeper: NodeJS.Timeout;
@@ -110,6 +121,7 @@ export class RemoteEnvironments {
     this.timing = { ...defaults, ...timing };
     this.sweeper = setInterval(() => {
       for (const task of this.tasks.values()) if (this.running(task) && Date.now() - task.seen > this.timing.abandoned) this.cancelTask(task, 'The environment that started this task stopped asking about it');
+      for (const [key, upload] of this.uploads) if (Date.now() - upload.seen > this.timing.abandoned) this.uploads.delete(key);
     }, Math.min(this.timing.abandoned / 4, 30_000)).unref();
     if (this.settings().enabled) {
       try { this.open(); } catch (error) { console.error(`Links between environments are unavailable: ${(error as Error).message}`); }
@@ -160,6 +172,7 @@ export class RemoteEnvironments {
     // Followers go first, so their stop requests still leave.
     for (const follower of [...this.followers]) follower.cancel('Links between environments were turned off');
     for (const task of this.tasks.values()) this.cancelTask(task, 'Links between environments were turned off');
+    this.uploads.clear();
     this.shut();
   }
   close(): void {
@@ -278,7 +291,7 @@ export class RemoteEnvironments {
     if (!value.success) throw new RemoteRefusal('The other environment sent a malformed description');
     const line = (entry: string) => printable(entry).slice(0, 200);
     return {
-      name: peerName(value.data.name), acceptsWork: value.data.acceptsWork,
+      name: peerName(value.data.name), acceptsWork: value.data.acceptsWork, ...(value.data.images ? { images: true } : {}),
       projects: value.data.projects.filter(project => !/\p{Cc}/u.test(project.path)).map(project => ({ path: project.path, name: line(project.name) })),
       models: value.data.models.filter(model => !/\p{Cc}/u.test(model.id)).map(model => ({ ...model, name: line(model.name) })),
     };
@@ -287,6 +300,20 @@ export class RemoteEnvironments {
     const value = report.safeParse(await this.request(address, 'status', { task, since }, signal, this.timing.poll + this.timing.request));
     if (!value.success) throw new RemoteRefusal('The other environment sent a malformed status');
     return value.data;
+  }
+  /**
+   * Sends a task's images before it starts. `sent` counts the pieces the other side confirmed, so a retry
+   * goes on where it stopped; a piece sent twice is recognised there.
+   */
+  async sendImages(address: string, task: string, images: readonly PromptImage[], sent: { pieces: number }, signal: AbortSignal): Promise<void> {
+    let piece = 0;
+    for (const [index, { data }] of images.entries()) {
+      for (let offset = 0; offset < data.length; offset += imageChunk, piece++) {
+        if (piece < sent.pieces) continue;
+        await this.request(address, 'image', { task, index, offset, size: data.length, data: data.slice(offset, offset + imageChunk) }, signal);
+        sent.pieces++;
+      }
+    }
   }
   /** Best effort: a task nobody asks about is cancelled there anyway. */
   stopRemote(address: string, task: string): void {
@@ -377,7 +404,7 @@ export class RemoteEnvironments {
     const refused = () => new Error('This environment does not accept work from you');
     if (method === 'describe') {
       const acceptsWork = this.allows(address);
-      return { name: this.settings().name, acceptsWork, ...(acceptsWork ? await this.host.describeForRemote() : { projects: [], models: [] }) };
+      return { name: this.settings().name, acceptsWork, images: true, ...(acceptsWork ? await this.host.describeForRemote() : { projects: [], models: [] }) };
     }
     if (method === 'start') {
       const spec = params as z.infer<typeof methods.start>;
@@ -386,7 +413,14 @@ export class RemoteEnvironments {
       return {};
     }
     const key = `${address}\0${(params as { task: string }).task}`;
+    if (method === 'image') {
+      if (!this.allows(address)) throw refused();
+      this.storeImage(address, key, params as z.infer<typeof methods.image>);
+      return {};
+    }
     const task = this.tasks.get(key);
+    // A task stopped before it started leaves only its images.
+    if (method === 'stop' && this.uploads.delete(key) && !task) return {};
     if (!task) throw new Error('Unknown task');
     await task.starting;
     if (method === 'stop') { this.cancelTask(task, 'Stopped by the environment that started it'); return {}; }
@@ -412,20 +446,52 @@ export class RemoteEnvironments {
     }
     return { revision: task.revision, ...task.run!.report() };
   }
+  private storeImage(address: string, key: string, piece: z.infer<typeof methods.image>): void {
+    // A late retry: the task has its images.
+    if (this.tasks.has(key)) return;
+    let upload = this.uploads.get(key);
+    if (!upload) {
+      this.checkCapacity(address);
+      upload = { address, images: [], seen: Date.now() };
+    }
+    const { index, offset, size, data } = piece, image = upload.images[index] ?? { size, data: '' };
+    const repeated = offset + data.length <= image.data.length && image.data.startsWith(data, offset);
+    if (index > upload.images.length || image.size !== size || offset + data.length > size || (!repeated && offset !== image.data.length)) throw new Error('The images arrived incomplete or out of order');
+    if (upload.images.reduce((sum, other, at) => sum + (at === index ? 0 : other.size), size) > imageLimits.total) throw new Error('The images are too large together');
+    if (!repeated) image.data += data;
+    upload.images[index] = image;
+    upload.seen = Date.now();
+    this.uploads.set(key, upload);
+  }
+  /** The uploaded images of a task, once they are all there and are what they claim to be. */
+  private takeImages(key: string, types: readonly PromptImage['mimeType'][]): PromptImage[] {
+    const images = this.uploads.get(key)?.images ?? [];
+    this.uploads.delete(key);
+    if (images.length !== types.length) throw new Error('The images of this task are missing or expired');
+    return images.map(({ size, data }, index) => {
+      const bytes = Buffer.from(data, 'base64'), mimeType = types[index]!;
+      if (data.length !== size || bytes.toString('base64') !== data || imageType(bytes) !== mimeType) throw new Error(`Image ${index + 1} is incomplete or not a valid ${mimeType}`);
+      return { mimeType, data };
+    });
+  }
   private checkCapacity(address: string): void {
-    if ([...this.tasks.values()].filter(task => task.address === address && this.running(task)).length >= maxRunningPerPeer) throw new Error(`Only ${maxRunningPerPeer} tasks of one environment run at a time`);
+    const running = [...this.tasks.values()].filter(task => task.address === address && this.running(task)).length;
+    // Tasks still receiving their images count too, which also bounds what they hold in memory.
+    if (running + [...this.uploads.values()].filter(upload => upload.address === address).length >= maxRunningPerPeer) throw new Error(`Only ${maxRunningPerPeer} tasks of one environment run at a time`);
   }
   private async startTask(address: string, spec: z.infer<typeof methods.start>): Promise<void> {
     const key = `${address}\0${spec.task}`;
     // A retry after a lost answer gets the same task.
     const existing = this.tasks.get(key);
     if (existing) return existing.starting;
+    const images = this.takeImages(key, spec.images ?? []);
     this.checkCapacity(address);
     const task: Task = { id: randomUUID(), address, remoteId: spec.task, title: printable(spec.title) || 'Worker', project: spec.project, model: spec.model,
       startedAt: Date.now(), finishedAt: null, revision: 1, seen: Date.now(), waiters: new Set(), messages: new Set() };
     this.tasks.set(key, task);
     for (const [old, entry] of this.tasks) { if (this.tasks.size <= keptTasks) break; if (!this.running(entry)) this.tasks.delete(old); }
-    task.starting = this.host.runRemote({ project: spec.project, model: spec.model, title: task.title, brief: spec.brief }, () => this.bump(task)).then(run => {
+    task.starting = this.host.runRemote({ project: spec.project, model: spec.model, title: task.title, brief: spec.brief,
+      ...(images.length ? { images } : {}), ...(spec.omitted ? { omitted: spec.omitted } : {}) }, () => this.bump(task)).then(run => {
       task.run = run;
       // Consent can be withdrawn while the task is being prepared.
       if (task.stopped) run.stop(task.stopped);
@@ -451,6 +517,7 @@ export class RemoteEnvironments {
     task.run?.stop(reason);
   }
   private cancelFrom(address: string, reason: string): void {
+    for (const [key, upload] of this.uploads) if (upload.address === address) this.uploads.delete(key);
     for (const task of this.tasks.values()) if (task.address === address) this.cancelTask(task, reason);
   }
 }

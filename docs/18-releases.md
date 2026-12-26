@@ -21,7 +21,30 @@ Pull requests and other branches are built but never published. [publish.yml](..
 **Limits**
 
 - GitHub sometimes has no Mac free and cancels those builds after 15 minutes. A Preview then comes out without them, and Macs wait for the next one. A Release needs every build: run the failed jobs again.
-- Android builds use Expo's public development key, so the signature does not prove where an APK comes from. The app only takes APKs from this repository over HTTPS and checks their SHA-256.
+- Until the [private Android key](#android-signing-key) is set up, APKs carry Expo's public development key, so the signature does not prove where an APK comes from. The app only takes APKs from this repository over HTTPS and checks their SHA-256.
 - Preview versions look like `0.1.17-nightly.20261225.42`: the desktop updater knows the channel by that word. The 10 newest are kept.
 - The release named `update-feed` tells the apps which Preview is newest. Do not delete it.
 - Tag releases on the newest commit of `main`: a release older than a Preview could lack the Preview's database changes.
+
+## Android signing key
+
+Android accepts an update only from the key that signed the installed app. Expo's development key is public, so anyone can make an APK that updates Quotient. A private key fixes this **without reinstalling**: CI re-signs each published APK with both keys and a *lineage*, the old key's statement that the new one replaces it ([APK Signature Scheme v3](https://source.android.com/docs/security/features/apksigning/v3), [apksigner](https://developer.android.com/tools/apksigner)). The old key only keeps the right to hand the app's data over: it cannot roll the app back, share its identity or use its permissions.
+
+**Set it up once, on your own computer** (needs a JDK for `keytool`, and `gh` signed in to the repository):
+
+```sh
+node scripts/android-key.mjs create --set-secrets
+```
+
+It creates the key in `~/.quotient-android-key` (change with `--dir`) and sets two repository secrets: `QUOTIENT_ANDROID_KEYSTORE` and `QUOTIENT_ANDROID_KEYSTORE_PASSWORD`. Without `--set-secrets` it prints the commands instead; `android-key.mjs secrets` sets them again later. The next publish uses the key.
+
+**Back up that folder.** If the key is lost, installed apps cannot be updated any more: every user has to uninstall and install again. Anyone who gets it can sign updates.
+
+**What it does not cover**
+
+- **Android 7 to 8.1** do not read a lineage. They still see only the public key, so on those phones anyone can still make an update Android accepts. The app supports Android 7 and later.
+- A phone is protected once it has installed one build signed with the private key. Until then, and for someone installing for the first time from an untrusted place, the old key is as good as before.
+- After a phone has the new key, Android refuses builds signed only with the development key, such as a pull request's or your own local one. Uninstall first.
+- Pull requests and manual workflow runs keep development signing; only publishing uses the key.
+
+**Safety checks.** CI fails if only one secret is set, if the signed APK does not show the new certificate on Android 9 and later, or if an earlier published APK used another key. That last check reads `signer` from the published `quotient-android.json` files, so removing the secrets stops publishing instead of shipping an APK that phones refuse. Without secrets and no such release, publishing works as before, with a warning.

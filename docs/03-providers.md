@@ -25,7 +25,7 @@ Adding a provider = writing one adapter (its models are discovered and get a che
 | Priority | Provider | Status |
 |---|---|---|
 | 1 | **Claude Code** (Opus / Sonnet / Haiku) | Have it, works today |
-| 2 | **Codex** (ChatGPT) | Subscription planned soon |
+| 2 | **Codex** (ChatGPT) | Have it, works today |
 | 3 | **Qoder CLI** | Dedicated headless adapter |
 | 4 | **Kimi Code** | Dedicated native ACP adapter |
 
@@ -49,13 +49,13 @@ Quotient accepts Claude, Codex, Qoder and Kimi execution models. Codex, Qoder an
 Adapters that don't meet these can still be **workers**, just not the orchestrator.
 
 **Keeping it provider-neutral:**
-- **One source of truth for instructions** (`knowledge/orchestrator/`), written in plain Markdown, not Claude-only "skills". The adapter renders it into whatever the CLI reads: `CLAUDE.md` for Claude Code, `AGENTS.md` for Codex, `GEMINI.md` for Gemini, or a system prompt.
+- **One source of truth for instructions** (`knowledge/orchestrator/`), written in plain Markdown, not Claude-only "skills". Each adapter gives it to its CLI as a system prompt, or ahead of the prompt where the CLI has no option for one.
 - **No Claude-specific tool names** in routing logic. Everything goes through the adapter interface.
 - **Self-routing is normal:** the orchestrator's own provider appears in `models.md` like any other, so a Codex orchestrator can delegate to GPT-mini, and a Claude orchestrator to Sonnet.
 - **The prompting guide matters both ways:** instructions are tuned to the orchestrator's model, and briefs are rewritten for the *target* model.
 - **The eval set compares orchestrator models**, so users can see which one routes best for their subscriptions.
 
-**Until ChatGPT arrives**, the orchestrator already earns its keep inside Claude alone: routing between **Opus, Sonnet and Haiku** on the same subscription is the main quota lever. The multi-provider design is built from day one, but routing logic is exercised with Claude models first.
+**Inside one subscription**, the orchestrator already earns its keep: routing between **Opus, Sonnet and Haiku** is a quota lever on Claude alone. ChatGPT, through Codex, adds a second subscription to route to.
 
 ---
 

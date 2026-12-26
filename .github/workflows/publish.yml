@@ -64,6 +64,8 @@ jobs:
       channel: ${{ needs.version.outputs.channel }}
     secrets:
       QUOTIENT_GOOGLE_SERVICES_JSON: ${{ secrets.QUOTIENT_GOOGLE_SERVICES_JSON }}
+      QUOTIENT_ANDROID_KEYSTORE: ${{ secrets.QUOTIENT_ANDROID_KEYSTORE }}
+      QUOTIENT_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.QUOTIENT_ANDROID_KEYSTORE_PASSWORD }}
 
   publish:
     needs: [version, desktop, android]
@@ -82,6 +84,7 @@ jobs:
       TAG: ${{ needs.version.outputs.tag }}
       VERSION: ${{ needs.version.outputs.version }}
       VERSION_CODE: ${{ needs.version.outputs.version_code }}
+      ANDROID_SIGNER: ${{ needs.android.outputs.signer }}
     steps:
       - name: Allow only Mac builds to be missing
         if: needs.desktop.result != 'success'
@@ -97,6 +100,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
+      # Phones refuse an update signed with any other key than the one they already have.
+      - name: Refuse to change the Android signing key
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.draft | not) | .assets[] | select(.name == "quotient-android.json") | .url' > "$RUNNER_TEMP/manifests"
+          while read -r url; do
+            gh api --header 'Accept: application/octet-stream' "$url" >> "$RUNNER_TEMP/published.json"
+          done < "$RUNNER_TEMP/manifests"
+          touch "$RUNNER_TEMP/published.json"
+          jq --slurp . "$RUNNER_TEMP/published.json" | node scripts/release.mjs signer
       - uses: actions/download-artifact@v4
         with:
           path: built
@@ -117,7 +130,7 @@ jobs:
           else
             echo '::warning::This Preview has no Mac build'
           fi
-          apks=(built/quotient-android-test-signed/*.apk)
+          apks=(built/quotient-android/*.apk)
           [ "${#apks[@]}" = 1 ]
           cp "${apks[0]}" "assets/Quotient-$VERSION-android-arm64.apk"
           node scripts/release.mjs android "assets/Quotient-$VERSION-android-arm64.apk" assets/quotient-android.json

@@ -46,6 +46,7 @@ export interface AppUpdateEnvironment {
   /** includeCurrent covers module-load backgrounding; omit after failure to prevent tight same-session retries. */
   readonly onNextBackground: (apply: () => void, includeCurrent: boolean) => void;
   readonly onForegroundStay: (apply: () => void) => void;
+  readonly showInstallRefused: (message: string) => Promise<void>;
 }
 
 export interface AppUpdateDeferral {
@@ -298,11 +299,27 @@ async function installAppUpdate(
       options.onFailure,
       m,
     );
+    if (!options.onFailure) await announceRefusedInstall(environment, reloaded);
     setState("idle");
     deferral.installInProgress = false;
     return "restart-failed";
   }
   return "installed";
+}
+
+/**
+ * A refused signature needs the user to reinstall, so it is said even when nobody asked for this install.
+ * The native module does not offer that build again, so it is said once.
+ */
+async function announceRefusedInstall(
+  environment: AppUpdateEnvironment,
+  result: AtomCommandResult<unknown, unknown>,
+): Promise<void> {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  const error = squashAtomCommandFailure(result);
+  if (!(error instanceof Error) || !("code" in error)) return;
+  if (error.code !== "ERR_APP_UPDATE_SIGNATURE") return;
+  await environment.showInstallRefused(error.message);
 }
 
 async function installPendingAppUpdate(
@@ -385,6 +402,7 @@ async function applyDeferredAppUpdateInstall(
       undefined,
       m,
     );
+    await announceRefusedInstall(environment, reloaded);
     deferral.installInProgress = false;
     deferral.pendingInstall = false;
   }
@@ -410,6 +428,12 @@ async function defaultConfirmInstallNow(installsLater: boolean): Promise<boolean
       { cancelable: true, onDismiss: () => resolve(false) },
     );
   });
+}
+
+async function defaultShowInstallRefused(message: string): Promise<void> {
+  const m = await getMessages();
+  const Dialog = await import("../../components/ui/Dialog");
+  Dialog.alert(m(msg("Downloaded, but could not install the update.")), message);
 }
 
 async function defaultFlushPendingWrites(): Promise<void> {
@@ -470,6 +494,7 @@ const defaultAppUpdateEnvironment: AppUpdateEnvironment = {
   isSafeToRestartInBackground: defaultIsSafeToRestartInBackground,
   onNextBackground: defaultOnNextBackground,
   onForegroundStay: defaultOnForegroundStay,
+  showInstallRefused: defaultShowInstallRefused,
 };
 
 function reportUpdateFailure(

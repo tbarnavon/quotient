@@ -53,6 +53,8 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 
 **Waiting with check-ins.** Since the orchestrator waits for its worker (parallelism off), it uses `wait_worker(id)`: it returns when a worker finishes or escalates, when the user sends a message, or when a worker has been quiet for 4 minutes, with a short status snapshot, so the orchestrator can keep waiting, redirect or stop. A Claude orchestrator is otherwise left alone for up to 50 minutes, inside its one-hour prompt cache; others look every 4 minutes, because their HTTP clients may drop a longer silent request. The server sets the length, because each check makes the orchestrator reread its conversation. Repeated `get_worker_status` calls on a running worker wait the same way.
 
+**Waiting for CI.** `wait_github_run` waits for a GitHub Actions run in the core, so following a build or a release costs one model call instead of one per look. It looks about every 20 seconds and returns when the run completes, a job fails (unless `until_complete`), the user sends a message or the turn is cancelled, or after the same longest wait as `wait_worker`. A run that is not there yet is waited for 90 seconds; rate limits and passing errors are retried with backoff. The report holds the jobs, and for a failed one its failed steps, annotations and the end of its log. Workers have it too. For commands, `exec` may run up to 10 minutes (under 5 for Codex, Qoder and Kimi), so a test suite needs no polling.
+
 **Control actions:**
 - `redirect_worker(id, instruction)`: new instruction delivered at the next turn boundary.
 - `stop_worker(id)`: stop it; files stay as they are and the snapshot is kept for the report.
@@ -77,7 +79,7 @@ With two paired computers (Settings → Devices; see [Devices](10-security.md#de
 - `list_environments` shows each paired environment: whether it is online and accepts work, and its projects and models. `start_remote_worker` names the environment, a project (or none, for an empty workspace) and a model. Both tools exist only while the link is on and an environment is paired.
 - The first one of a chat for each environment asks for approval, in every permission mode.
 - The worker is then handled like a local one: `wait_worker`, `get_worker_status`, `ask_worker`, `redirect_worker`, `stop_worker`, the worker cap and the delegation budget. Its tokens count towards the turn's budget, but the calls are recorded only by the environment that made them.
-- On the other machine it can only run sandboxed commands, edit files of its folder and report. Nothing there waits for an approval. Attached images are not sent.
+- On the other machine it can only run sandboxed commands, edit files of its folder and report. Nothing there waits for an approval. Images attached to the message are sent along; the approval says how many. A computer running an older version gets the task without them.
 - A lost connection does not fail the worker. After 10 minutes without contact it ends here with an error saying that the work may still be running there.
 
 Pairing two computers under Devices pairs their cores automatically, once both have a Quotient core. Receiving work follows the device's **allowed** switch on the machine that does it; received tasks are listed under Devices and can be stopped there. Environments paired by hand in the core's own settings are left as they are.

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 
 const root = new URL('../../', import.meta.url);
-const { androidManifest, outdatedPreviews, releaseVersion } = await import(new URL('scripts/release.mjs', root).href);
+const { androidManifest, checkSigner, outdatedPreviews, releaseVersion } = await import(new URL('scripts/release.mjs', root).href);
 const now = new Date('2026-12-25T10:00:00Z');
 const input = { ref: 'refs/heads/main', tags: [] as string[], packageVersion: '0.1.16', runNumber: 42, now };
 
@@ -35,6 +35,32 @@ test('the Android manifest describes the exact file', () => {
   assert.deepEqual(androidManifest({ tag: 'v1.0.0', version: '1.0.0', versionCode: 7, file: 'a.apk', data }), {
     tag: 'v1.0.0', version: '1.0.0', versionCode: 7, file: 'a.apk', size: 3, sha256: createHash('sha256').update(data).digest('hex'),
   });
+});
+
+test('once an APK is published with the private key, only that key may follow', () => {
+  const data = Buffer.from('apk');
+  const signed = androidManifest({ tag: 'v1.0.0', version: '1.0.0', versionCode: 7, file: 'a.apk', data, signer: 'aa' });
+  assert.equal(signed.signer, 'aa');
+  checkSigner([], '');
+  checkSigner([], 'aa');
+  // Releases from before the private key carry no signer.
+  checkSigner([{}, {}], 'aa');
+  checkSigner([{}, signed], 'aa');
+  assert.throws(() => checkSigner([{}, signed], ''), /public development key.*refuse/s);
+  assert.throws(() => checkSigner([signed], 'bb'), /Phones would refuse/);
+});
+
+test('the key reaches only the signing step of a publishing build', () => {
+  const read = (name: string) => parse(readFileSync(new URL(`.github/workflows/${name}`, root), 'utf8'));
+  const { jobs } = read('client-android.yml');
+  assert.equal(jobs.sign.if, "inputs.channel != ''");
+  assert.doesNotMatch(JSON.stringify(jobs.build), /QUOTIENT_ANDROID_KEYSTORE/);
+  assert.deepEqual(jobs.sign.steps.filter((step: object) => JSON.stringify(step).includes('secrets.')).map((step: { id: string }) => step.id), ['sign']);
+  assert.equal(jobs.sign.steps.find((step: { name?: string }) => step.name === 'Delete the key').if, 'always()');
+  const publish = read('publish.yml').jobs.publish.steps.map((step: { run?: string }) => step.run ?? '').join('\n');
+  // The check comes before anything is uploaded, and the manifest is made from the signed APK.
+  assert.ok(publish.indexOf('release.mjs signer') < publish.indexOf('gh release create'));
+  assert.match(publish, /built\/quotient-android\/\*\.apk/);
 });
 
 test('only main and version tags publish, and the builds themselves cannot write', () => {
