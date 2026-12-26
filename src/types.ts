@@ -25,6 +25,8 @@ export type ProviderEvent =
   | { type: 'usage'; usage: Usage; scope?: 'request' | 'thread' }
   /** The CLI replaced earlier context with a summary. */
   | { type: 'compacted' }
+  /** The CLI could not connect to Quotient's tool server. */
+  | { type: 'tools_unavailable' }
   /** Subscription credits one model request used, for providers that bill in credits. */
   | { type: 'credits'; credits: number }
   | { type: 'quota'; quota: Quota }

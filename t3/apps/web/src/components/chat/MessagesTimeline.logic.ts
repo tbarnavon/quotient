@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
+import { deriveThinkingQuietSince } from "@t3tools/shared/orchestrationTiming";
 import {
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
@@ -636,6 +637,8 @@ type MessagesTimelineRowContent =
       createdAt: string | null;
       /** Replaces "Thinking" while the run has done nothing since launching children that still run. */
       label?: string;
+      /** The last visible activity; long after it, the row says how long it has been thinking. */
+      quietSince?: string;
       groupId?: string;
       expanded?: boolean;
     }
@@ -2932,10 +2935,26 @@ export function deriveMessagesTimelineRows(
               withoutSubagentDelegationRows(input.timelineEntries),
               unsettledRunId,
             );
+      const quietSince =
+        waitingOn > 0
+          ? null
+          : deriveThinkingQuietSince(
+              input.activeTurnStartedAt ?? null,
+              timelineEntries.map((entry) => ({
+                item:
+                  entry.kind === "work"
+                    ? entry.entry.projectedItem?.item
+                    : "projectedItem" in entry
+                      ? entry.projectedItem?.item
+                      : undefined,
+                updatedAt: entry.kind === "message" ? entry.message.updatedAt : undefined,
+              })),
+            );
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: input.activeTurnStartedAt ?? null,
+        ...(quietSince === null ? {} : { quietSince }),
         ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn, resolve) } : {}),
       });
     }
@@ -3309,7 +3328,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bt.createdAt &&
         a.groupId === bt.groupId &&
         a.expanded === bt.expanded &&
-        a.label === bt.label
+        a.label === bt.label &&
+        a.quietSince === bt.quietSince
       );
     }
     case "worktree-setup": {

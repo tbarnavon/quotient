@@ -117,6 +117,15 @@ export function gatewaySource(directory: string, id: string, volume?: string): s
   if (/[,\n]/.test(directory)) throw new Error('Unsafe gateway directory');
   return `type=bind,src=${join(directory, id)},dst=${gatewayMount},readonly`;
 }
+/**
+ * Git refuses repositories owned by another user, and every sandbox has a uid of its own. Trusting them is safe for the
+ * mounted workspace: whatever a repository's hooks or settings run, runs as the sandbox user with no credentials, which
+ * the command calling git could do anyway. Environment variables need no new sandbox image.
+ */
+function gitTrust(path: string): Record<string, string> {
+  // The second entry covers repositories and worktrees inside the workspace.
+  return { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: path, GIT_CONFIG_KEY_1: 'safe.directory', GIT_CONFIG_VALUE_1: `${path}/*` };
+}
 /** What one sandbox may use. The operator sets it in Settings, apart for workers and the chat's own sandbox. */
 export type SandboxResources = { cpus: number; memory_gb: number };
 const defaultResources: SandboxResources = { cpus: 1, memory_gb: 1 };
@@ -131,7 +140,7 @@ export function containerArgs(config: Config, id: string, path: string, uid: num
     '--mount', workspaceMount(path, volumes), '--workdir', path,
     // The cache volume is anonymous, so `rm -v` deletes it with the sandbox.
     ...(gateway ? ['--mount', gateway, '--mount', `type=volume,dst=${cache}`] : []),
-    ...Object.entries(env).flatMap(([name, value]) => ['--env', `${name}=${value}`]), image,
+    ...Object.entries({ ...env, ...gitTrust(path) }).flatMap(([name, value]) => ['--env', `${name}=${value}`]), image,
     ...(gateway ? ['sh', '-c', `while :; do node --v8-pool-size=1 ${gatewayMount}/forward.mjs; sleep 1; done`] : ['sleep', 'infinity'])];
 }
 /** A Debian package name. apt reads a trailing "-" as "remove this package", so it is refused. */

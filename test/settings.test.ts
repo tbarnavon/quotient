@@ -40,6 +40,31 @@ test('settings saved in the UI override the file, survive a restart and reset to
   assert.equal(again.view().customized, false);
 });
 
+test('a saved 60 s approval default is raised once, and other choices stay', t => {
+  const root = mkdtempSync(join(tmpdir(), 'quotient-settings-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fileConfig = () => configSchema.parse({ workspace_roots: [root] });
+  assert.equal(fileConfig().permissions.approval_timeout_ms, 600_000);
+  for (const [saved, expected] of [[60_000, 600_000], [120_000, 120_000]] as const) {
+    const store = new Store(join(root, `state-${saved}`));
+    t.after(() => store.close());
+    const values = new UserSettingsStore(store, fileConfig()).view().values;
+    // As an install from before the marker left it.
+    store.db.prepare("DELETE FROM server_preferences WHERE key='approval_timeout_default_raised'").run();
+    const old = { ...values, permissions: { ...values.permissions, approval_timeout_ms: saved } };
+    store.db.prepare("INSERT INTO server_preferences(key,value) VALUES('user_settings',?)").run(JSON.stringify(old));
+    const upgraded = fileConfig();
+    const settings = new UserSettingsStore(store, upgraded);
+    assert.equal(upgraded.permissions.approval_timeout_ms, expected);
+    // 60 s chosen afterwards is the user's own choice, and an hour is the new limit.
+    settings.update({ ...old, permissions: { ...old.permissions, approval_timeout_ms: 60_000 } });
+    const restarted = fileConfig(); new UserSettingsStore(store, restarted);
+    assert.equal(restarted.permissions.approval_timeout_ms, 60_000);
+    settings.update({ ...old, permissions: { ...old.permissions, approval_timeout_ms: 3_600_000 } });
+    assert.throws(() => settings.update({ ...old, permissions: { ...old.permissions, approval_timeout_ms: 3_600_001 } }), /approval_timeout_ms/);
+  }
+});
+
 test('approvals cannot add up to an entry that makes all saved network access unreadable', t => {
   const root = mkdtempSync(join(tmpdir(), 'quotient-network-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

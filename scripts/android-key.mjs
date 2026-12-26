@@ -24,6 +24,7 @@ const keystoreName = 'quotient-release.p12';
 // The certificate of Expo's and React Native's debug.keystore, which signed every APK published so far.
 export const developmentCertificate = 'fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c';
 // Android 9 is the first that reads a lineage. Without this, apksigner would use the new key from Android 13 only.
+// The app's minSdkVersion (t3/apps/mobile/app.config.ts) is the same: older Android would accept the old key alone.
 const rotationMinSdk = '28';
 const repository = fileURLToPath(new URL('..', import.meta.url));
 
@@ -86,8 +87,9 @@ export function signApk({ apk, output, oldKeystore, keystore, password, work }) 
   tool(['verify', output]);
   for (const [range, wanted] of [
     [['--min-sdk-version', rotationMinSdk], expected],
-    // Older Android ignores the lineage and only takes the old key.
-    [['--max-sdk-version', String(Number(rotationMinSdk) - 1)], developmentCertificate],
+    // The signature for older Android keeps the old key. The app needs Android 9, so no phone relies on it, but
+    // the range must be explicit: apksigner otherwise takes the APK's minSdk as its lower end and refuses.
+    [['--min-sdk-version', '24', '--max-sdk-version', String(Number(rotationMinSdk) - 1)], developmentCertificate],
   ]) {
     const found = signerDigests(tool(['verify', '--print-certs', ...range, output]));
     if (!found.length || found.some(digest => digest !== wanted)) {

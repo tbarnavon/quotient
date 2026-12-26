@@ -5,7 +5,23 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { appUpdate } from "../../../modules/t3-app-update";
-import type { AppUpdateClient } from "./app-updates";
+
+export interface AppUpdateClient {
+  readonly isEnabled: boolean;
+  readonly checkForUpdateAsync: () => Promise<{
+    readonly isAvailable: boolean;
+    readonly isRollBackToEmbedded: boolean;
+  }>;
+  readonly fetchUpdateAsync: () => Promise<{
+    readonly isNew: boolean;
+    readonly isRollBackToEmbedded: boolean;
+  }>;
+  readonly reloadAsync: () => Promise<void>;
+  /** False keeps a check nobody asked for from downloading. Absent means it may. */
+  readonly canDownloadAutomatically?: () => boolean;
+  /** Whether installing needs no answer from the user, so it can happen in the background. */
+  readonly installsSilently: () => boolean;
+}
 
 /** Release: published GitHub releases. Preview: the newest successful build of the main branch. */
 export type AppUpdateChannel = "release" | "preview";

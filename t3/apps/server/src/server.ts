@@ -119,6 +119,7 @@ import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as DeviceLinks from "./phoneLink/DeviceLinks.ts";
+import * as QuotientAccountCleanup from "./provider/quotientAccountCleanup.ts";
 import { interceptDeviceLinkRequests } from "./phoneLink/intercept.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
@@ -1436,6 +1437,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       // Above the services it pairs devices with, below the routes that manage it.
       Layer.provideMerge(DeviceLinks.layer),
+      Layer.provideMerge(QuotientAccountCleanup.layer),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),

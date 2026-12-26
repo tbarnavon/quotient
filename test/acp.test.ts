@@ -296,6 +296,16 @@ test('ACP resumes a saved Orchestrator run with completed worker evidence and up
   assert.equal(loaded.rawOutput, frames.at(-1).rawOutput);
 });
 
+test('the bridge passes T3’s history excerpt to the core beside the prompt', async t => {
+  const f = await fixture(t);
+  const seen: unknown[][] = [], turn = f.engine.turn.bind(f.engine);
+  f.engine.turn = (...args) => { seen.push([args[1], args[11]]); return turn(...args); };
+  const excerpt = 'Context handoff (full_thread_summary):\nearlier', text = `${excerpt}\n\nUser message:\nnow`;
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text }], _meta: { 'quotient/handoffExcerpt': excerpt } });
+  assert.ok(response.result, JSON.stringify(response));
+  assert.deepEqual(seen, [[text, excerpt]]);
+});
+
 test('ACP sessions, model selection and persistent history use the core API', async t => {
   const f = await fixture(t);
   f.config.models.push({ id: 'unavailable-model', provider: 'codex', model: 'native', relative_cost: 1 });

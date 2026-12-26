@@ -41,6 +41,18 @@ test('container policy is unprivileged, networkless, bounded and credential-free
   assert.doesNotMatch(args.join(' '), /docker.sock|\.claude|ANTHROPIC|QUOTIENT_TOKEN/);
 });
 
+test('git in a sandbox trusts the mounted workspace and nothing else', async t => {
+  const dir = await root(t), workspacePath = join(dir, 'project'), elsewhere = join(dir, 'other'), nested = join(workspacePath, 'nested');
+  for (const repo of [workspacePath, nested, elsewhere]) { await mkdir(repo); execFileSync('git', ['init', '-q', repo]); }
+  const args = containerArgs(configSchema.parse({ workspace_roots: [dir] }), randomUUID(), workspacePath, 200001);
+  const env = Object.fromEntries(args.flatMap((arg, i) => arg === '--env' && args[i + 1]!.startsWith('GIT_CONFIG_') ? [args[i + 1]!.split('=')] : []));
+  // Git's own switch for a repository that belongs to another user.
+  const status = (repo: string) => spawnSync('git', ['-C', repo, 'status'], { env: { ...env, PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' } }).status;
+  assert.equal(status(workspacePath), 0);
+  assert.equal(status(nested), 0);
+  assert.notEqual(status(elsewhere), 0);
+});
+
 test('sandboxes get the CPU and memory from Settings, up to what the host has, and nothing else changes', async t => {
   const dir = await root(t), calls: string[][] = [];
   const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => {

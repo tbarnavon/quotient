@@ -148,7 +148,7 @@ const config: ExpoConfig = {
     [
       "expo-build-properties",
       {
-        android: { minSdkVersion: 24, extraProguardRules: "-dontwarn kotlin.MustUseReturnValues" },
+        android: { minSdkVersion: 28, extraProguardRules: "-dontwarn kotlin.MustUseReturnValues" },
       },
     ],
     ["expo-sensors", { motionPermission: false }],

@@ -36,6 +36,7 @@ services:
       # Links between environments, off until turned on in the settings.
       QUOTIENT_LINK_RELAY_URL: ${QUOTIENT_LINK_RELAY_URL:-${QUOTIENT_PUSH_RELAY_URL:-}}
       QUOTIENT_ENVIRONMENT_NAME: ${QUOTIENT_ENVIRONMENT_NAME:-}
+      QUOTIENT_BACKUP_INBOX: /received-backups
     volumes:
       - projects:/projects
       - scratch:/scratch
@@ -43,6 +44,9 @@ services:
       - claude-home:/home/node
       - sessions:/sessions
       - github:/github
+      # The backup service's status and encrypted copies, and the backups of paired computers: docs/19-backup.md
+      - backup-share:/backup-share:ro
+      - received-backups:/received-backups
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health',{headers:{authorization:'Bearer '+process.env.QUOTIENT_TOKEN},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
       interval: 10s
@@ -122,6 +126,7 @@ services:
       - github:/github:ro
       # The `backups` volume, or a folder of the server named by QUOTIENT_BACKUP_PATH.
       - ${QUOTIENT_BACKUP_PATH:-backups}:/backups
+      - backup-share:/backup-share
     healthcheck:
       test: ["CMD", "node", "dist/src/cli.js", "backup", "health"]
       interval: 1m
@@ -163,6 +168,8 @@ volumes:
   github:
   gateway:
   backups:
+  backup-share:
+  received-backups:
 networks:
   client:
   egress:

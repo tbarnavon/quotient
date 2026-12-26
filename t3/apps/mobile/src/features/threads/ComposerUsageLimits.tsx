@@ -1,6 +1,7 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import { T, useGT } from "gt-react-native";
+import type { ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -12,11 +13,14 @@ export function ComposerUsageLimits({
   environmentId,
   maxHeight,
   onClose,
+  children,
 }: {
   readonly report: UsageLimitsReport;
   readonly environmentId: EnvironmentId;
   readonly maxHeight: number;
   readonly onClose: () => void;
+  /** Shown after the account limits. */
+  readonly children?: ReactNode;
 }) {
   const gt = useGT();
   const now = Date.parse(report.createdAt);
@@ -93,6 +97,7 @@ export function ComposerUsageLimits({
             {notice}
           </Text>
         ))}
+        {children}
       </ScrollView>
     </View>
   );

@@ -70,6 +70,26 @@ An Android phone with alerts switched on is also told when a window reaches 80 %
 
 When a provider changes its limits, for example a temporary doubling, the older measurements make both estimates wrong. **Usage → Data behind the estimates** shows, per subscription, how much data they rest on and since when. **Reset** makes them start over from now (`src/usage-data.ts`); **Undo reset** brings the older data back. Nothing is deleted, and the totals, costs and history on the Usage page do not change. Reset again when the change ends.
 
+## Usage per chat
+
+`GET /chats/:id/usage` (same token as the other endpoints, read-only) returns:
+
+```json
+{
+  "chatId": "uuid",
+  "totals": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "estimatedTokens": 0 },
+  "byModel": [{ "provider": "claude", "account": "default", "model": "opus", "calls": 1, "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0, "estimatedTokens": 0, "credits": null }],
+  "quota": [{ "subscription": "claude", "window": "seven_day", "percent": 1.5, "coveredTokens": 0, "totalTokens": 0, "confidence": "low" }],
+  "contextTokens": null,
+  "expensive": false,
+  "reasons": []
+}
+```
+
+`account` is `default` for the core's own login. `estimatedTokens` is the part of `total` the provider did not report. `quota.percent` is the estimated share of one window's size, only for models with a fitted rate: `coveredTokens` of the subscription's `totalTokens` in this chat. A chat can exceed one window over several periods. `contextTokens` is what the chat's session last held, or null when unknown. `expensive` is true at 150,000 context tokens or 20% of one window; `reasons` says which, and a fresh chat is then advisable.
+
+The web, desktop and Android apps show this for a Quotient chat (tokens by model and account, the quota shares marked as estimates, and, when `expensive`, a hint with **Start fresh**, the same as `/clear`): on web and desktop in the thread details beside the usage limits, on Android in the `/usage-limits` panel. It is read when shown and again when a turn ends.
+
 ## Lost prompt cache
 
 When a model in the main conversation has to read most of its earlier context again at full price, the chat says so, with the size (at least 20k tokens) and the likely cause: another model, other instructions or tools, or, for Claude, more than an hour since the last message (`src/cache-notice.ts`). It is a session notice where the client shows those and a quoted line elsewhere, and it is never sent to a model. Only measured usage counts, so Claude Code and tested Codex versions can report it, while workers, Qoder and Kimi do not.

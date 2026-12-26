@@ -3,6 +3,8 @@ import { textDirection } from "~/textDirection";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
+import { useThinkingFor } from "./TimelineWorkGroupRows";
+import { deriveWorkerQuietSince } from "@t3tools/shared/orchestrationTiming";
 import {
   projectedSubagentsToRuntime,
   workerMomentLabel,
@@ -547,6 +549,13 @@ function SubagentTimelineLink(props: {
       : (remoteOpener?.open ?? null);
   // A task on a connected linked environment opens there, on the main screen only.
   const panel = threadId !== null || remoteOpener?.mode === "linked";
+  const requests = use(TimelineRowCtx)?.subagentRequests;
+  const request = !props.event && threadId ? requests?.get(threadId) : undefined;
+  const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
+  const thinkingFor = useThinkingFor(
+    agent && !attention && !props.event ? deriveWorkerQuietSince(agent) : null,
+    props.parentRef.environmentId,
+  );
   if (props.workerMoment) {
     const label = workerMomentLabel(props.workerMoment, props.title, m);
     const content = (
@@ -566,9 +575,6 @@ function SubagentTimelineLink(props: {
   }
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx)?.subagentRequests;
-  const request = !props.event && threadId ? requests?.get(threadId) : undefined;
-  const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
@@ -640,7 +646,7 @@ function SubagentTimelineLink(props: {
               failed && "text-destructive-foreground",
             )}
           >
-            {open && action ? action : statusLabel}
+            {open && action ? action : (thinkingFor ?? statusLabel)}
           </span>
           {timing.startedAt ? (
             <span className="min-w-8 shrink-0 text-end text-xs font-normal text-muted-foreground/70 tabular-nums">
@@ -712,6 +718,7 @@ function SubagentTimelineLink(props: {
           </>
         ) : (
           <>
+            {thinkingFor}
             <AgentElapsed agent={timing} />
             {failed ? (
               <XIcon aria-hidden className="size-3.5 text-destructive" />

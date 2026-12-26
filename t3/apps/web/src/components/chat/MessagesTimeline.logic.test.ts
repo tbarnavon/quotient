@@ -677,7 +677,10 @@ describe("deriveMessagesTimelineRows", () => {
     ]);
     const finalRow = rows.find((row) => row.id === "assistant-final-entry");
     expect(finalRow?.kind === "message" && finalRow.showAssistantMeta).toBe(true);
-    expect(rows.at(-1)).toMatchObject({ kind: "thinking" });
+    expect(rows.at(-1)).toMatchObject({
+      kind: "thinking",
+      quietSince: "2026-01-01T00:01:00Z",
+    });
   });
 
   it("does not show Thinking once the provider turn has ended or its reply is streaming", () => {

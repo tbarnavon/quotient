@@ -3183,6 +3183,7 @@
   "3625049ca3119da9": "Skills",
   "f7ac5250636f5042": "Mentions",
   "1dababaacd5f2de7": "Pull requests are unavailable for this project.",
+  "67e8ccdf8eebb2b2": ["Thinking for ", ["duration"]],
   "0da821c9ea7d44c7": "No matching pull requests.",
   "134dda79db45a126": "Copy ID",
   "3511278d5dd9baa7": "ahead of pace",
@@ -11799,6 +11800,10 @@
   "bb5a5ea74c0d66a4": "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.",
   "5c0eb4217bb673bd": "Using ChatGPT plan",
   "6df4c22a9ae17336": "Manage usage",
+  "256c13ce072cd267": "This chat",
+  "2b92dd9175591ebf": ["about ", ["percent"], " (estimate)"],
+  "736950e8383e4ea1": "This chat is getting expensive. A fresh one costs less.",
+  "f414a262d92484df": "Start fresh",
   "a78c8455ab1af621": "Failed to submit approval decision.",
   "9230d94c079eb365": [
     "Approval from ",

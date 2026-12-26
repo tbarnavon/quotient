@@ -28,7 +28,7 @@ const catalogSchema = z.object({ defaultModel: z.string(), models: z.array(z.obj
 })).max(257), settings: z.object({
   default_mode: z.enum(['supervised', 'auto-edits', 'full-access']),
   approval_timeout_ms: z.number().int().positive(), turn_timeout_ms: z.number().int().positive(),
-}).optional() });
+}).optional(), features: z.object({ handoff_excerpt: z.boolean().optional() }).optional() });
 export const acpScope = z.enum(['orchestrator', 'claude', 'codex', 'qoder', 'kimi']);
 
 const promptBlocks = z.array(z.discriminatedUnion('type', [
@@ -318,17 +318,17 @@ export class AcpBridge {
       const { sessionId } = sessionParams.parse(params); this.session(sessionId);
       const data = z.object({
         prompt: promptBlocks,
-        _meta: z.object({ 'quotient/resumeRun': z.boolean().optional() }).optional(),
+        _meta: z.object({ 'quotient/resumeRun': z.boolean().optional(), 'quotient/handoffExcerpt': z.string().max(65536).optional() }).optional(),
       }).parse(params);
       const { text, images, omitted, files } = promptParts(data.prompt);
       if (this.turns.has(sessionId)) throw new RpcError(-32602, 'One active prompt per session');
       const controller = new AbortController(); this.turns.set(sessionId, controller);
-      try { return await this.prompt(sessionId, await this.deliverFiles(sessionId, text, files, controller.signal), controller.signal, data._meta?.['quotient/resumeRun'], images, omitted); }
+      try { return await this.prompt(sessionId, await this.deliverFiles(sessionId, text, files, controller.signal), controller.signal, data._meta?.['quotient/resumeRun'], images, omitted, data._meta?.['quotient/handoffExcerpt']); }
       finally { this.turns.delete(sessionId); }
     }
     throw new RpcError(-32601, `Method not supported: ${method}`);
   }
-  private async prompt(id: string, prompt: string, signal: AbortSignal, resume?: boolean, images: PromptImage[] = [], omitted = 0): Promise<Wire> {
+  private async prompt(id: string, prompt: string, signal: AbortSignal, resume?: boolean, images: PromptImage[] = [], omitted = 0, excerpt?: string): Promise<Wire> {
     const workers = new Map<string, string>(), tools = new Map<string, { row: string | undefined; call: unknown; session: string; exec: boolean; hidden?: { title: string; input: unknown } }[]>();
     const views = new Map<string, WorkerView>();
     const runs = new Set<string>();
@@ -376,7 +376,7 @@ export class AcpBridge {
     const unfinished = 'Did not finish: the turn ended first. This is not an error from the tool.';
     try {
       const response = await fetch(`${this.url.replace(/\/$/, '')}/chats/${id}/turns`, {
-        method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resume, ...(images.length ? { images } : {}), ...(omitted ? { omitted_images: omitted } : {}) }),
+        method: 'POST', headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, resume, ...(excerpt && this.catalog?.features?.handoff_excerpt ? { handoff_excerpt: excerpt } : {}), ...(images.length ? { images } : {}), ...(omitted ? { omitted_images: omitted } : {}) }),
         signal, redirect: 'error',
       });
       if (!response.ok) {

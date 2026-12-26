@@ -12,7 +12,7 @@ The CLIs run in the orchestrator, but their **effects** happen in a per-conversa
 | **File read/edit** | Native file tools kept (models are trained on them). The chat's workspace is mounted at the **same path** in the orchestrator and in the sandbox, so both see the same files. |
 | **Missing software** | `install_packages` asks the user, every time and in every permission mode, then the spawner installs the Debian packages in a separate container and saves the result as that project's sandbox image. Later sandboxes in the project start from it; chats without a project share one image. A worktree counts as its own project folder. Only apt packages; npm, pip, cargo and the like come through network access below. When the base sandbox image changes, the project image keeps its old base until the next install, which rebuilds it. |
 | **CPU and memory** | A sandbox gets 1 CPU core and 1 GB of memory, without swap. Settings → Providers → Quotient raises both, up to what the Docker host has; its process limit (128 per core) and `/tmp` (a quarter of the memory) grow with them. Worker sandboxes (under Workers) and the chat's own sandbox (under Limits), which the orchestrator or a directly chosen model uses, are set apart. Changes apply to sandboxes started afterwards. Each parallel worker gets the full amount. |
-| **GitHub** | `github` runs the GitHub CLI and `github_git` clones, fetches and pushes, both from the orchestrator with the operator's sign-in (Settings → Providers → Quotient → GitHub). Sandboxes cannot use git over the network, so local git work happens there and only transfers go through these tools. Shallow clones and Git LFS are not supported. |
+| **GitHub** | `github` runs the GitHub CLI and `github_git` clones, fetches and pushes, both from the orchestrator with the operator's sign-in (Settings → Providers → Quotient → GitHub). Sandboxes cannot use git over the network, so local git work happens there and only transfers go through these tools. Shallow clones and Git LFS are not supported. `set_github_secret` (orchestrator and direct chats) sets an Actions secret of a repository or environment from a workspace file of at most 48 KB, or a new random value of a given length, without the value passing through the chat; secrets cannot be read or listed. |
 | **Downloads** (off by default) | Sandboxes keep `--network none`. `request_network` (or Settings) allows package sources or domains, per project or globally; `quotient gateway` then serves those hosts to the sandbox, download-only. See [Network access](#network-access). |
 | **Making images** | `generate_image` runs one separate Codex call with the ChatGPT subscription, so any orchestrator or worker can use it. That call has no Quotient tools, no web and no shell; Codex saves the picture in its own home, and Quotient copies it to a new file in the workspace (never over an existing one). It exists only when a Codex model is configured, asks first in Supervised mode, and counts towards the turn and the subscription. Reference images come from the workspace or from the message. In normal Codex sessions the built-in image tool is off, because its files would stay in that home. |
 | **Web fetch/search** | Each CLI's own web tools are enabled for the orchestrator and workers (Claude `WebSearch`/`WebFetch`, Codex `web_search="live"`, Qoder `WebSearch`/`WebFetch`, Kimi `WebSearch`/`FetchURL`). They run on the CLI vendor's side or in the orchestrator, not in the sandbox: a known limitation, see [Security](10-security.md). |
@@ -26,7 +26,11 @@ orchestrator
 
 **Workspaces work exactly like T3 Code:** a chat belongs to a **project** (any folder, git or not, optional worktrees) or to a **scratch** folder for chats without a project. Nothing is tied to git. The sandbox mounts only that chat's folder. Chats in the same project share its folder, as in T3 Code.
 
-Each chat runs at most `max_workers` worker sandboxes at a time (1 by default); separate chats can always run in parallel.
+Each chat runs at most `max_workers` worker sandboxes at a time (1 by default, and in Efficient never more than 3); separate chats can always run in parallel.
+
+**Git in sandboxes:** each sandbox runs as its own user, so Git would refuse the workspace as "dubious ownership". The spawner trusts the mounted folder and what is inside it through `GIT_CONFIG_*` environment variables, with no new sandbox image. That is safe there: anything a repository's hooks or settings run is confined to the sandbox, as the user and with the access the command calling Git already has.
+
+**Approvals** wait 10 minutes by default (Settings, up to an hour); waiting does not count as silence. An install that saved the old 60-second default is raised once. This holds for every provider: the core streams its tool answers to Codex, Qoder and Kimi with a keep-alive every 15 seconds, and each CLI is given a 14-hour tool timeout (Kimi's own default is 60 seconds).
 
 **Messages sent during a turn** reach the orchestrator before its next tool call, or as soon as it finishes answering. Quotient stops that model call and resumes the same session with the message; finished work is kept and workers keep running. If the turn is already over, T3 sends the message as the next turn.
 
@@ -76,3 +80,20 @@ sandbox (--network none)                      gateway (internet, nothing else)
 ---
 
 [← Providers & orchestrator model](03-providers.md) · [Index](../README.md) · [Routing policy →](05-routing.md)
+
+## Moving a long conversation to another account
+
+A provider session belongs to one account. When a chat's orchestrator continues on another subscription or account, between two turns or through the backup, and the conversation holds more than 50,000 tokens, Quotient first has it summarised. No CLI can compact a session on request, so the summary is an ordinary call whose tools are all refused:
+
+1. The old account writes it in its own session, when it is signed in and has quota.
+2. Otherwise, or if that fails, or after the backup took over, the new account writes it from the chat's recorded events.
+
+The new session starts from the summary, plus the open tasks and changed files taken from the record. The chat shows one line saying so. If no summary can be written, the new session gets the recent history as before. The chat and its history are never removed. Below 50,000 tokens nothing changes. The size is what Claude reported for the session, else an estimate from the record.
+
+T3 has its own handoff too. It starts a new provider session and puts a raw excerpt of the thread in front of the next message when:
+
+- the thread moves to another provider entry (each entry is its own core chat), with the whole thread, or with what the entry missed when it has been used in this thread before;
+- a session cannot be resumed (`session/load` fails, the session lacks turns the thread kept, delivery of history was uncertain or rejected, or its context budget ran out);
+- a fork, side chat or merge back passes history on.
+
+A model change within one Quotient entry, and a restart where the session loads again, cause no handoff. The Quotient adapter passes the excerpt to the core separately as well. When the excerpt names earlier core chats of the same workspace and their record holds more than 50,000 tokens, the core replaces the excerpt with a summary of them, written by the old account, or by the new one if the old one is blocked or busy. If there is no such chat, the excerpt also holds another agent’s turns, it is shorter, the summary fails, or the core is older, the excerpt stays as T3 built it. The user's message is never changed, and the summary is marked as reference data.

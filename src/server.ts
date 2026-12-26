@@ -1,3 +1,4 @@
+import { chatUsage } from './orchestrator/chat-usage.js';
 import { createServer, type Server } from 'node:http';
 import { z } from 'zod';
 import type { Orchestrator } from './orchestrator.js';
@@ -15,12 +16,14 @@ import { usageDashboard, usageDayMs, usageRecords } from './usage-dashboard.js';
 import { executionProvider } from './config.js';
 import { NativeAuth, nativeAuthRequest, nativeInstance } from './native-auth.js';
 import { githubAuthAction, type GitHubAuth } from './github.js';
+import { removeDeletedAccounts } from './account-cleanup.js';
+import type { CoreBackups } from './backup-core.js';
 
 const attachedImages = {
   images: z.array(z.object({ mimeType: z.enum(imageTypes), data: z.string().min(1).max(imageLimits.each).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict()).max(imageLimits.count).default([]),
   omitted_images: z.number().int().min(0).default(0),
 };
-export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, nativeAuth?: NativeAuth, githubAuth?: GitHubAuth): Server {
+export function apiServer(engine: Orchestrator, token: string, usageLookup?: UsageLookup, nativeAuth?: NativeAuth, githubAuth?: GitHubAuth, backups?: CoreBackups): Server {
   const server = createServer(async (req, res) => {
     try {
       const providerTools = /^\/(codex|qoder|kimi)-tools$/.exec(req.url ?? '');
@@ -32,7 +35,9 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
           throw new HttpError(405, 'This tool endpoint accepts POST only');
         }
         const input = await body(req);
-        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+        // A streamed answer starts at once and carries a keep-alive every 15 s. A silent JSON answer made Kimi give up
+        // after 5 minutes and send the call again, while a question to the user may wait up to an hour.
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
         const mcp = makeToolServer(names, (name, args) => engine.tool(cap, name, args));
         res.once('close', () => {
           if (!res.writableEnded) engine.cancelContext(cap);
@@ -127,6 +132,13 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         if (input.action === 'logout') engine.signedOut(provider, account!.id);
         return json(res, 200, state);
       }
+      if (req.method === 'POST' && req.url === '/settings/native-accounts' && nativeAuth) return json(res, 200, await removeDeletedAccounts(engine, nativeAuth, await body(req)));
+      if (req.url === '/settings/backup' && backups) {
+        // The answer to turning it on holds the recovery code.
+        res.setHeader('Cache-Control', 'no-store');
+        if (req.method === 'GET') return json(res, 200, await backups.view());
+        if (req.method === 'POST') return json(res, 200, await backups.apply(await body(req)));
+      }
       if (req.method === 'POST' && req.url === '/settings/native-provider') {
         const { provider, model, readUsage, instance } = z.object({
           provider: executionProvider, model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/).optional(),
@@ -201,6 +213,8 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         if (data.runtime_mode !== undefined) engine.setMode(chatMatch[1], data.runtime_mode);
         return json(res, 200, engine.store.chat(chatMatch[1]));
       }
+      const spent = /^\/chats\/([a-f0-9-]{36})\/usage$/.exec(req.url ?? '');
+      if (spent && req.method === 'GET') return json(res, 200, chatUsage(engine.store, spent[1]));
       const artifacts = /^\/chats\/([a-f0-9-]{36})\/(artifacts|attachments)$/.exec(req.url ?? '');
       if (artifacts && req.method === 'GET') {
         if (!engine.store.chat(artifacts[1])) throw new HttpError(404, 'Unknown chat');
@@ -246,6 +260,7 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
       }
       if (match && req.method === 'POST' && match[2] === 'turns') {
         const data = z.object({ prompt: z.string().min(1).max(65536), task_type: z.enum(taskTypes).default('general'), resume: z.boolean().optional(),
+          handoff_excerpt: z.string().max(65536).optional(),
           ...attachedImages,
         }).strict().parse(await body(req, imageLimits.total + 1024 * 1024));
         const controller = new AbortController();
@@ -258,7 +273,7 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
           if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
           res.write(`${JSON.stringify(event)}\n`);
           if (res.writableLength > 1024 * 1024) { controller.abort(new OrchestratorRunInterrupted('Slow client')); res.destroy(); }
-        }, controller.signal, data.task_type, undefined, undefined, data.resume, undefined, { images: data.images, omitted: data.omitted_images });
+        }, controller.signal, data.task_type, undefined, undefined, data.resume, undefined, { images: data.images, omitted: data.omitted_images }, undefined, data.handoff_excerpt);
         return res.end();
       }
       throw new HttpError(404, 'Not found');

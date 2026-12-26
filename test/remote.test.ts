@@ -571,6 +571,50 @@ test('an older environment gets the work without the images, and the result says
   assert.match(b.requests[0]!.prompt, /2 attached image\(s\) were not sent[^\]]*Do not guess/);
 });
 
+/** The user attaches an image once the remote worker has finished, and the orchestrator asks it about it. */
+async function imageLater(a: Machine, image: PromptImage, ask: (result: any) => void) {
+  const chat = a.store.createChat(a.project, orchestratorSelection);
+  let calls = 0, id = '';
+  return await orchestrate(a, async (_request, tool) => {
+    if (++calls === 1) {
+      id = (await remoteRun(tool)).id;
+      a.engine.steer(chat.id, 'look at this', { images: [image], omitted: 0 });
+    } else if (calls === 2) {
+      ask(await tool('ask_worker', { id, question: 'see?' }));
+      await tool('wait_worker', { id });
+    }
+  }, true, { chat });
+}
+
+test('an image attached later reaches a remote worker with the next message, after its own approval', async t => {
+  const { a, b } = await paired(t, answer, { image: true });
+  await allow(b, a);
+  const image = png(700_000);
+  const turn = await imageLater(a, image, result => assert.equal(result.images_sent, 1));
+  assert.deepEqual(approvals(turn.events), [undefined, 1]);
+  assert.deepEqual(b.requests.map(request => request.images), [undefined, [image]]);
+  assert.equal(uploads(b), 0);
+});
+
+test('a later image stays behind for a model without vision and for an older environment', async t => {
+  const blind = await paired(t, answer);
+  await allow(blind.b, blind.a);
+  await imageLater(blind.a, png(), result => assert.match(result.images_not_sent, /cannot read images/));
+  assert.equal(blind.b.requests[1]!.images, undefined);
+
+  const old = await paired(t, answer, { image: true });
+  await allow(old.b, old.a);
+  const host = old.b.remote as any, serve = host.serve.bind(host);
+  host.serve = async (address: string, method: string, params: object) => {
+    const result = await serve(address, method, params);
+    if (method === 'describe') delete result.messageImages;
+    return result;
+  };
+  const turn = await imageLater(old.a, png(), result => assert.match(result.images_not_sent, /cannot receive images with a message/));
+  assert.deepEqual(approvals(turn.events), [undefined]);
+  assert.equal(old.b.requests[1]!.images, undefined);
+});
+
 test('a lost answer does not repeat an image or a task', async t => {
   const { a, b } = await paired(t, answer, { image: true });
   await allow(b, a);

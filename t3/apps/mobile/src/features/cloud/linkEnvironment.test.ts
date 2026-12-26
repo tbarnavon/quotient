@@ -20,6 +20,24 @@ import * as MobileStorage from "../../persistence/mobile-storage";
 
 import { linkEnvironmentToCloudWithPreference } from "./linkEnvironment";
 
+// Quotient ships without hosted Connect, so its public config is always empty. The relay code is
+// still in the app: hand it the test's Expo config to keep it covered.
+vi.mock("./publicConfig", async (importOriginal) => {
+  const Constants = (await import("expo-constants")).default;
+  const { normalizeSecureRelayUrl } = await import("@t3tools/shared/relayUrl");
+  return {
+    ...(await importOriginal<typeof import("./publicConfig")>()),
+    resolveCloudPublicConfig: () => {
+      const relay = Constants.expoConfig?.extra?.relay as { url?: string } | undefined;
+      return {
+        clerk: { publishableKey: null, jwtTemplate: null },
+        relay: { url: relay?.url ? normalizeSecureRelayUrl(relay.url) : null },
+        observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
+      };
+    },
+  };
+});
+
 vi.mock("expo-constants", () => ({
   default: {
     expoConfig: {

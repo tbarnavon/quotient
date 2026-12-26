@@ -1010,3 +1010,47 @@ it.effect("lets readers see linked environments but not change them", () =>
     expect(changes).toEqual([]);
   }),
 );
+
+it.effect("lets only administrators see or change the backups", () =>
+  Effect.gen(function* () {
+    const tested = [
+      WS_METHODS.serverGetQuotientBackup,
+      WS_METHODS.serverUpdateQuotientBackup,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const view = {
+      available: true,
+      running: false,
+      lastSuccessAt: null,
+      size: null,
+      lastFailure: null,
+      offsite: null,
+      computers: [],
+    };
+    const handlers = Layer.mergeAll(
+      group.toLayerHandler(WS_METHODS.serverGetQuotientBackup, () => Effect.succeed(view)),
+      group.toLayerHandler(WS_METHODS.serverUpdateQuotientBackup, () => Effect.succeed(view)),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handlers,
+          RpcAuthorization.layer([AuthOrchestrationReadScope, AuthSettingsWriteScope]),
+        ),
+      ),
+    );
+    const instanceId = ProviderInstanceId.make("quotient");
+
+    for (const call of [
+      reader[WS_METHODS.serverGetQuotientBackup]({ instanceId }),
+      reader[WS_METHODS.serverUpdateQuotientBackup]({ instanceId, change: { action: "now" } }),
+    ]) {
+      expect(yield* call.pipe(Effect.flip)).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
+    }
+  }).pipe(Effect.scoped),
+);

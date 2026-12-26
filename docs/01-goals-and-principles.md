@@ -37,7 +37,7 @@
 
 ## Parallelism (off by default)
 
-**By default, the orchestrator never spawns agents in parallel.** Within a chat, at most one worker runs at a time, and the orchestrator waits for it before doing anything else.
+**By default, the orchestrator never spawns agents in parallel.** Within a chat, at most one worker runs at a time, and the orchestrator waits for it before doing anything else. Enabling parallelism lets **Efficient** run up to 3 workers on independent parts, and **Fast** up to `max_workers`.
 
 Enable parallelism and set `max_workers` to at least two to offer **Fast** in the Orchestrator settings:
 
@@ -58,7 +58,7 @@ orchestrator:
 | Layer | Enforcement |
 |---|---|
 | **Spawner** | Limit **per chat**: at most `max_workers` running workers per orchestrator session (1 when disabled). Requests above the limit are refused. Other chats are unaffected. |
-| **Orchestrator** | Efficient allows one active worker. Fast allows up to the configured cap. Both wait for worker completion before the orchestrator resumes its own workspace work. |
+| **Orchestrator** | Efficient allows up to 3 active workers, or `max_workers` if lower. Fast allows up to the configured cap. Both wait for worker completion before the orchestrator resumes its own workspace work. |
 | **Native subagent tools** | Unless `native_subagents: true`, disabled in every CLI session (orchestrator and workers): e.g. Claude Code `--disallowedTools Agent`, Codex `spawn_agent` / multi-agent features off, equivalents in Kimi and Qoder. No CLI may fan out internally. |
 | **Fork** | T3 Code's multiple user chats are kept. Orchestrator-initiated fan-out (several child threads from one chat) is gated by the setting instead of removed. |
 

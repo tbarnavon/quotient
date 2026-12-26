@@ -72,6 +72,7 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
+import { quotientChatTarget } from "@t3tools/client-runtime/state/quotient-chat-usage";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
   cancelHeldComposerSend,
@@ -4818,6 +4819,12 @@ export default function ChatView(props: ChatViewProps) {
                     providers: providerStatuses,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
+                  }}
+                  chatUsage={{
+                    target: quotientChatTarget(serverProjection, providerStatuses),
+                    onFreshSession: freshSessionCommandAvailable
+                      ? armFreshSessionStable
+                      : undefined,
                   }}
                   taskList={detailsTaskList}
                 />

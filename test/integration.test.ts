@@ -21,7 +21,9 @@ import { UsageLookup } from '../src/usage-lookup.js';
 import { sessionEnv, type SessionRuntime } from '../src/sessions.js';
 import { Artifacts } from '../src/artifacts.js';
 import { evaluate, evaluationCases } from '../src/evaluation.js';
-import { chmod, mkdir, symlink } from 'node:fs/promises';
+import { chmod, mkdir, realpath, symlink } from 'node:fs/promises';
+import { cliToolMs } from '../src/http.js';
+import { kimiSessionConfig } from '../src/node-provider-sessions.js';
 
 const fixtureSessions: SessionRuntime = { prepare: async (r, command, args) => ({ command, args: args({ ...r, isolatedHome: r.cwd }), env: { ...sessionEnv(r.cwd), PATH: process.env.PATH }, home: r.cwd }) };
 
@@ -149,11 +151,19 @@ test('Codex MCP HTTP exposes only the live turn’s scoped tools', async t => {
       capability = request.mcpToken;
       const mcp = new Client({ name: 'codex-fixture', version: '1' });
       try {
+        const answers: (string | null)[] = [];
         await mcp.connect(new StreamableHTTPClientTransport(new URL('/codex-tools', url), {
           requestInit: { headers: { Authorization: `Bearer ${capability}` } },
+          fetch: async (input, init) => {
+            const answer = await fetch(input, init);
+            if (String(init?.body).includes('tools/call')) answers.push(answer.headers.get('content-type'));
+            return answer;
+          },
         }));
         assert.ok((await mcp.listTools()).tools.some(tool => tool.name === 'get_usage'));
         assert.notEqual((await mcp.callTool({ name: 'get_usage', arguments: {} })).isError, true);
+        // Streamed, so a call waiting for the user is never a silent request.
+        assert.deepEqual(answers, ['text/event-stream']);
         await assert.rejects(post(`${url}/native-tools`, capability, { phase: 'before', id: 'read', name: 'Read', path: 'example' }), /403/);
         yield { type: 'text', text: 'fixture complete' };
         yield { type: 'done' };
@@ -586,4 +596,18 @@ test('native Kimi lookup rejects redirects and oversized responses and closes on
     } finally { await lookup.close(); }
   }
   assert.equal(store.subscriptionUsages().length, 0);
+});
+
+test('Kimi is told to wait for Quotient’s tools rather than give up after its own 60 seconds', async t => {
+  const home = await realpath(dir(t)); await mkdir(join(home, '.kimi-code'));
+  writeFileSync(join(home, '.kimi-code/config.toml'), `default_model = "kimi-code/k"
+[providers."managed:kimi-code"]
+type = "kimi"
+base_url = "https://api.kimi.com/coding/v1"
+oauth = { storage = "file", key = "oauth/kimi-code", oauth_host = "https://auth.kimi.com" }
+[models."kimi-code/k"]
+provider = "managed:kimi-code"
+model = "k"
+`);
+  assert.match((await kimiSessionConfig(home)).contents, new RegExp(`\\[mcp\\]\\ntool_timeout_ms = ${cliToolMs.toString().replace(/\B(?=(\d{3})+$)/g, '_?')}`));
 });

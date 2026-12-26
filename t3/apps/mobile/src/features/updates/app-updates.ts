@@ -12,6 +12,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { apkUpdateClient } from "./apk-update";
+import type { AppUpdateClient } from "./apk-update";
+
+export type { AppUpdateClient };
 
 export type AppUpdateCheckState =
   | "idle"
@@ -20,23 +23,6 @@ export type AppUpdateCheckState =
   | "ready"
   | "restarting"
   | "current";
-
-export interface AppUpdateClient {
-  readonly isEnabled: boolean;
-  readonly checkForUpdateAsync: () => Promise<{
-    readonly isAvailable: boolean;
-    readonly isRollBackToEmbedded: boolean;
-  }>;
-  readonly fetchUpdateAsync: () => Promise<{
-    readonly isNew: boolean;
-    readonly isRollBackToEmbedded: boolean;
-  }>;
-  readonly reloadAsync: () => Promise<void>;
-  /** False keeps a check nobody asked for from downloading. Absent means it may. */
-  readonly canDownloadAutomatically?: () => boolean;
-  /** Whether installing needs no answer from the user, so it can happen in the background. */
-  readonly installsSilently: () => boolean;
-}
 
 export interface AppUpdateEnvironment {
   readonly confirmInstallNow: (installsLater: boolean) => Promise<boolean>;

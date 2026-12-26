@@ -756,5 +756,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
         );
       expect(violations).toEqual([]);
     }),
+    // The ceilings use the test clock. Give the simulation time on shared runners.
+    20_000,
   );
 });

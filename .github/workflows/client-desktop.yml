@@ -7,6 +7,10 @@ on:
       version:
         type: string
         required: true
+      platforms:
+        description: all, no-mac or mac
+        type: string
+        default: all
   pull_request:
     paths:
       - 't3/**'
@@ -19,25 +23,41 @@ on:
       - 'Dockerfile*'
       - 'package*.json'
       - '.github/workflows/client-desktop.yml'
+  # publish.yml also starts this for a Preview's Mac builds, which must not be jobs of its own run.
   workflow_dispatch:
+    inputs:
+      version:
+        type: string
+      platforms:
+        type: choice
+        default: all
+        options:
+          - all
+          - no-mac
+          - mac
+      commit:
+        description: Commit to build instead of the branch's newest
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  group: desktop-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platforms }}
   cancel-in-progress: true
 
 jobs:
   # The only place the stack behind the desktop app's "Local environment" switch runs for real before a release.
   local-stack:
     name: local environment
+    if: inputs.platforms != 'mac'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.commit }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
@@ -62,39 +82,36 @@ jobs:
       - name: Logs
         if: failure()
         run: docker compose --project-name quotient-local --file "$RUNNER_TEMP/stack/compose.local.yaml" logs --no-color --tail 200
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        env:
+          PLATFORMS: ${{ inputs.platforms || 'all' }}
+          # The Linux build refuses binaries that need a glibc newer than 2.39, which is its image's version.
+          BUILDS: >-
+            [
+              {"runner": "ubuntu-24.04", "platform": "linux", "arch": "x64", "target": "AppImage", "rust-target": "x86_64-unknown-linux-gnu", "extension": "AppImage"},
+              {"runner": "windows-2022", "platform": "win", "arch": "x64", "target": "nsis", "rust-target": "x86_64-pc-windows-msvc", "extension": "exe"},
+              {"runner": "macos-15", "platform": "mac", "arch": "arm64", "target": "dmg", "rust-target": "aarch64-apple-darwin", "extension": "dmg"},
+              {"runner": "macos-15", "platform": "mac", "arch": "x64", "target": "dmg", "rust-target": "x86_64-apple-darwin", "extension": "dmg"}
+            ]
+        run: |
+          node -e 'const only = process.env.PLATFORMS;
+            const builds = JSON.parse(process.env.BUILDS).filter(build => only === "all" || (build.platform === "mac") === (only === "mac"));
+            console.log(`matrix=${JSON.stringify(builds)}`)' >> "$GITHUB_OUTPUT"
   build:
     name: ${{ matrix.platform }}-${{ matrix.arch }}
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The build refuses binaries that need a glibc newer than 2.39, which is this image's version.
-          - runner: ubuntu-24.04
-            platform: linux
-            arch: x64
-            target: AppImage
-            rust-target: x86_64-unknown-linux-gnu
-            extension: AppImage
-          - runner: windows-2022
-            platform: win
-            arch: x64
-            target: nsis
-            rust-target: x86_64-pc-windows-msvc
-            extension: exe
-          - runner: macos-15
-            platform: mac
-            arch: arm64
-            target: dmg
-            rust-target: aarch64-apple-darwin
-            extension: dmg
-          - runner: macos-15
-            platform: mac
-            arch: x64
-            target: dmg
-            rust-target: x86_64-apple-darwin
-            extension: dmg
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     defaults:
       run:
         shell: bash
@@ -112,6 +129,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ inputs.commit }}
       - uses: pnpm/action-setup@v4
         with:
           version: 12.26.0

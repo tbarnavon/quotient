@@ -63,8 +63,8 @@ export const configSchema = z.object({
     .default({ idle_timeout_ms: 60000, max_messages: 10, cpus: 1, memory_gb: 1 }),
   permissions: z.object({
     default_mode: z.enum(['supervised', 'auto-edits', 'full-access']).default('supervised'),
-    approval_timeout_ms: z.number().int().min(1000).max(600000).default(60000),
-  }).strict().default({ default_mode: 'supervised', approval_timeout_ms: 60000 }),
+    approval_timeout_ms: z.number().int().min(1000).max(3600000).default(600000),
+  }).strict().default({ default_mode: 'supervised', approval_timeout_ms: 600000 }),
   budget: z.object({
     max_tokens: z.number().int().min(100).default(100000),
     max_delegations: z.number().int().min(0).max(10).default(3),

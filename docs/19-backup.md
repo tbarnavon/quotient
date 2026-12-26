@@ -2,7 +2,11 @@
 
 The `backup` service in [compose.yaml](../compose.yaml) saves the server's state once a day and keeps the last 7 backups. It is on by default.
 
-**A backup on the same server does not protect you against losing the server. Copy the files to another machine.** They contain your logins and are not encrypted, so keep the copies private.
+**A backup on the same server does not protect you against losing the server.** Keep a copy on another machine: turn on [the encrypted copy](#the-encrypted-copy-on-another-computer), or copy the files yourself. The files on the server contain your logins and are not encrypted, so keep any copy of them private.
+
+## In the app
+
+In the settings of the Quotient provider, **Backups** shows the last backup and its size, the last failure and its reason, and the state of the copy on another computer. **Back up now** asks the `backup` service for one; it answers within seconds, also with `QUOTIENT_BACKUP_ENABLED=false`. Only administrators (the permission to manage access) see this section, and the server refuses everyone else. It is in the web and desktop apps, not on Android.
 
 ## What is saved
 
@@ -15,7 +19,9 @@ The `backup` service in [compose.yaml](../compose.yaml) saves the server's state
 | `github` | The GitHub sign-in |
 | `projects` | **Only with `QUOTIENT_BACKUP_INCLUDE_PROJECTS=true`.** It can be large, and most of it is on GitHub |
 
-Left out: `scratch`, `gateway` and caches.
+Left out: `scratch`, `gateway`, caches, and backups received from other computers (volume `received-backups`).
+
+**Android signing key.** While projects are left out, each project's `.git/quotient-android-key` folder ([releases](18-releases.md)) is still added, to the **encrypted copy only**, under `android-keys/<project>/`. A restore does not write it back: unpack it with `tar -xzf <decrypted archive> android-keys` and move it into the project's `.git`. With `QUOTIENT_BACKUP_INCLUDE_PROJECTS=true` the folder is part of the projects like any other file, in the local backups too.
 
 Each backup is a `quotient-backup-<time>.tar.gz` with a `manifest.json` (checksums and app version). SQLite databases are copied through SQLite, so they are whole even while in use. Other files are read while Quotient runs, so the archive is not one single instant. The state is mounted read-only. Files are mode `0600` in a `0700` folder.
 
@@ -32,6 +38,53 @@ Environment variables, in `.env` or in Coolify:
 | `QUOTIENT_BACKUP_PATH` | the `backups` volume | An absolute folder of the server; the files go in `quotient/` inside it |
 
 A failed backup keeps the older ones, writes `BACKUP FAILED` to the service's log, makes the service **unhealthy** and is tried again within the hour.
+
+## The encrypted copy on another computer
+
+Off until you choose a computer. Nothing is encrypted or sent before that.
+
+1. [Pair](02-architecture.md) the computer with the server. It must run a Quotient core to receive: another server, or the desktop app with its local environment on.
+2. **On that computer**, in its Quotient settings under **Backups**, turn on **Accept its backups** for the server.
+3. On the server's settings, press **Back up to this computer** next to it.
+4. Write down the **recovery code**. It is shown once. Without it the copies cannot be opened, and nothing can show it again.
+
+After each backup the `backup` service makes a second, encrypted archive and the core sends it over the pairing's encrypted link. If the other computer is off or unreachable, it is sent when it is back; an interrupted transfer goes on where it stopped. A failure is tried again after a minute, then less often, up to every 30 minutes. Only the newest copy waits on the server.
+
+The other computer keeps the **last 7** from each sender, at most 4 GB each (`QUOTIENT_RECEIVED_BACKUP_MAX_MB`), in its `received-backups` volume, under names it chooses itself. Copy them out there with:
+
+```sh
+docker compose cp orchestrator:/received-backups ./received-backups   # the desktop app's local environment: docker cp quotient-local-orchestrator-1:/received-backups ./received-backups
+```
+
+**Turn off** stops sending and forgets the key. Copies already on the other computer stay there and still open with their code. Turning it on again, for the same or another computer, makes a **new** code.
+
+**Where the key is.** The server must encrypt every day without you, so it keeps the key made from the code in `data`, at `quotient/backup/offsite.json`, mode `0600`, and never the code itself. Whoever can read that file can open the copies; they can read the server's data anyway.
+
+**Format.** Encrypted copies are `.qtbk` files: AES-256-GCM over 64 KiB chunks, with a new random salt (so a new key and new nonces) for every file, and the key derived from the 160-bit recovery code with HKDF-SHA-256. A wrong code, a cut file, or changed, moved, dropped or added chunks are refused.
+
+### Restoring from an encrypted copy
+
+All it needs is the file and the recovery code. The code is asked for, or read from `QUOTIENT_RECOVERY_CODE`; it is never an argument.
+
+```sh
+node dist/src/cli.js decrypt-backup backup-….qtbk backup.tar.gz    # any computer with this repository built (npm run build)
+```
+
+The result is an ordinary archive: restore it as below. On a server without the repository, copy the `.qtbk` file into the backups folder and run:
+
+```sh
+docker compose run --rm --entrypoint node restore dist/src/cli.js decrypt-backup /backups/quotient/backup-….qtbk /backups/quotient/quotient-backup-restored.tar.gz
+```
+
+## The desktop app's own data
+
+The desktop app backs up the data folder of its built-in server (`~/.quotient/t3`) into `backups/` inside it: once a day, keeping 7, without Docker. If the computer was off, it catches up a few minutes after the app starts. Databases are copied through SQLite, so the app can stay open.
+
+Left out: `backups`, `caches`, `runtime`, `tools`, logs, speech models, the built-in browser's files, the local environment's build files, and **`worktrees`** (project checkouts, including uncommitted work in them). The files are not encrypted and never leave the computer. It does not show in the app; a failure is written to `backups/status.json` and the app's output.
+
+To restore, quit the app and unpack the archive: `tar -xzf quotient-backup-….tar.gz` gives a `desktop/` folder with the data.
+
+This does not cover the [local environment](02-architecture.md)'s Docker volumes, which have no backup.
 
 ## Plain Docker
 
@@ -90,7 +143,10 @@ It first checks the whole archive: checksums, and no path or link that leaves it
 
 ## Limits
 
-- No encryption and no upload to another machine; that is yours to set up.
+- The backups on the server are not encrypted; only the copy sent to another computer is. Its success does not change the `backup` service's health: check it in the app.
+- A paired computer you send to could delete or withhold the copies. The server could also push newer ones until the old ones are rotated out.
+- A core with a `data_dir` other than `/data/quotient` must point `QUOTIENT_BACKUP_CONTROL` of the `backup` service at `<data_dir>/backup`.
+- A server started without Compose has no `backup` service, so the app says none is running.
 - Restore with the same or a newer Quotient version. An older one may not read newer databases.
 - Links that lead outside their volume are left out and listed in the manifest. This can affect virtual environments inside `projects`.
 - Hard links come back as separate files. Extended attributes and ACLs are not saved.

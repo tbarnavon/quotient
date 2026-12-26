@@ -8,7 +8,14 @@ import {
   isActiveSubagentStatus,
   workerMomentLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { EnvironmentId, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import { deriveWorkerQuietSince } from "@t3tools/shared/orchestrationTiming";
+import { useQuietThreadShell } from "../../state/entities";
+import { useThinkingFor } from "./use-thinking-for";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
@@ -27,6 +34,27 @@ import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 type SubagentItem = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 function AgentMark({ environmentId, item }: { environmentId: EnvironmentId; item: SubagentItem }) {
   return <SubagentProviderMark provider={useSubagentProvider(environmentId, item)} size={16} />;
+}
+
+/** The worker's status, or how long it has been thinking while nothing new arrives from it. */
+function AgentStatus({
+  environmentId,
+  worker,
+  label,
+}: {
+  environmentId: EnvironmentId;
+  worker: OrchestrationV2Subagent | undefined;
+  label: string;
+}) {
+  const child = useQuietThreadShell(
+    worker?.childThreadId ? scopeThreadRef(environmentId, worker.childThreadId) : null,
+  );
+  const waitsForUser = child?.hasPendingApprovals === true || child?.hasPendingUserInput === true;
+  const thinkingFor = useThinkingFor(
+    worker && !waitsForUser ? deriveWorkerQuietSince(worker) : null,
+    environmentId,
+  );
+  return <Text className="text-xs text-foreground-muted">{thinkingFor ?? label}</Text>;
 }
 
 function AgentElapsed({ agent }: { agent: SubagentItem }) {
@@ -142,7 +170,11 @@ export function ThreadSubagentGroup(props: {
                   {presentation.title}
                 </Text>
                 <AgentElapsed agent={agent} />
-                <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
+                <AgentStatus
+                  environmentId={props.environmentId}
+                  worker={liveAgents?.find((live) => live.id === agent.subagentId)}
+                  label={presentation.statusLabel}
+                />
                 <SubagentStatusDot tone={presentation.tone} placement="sheet" />
               </>
             )}

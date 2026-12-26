@@ -31,6 +31,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
+import { ThreadDetailsChatUsage, type ThreadDetailsChatUsageProps } from "./ThreadDetailsChatUsage";
 import type { TaskListPlan } from "@t3tools/client-runtime/state/task-list";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
@@ -102,6 +103,7 @@ interface ThreadDetailsPanelProps extends Pick<
   onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
+  chatUsage?: Omit<ThreadDetailsChatUsageProps, "environmentId">;
   taskList: TaskListPlan | null;
 }
 
@@ -339,7 +341,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
             ) : null,
           usage: visible.usage ? (
-            <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
+            <>
+              <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} />
+              {props.chatUsage ? (
+                <ThreadDetailsChatUsage {...props.chatUsage} environmentId={props.environmentId} />
+              ) : null}
+            </>
           ) : null,
           context:
             visible.context && props.usage.contextWindow ? (

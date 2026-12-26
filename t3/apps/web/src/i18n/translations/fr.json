@@ -23,10 +23,10 @@
   "ece7c59acc26a52f": "Résolution des deltas",
   "72ff7998c0bc5796": "Extraction des fichiers",
   "f999afca00c8768e": "Bloqué",
-  "0ab15e5c6e719595": [["organization"], " manages Quotient updates."],
+  "0ab15e5c6e719595": [["organization"], " gère les mises à jour de Quotient."],
   "385c74598c34ccf2": [
     ["organization"],
-    " manages Quotient updates. Only stable releases can be installed."
+    " gère les mises à jour de Quotient. Seules les versions stables peuvent être installées."
   ],
   "78f24f0bffc911e5": [["organization"], " limite les fils au mode Supervisé."],
   "3d01047596ba4f86": [
@@ -62,11 +62,11 @@
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
   "7af3f224584fd5f6": [
-    "Prepare context while the agent works with ",
+    "Prépare le contexte pendant que l’agent travaille avec ",
     ["providers"],
-    ". For ",
+    ". Pour ",
     ["openCode"],
-    ", changes apply the next time Quotient starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+    ", les changements prennent effet au prochain démarrage du serveur par Quotient. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -75,7 +75,7 @@
   "173fdc5b4643db9d": "Non installé sur cette machine.",
   "844111bf06abda7b": "Nécessite l’accès au Trousseau pour lire ses cookies.",
   "5200d1e06ba2b6af": "Aucune clé de chiffrement dans votre Trousseau. Connectez-vous une fois à ce navigateur, puis réessayez.",
-  "7ead5d3edd290d06": "Give Quotient Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "7ead5d3edd290d06": "Accordez à Quotient l’accès complet au disque dans Réglages Système → Confidentialité et sécurité, puis réessayez.",
   "0014fd338f658c7e": "Quittez d’abord le navigateur pour que sa base de cookies puisse être lue.",
   "a9c9b92f663fa340": "L’import depuis ce navigateur n’est pas possible sur cette plateforme.",
   "d8429a8868b599d8": "Impossible d’accéder au trousseau du système. Vérifiez que le trousseau de votre bureau est lancé et déverrouillé, puis réessayez.",
@@ -2746,22 +2746,22 @@
     "."
   ],
   "5d70951c139b886d": [
-    "This client requires a newer server. Update Quotient on ",
+    "Ce client nécessite un serveur plus récent. Mettez à jour Quotient sur ",
     ["host"],
-    " to connect."
+    " pour vous connecter."
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
   "7ada273df5553bca": "Cet appareil charge encore sa connexion T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
-  "837933a154544e05": [["host"], " runs an older Quotient"],
+  "837933a154544e05": [["host"], " utilise une ancienne version de Quotient"],
   "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
   "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
   "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
   "57dea97fc7fb406f": ["T3 Connect n’est pas activé sur ", ["host"]],
   "ec84381209552a7a": ["Le tunnel de ", ["host"], " est hors ligne"],
-  "d7d4dc88c2caa4b0": ["Tunnel works, but Quotient on ", ["host"], " did not answer"],
-  "dd06ddf9da8d1d97": ["Quotient on ", ["host"], " sent an unexpected answer"],
+  "d7d4dc88c2caa4b0": ["Le tunnel fonctionne, mais Quotient sur ", ["host"], " n’a pas répondu"],
+  "dd06ddf9da8d1d97": ["Quotient sur ", ["host"], " a envoyé une réponse inattendue"],
   "1eaee247ae41504e": ["L’adresse du tunnel de ", ["host"], " n’a pas pu être résolue"],
   "e10f24b8aaffb6cc": ["La connexion sécurisée au tunnel de ", ["host"], " a échoué"],
   "89afd6fd3f7e1da0": ["Le tunnel de ", ["host"], " a refusé la connexion"],
@@ -2776,9 +2776,9 @@
     ["host"],
     ", vérifiez Paramètres > Partage et accès ou exécutez `t3 connect status`."
   ],
-  "1b2d11876d06d18b": "Connect this device to the internet. Quotient reconnects on its own.",
-  "89f730b3c0d7fa33": "Wait a moment. Quotient retries on its own.",
-  "1f1883b32b092b9f": "If it keeps waiting, reload or restart Quotient on this device.",
+  "1b2d11876d06d18b": "Connectez cet appareil à Internet. Quotient se reconnecte tout seul.",
+  "89f730b3c0d7fa33": "Patientez un instant. Quotient réessaie tout seul.",
+  "1f1883b32b092b9f": "Si l’attente se prolonge, rechargez ou redémarrez Quotient sur cet appareil.",
   "d8acbd125d2486c5": [
     "Sur un appareil déjà connecté à ",
     ["host"],
@@ -2798,7 +2798,7 @@
     ["host"],
     "."
   ],
-  "a43a3162b1bc623d": ["Update Quotient on ", ["host"], "."],
+  "a43a3162b1bc623d": ["Mettez à jour Quotient sur ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Activez la date et l’heure automatiques sur cet appareil et sur ",
     ["host"],
@@ -2810,18 +2810,18 @@
     ["host"],
     ", ouvrez Paramètres > Partage et accès et activez T3 Connect."
   ],
-  "ceb42140a73e49e5": "Wait a minute. Quotient retries on its own.",
-  "8e02ece8d3e0d04e": "Wait a few minutes. Quotient retries on its own.",
+  "ceb42140a73e49e5": "Patientez une minute. Quotient réessaie tout seul.",
+  "8e02ece8d3e0d04e": "Patientez quelques minutes. Quotient réessaie tout seul.",
   "e3f82d69d5f4af68": "Si l’échec persiste, copiez les diagnostics et signalez-le.",
-  "85bc5918f37fb7bf": ["Make sure ", ["host"], " is awake and Quotient is running on it."],
+  "85bc5918f37fb7bf": ["Vérifiez que ", ["host"], " est allumé et que Quotient y est lancé."],
   "39eb7a38b5f05efa": [
     "Un VPN ou un nœud de sortie Tailscale sur ",
     ["host"],
     " peut bloquer le tunnel (port 7844). Désactivez-le ou autorisez le tunnel."
   ],
-  "37c3827c49942f57": ["Open or restart Quotient on ", ["host"], "."],
+  "37c3827c49942f57": ["Ouvrez ou redémarrez Quotient sur ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Vérifiez que ", ["host"], " est allumé et en ligne."],
-  "f62d39a2a78b3055": "Restart Quotient on this device.",
+  "f62d39a2a78b3055": "Redémarrez Quotient sur cet appareil.",
   "a06bdd94d9a766d7": [
     "Si l’échec persiste, retirez ",
     ["host"],
@@ -2839,11 +2839,11 @@
     ["host"],
     "."
   ],
-  "a8835972cedd6868": ["Make sure Quotient is running on ", ["host"], "."],
+  "a8835972cedd6868": ["Vérifiez que Quotient est lancé sur ", ["host"], "."],
   "908211dc25baaa25": "Réessayez. Si l’échec persiste, copiez les diagnostics.",
   "d794ec1b0592d85a": "Cet appareil",
   "febd60fc49e52e52": ["Tunnel de ", ["host"]],
-  "321f075d0a3d7912": ["Quotient on ", ["host"]],
+  "321f075d0a3d7912": ["Quotient sur ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "Statut HTTP",
   "5097e97ca9105f0b": "Tentatives",
@@ -2862,11 +2862,11 @@
     " ne sont pas disponibles."
   ],
   "24f04a418b890764": [
-    "This address now runs a different Quotient install (",
+    "Cette adresse exécute désormais une autre installation de Quotient (",
     ["actual"],
-    ", not ",
+    ", et non ",
     ["expected"],
-    "). Remove this connection and add it again."
+    "). Supprimez cette connexion et ajoutez-la à nouveau."
   ],
   "6a7eefcdebd51956": "Les identifiants de l’environnement ne sont pas valides.",
   "0a923bdf389555ac": "Les identifiants de l’environnement n’accordent pas l’accès requis.",
@@ -2889,7 +2889,7 @@
     ],
     ")."
   ],
-  "faa9bcd28a4a3320": ["Quotient on ", ["host"], " was too busy to answer."],
+  "faa9bcd28a4a3320": ["Quotient sur ", ["host"], " était trop occupé pour répondre."],
   "8abbb805af80b2a5": "Les informations d’appairage ne sont pas valides.",
   "f0d1a3ad1f6a872f": [
     "Cette adresse mène à ",
@@ -2901,8 +2901,12 @@
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "9849d1007a2910b6": "Cet environnement est joint par sa liaison chiffrée, il n’a donc pas d’adresse à modifier.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
-  "29b2b170ca95f155": ["Update Quotient on ", ["host"], " manually; it cannot update itself."],
-  "a6ef3bb3a0ac53a5": [["host"], " did not come back on a compatible Quotient version."],
+  "29b2b170ca95f155": [
+    "Mettez à jour Quotient sur ",
+    ["host"],
+    " manuellement ; il ne peut pas se mettre à jour seul."
+  ],
+  "a6ef3bb3a0ac53a5": [["host"], " n’est pas revenu sur une version compatible de Quotient."],
   "967e098b5f1cd486": "Disponible",
   "7ca97056e5a14fad": "Hors ligne",
   "e5178e2feb17b236": "Connexion...",
@@ -3066,7 +3070,7 @@
   "95690dfe04bff138": ["Le relais a rencontré une erreur interne (", ["reason"], ")."],
   "451052f59781a678": "Le relais a expiré avant de terminer la requête (HTTP 504). Réessayez dans quelques minutes. Si l’échec persiste, copiez l’ID de trace lorsque vous le signalez.",
   "cd1b7f7fe4209f60": ["Le relais a renvoyé un HTTP ", ["status"], " inattendu."],
-  "5e403069db563aed": "Offline for a while, so its T3 Connect tunnel was removed. Start Quotient on that computer and update it to the latest version to reconnect.",
+  "5e403069db563aed": "Hors ligne depuis un moment, son tunnel T3 Connect a donc été supprimé. Lancez Quotient sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
   "2047a3b7ca77f365": "Impossible de charger la clé de preuve DPoP du relais.",
   "9516251633488486": "Délai dépassé pour l’échange du jeton d’accès DPoP du relais.",
   "1860144bdea16f13": "Délai dépassé pour la liste des environnements du relais.",
@@ -3454,8 +3458,8 @@
   "94e485621988ab44": ["Chemin : ", ["path"]],
   "ff56417bdb195448": ["Environnement : ", ["environment"]],
   "d4c2ae84e841347e": ["Cela retire ", ["count"], " entrées de projet regroupées."],
-  "13e7d870eab6622a": "Those threads and any archived threads are deleted from Quotient. Provider sessions are kept.",
-  "2ef68bcd793ee7b4": "Any archived threads are deleted from Quotient. Provider sessions are kept.",
+  "13e7d870eab6622a": "Ces fils et tous les fils archivés sont supprimés de Quotient. Les sessions du fournisseur sont conservées.",
+  "2ef68bcd793ee7b4": "Tous les fils archivés sont supprimés de Quotient. Les sessions du fournisseur sont conservées.",
   "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
@@ -3520,7 +3524,7 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
-  "f650e69bb554e658": "Quotient tools",
+  "f650e69bb554e658": "Outils Quotient",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
@@ -3725,7 +3729,7 @@
   "86fd5e56fce46f08": "Hook configuré",
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
-  "78ed0ae9475ab8a4": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Quotient can't turn these off, so check the request and approve it if it's what you expect.",
+  "78ed0ae9475ab8a4": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. Quotient ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
   "1c7d050a23500052": [
     [
       "count",
@@ -5795,14 +5799,14 @@
   "28876a1af0f91aaf": [["name"], " (configuration)"],
   "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
   "aec136df8dc40c54": [
-    "This prompt is longer than ",
+    "Ce prompt dépasse ",
     ["maxLength"],
-    " characters, so Quotient did not open it."
+    " caractères, Quotient ne l’a donc pas ouvert."
   ],
-  "00dbb01e7c1cb64f": "This prompt had only hidden characters, so it may be malicious. Quotient did not open it.",
-  "8a87ff5069a2e9dc": "This link names a pull request Quotient cannot read.",
+  "00dbb01e7c1cb64f": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. Quotient ne l’a pas ouvert.",
+  "8a87ff5069a2e9dc": "Ce lien désigne une pull request que Quotient ne peut pas lire.",
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
-  "669c9b79ad599fa3": "This link names a repository Quotient cannot read.",
+  "669c9b79ad599fa3": "Ce lien désigne un dépôt que Quotient ne peut pas lire.",
   "f6dd82054d2c8b75": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],
@@ -6288,7 +6292,7 @@
   "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
   "33097b99f6ffff3b": "Le fichier n’est pas disponible sur cet ordinateur.",
   "5e082ee6394012c0": "Impossible de faire glisser le fichier",
-  "891f2b29ed76229c": "Version mismatch. Try syncing the client and server to the same Quotient version.",
+  "891f2b29ed76229c": "Versions incompatibles. Essayez d’aligner le client et le serveur sur la même version de Quotient.",
   "5a9071da109c45cb": "Ce fichier de thème n’est pas un JSON valide.",
   "891e0ec4c7b45484": "Thème VS Code",
   "a7bcc4ed3e4e3383": "Ce thème VS Code n’a pas de couleur « editor.background » ; impossible d’en dériver une palette.",
@@ -6364,7 +6368,7 @@
   "3f9563182b529c14": "Impossible de signer la preuve DPoP.",
   "ff1dd4ea3170126c": "Impossible de vérifier la disponibilité du client relais.",
   "377cf1723a8f7bb0": [
-    "Quotient cannot install the relay client automatically on ",
+    "Quotient ne peut pas installer automatiquement le client relais sur ",
     ["platform"],
     "-",
     ["arch"],
@@ -6689,7 +6693,7 @@
   "a3bf0c85c10be78d": "Les discussions annexes ne peuvent pas lancer de discussions annexes.",
   "809d0e3585ae77f9": "Les fils de sous-agents ne peuvent pas lancer de discussions annexes.",
   "2bf8fbd744403f7e": "Les discussions annexes ne sont pas encore prêtes. Réessayez dans un instant.",
-  "58f37f119196cef2": "Update this environment's Quotient server to use side chats.",
+  "58f37f119196cef2": "Mettez à jour le serveur Quotient de cet environnement pour utiliser les discussions annexes.",
   "7ce4baaec52762dd": "Revenez à la fenêtre principale pour lancer une discussion annexe.",
   "04c97ae61f290b83": "Les discussions annexes sont disponibles après le premier message.",
   "48b6684ebd5e0190": "Disponible une fois le worktree du fil configuré.",
@@ -6756,7 +6760,7 @@
   "7ad1ff3a368cfe88": "Nouveau fil dans...",
   "571ffaa4bc0b1432": "Nouveau fil sans projet",
   "9a9813c9ac981d18": "Trier un ticket",
-  "8e6a48a82934aaca": "An agent investigates a Quotient problem and helps file an issue",
+  "8e6a48a82934aaca": "Un agent examine un problème de Quotient et vous aide à ouvrir un ticket",
   "f6386ab1adfc0f0a": "Rechercher dans le fil actuel",
   "0a11016604287688": "Rechercher dans la page du navigateur",
   "1e4799a24780496c": "Copier le lien du prompt",
@@ -6773,7 +6777,7 @@
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
-  "2ddd015e989ee945": "Use Quotient in another app (MCP)",
+  "2ddd015e989ee945": "Utiliser Quotient dans une autre app (MCP)",
   "a5d57f351371c21d": "Ouvrir la vue d’ensemble des discussions en cours",
   "cb786d50180baabf": "Ouvrir l’utilisation",
   "43bf8f748f083289": "Activer la zone de travail suivante",
@@ -6983,7 +6987,7 @@
   "dd2bf8db8f44ab76": "Locales",
   "bdad1a43dd00bd8f": "Modifications",
   "47e42af053fd291e": ["Tour ", ["count"]],
-  "08ee131f304c3cfa": "Commit",
+  "08ee131f304c3cfa": "Commiter",
   "7a5d1c9379d91c1d": "Dernier tour",
   "44ef16f15cee8fc2": "Dossier du projet",
   "e1672565cc9545a3": "Chargement du diff de l’appel d’outil...",
@@ -7092,7 +7096,7 @@
   "2c7dd1701c1e4878": "Le fournisseur a enregistré le contenu du fichier sans diff.",
   "7af7238975f15a8f": "Chargement du code...",
   "0b9f7b7a24d4faf3": ["Machine, ", ["label"]],
-  "b7129d8c4254f141": "Quotient environment",
+  "b7129d8c4254f141": "Environnement Quotient",
   "6f06b922ea9c03e7": "Machine absente de cette app",
   "ad68fc61081a248e": "VM cloud",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7323,7 +7327,7 @@
   "7ac14f06dcc632f3": "Choisissez où l’héberger, puis indiquez-nous un dépôt vers lequel pousser.",
   "f1a92226021b1db2": "Privé",
   "e0b62c22a23eb272": "Seulement les personnes invitées",
-  "02c77a172072fe25": "Public",
+  "02c77a172072fe25": "Publique",
   "a0dc27c18dc306af": "Tout le monde sur le web",
   "3c61027aa279aa3a": "Dépôt publié",
   "ff0d4c73e81f7e0e": "Dépôt créé",
@@ -7425,9 +7429,9 @@
   "809d74fd98dd8b0f": "Basculer sur une branche de fonctionnalité et continuer",
   "cfb1a85746fe42a4": "Ajout de l’étoile…",
   "567b7f461cf778d0": "Merci pour l’étoile !",
-  "1721dbbae6dac2f3": "It really helps Quotient grow.",
+  "1721dbbae6dac2f3": "Ça aide vraiment Quotient à grandir.",
   "3c5be802ccc64b05": "Ouvrir GitHub",
-  "4ad7f196246c08e5": "Enjoying Quotient?",
+  "4ad7f196246c08e5": "Vous aimez Quotient ?",
   "99020a2649fd8ba8": "Donnez-nous une étoile sur GitHub pour nous le faire savoir !",
   "0bd1b8f50cb4b363": "Mettre une étoile sur GitHub",
   "a9c009ddc444e832": "Ignorer",
@@ -7435,7 +7439,7 @@
   "ae659281075cedc6": "Aucun ordinateur connecté",
   "3ad17519c118edf8": "Rallumez-le ou connectez un autre ordinateur.",
   "1fa714c0c7855545": "Vos agents tournent sur votre ordinateur.",
-  "630319df622d54c3": "Your agents run on your computer. Start Quotient there first.",
+  "630319df622d54c3": "Vos agents tournent sur votre ordinateur. Lancez d’abord Quotient dessus.",
   "0e2f68b7c6915c72": "Ouvrir Environnements",
   "6b4bbecf3df324fa": "Réessayer la connexion",
   "83be7aade7ff6360": "Connecté",
@@ -7783,7 +7787,7 @@
   "d71dae2d1974f886": ["Appuyez à nouveau sur ", ["shortcut"], " pour quitter"],
   "95edd468c7119d8f": "Impossible de rouvrir la vue",
   "158a785cabe10dda": "Panneau de l’espace de travail",
-  "2c8c16389689ce8e": "Browser previews are only available in the Quotient desktop app.",
+  "2c8c16389689ce8e": "Les aperçus du navigateur ne sont disponibles que dans l’app desktop Quotient.",
   "0391227db64b87f9": "Les terminaux ne sont disponibles que depuis un fil de projet.",
   "102c7f0fb471514a": "Les fichiers ne sont disponibles que lorsqu’un projet est ouvert.",
   "f50dec606ae09c8d": "Le diff n’est disponible que pour les fils de serveur dans des dépôts Git.",
@@ -7901,9 +7905,9 @@
   "d301890d58e8e79d": "L’API Presse-papiers n’est pas disponible pour copier la commande de relance.",
   "2bf4d5fc40e2f0fa": "Impossible de copier la commande de relance dans le presse-papiers.",
   "d3c113d328243624": [
-    "Update the Quotient desktop apps on ",
+    "Mettre à jour les apps desktop Quotient sur ",
     ["servers"],
-    "? They will close and relaunch on those machines."
+    " ? Elles vont se fermer et se relancer sur ces machines."
   ],
   "4b615738deb70c94": "Tout mettre à jour",
   "fcd997c4fbc229c5": "Commande de mise à jour copiée",
@@ -7924,9 +7928,9 @@
   ],
   "bb3c0629dd10fa7b": "Impossible de copier la commande de mise à jour",
   "e050aaec28b9f744": [
-    "Update the Quotient desktop app that runs the ",
+    "Mettre à jour l’app desktop Quotient qui fait tourner ",
     ["serverLabel"],
-    "? It will close and relaunch on that machine."
+    " ? Elle va se fermer et se relancer sur cette machine."
   ],
   "791034d8f578b489": "Copier la commande de mise à jour",
   "e57d9acafee56822": "Copier la commande de relance",
@@ -8611,9 +8615,9 @@
   "d8b012879dd4aea8": ["Image jointe, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexte indisponible, ", ["label"]],
   "37f1cbba3275d771": "Cette installation utilise la bonne architecture.",
-  "d8f682e36ddda80e": "This Mac has Apple Silicon, but Quotient is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
-  "643959258298f45e": "This Mac has Apple Silicon, but Quotient is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
-  "fb204e66c4c888a9": "This Mac has Apple Silicon, but Quotient is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+  "d8f682e36ddda80e": "Ce Mac est équipé d’Apple Silicon, mais Quotient exécute encore la version Intel sous Rosetta. Téléchargez la mise à jour disponible pour passer à la version native Apple Silicon.",
+  "643959258298f45e": "Ce Mac est équipé d’Apple Silicon, mais Quotient exécute encore la version Intel sous Rosetta. Redémarrez pour installer la version Apple Silicon téléchargée.",
+  "fb204e66c4c888a9": "Ce Mac est équipé d’Apple Silicon, mais Quotient exécute encore la version Intel sous Rosetta. La prochaine mise à jour de l’app la remplacera par la version native Apple Silicon.",
   "9670345983b8fbcc": "Sur un Mac, téléchargez la nouvelle version et remplacez Quotient dans Applications.",
   "58403ab5a809153d": [
     "La mise à jour ",
@@ -8637,11 +8641,11 @@
   "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
   "f44a122983fb1952": "Mise à jour prête à être installée",
   "66b1d71693505804": [
-    "Install update ",
+    "Installer la mise à jour ",
     ["version"],
-    " and restart Quotient?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+    " et redémarrer Quotient ?\n\nToutes les tâches en cours seront interrompues. Assurez-vous d’être prêt avant de continuer."
   ],
-  "8af0c312b9bd307e": "Install update and restart Quotient?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+  "8af0c312b9bd307e": "Installer la mise à jour et redémarrer Quotient ?\n\nToutes les tâches en cours seront interrompues. Assurez-vous d’être prêt avant de continuer.",
   "592fa6b64e637926": "Les mises à jour automatiques ne sont pas disponibles dans cette version.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "785d723afe13e35d": "Rechercher des mises à jour",
@@ -8661,7 +8665,7 @@
   "ac6056a72d92d747": "La commande est obligatoire.",
   "5a1e279044183e5f": "Échec de l’enregistrement de l’action.",
   "62f028f671eb6131": "Choisir une icône",
-  "beb87ea1e0d728a0": "Test",
+  "beb87ea1e0d728a0": "Tester",
   "c1ba0779be6482c2": "Appuyez sur un raccourci",
   "c0018424e1f46ddb": [
     "Supprimer l’action « ",
@@ -8770,15 +8774,15 @@
   ],
   "f751d434b15c81c6": [
     ["label"],
-    " runs Quotient ",
+    " exécute Quotient ",
     ["serverVersion"],
-    ", but this desktop is ",
+    ", mais cette app desktop est en ",
     ["appVersion"],
-    ", and that server could not accept its pairing. Restart the T3 server on ",
+    ", et ce serveur n’a pas pu accepter l’appairage. Redémarrez le serveur T3 sur ",
     ["label"],
-    " so it runs ",
+    " pour qu’il exécute ",
     ["appVersion"],
-    ", then retry."
+    ", puis réessayez."
   ],
   "c491de1edb2de01a": "Connectez-vous à T3 Connect pour connecter cet environnement.",
   "1ffd2114f5398807": "La session T3 Connect est indisponible.",
@@ -8951,7 +8955,7 @@
     ["error"],
     " Il apparaîtra dans la barre latérale une fois ce client synchronisé."
   ],
-  "d45b3e281b0eb452": "Quotient could not add the project.",
+  "d45b3e281b0eb452": "Quotient n’a pas pu ajouter le projet.",
   "fb68ae7ea4686b5e": "Connectez l’environnement sélectionné et réessayez.",
   "12c17fc60b42a941": ["Connectez ", ["environment"], " et réessayez."],
   "03a98c96b3759e56": [["title"], " sur l’environnement actuel"],
@@ -8993,7 +8997,7 @@
     ["command"],
     " dans un terminal sur cette machine."
   ],
-  "704d226a423199af": "Quotient could not open a new thread.",
+  "704d226a423199af": "Quotient n’a pas pu ouvrir de nouveau fil.",
   "6e01e12de3f3f856": "Cette machine ne peut pas démarrer de fils sans projet.",
   "2154e532c4f5d9e7": "Lancement du tri…",
   "73a5d7d37a9886ae": "Actions sur le fil indisponibles",
@@ -9227,7 +9231,7 @@
     " pour modifier ses paramètres."
   ],
   "886648d451e3a22e": "L’aperçu est réservé à l’app desktop",
-  "8d731e54bc296147": "Open Quotient in the desktop app to use the in-app preview.",
+  "8d731e54bc296147": "Ouvrez Quotient dans l’app desktop pour utiliser l’aperçu intégré.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -9399,14 +9403,14 @@
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
   "e9f4b93c4ec30453": "Code de connexion",
   "8098d7ec86b277bb": [
-    "Get one from Use Quotient in another app (MCP), Settings → Sharing & access, or",
+    "Obtenez-en un via Utiliser Quotient dans une autre app (MCP), Paramètres → Partage et accès, ou",
     " ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 auth pairing create"
     },
-    " on this machine."
+    " sur cette machine."
   ],
   "49e3cf16b3ac3e5f": "Accès",
   "9699d255b374e215": "Ce qu’il peut faire",
@@ -10185,16 +10189,16 @@
       "v": "v"
     }
   ],
-  "12407e47c9826003": ["Turn off ", ["server"], " for agents in Quotient"],
+  "12407e47c9826003": ["Désactiver ", ["server"], " pour les agents dans Quotient"],
   "247271111f0b1553": ["Se connecter à ", ["server"]],
   "44217ed844aab32e": ["Ne plus demander de se connecter à ", ["server"]],
   "7833bb766b06f6d4": "Ne plus demander",
   "34866ffe6c166212": "Désactiver",
   "f43fa890850a3e27": "Désactivé",
   "6e033e6754f40bdd": "Activer",
-  "67f5d2e03a8e51ad": "Servers from your agents' own configs. Adding one copies it to Quotient without changing their files.",
+  "67f5d2e03a8e51ad": "Serveurs issus des propres configurations de vos agents. En ajouter un le copie dans Quotient sans modifier leurs fichiers.",
   "03266c0790a8be16": ["Connecté à ", ["server"]],
-  "5dcf933437c3e9c1": [["server"], " needs a sign-in in Quotient"],
+  "5dcf933437c3e9c1": [["server"], " nécessite une connexion dans Quotient"],
   "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "2281dc87b05d4a4c": "Démarrage de la connexion…",
@@ -10369,7 +10373,7 @@
   "0cd7bc65f49511c7": "Plan enregistré dans l’espace de travail",
   "63dd1b5421a581ed": "Impossible d’enregistrer le plan",
   "a5f71ece2dcb7510": "Une erreur s’est produite lors de l’enregistrement.",
-  "aa777039f667dfd0": "Plan",
+  "aa777039f667dfd0": "Forfait",
   "edc383735f7efaa6": "Actions du plan",
   "b873028b281c2720": "Copié !",
   "493f112918702671": "Copier dans le presse-papiers",
@@ -10499,13 +10503,13 @@
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
-  "f6a66c7ccc26cab7": "Sent by Quotient",
+  "f6a66c7ccc26cab7": "Envoyé par Quotient",
   "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "6f0e108a57a89d78": "Pull requests indisponibles",
-  "4ecc034a678f2d59": "Update this environment's Quotient server to browse pull requests.",
+  "4ecc034a678f2d59": "Mettez à jour le serveur Quotient de cet environnement pour parcourir les pull requests.",
   "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
-  "966a44b8f795a429": "Update this environment's Quotient server to browse issues.",
+  "966a44b8f795a429": "Mettez à jour le serveur Quotient de cet environnement pour parcourir les tickets.",
   "d11234c744676a1e": ["Afficher ", ["label"]],
   "fe7cbb7c366db384": "La clé complète apparaîtra dans le brouillon puis dans l’historique du chat si vous l’envoyez.",
   "993dcd04611f9571": "Enregistrer de façon sécurisée",
@@ -10635,6 +10639,8 @@
   "0e88ab9f5175886c": [["item"], " déposé sur ", ["target"], "."],
   "01c4c228140e4c4d": ["Déplacer ", ["name"]],
   "3ed9c97f8d57c3ee": "Détails du fil",
+  "d78191ac980af2a0": "Utilisation de la discussion",
+  "256c13ce072cd267": "Cette discussion",
   "43c5fbd02c6f330a": "Afficher moins",
   "28d123ab4d64cf98": [
     "Afficher ",
@@ -11221,6 +11227,7 @@
     ["scriptName"],
     ". Afficher la progression."
   ],
+  "67e8ccdf8eebb2b2": ["Réflexion depuis ", ["duration"]],
   "ff6edf13509031be": "Configuration du worktree…",
   "eb06160a98c4dd18": [
     "Travaille depuis ",
@@ -11252,7 +11259,7 @@
   "75cdbffdefbbae3a": "Mode Ultrafast activé",
   "79c3a186139f8c86": "Mode Fast activé",
   "a772b49a38a3db40": "Qu’est-ce qui n’a pas marché ?",
-  "c46b61e41b498f5f": "The agent reads Quotient's logs and source here, and asks before it applies a fix or posts anything.",
+  "c46b61e41b498f5f": "L’agent lit ici les journaux et le code source de Quotient, et demande avant d’appliquer un correctif ou de publier quoi que ce soit.",
   "b29e1856c4aab31f": "Cette machine",
   "275a97b4af3c6482": "Copier la commande, pour un terminal",
   "e7588632064e0364": "Copié",
@@ -11794,7 +11801,7 @@
   "491887c4084c9d9a": "Impossible de déconnecter le serveur",
   "edf6969e56e3b571": "Échec de la déconnexion.",
   "bc57fdef2cf44507": ["Serveur ", ["environment"]],
-  "f468578778970def": "server",
+  "f468578778970def": "serveur",
   "d64269d2c1506700": "Masquer les fils de ce serveur. Réactivez-le dans Environnements.",
   "b06850d51cab5711": [["environment"], " attend d’approuver cet appareil"],
   "a6528cf818473317": [["environment"], " se reconnecte"],
@@ -11848,7 +11855,7 @@
   "5f22769ea6e0ca23": "Clients mobiles",
   "e3fdf96d0915cc82": "Appareils mobiles qui reçoivent les notifications de vos environnements.",
   "fe4e834cd36123fe": "Aucun client mobile",
-  "166a83e4d5e16355": "Install Quotient on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
+  "166a83e4d5e16355": "Installez Quotient sur votre téléphone et connectez-vous à T3 Connect pour recevoir les notifications push et les Activités en direct.",
   "de111af2fe5653a6": "Impossible de charger les clients mobiles",
   "789f6d23627d33da": "Paramètres T3 Connect",
   "095fd3460c161958": "Il ne figure plus sur votre compte T3 Connect.",
@@ -12031,20 +12038,20 @@
   "cc1b93a186ef9ecd": "Validation de l’exécutable",
   "3d8d39f959fa89d0": "Activation de l’installation",
   "3b60fb128c3c1e17": "Installer le client relais ?",
-  "869180499e64a1d2": "Quotient is preparing this environment for secure access through T3 Connect.",
-  "ce32b17472498811": "Quotient needs the relay client to make this environment available through T3 Connect.",
+  "869180499e64a1d2": "Quotient prépare cet environnement pour un accès sécurisé via T3 Connect.",
+  "ce32b17472498811": "Quotient a besoin du client relais pour rendre cet environnement disponible via T3 Connect.",
   "6ea64dac7a097177": [["step"], " sur ", ["total"]],
   "8ad71d41ce8a808e": "Progression de l’installation du client relais",
-  "404856dcb9e701d0": "Keep Quotient open while the relay client is installed.",
+  "404856dcb9e701d0": "Gardez Quotient ouvert pendant l’installation du client relais.",
   "0932e0330e2f409d": "Client relais géré",
   "1396bd9c7191b10a": [
-    "Quotient will download and install version",
+    "Quotient va télécharger et installer la version",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    " locally."
+    " en local."
   ],
   "f042fc0f38af7e57": "Télécharger et installer",
   "07aba5247a9f1d38": [
@@ -12091,7 +12098,7 @@
   "525b4957642458df": "Cette demande de vérification SSH a expiré. Essayez de vous reconnecter.",
   "f76ea65218a25f9f": "Vérification SSH requise",
   "7a602ce495c9806e": [
-    "Enter the password or verification code required by",
+    "Saisissez le mot de passe ou le code de vérification demandé par",
     " ",
     {
       "t": "code",
@@ -12101,7 +12108,7 @@
         "v": "v"
       }
     },
-    ". Quotient passes your response to the local SSH process and keeps it in memory to reuse for this host. Quotient does not write it to disk."
+    ". Quotient transmet votre réponse au processus SSH local et la garde en mémoire pour la réutiliser avec cet hôte. Quotient ne l’écrit pas sur le disque."
   ],
   "1c26f62937f27d39": "Des clés SSH peuvent remplacer un mot de passe, mais votre serveur peut toujours exiger un code de vérification.",
   "542ef10ed251b050": "Délai dépassé pour la commande de pliage.",
@@ -13066,7 +13073,7 @@
     ". Chaque app nécessite toujours votre approbation."
   ],
   "0433d09e488ada99": ["Connectez-vous d’abord à ", ["environment"], "."],
-  "72c46764bce53f94": ["Update Quotient on ", ["environment"]],
+  "72c46764bce53f94": ["Mettez à jour Quotient sur ", ["environment"]],
   "77270e69fabec88c": [
     "Cet appareil a besoin de l’autorisation Voir le relais sur ",
     ["environment"],
@@ -13109,7 +13116,7 @@
   "88f60e3d23ebcdd8": "Vérification de T3 Connect…",
   "5492129175e04f8d": "Votre compte T3 Connect n’a plus de tunnels.",
   "3763e8728e9dd966": [
-    "Restart Quotient on ",
+    "Redémarrez Quotient sur ",
     {
       "i": 1,
       "v": "v"
@@ -13206,7 +13213,7 @@
   "4c55f95d7bf70897": "Impossible de lire les paramètres",
   "a88b5d1676f9a308": "Connexion en cours",
   "a57764994115b134": "Impossible de charger vos paramètres enregistrés.",
-  "0c93d7f21c7e219b": "Quotient could not confirm this workspace.",
+  "0c93d7f21c7e219b": "Quotient n’a pas pu confirmer cet espace de travail.",
   "cc423ba542c74378": "Recharger",
   "148cf2b3cf1dc68a": "L’API du presse-papiers est indisponible lors de la copie du code de connexion.",
   "462408c0af7ee994": "Impossible de copier le code de connexion dans le presse-papiers.",
@@ -13360,7 +13367,7 @@
   ],
   "7f07dbeb56cf7789": ["Impossible de vérifier à nouveau les projets. ", ["error"]],
   "37594e7aadec2c39": "Téléphone",
-  "dee602609061cf10": "Quotient app for iPhone and Android",
+  "dee602609061cf10": "App Quotient pour iPhone et Android",
   "d555ef79e7e50037": "Vérifier T3 Connect",
   "13cf23e550bff7c3": "T3 Connect est activé, mais l’app ne parvient pas à joindre cet ordinateur.",
   "2a87380f9cfca8b4": "Connecté. Partagez cet ordinateur pour que l’app puisse le joindre.",
@@ -13411,12 +13418,12 @@
   "e91952ce5869d80c": "maintenant",
   "216ab7514aea1d61": "Commencer sans agent",
   "a9d08caab72a6a96": [
-    "Quotient collects pseudonymous product usage data to improve the app. To opt out, see the",
+    "Quotient collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
     " ",
     {
       "t": "a",
       "i": 1,
-      "c": "privacy policy"
+      "c": "politique de confidentialité"
     },
     "."
   ],
@@ -13445,12 +13452,12 @@
   "2e2db5059c528f47": "Parcourir",
   "53d6f3510e1d2505": "Importez vos projets",
   "af59390c9c3602b2": [
-    "Quotient can read your ",
+    "Quotient peut lire votre historique de sessions ",
     {
       "i": 1,
       "v": "v"
     },
-    " session history to find the folders you worked in, and their git remotes."
+    " pour trouver les dossiers dans lesquels vous avez travaillé et leurs remotes git."
   ],
   "f38cfff76578bff1": "Trouver mes projets",
   "1c90379ba4454864": "Afficher aussi mes statistiques d’utilisation de ces agents, ce qui peut lire leur connexion pour vérifier les limites",
@@ -13469,7 +13476,7 @@
       "v": "v"
     }
   ],
-  "3efd3f746207ac32": "Use Quotient on your phone",
+  "3efd3f746207ac32": "Utilisez Quotient sur votre téléphone",
   "37c66042ce1906da": "Scannez avec votre téléphone pour obtenir l’app.",
   "1b4364ef89b07f35": "Impossible de vérifier T3 Connect.",
   "7b10d40dd15938e5": "Votre téléphone peut joindre cet ordinateur. Connectez-vous à l’app avec le même compte.",
@@ -13578,7 +13585,7 @@
   ],
   "ea8745cfdf25286d": "Effacer les cookies",
   "2f7b5572591cd41e": "Vider le cache",
-  "f63e0cde7cca9856": "Preview is only available in the Quotient desktop app.",
+  "f63e0cde7cca9856": "L’aperçu n’est disponible que dans l’app desktop Quotient.",
   "4c3c081c81a78125": "Appairez à nouveau ce client avec l’accès à l’aperçu pour contrôler les aperçus du navigateur.",
   "62b5ae473fdf126c": ["Retirer ", ["url"], " de l’historique"],
   "88520f583bd9918c": "Masquer les détails",
@@ -13647,7 +13654,7 @@
   "b0a1af4e89b4e8f3": "Impossible de capturer l’élément sélectionné",
   "41ac21fdaa637d6d": "L’annotation a été conservée sans la capture d’écran.",
   "9549a160004549ab": "La page ne s’est pas chargée. La sélection est indisponible tant que la page n’est pas affichée",
-  "520b2e9d594c93e8": "This tab is open in the Quotient desktop app.",
+  "520b2e9d594c93e8": "Cet onglet est ouvert dans l’app desktop Quotient.",
   "f106196e1bc1a00a": "Impossible de détacher l’aperçu",
   "0e3e43dd1a4b9723": "Aperçu flottant du navigateur",
   "8e68e7854bab1b9f": "Fermer l’aperçu détaché",
@@ -13678,7 +13685,7 @@
   "38227f5b6b4c543f": "Ouvrir ce prompt",
   "167cf684e9d85641": "Il s’ouvre en brouillon. Rien ne s’exécute tant que vous n’appuyez pas sur Envoyer.",
   "7c0f0bd5e505a698": "Ouvrir ce fil",
-  "cd48bf4e557bf1aa": "It opens in Quotient if you're connected to the machine it runs on.",
+  "cd48bf4e557bf1aa": "Il s’ouvre dans Quotient si vous êtes connecté à la machine sur laquelle il tourne.",
   "cbc73ea0c2e9b6cb": "Ouvre l’un de vos fils.",
   "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Dépôt ", ["repository"]],
@@ -13689,14 +13696,14 @@
       "plural",
       {
         "one": [
-          "Quotient removed ",
+          "Quotient a supprimé ",
           ["count"],
-          " hidden character. Read the prompt before you send it."
+          " caractère caché. Lisez le prompt avant de l’envoyer."
         ],
         "other": [
-          "Quotient removed ",
+          "Quotient a supprimé ",
           ["count"],
-          " hidden characters. Read the prompt before you send it."
+          " caractères cachés. Lisez le prompt avant de l’envoyer."
         ]
       }
     ]
@@ -13705,7 +13712,7 @@
   "60abb7032bfcfda5": "Ouvrir dans l’app desktop",
   "74da45ffb53c3ab1": "Ce prompt contenait des caractères cachés, il est peut-être malveillant",
   "2053d7c11214c657": "Continuer ici",
-  "16efe91a5b1f06b8": "Get Quotient",
+  "16efe91a5b1f06b8": "Obtenir Quotient",
   "d2e48075c05360e5": "Mémoriser mon choix",
   "f3498c9e655a4498": [
     "Le lien demandait ",
@@ -13720,7 +13727,7 @@
     " ne propose pas ici ; son modèle par défaut est donc utilisé."
   ],
   "4b20f4873b1cf837": "Aucune de vos machines ne peut démarrer de fil sans projet pour le moment.",
-  "b5e1f88390c15aee": "This machine cannot clone from a link. Update Quotient on it, or clone the repository from the command palette.",
+  "b5e1f88390c15aee": "Cette machine ne peut pas cloner depuis un lien. Mettez-y Quotient à jour, ou clonez le dépôt depuis la palette de commandes.",
   "d15324f768b3e25e": "Le clonage a démarré, mais son projet n’est pas apparu.",
   "59be9c259fa76f57": ["Clonage de ", ["repository"]],
   "1fe57bd1a1dcff23": "Ouvrez à nouveau ce lien une fois le clonage terminé.",
@@ -13747,7 +13754,7 @@
   "25aabb11cf5057a7": "Tests",
   "5adf6b20efd9050f": "Mocks",
   "a797a614624e676b": "Générés",
-  "287c3a4af473530e": "Docs",
+  "287c3a4af473530e": "Documentation",
   "9ede48a932e48a47": "Total",
   "a4c17fd463f82866": "Impossible d’associer la pull request.",
   "074b2e6983bd5858": "Collez l’URL d’une pull request ou saisissez 123 / #123.",
@@ -15402,7 +15409,7 @@
   "a29603c0eaad2794": "Rechercher des pull requests, ou label:bug",
   "15ee8bc75c1646fe": "Sélectionnez d’abord une pull request",
   "73b5306b70c02abc": "Chargement des pull requests…",
-  "1135baa61c58b3da": "Update your Quotient servers to browse pull requests.",
+  "1135baa61c58b3da": "Mettez à jour vos serveurs Quotient pour parcourir les pull requests.",
   "afacf4f25b6a2a2a": [["error"], " Affichage des dernières pull requests chargées."],
   "0dbb6316a2cd3f42": "Mise à jour des pull requests",
   "46980a32845968e2": "Chargement d’autres éléments",
@@ -16258,8 +16265,8 @@
   "cd5e05a529847cb4": "Impossible d’ouvrir les Réglages Système. Réessayez Autoriser.",
   "47fc369e9a4a7dd4": "Accès complet au disque",
   "a7d90441942c4c42": ["Lire les cookies de ", ["browser"], " pour cet import."],
-  "311135f08b594c01": "Access is still required. Quit and reopen Quotient if you just allowed it, then retry the import.",
-  "1183c4d350214b12": "If access doesn't update after you allow it, quit and reopen Quotient, then retry the import.",
+  "311135f08b594c01": "L’accès est toujours requis. Quittez et rouvrez Quotient si vous venez de l’autoriser, puis relancez l’import.",
+  "1183c4d350214b12": "Si l’accès ne se met pas à jour après l’avoir autorisé, quittez et rouvrez Quotient, puis relancez l’import.",
   "e4955b221bd7c8ed": "Vous avez atteint la limite de profils. Choisissez un profil existant dans lequel importer.",
   "85ad4f28189b521f": "Depuis",
   "d61bde17529b8cf1": "Vers",
@@ -16337,20 +16344,19 @@
   ],
   "33e46d95a6e43975": "Je l’ai quitté",
   "7db8fca854312c0b": [
-    "Let Quotient read ",
+    "Autoriser Quotient à lire les cookies de ",
     {
       "i": 1,
       "v": "v"
-    },
-    "’s cookies"
+    }
   ],
   "5f77c77554a40c7b": [
-    "To import cookies from ",
+    "Pour importer les cookies de ",
     {
       "i": 1,
       "v": "v"
     },
-    ", Quotient needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
+    ", Quotient a besoin de l’accès complet au disque. Activez-le dans les Réglages Système, puis revenez terminer l’import. Vous pourrez le révoquer une fois l’import terminé."
   ],
   "defcbc970d66a405": [
     "Importer depuis ",
@@ -16405,7 +16411,7 @@
   "23c1cb8450787fa4": "Préparation des modifications…",
   "e5303c69b96c06dc": "Vérifier les modifications",
   "c2ab637b0bf64772": "Connexion à votre bureau…",
-  "112761917a248872": "Restart Quotient to finish connecting your shortcut.",
+  "112761917a248872": "Redémarrez Quotient pour terminer la connexion de votre raccourci.",
   "85474a0da7454f91": "Utilisez le fichier de paramètres des raccourcis de votre bureau. Un --config personnalisé ou NIRI_CONFIG peut changer son emplacement.",
   "b62fb1454a000d47": "Utilisez le fichier de paramètres des raccourcis de votre bureau. Sous Omarchy, utilisez votre propre fichier de raccourcis, pas celui par défaut.",
   "1fea9b88e86bfcea": ["Sauvegarde : ", ["path"]],
@@ -16419,10 +16425,10 @@
   "256a718904049152": "Raccourci",
   "8e69f303e7e62311": "Appuyez sur votre raccourci. Esc pour annuler.",
   "8ab8ef3dc5c9ccbe": "Seules ces modifications seront enregistrées. Nous conserverons une sauvegarde.",
-  "433c1d8c50001234": "Allow Quotient to read your desktop settings. You'll review any changes here before saving.",
+  "433c1d8c50001234": "Autorisez Quotient à lire les paramètres de votre bureau. Vous vérifierez ici toute modification avant de l’enregistrer.",
   "0f3ce8b38a3b806f": "Dépannage",
   "b472a7b2482b54bf": "Fichier de paramètres",
-  "aab795c12289c7b5": "Quotient also reads any files included by this file.",
+  "aab795c12289c7b5": "Quotient lit aussi tous les fichiers inclus par ce fichier.",
   "527020f2ae8b43af": [
     "Lié à ",
     {
@@ -16436,13 +16442,13 @@
   "efa55bbb1d3aa45e": "Vérifier les modifications",
   "3e02b74615e20d82": "Configuration manuelle",
   "386df265d104171f": [
-    "Turn capture off in Quotient to stop it. Remove the shortcut from ",
+    "Désactivez la capture dans Quotient pour l’arrêter. Supprimez le raccourci de ",
     {
       "i": 1,
       "v": "v"
     },
     " ",
-    "to free up the keys."
+    "pour libérer les touches."
   ],
   "4bf700ad94c0c486": "J’ai ajouté le raccourci",
   "cfbbe439fd61d6dd": "Compte ChatGPT à connecter",
@@ -16452,7 +16458,7 @@
   "647aa17e2ff223b1": "Supprimer la connexion",
   "182883a609f139c2": "Continuer avec ChatGPT",
   "6b9b6ebc5d641bc1": "Votre forfait ChatGPT est connecté",
-  "7b86ff83714ac296": "Eligible usage in Quotient uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
+  "7b86ff83714ac296": "L’utilisation éligible dans Quotient passe par votre forfait ChatGPT. Gérez votre utilisation partagée et vos paramètres de crédits dans ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -16468,11 +16474,11 @@
   "53d25c6a8148e181": "Impossible de supprimer t3",
   "c5e4d388ae5d901d": "Impossible d’ajouter t3 au PATH",
   "c9e522b0ec3d28e1": [
-    "Another t3 at ",
+    "Un autre t3 situé à ",
     ["path"],
-    " runs first in a new terminal. Remove it to use Quotient's."
+    " passe en premier dans un nouveau terminal. Supprimez-le pour utiliser celui de Quotient."
   ],
-  "9937890111000a19": "Run Quotient's CLI as `t3` from any terminal.",
+  "9937890111000a19": "Exécutez la CLI de Quotient sous le nom `t3` depuis n’importe quel terminal.",
   "497204e7b2dfae2d": ["Installé dans ", ["path"], ". Ouvrez un nouveau terminal pour l’utiliser."],
   "08a21c563e58a6e1": [
     "Installé dans ",
@@ -16581,10 +16587,10 @@
   "73e395d4cb08ad28": "Installation de Codex.",
   "2d911c334e9f2a0d": "Vérification de Codex.",
   "cbbe7293960a5d6f": ["Utilise votre Codex installé · v", ["version"], "."],
-  "074350eff98f8400": ["Managed by Quotient · v", ["version"], "."],
+  "074350eff98f8400": ["Géré par Quotient · v", ["version"], "."],
   "ce84e0c74d921247": "Utilise votre Codex installé.",
-  "a009137b138317aa": "Managed by Quotient.",
-  "92a24c6d0e7ca722": "Quotient downloads and manages Codex for you.",
+  "a009137b138317aa": "Géré par Quotient.",
+  "92a24c6d0e7ca722": "Quotient télécharge et gère Codex pour vous.",
   "66f98835467ce801": "Finalisation de la connexion...",
   "222f13f4adfb81ed": ["Continuez en tant que ", ["email"], " sur OpenAI."],
   "ba40572040ee5f0f": "Terminez la connexion dans votre navigateur.",
@@ -16605,7 +16611,7 @@
   "06356117a40f80ea": "Reconnecter le compte",
   "564d9e9e3de4ea8d": "Impossible de lire l’état de la configuration de Codex. Reconnectez-vous et réessayez.",
   "9a12ec418f919ea5": "Chemin du binaire",
-  "840ee39c5d01fe8f": "Selected by Quotient.",
+  "840ee39c5d01fe8f": "Sélectionné par Quotient.",
   "5154ad8f04662671": "Chemin du binaire Codex",
   "3dade534f028d632": "Impossible de lire le chemin du runtime",
   "9fe8ab688d5a67b8": "Chemin CODEX_HOME",
@@ -16627,7 +16633,7 @@
     },
     "."
   ],
-  "3d8bb9259fabbf28": "If sign-in doesn't return to Quotient, paste the URL from the final localhost page.",
+  "3d8bb9259fabbf28": "Si la connexion ne revient pas à Quotient, collez l’URL de la dernière page localhost.",
   "90f46dbf8782cfde": "Se connecter",
   "2c2103f711ffceb5": "Essayer la connexion dans votre navigateur",
   "f2400365e53495c3": "Autres moyens de connexion",
@@ -16772,7 +16778,7 @@
   "4b3ae2362abf9fda": "Backend WSL",
   "40054beb65cb31c5": "(par défaut)",
   "d239ed7c6e542da6": "WSL uniquement",
-  "e083e68917c3dceb": "Run only the WSL backend. Quotient restarts when this changes.",
+  "e083e68917c3dceb": "Exécuter uniquement le backend WSL. Quotient redémarre quand ce paramètre change.",
   "ba3bf51fa2a6ae22": "Exécuter uniquement WSL",
   "6a8d63ab52d247dd": "Utiliser Tailscale Serve pour exposer ce backend via une URL HTTPS MagicDNS.",
   "98d6a6eacdf5ff2b": "Activer Tailscale HTTPS",
@@ -16799,8 +16805,8 @@
   "a353886ba6693ab7": "Clients autorisés",
   "320abbac2c297ca3": "Activer l’accès réseau ?",
   "e3f8e8aa11137a18": "Désactiver l’accès réseau ?",
-  "44126cedf99464a7": "Let your other devices connect to Quotient over the network. Pair devices to give them access. Quotient will restart.",
-  "436b8b4756f03fda": "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. Quotient will restart.",
+  "44126cedf99464a7": "Permettez à vos autres appareils de se connecter à Quotient via le réseau. Appairez des appareils pour leur donner accès. Quotient va redémarrer.",
+  "436b8b4756f03fda": "Les appareils connectés via votre réseau local seront déconnectés. Les tunnels existants, comme T3 Connect ou Tailscale HTTPS, continuent de fonctionner. Quotient va redémarrer.",
   "cbe80eca0e698d0a": "Redémarrer et activer",
   "2628614d596fcd69": "Redémarrer et désactiver",
   "a2d5eb6f5a1d67ea": "Désactiver WSL et revenir à Windows ?",
@@ -16809,12 +16815,12 @@
   "25514bc3306419ab": "Démarrer le backend WSL",
   "05274816cd0b8669": "Exécuter uniquement le backend WSL ?",
   "c3e67c8230a47a12": "Réactiver le backend Windows ?",
-  "ccaeeb04ce6c671c": "Quotient will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
-  "9e09cf24588c4f4e": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in Quotient until you re-enable WSL.",
-  "1ad49cf7c483b06f": "Quotient will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
+  "ccaeeb04ce6c671c": "Quotient va redémarrer sur le backend Windows. Les fils et projets ouverts dans WSL restent en sécurité dans la distribution et redeviennent disponibles quand vous réactivez WSL.",
+  "9e09cf24588c4f4e": "Le backend WSL va s’arrêter. Les fils et projets ouverts dans WSL restent en sécurité dans la distribution, mais ils seront indisponibles dans Quotient jusqu’à ce que vous réactiviez WSL.",
+  "1ad49cf7c483b06f": "Quotient va redémarrer le backend WSL sur la nouvelle distribution. Les sessions encore en cours sur la distribution actuelle seront interrompues.",
   "bf5ef5a44a36a059": "Exécuter le backend WSL en parallèle du backend Windows, ou arrêter le backend Windows et utiliser uniquement WSL ? Vous pourrez changer cela plus tard dans les Paramètres.",
-  "281f9149744d56ae": "Quotient will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
-  "d8d11a9352cb9f36": "Quotient will restart and bring the Windows backend back up alongside WSL.",
+  "281f9149744d56ae": "Quotient va redémarrer et lancer uniquement le backend WSL. Vos projets côté Windows ne seront pas accessibles tant que vous n’aurez pas désactivé cette option.",
+  "d8d11a9352cb9f36": "Quotient va redémarrer et relancer le backend Windows en parallèle de WSL.",
   "033c5775e5fb5b00": "Utiliser uniquement WSL",
   "c920939b5c6dd8af": "Exécuter les deux backends",
   "81c78109f4ae0e38": "Passer à Windows",
@@ -16844,10 +16850,10 @@
   "5efa21c55ba2ac54": "Cette connexion peut créer des liens d’accès, mais ne peut pas voir les clients autorisés.",
   "40335d08877bc746": "Application…",
   "84fc63fcbcce915e": "Désactiver Tailscale HTTPS ?",
-  "6d23c9b54214fe30": "Quotient will restart the local backend without Tailscale Serve.",
+  "6d23c9b54214fe30": "Quotient va redémarrer le backend local sans Tailscale Serve.",
   "336b538d6e55ed78": "Redémarrage…",
   "cd7ad8d91a063d09": "Configurer Tailscale HTTPS ?",
-  "0b3861330a297f86": "Quotient will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
+  "0b3861330a297f86": "Quotient va redémarrer le backend local avec Tailscale Serve activé et demander à Tailscale de relayer le trafic HTTPS vers ce backend.",
   "2a0148ea9068a814": "Port HTTPS",
   "7f4f2ba57d3d1c76": "Saisissez un port entre 1 et 65535.",
   "82af9c66caf2f40c": "Point de terminaison HTTPS",
@@ -16879,10 +16885,10 @@
   "60edca873aeab5aa": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique. Lancez la commande sur chaque machine pour le récupérer. Elle redémarre le service en arrière-plan. Quittez d’abord l’app de bureau si elle héberge l’environnement.",
   "63e94f9165c2d8be": [["amount"], " sur ", ["environment"]],
   "5e566004b35a229c": ["Récupération de ", ["amount"], " sur ", ["environment"]],
-  "64b1d745bf4127fc": ["Quotient there restarts and is back in about ", ["minutes"], " min."],
+  "64b1d745bf4127fc": ["Quotient y redémarre et revient dans environ ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Impossible de récupérer l’espace sur ", ["environment"]],
   "947a0a4d12f53315": [
-    "Restarts Quotient there. It will be offline for about ",
+    "Redémarre Quotient sur cette machine. Il sera hors ligne pendant environ ",
     ["minutes"],
     " min."
   ],
@@ -16903,17 +16909,17 @@
     " ?"
   ],
   "412e773afc2765d5": [
-    "Quotient on ",
+    "Quotient sur ",
     {
       "i": 1,
       "v": "v"
     },
-    " stops, rebuilds its database, and starts again. It will be offline for about ",
+    " s’arrête, reconstruit sa base de données et redémarre. Il sera hors ligne pendant environ ",
     {
       "i": 2,
       "v": "v"
     },
-    " min. Running agents stop when it restarts."
+    " min. Les agents en cours s’arrêtent au redémarrage."
   ],
   "c56b618d212bf018": "Redémarrer et récupérer",
   "2f712bd044f73b7d": "Vérification des environnements…",
@@ -17548,9 +17554,9 @@
   "82af8a0e0d14fc69": "URL de recherche personnalisée",
   "31d7676b713825e4": "Utilisez %s à l’emplacement des termes de recherche.",
   "a34a786b38317a5a": "Saisissez une URL http ou https contenant %s. En attendant, les recherches utilisent DuckDuckGo.",
-  "547566e9473b286e": "Clicking a pull request link opens it in Quotient. Turn off to open pull request links like any other link, on your git host.",
-  "9b63a4830a5d88c7": "Reset open pull requests in Quotient to default",
-  "e4aa5803af3e5005": "Open pull requests in Quotient",
+  "547566e9473b286e": "Un clic sur un lien de pull request l’ouvre dans Quotient. Désactivez cette option pour ouvrir ces liens comme les autres, sur votre hébergeur git.",
+  "9b63a4830a5d88c7": "Réinitialiser l’ouverture des pull requests dans Quotient à la valeur par défaut",
+  "e4aa5803af3e5005": "Ouvrir les pull requests dans Quotient",
   "62017ef7b25bf4cd": "Paramètres des appareils non enregistrés dans tous les environnements",
   "1fa14cc049b3d8bc": ["Impossible de mettre à jour ", ["environments"], "."],
   "b54d5742ca89d371": "Mettre à jour",
@@ -17777,7 +17783,7 @@
   "0d1271defa812dae": "Ouvrir keybindings.json",
   "ba861fd9cbf4595e": "Connectez un environnement pour modifier les raccourcis clavier.",
   "d2579ef5c9a5da83": "Cette connexion peut afficher les raccourcis clavier mais pas les modifier.",
-  "b5c8e38a62d617b8": "Quotient does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
+  "b5c8e38a62d617b8": "Quotient ne reconnaît pas encore cette condition. Vous pouvez l’enregistrer, mais elle ne correspondra peut-être pas, sauf si l’environnement d’exécution la fournit.",
   "be1f3ea0fa490562": "Le raccourci correspondant le plus récent l’emporte quand les deux conditions peuvent s’appliquer.",
   "bc73d7a0c9ccc021": "Corrigez l’expression ci-dessus pour continuer l’édition visuelle.",
   "7189314b73d9fe61": "Non attribué",
@@ -17789,8 +17795,8 @@
   "67b629d0f2dcabdb": "À ma demande",
   "7649181bd2173f19": "Automatique",
   "a0027242afc82925": "Les agents n'envoient aucun retour à l'équipe T3.",
-  "abddc23d7361a4fa": "When you ask, agents show you a short report about Quotient and send it to the T3 team if you approve.",
-  "b1b9ed9aa5ac4ec2": "Agents also report Quotient problems they hit on their own, such as a T3 tool that failed.",
+  "abddc23d7361a4fa": "À votre demande, les agents vous présentent un court rapport sur Quotient et l'envoient à l'équipe T3 si vous l'approuvez.",
+  "b1b9ed9aa5ac4ec2": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans Quotient, comme un outil T3 qui échoue.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "36cb362e5532a52c": "Désactiver la barre latérale classique",
@@ -17810,7 +17816,7 @@
   "8c876bf61f962449": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau, Espace sur mobile. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
-  "74aecf50ac64186f": "Agents reach HTTP MCP servers through Quotient, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
+  "74aecf50ac64186f": "Les agents accèdent aux serveurs MCP HTTP via Quotient, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
   "889c35cc22f62748": "Passerelle MCP",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
@@ -17828,22 +17834,23 @@
     ". La désactivation arrête tous les liens invités."
   ],
   "dd16bb44b903b0fc": [
-    "Let the Device panel lease simulators and emulators from your own",
+    "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
     " ",
     {
       "t": "a",
       "i": 1,
       "c": "Simlock"
     },
+    ",",
     " ",
-    "pool, added in",
+    "ajouté dans",
     " ",
     {
       "t": "Link",
       "i": 2,
-      "c": "Devices"
+      "c": "Appareils"
     },
-    ". An alpha that may change or break. Quotient never installs Simlock."
+    ". Une version alpha susceptible de changer ou de casser. Quotient n’installe jamais Simlock."
   ],
   "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
   "b20c269e7ad96f42": "Un agent n’a jamais plus d’accès là-bas que son propre mode ici. Sans accès complet, il ne peut modifier que les fils lancés par cette association, pas les fils, projets ou paramètres propres à cette machine.",
@@ -17935,7 +17942,7 @@
   "a0be4d753b1fa9c6": "Impossible de charger les liaisons entre serveurs",
   "ee96ebebcfd13a80": "Chargement des liaisons entre serveurs…",
   "941ec7a3ed067517": "Aucune liaison entre serveurs",
-  "ad1d7607d0036d60": "Link another machine running Quotient, such as a VPS, so agents here can launch and drive threads there.",
+  "ad1d7607d0036d60": "Associez une autre machine qui exécute Quotient, comme un VPS, pour que les agents d’ici puissent y lancer et piloter des fils.",
   "193ef0f7d070bed2": [["via"], " n’a pas pu obtenir de code d’appairage auprès de ", ["target"]],
   "bd3cdefd7c725f7f": "Saisissez plutôt son adresse et un code d’appairage fourni par cette machine.",
   "0e731b3862330fb5": "Impossible d’associer l’environnement",
@@ -17967,9 +17974,9 @@
   ],
   "0c2beb684fd0c722": [["label"], " n’a pas répondu"],
   "26e3ffc86aa351bb": [
-    "Revoke \"Quotient · …\" in ",
+    "Révoquez « Quotient · … » dans Partage et accès sur ",
     ["label"],
-    "'s Sharing & access to end the session there too."
+    " pour y fermer aussi la session."
   ],
   "135dc50eb50cd920": "Impossible d’oublier l’association",
   "130e51beb6cf5aad": "Associer un environnement",
@@ -18012,12 +18019,12 @@
   "d4a54e392cc7b9aa": [["server"], " ajouté"],
   "f59c4eab59b5c8dd": "Ajouter un serveur MCP",
   "d3262164682ff1f5": ["Modifier ", ["server"]],
-  "4cd431298e120ba5": ["Add ", ["server"], " to Quotient"],
-  "d83abaf698726cf3": "How Quotient reaches it",
+  "4cd431298e120ba5": ["Ajouter ", ["server"], " à Quotient"],
+  "d83abaf698726cf3": "Comment Quotient le joint",
   "b9c4c7d3dfe7987e": "Enregistrement du client",
   "e97d4e7821636f8b": "Enregistré. Saisissez une valeur pour le remplacer.",
   "29dd981bf838aad1": "Seulement si le client en a un",
-  "06c74a338548b3a2": ["Quotient doesn't keep these settings: ", ["settings"], "."],
+  "06c74a338548b3a2": ["Quotient ne conserve pas ces réglages : ", ["settings"], "."],
   "be21b2f58d2e4c60": "Nom de l’en-tête",
   "1894118c5ac15892": "Nom de la variable",
   "3bcdb4aa83c99ebf": "Valeur",
@@ -18025,7 +18032,7 @@
   "9d81377ebcc1ad8c": ["Valeur de ", ["name"]],
   "305dbd9eab931373": "Retirer l’en-tête",
   "a8f1086a51ee475d": "Retirer la variable",
-  "cd9bf353faa9ac72": "Every agent gets it from Quotient. The agent's own config stays as it is.",
+  "cd9bf353faa9ac72": "Chaque agent le reçoit de Quotient. La configuration propre de l’agent reste inchangée.",
   "c6441dec648218e1": "Chaque agent de cet environnement le reçoit.",
   "dc634d8a4725cea7": "URL",
   "4b38d6d240fa28ea": "Arguments, un par ligne",
@@ -18045,15 +18052,15 @@
   "8bc4b2121710b2ea": "Enregistrement du client",
   "5f35cdb6701a255d": "Automatique",
   "503855211a14e0ae": "Manuel",
-  "269822099ffa4c8b": "Use a client you registered with the server, for servers such as Google's that don't let Quotient register one.",
-  "a649f45ab212e592": "Quotient registers a client itself when the server signs in with OAuth and allows it.",
+  "269822099ffa4c8b": "Utilisez un client enregistré auprès du serveur, pour les serveurs comme ceux de Google qui ne laissent pas Quotient en enregistrer un.",
+  "a649f45ab212e592": "Quotient enregistre lui-même un client quand le serveur se connecte avec OAuth et le permet.",
   "43c1f0f9ff920a00": "ID client",
   "c684ff9c409fc8c0": "Secret client",
   "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
   "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
   "ef9d2fa913e924e7": "Ce serveur MCP n’existe plus.",
   "27b44316eab62b46": "Ajouter un serveur",
-  "aa977ae39356879d": "Quotient already has a server with this name.",
+  "aa977ae39356879d": "Quotient a déjà un serveur portant ce nom.",
   "d5ae1220fef464ca": "Utilisez des lettres minuscules, des chiffres, - et _, en commençant par une lettre.",
   "b8f689eb90bde889": "Saisissez la commande qui démarre le serveur.",
   "5997d8db800cf069": "Saisissez l’URL du serveur.",
@@ -18556,7 +18563,7 @@
   "49c842ce00271970": "Chemin du binaire de la CLI Kiro.",
   "8c50f508a32ef536": "Chemin du binaire Muse Code sur cet environnement. Connectez-vous avec muse login sur cet hôte.",
   "55c5e772a15a272b": "Chemin du binaire OpenCode.",
-  "692f5cef3a1d5903": "Leave blank to let Quotient spawn the server when needed.",
+  "692f5cef3a1d5903": "Laissez vide pour que Quotient lance le serveur quand nécessaire.",
   "85ed7d87f9d82e97": "Stocké séparément sur l’hôte.",
   "05100e67460b0231": "Chemin du binaire de l’agent de code Pi.",
   "0cd1d572e8d4d0de": "Arguments CLI supplémentaires passés à pi --mode rpc au démarrage de la session.",
@@ -18605,7 +18612,7 @@
   "e466d65f3252de93": ["Impossible de mettre à jour ", ["provider"]],
   "f3d22b20bb1626fd": "La commande de mise à jour du fournisseur n’a pas pu démarrer.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
-  "803f681ec3838645": "This environment does not support this setting. Update Quotient on it.",
+  "803f681ec3838645": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y Quotient à jour.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
   "c7cbf68c5346e288": "Impossible de supprimer l’instance du fournisseur",
   "e2b388715f77b641": "Fournisseur supprimé, mais des fichiers gérés restent",
@@ -18681,7 +18688,7 @@
   "5970e844f127f37f": "Supprimer l’environnement d’exécution téléchargé",
   "b539d9ac22f1d10e": "Revérifier le statut de la configuration",
   "47707c446d5d4f6b": "Passer pour l’instant",
-  "9c73b3bc431db4f0": "Welcome to Quotient",
+  "9c73b3bc431db4f0": "Bienvenue dans Quotient",
   "b745d481a18e6108": "Désactivé",
   "66767f7dc1521327": "Lire les PR",
   "37db37a785bc7fb1": "Lire et agir",
@@ -18690,6 +18697,34 @@
   "db1e3734340dd332": "Impossible d’enregistrer l’autorisation de routage des pull requests",
   "e91d7f236678f00d": ["Routage des pull requests de ", ["environment"]],
   "ae4761ddc038b102": "Les machines auxquelles vous faites confiance ici peuvent lire les données des PR via l’accès à la gestion de versions des unes et des autres. Activez les deux machines. Lire et agir peut utiliser des autorisations plus larges que celles de la machine qui les possède. Ne s’applique qu’à cet appareil.",
+  "a7fe06c7cc8384b0": "Sauvegardes",
+  "4373501233b9d5dd": "Le serveur enregistre ses discussions, ses paramètres et ses connexions une fois par jour et conserve les 7 dernières.",
+  "314ed99d5929fcad": ["Les sauvegardes sont indisponibles. ", ["error"]],
+  "494a9629aaf30252": "Chargement des sauvegardes…",
+  "ffefaa15959fddc8": "Impossible de modifier les sauvegardes.",
+  "30fed856a203e6a8": "Désactivé. Les sauvegardes restent uniquement sur le serveur, non chiffrées.",
+  "71464a1bf4045a3d": ["Préparation de la copie chiffrée pour ", ["name"], "…"],
+  "7451c181dd1d4f1c": ["En attente de ", ["name"], ". Elle est envoyée lorsque cet ordinateur est joignable."],
+  "3cd7f6955fa12b19": ["Envoi vers ", ["name"], " : ", ["percent"], " %"],
+  "7441a405667a056b": ["Impossible de sauvegarder sur ", ["name"], ". Quotient réessaie."],
+  "8f3558708d311fa7": ["Sur ", ["name"], " : ", ["time"], ", ", ["size"]],
+  "6576b36306077078": "Dernière sauvegarde",
+  "47efed1574187153": "Aucune sauvegarde pour l’instant.",
+  "fa5b0ffd33c371c2": [["time"], ", ", ["size"]],
+  "b5743b222e6a2aca": ["Dernier échec, ", ["time"], " : ", ["reason"]],
+  "d915d4b205a848af": "Copie sur un autre ordinateur",
+  "7b7f23c2e2b78d65": "Code de récupération",
+  "392b466ebb44bb61": "Notez-le et gardez-le à l’écart de ce serveur. Il n’est affiché qu’à ce moment, et sans lui, les copies ne peuvent pas être ouvertes.",
+  "6e635726257d57a3": ["Sauvegardes de cet autre ordinateur conservées ici : ", ["count"], ", ", ["size"]],
+  "d630b135277c2ffa": ["Accepter les sauvegardes de ", ["name"]],
+  "a9970dd6edc7816c": "Le service de sauvegarde ne fonctionne pas sur ce serveur.",
+  "3301e9ed963c317e": "Sauvegarde en cours…",
+  "d930737a4feb1967": "Sauvegarder maintenant",
+  "a780192787ba0339": "Désactiver",
+  "54aedb98183910b2": "Je l’ai noté",
+  "558b319ff69b0456": "Appairez un autre ordinateur pour y conserver une copie des sauvegardes.",
+  "8d193a6a51f846db": "Sauvegarder sur cet ordinateur",
+  "b2ea4da70b52019a": "Accepter ses sauvegardes",
   "59a007550850b72a": "La CLI GitHub n’est pas installée sur le serveur Quotient.",
   "d258efcf50eb6865": "Permet à Quotient de travailler avec vos dépôts, pull requests, issues et exécutions CI.",
   "0438e13b334d9ae7": "GitHub",
@@ -18793,7 +18828,7 @@
   "db2fec7c6c08a6b4": "Workers",
   "25adc12314cdb81f": "Limites",
   "add9fe899cdbb545": "Connectez-vous à cet environnement pour le renommer.",
-  "8b7e08af5f10b050": "Update Quotient on this environment to rename it.",
+  "8b7e08af5f10b050": "Mettez à jour Quotient dans cet environnement pour le renommer.",
   "d9b307729a2ddeaf": "Nom de la machine",
   "7a5b4572ef7aeae7": "Renommer l’environnement",
   "5316e9d9a5da0eb9": [["value"], " s"],
@@ -19042,7 +19077,7 @@
   "62af7bbbac72b205": "T3 Connect est activé. L’accessibilité n’a pas encore été vérifiée.",
   "fecead165d17a845": "T3 Connect est désynchronisé. Cet environnement est associé uniquement pour publier l’activité des agents, les autres appareils ne peuvent donc pas se connecter. Activez T3 Connect pour le réparer.",
   "96c9afd98d0a44c0": "Cet environnement a été retiré de T3 Connect. Lancez `t3 connect link` sur l’hôte pour l’associer à nouveau.",
-  "17bad0b2744603db": "Run `t3 connect link` on the host, then restart Quotient there.",
+  "17bad0b2744603db": "Lancez `t3 connect link` sur l’hôte, puis redémarrez Quotient sur cette machine.",
   "6e2e0ba1e1976ebf": "Connectez-vous pour envoyer l’activité vers les notifications mobiles et les Live Activities.",
   "ca17332d83eb1bd3": "Envoie l’activité vers les notifications mobiles et les Live Activities sans T3 Connect.",
   "d7034d415686736e": "Publier l’activité des agents sur les clients mobiles",
@@ -19171,12 +19206,12 @@
   "89f807b5e63060fe": "Afficher ou masquer le compte",
   "c65abbd37077ac5b": ["Fournisseur non pris en charge (", ["kind"], ")"],
   "8ac17fb9a067f014": [
-    "Update Quotient on ",
+    "Mettez à jour Quotient sur ",
     {
       "i": 1,
       "v": "v"
     },
-    " to manage its secret providers."
+    " pour gérer ses fournisseurs de secrets."
   ],
   "13d4f258e93f1dc1": "Connectez un environnement pour gérer les fournisseurs de secrets lus par ses variables de fournisseur.",
   "88466f5a03be2419": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",
@@ -19472,7 +19507,7 @@
   "35529621835469c0": "Toute nouvelle activité rouvre automatiquement un fil clos.",
   "a615ef88ebb1a9d0": "L’inactivité ne clôt pas les fils qui ont une pull request. La fusion et la fermeture le font toujours.",
   "2817cd8f9d90912d": "Génération de texte",
-  "aee6158204a6a5fd": "For thread titles and other generated text. Source control has its own setting.",
+  "aee6158204a6a5fd": "Pour les titres de fil et les autres textes générés. La gestion de versions a son propre réglage.",
   "539e8eba01e1978b": "Réinitialiser le modèle de génération de texte à la valeur par défaut",
   "05747a6c1e5a21d8": "Modèle de génération de texte non enregistré",
   "cd3bbca43f9ed096": "Les cibles sélectionnées utilisent des modes d’affichage progressif différents.",
@@ -19497,9 +19532,9 @@
   ],
   "f21837892a7c1322": "Voyez vos agents, importez des projets et configurez votre téléphone.",
   "4caaafb5bd6e5556": "Mentions légales",
-  "707674f0410f8071": "How we handle your data, including the pseudonymous product usage data Quotient collects.",
+  "707674f0410f8071": "Comment nous traitons vos données, y compris les données d’utilisation du produit pseudonymisées collectées par Quotient.",
   "839480a750be0623": ["Comment nous traitons vos données. ", ["telemetryOff"]],
-  "66a2b8179cc04970": "Notices for dependencies, assets, and optional tools used by Quotient.",
+  "66a2b8179cc04970": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par Quotient.",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Dernière",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
@@ -19860,7 +19895,7 @@
   "7c4ba57761477cff": "Impossible d’autoriser la capture du texte des apps",
   "f39eb68f8fe1edc6": "Impossible de vérifier ce raccourci.",
   "33de3826e1268c6a": "Appuyez sur votre raccourci. Esc pour annuler.",
-  "6b7f67b50a48a574": ["Quotient already uses this for \"", ["command"], "\"."],
+  "6b7f67b50a48a574": ["Quotient utilise déjà ce raccourci pour « ", ["command"], " »."],
   "eb34ce091b425e55": "Vérification du raccourci…",
   "8babdbdd84de9c84": "Prêt à enregistrer.",
   "3f6cbae9912730a2": "Essayez un raccourci comme Ctrl+Shift+2.",
@@ -19899,7 +19934,7 @@
   "2d192f49e02b8859": "Accès",
   "17c269657b2c23a1": "Raccourci",
   "1815b62081d354ef": "Installer l’extension",
-  "ba61acdd4f0b089e": "The Quotient GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
+  "ba61acdd4f0b089e": "L’extension GNOME de Quotient vous permet de capturer d’autres fenêtres et de les ajouter à votre brouillon. Déconnectez-vous une fois après l’installation.",
   "08a52827eb121ee5": "Extension installée",
   "82803d4b15897dd5": "Enregistrez votre travail, puis déconnectez-vous et reconnectez-vous. Votre configuration vous attendra ici.",
   "7fa9827113b721e0": "Mettre à jour l’extension",
@@ -19907,13 +19942,13 @@
   "c0b46f14d6e28750": "Autoriser les extensions GNOME",
   "18d968335ebca0e2": "Ouvrez Extensions GNOME, activez les extensions, puis vérifiez à nouveau.",
   "9f3f07294dea7d56": "Activer l’extension",
-  "cd985217260895cf": "Enable Quotient SnapShots to start capturing windows.",
+  "cd985217260895cf": "Activez Quotient SnapShots pour commencer à capturer des fenêtres.",
   "a89203266254bb69": "La capture est prête",
   "f9e09253d998c3a3": "Ensuite, choisissez votre raccourci.",
   "76a265aaea458a65": "La capture automatique n’est pas disponible",
   "a34017c7bb90d72b": "Utilisez Prendre une capture dans la palette de commandes pour choisir une fenêtre.",
   "9368ba432b822921": "Impossible de configurer l’extension",
-  "769810915c2057c2": "Check Quotient SnapShots in GNOME Extensions, then try again.",
+  "769810915c2057c2": "Vérifiez Quotient SnapShots dans Extensions GNOME, puis réessayez.",
   "b330a212b79494e3": "Réessayons",
   "b2ade4e31e35e148": "Impossible de vérifier les captures. Réessayez pour continuer.",
   "40ad1b4baf743921": "Vérifier l’accès à la capture",
@@ -19922,7 +19957,7 @@
   "0cc7fef8947a1735": "Essayez de réinstaller l’assistant de capture, puis vérifiez à nouveau.",
   "09b4a36d585552d2": "Mettre à jour l’assistant de capture",
   "b360e6afc4560223": "Autoriser les captures",
-  "30c716f4ecf361f9": "Quotient's capture helper lets you capture other apps and return to your draft. It's included with Quotient.",
+  "30c716f4ecf361f9": "L’assistant de capture de Quotient vous permet de capturer d’autres apps et de revenir à votre brouillon. Il est inclus avec Quotient.",
   "1c17416799e52ded": "Choisir une fenêtre à chaque fois",
   "83c414f0c86928ae": "Votre bureau ne prend pas en charge la capture automatique. Vous choisirez plutôt la fenêtre à capturer.",
   "f23678ed61f02362": "Votre bureau peut demander une autorisation lors de votre première capture.",
@@ -19953,7 +19988,7 @@
   "065d4e8c98bf7fd1": "Réinstaller l’assistant",
   "96f626130ea0ccc5": "La capture requiert votre attention. Revenez en arrière pour vérifier l’accès.",
   "435b1ca4e061c17d": "Impossible de terminer cette étape. Réessayez ou consultez Avancé pour obtenir de l’aide.",
-  "39d000a5abe303d4": "Included with Quotient. No download needed.",
+  "39d000a5abe303d4": "Inclus avec Quotient. Aucun téléchargement nécessaire.",
   "e67452f247cc5272": "Désactiver l’extension",
   "199401965e68b97b": "Supprimer l’assistant de capture",
   "1da20f6040c60f86": [
@@ -20745,7 +20780,7 @@
   "2d5c2ae988aab0e2": "Ce fichier de thème n’est pas valide.",
   "e0dba26c06830eb7": "Choisir des fichiers",
   "7a0519cb192a9918": "Lecture…",
-  "99cfe39979d00fe1": "Drop Quotient or VS Code .json files",
+  "99cfe39979d00fe1": "Déposez des fichiers .json Quotient ou VS Code",
   "d9b33fc9ec6e71e5": "Ajouter un thème",
   "bd980445dcea2bc1": "ou importer un fichier",
   "00980f2deaad3a4c": "JSON du thème",
@@ -20903,10 +20938,10 @@
   "7f29049c25857579": ["Déconnecté de ", ["server"]],
   "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " retiré"],
-  "b3139b4b81648938": ["Remove ", ["server"], " from Quotient"],
+  "b3139b4b81648938": ["Retirer ", ["server"], " de Quotient"],
   "3945df5ce3096fc9": ["Se déconnecter de ", ["server"]],
   "ca1bdac0c5379462": ["Revérifier ", ["server"]],
-  "ecc757193a8f680e": ["Turn ", ["server"], " back on for agents in Quotient"],
+  "ecc757193a8f680e": ["Réactiver ", ["server"], " pour les agents dans Quotient"],
   "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
   "88159ef0732ea254": [
     [
@@ -20922,14 +20957,14 @@
   "30a9a76e5bc07697": ["Échec du démarrage dans ", ["provider"]],
   "ed16b7112186fcee": "Trouvés dans vos agents",
   "ac0e43322ffe0fa7": "Afficher les serveurs de",
-  "292f4a9e4ae309e8": "Already in Quotient.",
-  "62f26dca45d60228": "Uses SSE, which Quotient doesn't support.",
+  "292f4a9e4ae309e8": "Déjà dans Quotient.",
+  "62f26dca45d60228": "Utilise SSE, qui n'est pas pris en charge par Quotient.",
   "62f675cebd956a18": "Désactivé",
-  "62e83f7d2db89dee": "Turned off in settings. Quotient still holds its sign-in.",
+  "62e83f7d2db89dee": "Désactivé dans les paramètres. Quotient conserve sa connexion.",
   "0462bb0803bc46c8": "Local",
-  "6b5b6a52f0ffecb5": "Runs on this machine. Quotient still holds its sign-in.",
+  "6b5b6a52f0ffecb5": "S'exécute sur cette machine. Quotient conserve sa connexion.",
   "4fb23f60717d69d3": "HTTP simple",
-  "3eda2864d9e0c759": "Plain HTTP to another machine; Quotient won't send it a sign-in. Quotient still holds its sign-in.",
+  "3eda2864d9e0c759": "HTTP non chiffré vers une autre machine ; Quotient n'y enverra pas de connexion. Quotient conserve sa connexion.",
   "eb18941d08cbd941": "Injoignable",
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
@@ -20939,7 +20974,7 @@
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
   "c81395b5770debd2": "Aucune connexion requise. Chaque agent de ce projet le reçoit.",
   "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
-  "955ccdd2b2248e53": "Plain HTTP to another machine; Quotient won't send it a sign-in.",
+  "955ccdd2b2248e53": "HTTP non chiffré vers une autre machine ; Quotient n'y enverra pas de connexion.",
   "87f474254f5564fe": "Désactivé dans les paramètres.",
   "d7bf7c4fdd617190": "Vérification de vos serveurs MCP…",
   "0b5843cf39b250c2": "Impossible de vérifier vos serveurs MCP",
@@ -20955,9 +20990,9 @@
   "1513719fec2eab1c": "Connecté",
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
-  "cb0eb644c7b6e73f": "Agents in Quotient will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
-  "8809677b46147cbb": "Quotient signs out unless another configuration uses this sign-in.",
-  "f4ee5e314aa2bfad": "Agents stop getting it from Quotient.",
+  "cb0eb644c7b6e73f": "Les agents de Quotient ne chargeront plus ce serveur. La configuration d’origine est conservée. Vous pouvez le réactiver dans « Trouvés dans vos agents ».",
+  "8809677b46147cbb": "Quotient vous déconnecte sauf si une autre configuration utilise cette connexion.",
+  "f4ee5e314aa2bfad": "Les agents ne le reçoivent plus de Quotient.",
   "ce3e67b64d87bb9c": "Déconnexion…",
   "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
   "14f96c8b70800339": "Impossible de lire les configurations de vos agents",
@@ -20966,9 +21001,9 @@
   "3a47c1420ef44a91": "Tous les agents",
   "e9f4c03a60bb16e0": "Source",
   "1c5d25b5c3efcf91": "Transport SSE",
-  "a7a8cc82e7928d41": "Added",
+  "a7a8cc82e7928d41": "Ajouté",
   "3b7f35692d960ae2": "Non pris en charge",
-  "45a0204486d20fe5": "Add",
+  "45a0204486d20fe5": "Ajouter",
   "885c3f0f158e54e3": "Monospace du système",
   "fcb3d30a4941a9ff": "Réinitialiser la police de l’interface à la valeur par défaut",
   "cd06083d34011f56": "Tout ce qui est hors des blocs de code et du terminal.",
@@ -21177,20 +21212,20 @@
   "003aa9115365f752": "Trier par",
   "736406a96ddadcd8": "Téléchargés uniquement",
   "5a6ac6ddc7206969": [
-    "We do not recommend managing multiple ",
+    "Nous déconseillons de gérer plusieurs comptes ",
     {
       "i": 1,
       "v": "v"
     },
-    " accounts in Quotient.",
+    " dans Quotient.",
     " ",
     {
       "t": "a",
       "i": 2,
-      "c": "More info"
+      "c": "En savoir plus"
     }
   ],
-  "7e1bc2706edf51b3": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Quotient is open.",
+  "7e1bc2706edf51b3": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que Quotient est ouvert.",
   "0b5ab0399461fdbd": "Utiliser l’existant",
   "790951b4fc82052f": "Tester le modèle",
   "a3eda37e8d337ebb": "Dites une phrase. Le nettoyage est ignoré, vous voyez donc exactement ce que le modèle a entendu.",
@@ -21235,7 +21270,7 @@
   "3b240ec4e6df5717": "Désactivé",
   "a520461deea14bce": "Minimal",
   "9c53bd6985434b6b": "Build",
-  "6ed51e90d2c55baf": "Plan",
+  "6ed51e90d2c55baf": "Forfait",
   "9e38d44d094d1f21": ["L’option ", ["position"], " nécessite un ID."],
   "83a7ec0c25191300": ["Option ", ["position"], " : l’ID « ", ["id"], " » est utilisé deux fois."],
   "be47f6895a3c32ec": ["L’option ", ["position"], " nécessite un libellé."],
@@ -21269,7 +21304,7 @@
   "d0e96f3fe761fab8": "API personnalisée",
   "8666717172688da8": "Vérification du statut du fournisseur",
   "e855a298a345f695": "En attente des détails d’installation et d’authentification du serveur.",
-  "8ca430e69935cb8c": "This provider is installed but disabled for new sessions in Quotient.",
+  "8ca430e69935cb8c": "Ce fournisseur est installé mais désactivé pour les nouvelles sessions dans Quotient.",
   "0e32cc7d63961210": "Introuvable",
   "f07b905ec4f8c3cb": "CLI non détectée dans le PATH.",
   "08edaeb8f59af541": ["Non authentifié · ", ["method"]],
@@ -21330,7 +21365,7 @@
   "12036a935185b94f": "Connectez un environnement pour enregistrer ce paramètre.",
   "a13bf104e9658b64": "Connectez les checkouts sélectionnés, ou mettez à jour leurs environnements, pour réinitialiser ce remplacement.",
   "ccbf9b85953438d9": "Connectez les environnements pour réinitialiser ces remplacements.",
-  "291bbcaa28a3f99b": "This setting no longer exists in the Quotient version this environment runs.",
+  "291bbcaa28a3f99b": "Ce paramètre n'existe plus dans la version de Quotient de cet environnement.",
   "bb07d11abf370eed": "Détails de la règle d’arrière-plan",
   "0a8e9faa011e7f80": ["Réinitialiser ", ["title"], " à la valeur par défaut"],
   "c0b6755ebd063022": "Réinitialiser le remplacement à la valeur par défaut",
@@ -21647,7 +21682,7 @@
   "5d79960ab601b701": "Choisir un raccourci",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
-  "203dd1f18f5c9c37": "Quotient home",
+  "203dd1f18f5c9c37": "Accueil Quotient",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -21665,7 +21700,7 @@
   "559c03ba240f117f": "Le serveur de cet ordinateur n’est pas encore connecté",
   "4f9941ad8ed5c541": "Réessayez quand il sera connecté.",
   "9a31dcf7a4717ebd": ["Impossible d’ajouter « ", ["name"], " »"],
-  "f27dd7f2d7f57521": "Quotient could not read the folder's path.",
+  "f27dd7f2d7f57521": "Quotient n’a pas pu lire le chemin du dossier.",
   "975137f883225ea8": "Seuls des dossiers peuvent être ajoutés comme projets",
   "b1334089f58d4000": "Déposez des fichiers sur un fil pour les joindre.",
   "ba96aa0a018ba351": "Déposez des dossiers pour ajouter des projets",
@@ -21686,16 +21721,17 @@
   "cc68f10e6c5a1150": "Les agents attendent sans cesse que le système libère de la mémoire, ils peuvent donc cesser de répondre. Arrêter le plus gros agent aide les autres.",
   "86bfd4007360f1b2": "Les agents échouent une fois le disque plein. Supprimez les worktrees dont vous n’avez plus besoin.",
   "fb9a6ffc5b990323": [
+    "Il reste ",
     ["free"],
-    " left where Quotient keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " là où Quotient conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
   ],
   "a2ef71d438eccb33": "Certaines tâches attendent qu’un processeur se libère.",
   "17fa2f20e4ca5c3f": "Certaines tâches attendent la fin des lectures ou écritures sur le disque.",
-  "b71cc3bf5596ad7e": "macOS can include local agents and their tools in Quotient’s memory total.",
+  "b71cc3bf5596ad7e": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Quotient.",
   "ead1e13e378ee934": [
-    "Local agents and their tools use about ",
+    "Les agents locaux et leurs outils utilisent environ ",
     ["usage"],
-    ". macOS can include this in Quotient’s memory total."
+    ". macOS peut inclure cette mémoire dans le total de Quotient."
   ],
   "3bcac46e6636e88c": [
     [
@@ -21874,7 +21910,11 @@
   "f2b9f0ec0a0cdd88": "Impossible de lancer le téléchargement de la mise à jour",
   "090e7070ddac5217": "Recherche de mises à jour…",
   "8c7ca771b5379228": "Impossible de tout mettre à jour",
-  "bc50f16daef142d6": ["Update Quotient to ", ["version"], " manually on this machine."],
+  "bc50f16daef142d6": [
+    "Sur cette machine, mettez Quotient à jour manuellement vers la version ",
+    ["version"],
+    "."
+  ],
   "59872434619c8cae": [["tooltip"], " : ", ["detail"]],
   "27800417c1db21cd": "Notes de version de la mise à jour",
   "9dd53d8800e2c835": "Build Intel sur Apple Silicon",
@@ -21994,7 +22034,7 @@
   "3d9a2f6b9c114039": "Fournisseurs",
   "f4baf8deafbb227d": "Ignorés",
   "f938bb483eb3d189": "redémarre en dernier",
-  "1dd2c308ed50988d": "update Quotient on that machine",
+  "1dd2c308ed50988d": "mettez à jour Quotient sur cette machine",
   "4a537961b4c9ed6d": "non connecté",
   "034c3b83bc55849a": ["sur le canal ", ["channel"]],
   "9e1ce5b0b20181ef": "désactivé",
@@ -22220,11 +22260,11 @@
   "a7be9c004ebea0fa": ["Pas revenu après ", ["minutes"], " minutes"],
   "2d7f09fb99b5c4a9": "La mise à jour ne s’est pas appliquée",
   "6fc7791a5942d94c": [
-    "Quotient is still on ",
+    "Quotient est toujours en ",
     ["current"],
-    ". Install ",
+    ". Installez à nouveau ",
     ["version"],
-    " again from the update button."
+    " depuis le bouton de mise à jour."
   ],
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
   "aed147971ae54e39": "Échec de la copie",
@@ -22286,13 +22326,13 @@
   "7bb765a2ee21e656": [["subscription"], " · Limite hebdomadaire"],
   "51e76dd7422dc142": [["percent"], "% restants · réinitialisation dans ", ["duration"]],
   "8d802467f2a7f93b": "Afficher l’utilisation des agents ?",
-  "49c31501ce3a30cf": "Quotient reads these from each agent, system-wide. Pick which agents to allow.",
+  "49c31501ce3a30cf": "Quotient lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
   "d0eb90f0a42166b7": "Ne pas autoriser",
   "c23c1f8ee3808edb": "Autoriser",
   "bdce0ad68690fdc1": "Lit son historique de sessions, ainsi que sa connexion pour rattacher les limites à votre compte et demander à Anthropic vos crédits de réinitialisation.",
   "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go.",
   "642b2fc0473884a4": "Lit son historique de conversations, ainsi que sa connexion pour demander à Google vos limites.",
-  "343ad563e2fcf330": "Asks Grok Build for your account's usage, using the API key you gave Quotient.",
+  "343ad563e2fcf330": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à Quotient.",
   "dd05e52097323d6a": "Lit son historique de sessions.",
   "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
   "5c8b7faca2aff2b3": "Au rythme de la fenêtre",
@@ -22363,7 +22403,7 @@
       "v": "v"
     }
   ],
-  "5faec9e7d8d014c1": "Quotient cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+  "5faec9e7d8d014c1": "Quotient ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "d57eef71f53204b9": "Coût",
   "d8537a040231d496": "Version de la CLI",
@@ -23020,7 +23060,7 @@
   "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
   "4963c6955bddfb92": "Chargement du fil…",
   "11dd359b78813cb2": "Fil d’Ariane des workflows",
-  "366249d0baa3269f": "Environment",
+  "366249d0baa3269f": "Environnement",
   "1cc2901cea59419c": "Affichage des workflows",
   "5a91caa9e89d9378": "Définitions",
   "97c2f81dfd3f97c7": "Les workflows sont désactivés",
@@ -23223,7 +23263,7 @@
   "d87189f4efe88d9a": "Réessayez dans un instant.",
   "cd54512f1e4f9f95": "Machines en attente d'ajout",
   "a3f7c316e6a7e8bf": [
-    "Reported: ",
+    "Indiqué : ",
     {
       "i": 1,
       "v": "v"
@@ -23233,8 +23273,7 @@
       "i": 2,
       "v": "v"
     },
-    ", Quotient",
-    " ",
+    ", Quotient ",
     {
       "i": 3,
       "v": "v"
@@ -23274,12 +23313,16 @@
   "b71568956ab7ff02": ["Épingler ", ["label"]],
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
-  "ed5757199fc78856": ["Quotient on ", ["host"], " did not receive this device's sign-in"],
+  "ed5757199fc78856": ["Quotient sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
   "96b19540d3b0d48b": "T3 Connect a rejeté la preuve de connexion de cet appareil",
-  "903553097f050d7b": ["Quotient on ", ["host"], " rejected this device's sign-in proof"],
+  "903553097f050d7b": [
+    "Quotient sur ",
+    ["host"],
+    " a rejeté la preuve de connexion de cet appareil"
+  ],
   "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
-  "4e7cb9c25cbe6981": ["Quotient on ", ["host"], " did not accept this device"],
-  "12204cd2b368348b": ["Quotient on ", ["host"], " did not answer"],
+  "4e7cb9c25cbe6981": ["Quotient sur ", ["host"], " n’a pas accepté cet appareil"],
+  "12204cd2b368348b": ["Quotient sur ", ["host"], " n’a pas répondu"],
   "f121312ffb55e385": [
     "La session de cet appareil sur ",
     ["host"],
@@ -23332,16 +23375,16 @@
     " qui accorde les permissions nécessaires."
   ],
   "c1a0080352d5749a": [
-    "Quotient on ",
+    "Quotient sur ",
     ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
+    " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
   ],
   "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
   "4e35f20768655e8d": "La session de l’environnement a expiré.",
   "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
   "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
   "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
-  "d53cb947184502ef": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Quotient.",
+  "d53cb947184502ef": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez Quotient.",
   "34bb5bc6948a02bf": [
     "Impossible de charger l’activité de la ",
     [
@@ -23491,7 +23534,7 @@
   "a7ed9f047a895afc": "Ignorer les blocs de code pendant la lecture",
   "c4bc14284dfb850e": "Aperçu",
   "327315889483ee44": "Lit un court extrait avec le fournisseur vocal sélectionné.",
-  "95ae3d7e2c28b6b2": "This is Quotient. Your agent’s response is ready to read aloud.",
+  "95ae3d7e2c28b6b2": "Voici Quotient. La réponse de votre agent est prête à être lue à voix haute.",
   "95be9183d2878d55": "Arrêter l’aperçu",
   "92d17671e6a4dff8": "Lire l’aperçu",
   "3b7e02db063aee0c": [
@@ -23529,7 +23572,7 @@
   "1ed563e1ec14a8ef": "Associez cette adresse pour qu’elle continue de fonctionner sans T3 Connect. L’hôte affiche cet appareil dans Partage et accès.",
   "621b9cb6cfa5b290": "Associer directement",
   "4d46008614db6682": "Connectez-vous à cet environnement via T3 Connect avant de l’associer directement.",
-  "caca7271c6a2b0ca": "Update Quotient on this environment to pair directly.",
+  "caca7271c6a2b0ca": "Mettez à jour Quotient sur cet environnement pour l’associer directement.",
   "392aee0f679754d8": "Vous vous êtes déconnecté de T3 Connect pendant l’association.",
   "7277ba8fdbec9bf4": "associé directement",
   "cae9a2562d292fb2": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
@@ -23656,8 +23699,8 @@
   "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
-  "20c5acaff240dcfb": [["target"], " is not online in Quotient."],
-  "22c1a412c9f422d0": "Start Quotient there, then reconnect to link without a pairing code.",
+  "20c5acaff240dcfb": [["target"], " n’est pas en ligne dans Quotient."],
+  "22c1a412c9f422d0": "Lancez Quotient dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "fa895ba7c209a3e5": [
     "Votre session sur ",
     {
@@ -23871,7 +23914,7 @@
     ]
   ],
   "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
-  "04f885956ad737d4": "Home Screen widgets aren't supported on this platform. The next version of the Quotient phone app can add this widget.",
+  "04f885956ad737d4": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app Quotient pour téléphone pourra ajouter ce widget.",
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
@@ -23923,6 +23966,9 @@
   "f6faea70bb3a032a": "Avec ses propres outils",
   "6ed53cf6cd02569a": "Via Quotient",
   "c777dcec7fc957e8": [["tokens"], " jetons"],
+  "2b92dd9175591ebf": ["environ ", ["percent"], " (estimation)"],
+  "736950e8383e4ea1": "Cette discussion devient coûteuse. Une nouvelle coûte moins cher.",
+  "f414a262d92484df": "Repartir de zéro",
   "653174c7ad0b469b": [["rate"], "× crédits"],
   "fee5dac9733674d9": "1 point fort",
   "35c41e84fb2220b8": "adaptateur",
@@ -24086,9 +24132,9 @@
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
   "9248f583fb5a4d03": "Pas encore de guide.",
   "d71bc0e87e7d0fe3": "Écrire un guide",
-  "a6bd36182caef7ae": "hide show sidebar tabs pull requests issues usage model cheat sheet",
+  "a6bd36182caef7ae": "masquer afficher barre latérale onglets pull requests tickets utilisation fiche des modèles",
   "bd41f4545f77b697": ["Fiche des modèles (", ["count"], " à relire)"],
-  "02994ac39e8219db": "Reads usage limits reported by the Quotient server for this provider.",
+  "02994ac39e8219db": "Lit les limites d’utilisation signalées par le serveur Quotient pour ce fournisseur.",
   "5d4fd811e6e458b1": "Points forts et points faibles",
   "cc218e94f5855255": "Aucun approuvé pour l’instant. La recherche en propose, ou ajoutez les vôtres.",
   "f3f5f10af5d1dd79": "Notes pour l’orchestrateur",

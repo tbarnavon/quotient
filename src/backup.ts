@@ -9,8 +9,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { constants, createReadStream, createWriteStream, readFileSync, readlinkSync } from 'node:fs';
 import { chmod, chown, copyFile, lchown, lstat, lutimes, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { basename, join, posix, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
 
@@ -21,6 +22,8 @@ export type Volume = {
   exclude?: string[];
   /** A damaged database here fails the backup; elsewhere it is copied as it is, with a warning. */
   critical?: boolean;
+  /** When set, only these folders (paths inside the volume) and what leads to them are read. */
+  only?: string[];
 };
 
 export function stateVolumes(env: NodeJS.ProcessEnv = process.env): Volume[] {
@@ -53,6 +56,8 @@ type Entry =
   | { path: string; type: 'directory'; mode: number; uid: number; gid: number; mtime: number }
   | { path: string; type: 'file'; mode: number; uid: number; gid: number; mtime: number; size: number; sha256: string }
   | { path: string; type: 'symlink'; mode: number; uid: number; gid: number; mtime: number; target: string };
+/** Archive folders that are no volume: a restore leaves them in the archive, to be unpacked by hand. */
+export const apart = ['android-keys'];
 export type Manifest = { format: 1; createdAt: string; version: string; volumes: string[]; databases: Record<string, number>; warnings: string[]; entries: Entry[] };
 
 const manifestName = 'manifest.json';
@@ -65,6 +70,8 @@ const wholeFile = 8 * 1024 * 1024;
 
 const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
 const appVersion = () => String(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version);
+/** Encrypts an archive as it is written, and decrypts it again as it is read. */
+export type Seal = { encrypt: () => Transform; decrypt: () => Transform };
 const exists = async (path: string) => lstat(path).then(() => true, error => { if (code(error) === 'ENOENT') return false; throw error; });
 
 // --- Tar ---------------------------------------------------------------------------------------------------------
@@ -260,22 +267,37 @@ async function unfinishedRestore(volumes: Volume[]): Promise<void> {
   }
 }
 
-export type BackupOptions = { directory: string; volumes: Volume[]; keep: number; now?: Date; log?: (message: string) => void };
+export type ArchiveOptions = { volumes: Volume[]; now?: Date; log?: (message: string) => void; version?: string; seal?: Seal };
+export type BackupOptions = ArchiveOptions & { directory: string; keep: number };
 
-/** Writes, checks and keeps one archive. Older ones are removed only after that succeeded. */
-export async function createBackup({ directory, volumes, keep, now = new Date(), log = console.log }: BackupOptions): Promise<{ file: string; manifest: Manifest }> {
+async function privateFolder(directory: string): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await chmod(directory, 0o700);
-  await unfinishedRestore(volumes);
   // Leftovers of a backup that was killed.
   for (const name of await readdir(directory)) {
     if (!name.startsWith('.partial-') && !name.startsWith('.staging-')) continue;
     const leftover = join(directory, name);
     if (Date.now() - (await lstat(leftover)).mtimeMs > 86400_000) await rm(leftover, { recursive: true, force: true });
   }
+}
+
+/** Writes, checks and keeps one archive. Older ones are removed only after that succeeded. */
+export async function createBackup({ directory, keep, now = new Date(), ...options }: BackupOptions): Promise<{ file: string; manifest: Manifest }> {
   const name = `quotient-backup-${now.toISOString().replace(/[-:.]/g, '')}.tar.gz`;
-  const file = join(directory, name), partial = join(directory, `.partial-${randomUUID()}`), staging = join(directory, `.staging-${randomUUID()}`);
-  const manifest: Manifest = { format: 1, createdAt: now.toISOString(), version: appVersion(), volumes: [], databases: {}, warnings: [], entries: [] };
+  const file = join(directory, name);
+  const manifest = await writeArchive(file, { ...options, now });
+  // Never the one just written, even if the clock went backwards.
+  for (const old of (await listBackups(directory)).filter(b => b.name !== name).slice(keep - 1)) await rm(join(directory, old.name), { force: true });
+  return { file, manifest };
+}
+
+/** Writes one archive and puts it in place once it reads back whole. Its folder becomes private. */
+export async function writeArchive(file: string, { volumes, now = new Date(), log = console.log, version, seal }: ArchiveOptions): Promise<Manifest> {
+  const directory = dirname(file);
+  await privateFolder(directory);
+  await unfinishedRestore(volumes);
+  const partial = join(directory, `.partial-${randomUUID()}`), staging = join(directory, `.staging-${randomUUID()}`);
+  const manifest: Manifest = { format: 1, createdAt: now.toISOString(), version: version ?? appVersion(), volumes: [], databases: {}, warnings: [], entries: [] };
   const warn = (message: string) => { manifest.warnings.push(message); log(`Backup warning: ${message}`); };
   const roots = new Map(volumes.map(volume => [volume.name, resolve(volume.path)]));
 
@@ -325,6 +347,7 @@ export async function createBackup({ directory, volumes, keep, now = new Date(),
           return parts.length === found.length && parts.every((part, index) => part === '*' || part === found[index]);
         });
         if (excluded || reserved.has(child)) continue;
+        if (volume.only && !volume.only.some(wanted => wanted === inner || wanted.startsWith(`${inner}/`) || inner.startsWith(`${wanted}/`))) continue;
         // SQLite's own side files: the snapshot already holds what is in them.
         const database = /^(.*)-(wal|shm|journal)$/.exec(child)?.[1];
         if (database && names.has(database) && await isDatabase(join(full, database)).catch(() => false)) continue;
@@ -390,20 +413,21 @@ export async function createBackup({ directory, volumes, keep, now = new Date(),
 
   try {
     await mkdir(staging, { mode: 0o700 });
-    await pipeline(archive, createGzip(), createWriteStream(partial, { flags: 'wx', mode: 0o600 }));
+    const output = createWriteStream(partial, { flags: 'wx', mode: 0o600 });
+    if (seal) await pipeline(archive, createGzip(), seal.encrypt(), output);
+    else await pipeline(archive, createGzip(), output);
     await chmod(partial, 0o600);
-    await verifyArchive(partial, roots);
+    await verifyArchive(partial, roots, undefined, seal?.decrypt);
     await unfinishedRestore(volumes);
-    const handle = await open(partial, 'r');
+    // Windows only flushes a file that is open for writing.
+    const handle = await open(partial, 'r+');
     try { await handle.sync(); } finally { await handle.close(); }
     await rename(partial, file);
   } finally {
     await rm(partial, { force: true });
     await rm(staging, { recursive: true, force: true });
   }
-  // Never the one just written, even if the clock went backwards.
-  for (const old of (await listBackups(directory)).filter(b => b.name !== name).slice(keep - 1)) await rm(join(directory, old.name), { force: true });
-  return { file, manifest };
+  return manifest;
 }
 
 export async function listBackups(directory: string): Promise<{ name: string; size: number }[]> {
@@ -420,10 +444,12 @@ export async function listBackups(directory: string): Promise<{ name: string; si
  * over to be restored.
  */
 export async function verifyArchive(file: string, roots: Map<string, string>,
-  write?: (header: Header, at: { volume: string; relative: string }, data: AsyncIterable<Buffer>) => Promise<void>): Promise<Manifest> {
-  const source = createReadStream(file), gunzip = createGunzip();
+  write?: (header: Header, at: { volume: string; relative: string }, data: AsyncIterable<Buffer>) => Promise<void>,
+  decrypt?: () => Transform): Promise<Manifest> {
+  const source = createReadStream(file), gunzip = createGunzip(), opened = decrypt?.();
   source.on('error', error => gunzip.destroy(error));
-  const reader = new Reader(source.pipe(gunzip));
+  opened?.on('error', error => gunzip.destroy(error));
+  const reader = new Reader((opened ? source.pipe(opened) : source).pipe(gunzip));
   const check = entryChecker(roots), found = new Map<string, string>();
   let manifest: Manifest | undefined;
   try {
@@ -445,7 +471,7 @@ export async function verifyArchive(file: string, roots: Map<string, string>,
   } catch (error) {
     if ((code(error) ?? '').startsWith('Z_')) throw new Error(`The archive is damaged: ${(error as Error).message}`);
     throw error;
-  } finally { source.destroy(); gunzip.destroy(); }
+  } finally { source.destroy(); opened?.destroy(); gunzip.destroy(); }
   if (manifest?.format !== 1 || !Array.isArray(manifest.entries)) throw new Error('The archive has no manifest this version can read');
   if (manifest.entries.length !== found.size || manifest.entries.some(entry => found.get(entry.path)
     !== (entry.type === 'file' ? `file ${entry.size} ${entry.sha256}` : entry.type === 'symlink' ? `symlink ${entry.target}` : 'directory'))) {
@@ -525,12 +551,13 @@ export async function restoreBackup({ file, directory, volumes, confirmed, log =
     throw new Error(`Quotient still seems to be running (${running.join(', ')}). Stop every service first (docker compose stop). After a crash, wait two minutes.`);
   }
   const roots = new Map(volumes.map(volume => [volume.name, resolve(volume.path)]));
+  for (const name of apart) roots.set(name, `/${name}`);
   // The whole archive is checked before anything is touched.
   const manifest = await verifyArchive(path, roots);
   if (!confirmed) {
     throw new Error(`The archive of ${manifest.createdAt} is intact. Restoring replaces everything in ${manifest.volumes.join(', ')}; add --yes to do it.`);
   }
-  const restored = manifest.volumes.map(name => {
+  const restored = manifest.volumes.filter(name => !apart.includes(name)).map(name => {
     const root = roots.get(name);
     if (!root) throw new Error(`The archive holds "${name}", which this server does not mount. For projects, set QUOTIENT_BACKUP_INCLUDE_PROJECTS=true.`);
     return { name, root };
@@ -544,6 +571,7 @@ export async function restoreBackup({ file, directory, volumes, confirmed, log =
       await rename(join(root, moving), join(root, previous));
     }
     await verifyArchive(path, roots, async (header, at, data) => {
+      if (apart.includes(at.volume)) { for await (const _ of data) { /* stays in the archive */ } return; }
       const target = join(roots.get(at.volume)!, at.relative);
       if (header.type === '5') {
         if (at.relative) await mkdir(target, { mode: 0o700 });
@@ -566,6 +594,7 @@ export async function restoreBackup({ file, directory, volumes, confirmed, log =
   // Renamed first, so a removal that is interrupted is never taken for an unfinished restore.
   for (const { root } of restored) await rename(join(root, previous), join(root, done));
   for (const { root } of restored) await removeTree(join(root, done));
+  if (manifest.volumes.includes('android-keys')) log('The Android signing key stays in the archive. Unpack it with: tar -xzf <archive> android-keys');
   return manifest;
 }
 
@@ -597,25 +626,27 @@ export function backupSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   };
 }
 
-type Status = { lastAttempt?: string; lastSuccess?: string; error?: string };
-const readStatus = async (directory: string): Promise<Status> => {
+export type Status = { lastAttempt?: string; lastSuccess?: string; error?: string; size?: number; lastFailure?: { at: string; error: string } };
+export const readStatus = async (directory: string): Promise<Status> => {
   try { return JSON.parse(await readFile(join(directory, 'status.json'), 'utf8')) as Status; }
   catch { return {}; }
 };
 
 /** One backup, with its result recorded for the healthcheck. */
-export async function runBackup(settings: Settings, volumes: Volume[], log: (message: string) => void = console.log): Promise<boolean> {
+export async function runBackup(settings: Settings, volumes: Volume[], log: (message: string) => void = console.log, version?: string): Promise<boolean> {
   const status = await readStatus(settings.directory);
   status.lastAttempt = new Date().toISOString();
   let ok = false;
   try {
-    const { file, manifest } = await createBackup({ directory: settings.directory, volumes, keep: settings.keep, log });
+    const { file, manifest } = await createBackup({ directory: settings.directory, volumes, keep: settings.keep, log, ...(version ? { version } : {}) });
+    status.size = (await stat(file)).size;
     log(`Backup written: ${file} (${manifest.entries.length} entries${manifest.warnings.length ? `, ${manifest.warnings.length} warnings` : ''})`);
     status.lastSuccess = status.lastAttempt;
     delete status.error;
     ok = true;
   } catch (error) {
     status.error = (error as Error).message;
+    status.lastFailure = { at: status.lastAttempt, error: status.error };
     log(`BACKUP FAILED: ${status.error}. Older backups are kept.`);
   }
   // A full disk must not hide the failure: the healthcheck also notices that no success is recent.
@@ -633,35 +664,56 @@ export async function backupProblem(settings: Settings, now = Date.now()): Promi
   return undefined;
 }
 
-export async function backupService(settings: Settings, volumes: Volume[]): Promise<void> {
-  if (!settings.enabled) {
-    console.log('Automatic backups are off (QUOTIENT_BACKUP_ENABLED).');
-    // Stays up, so Compose does not restart it again and again.
-    setInterval(() => undefined, 3600_000);
-    return;
-  }
+/** When the next backup is wanted; a failure is tried again within the hour. */
+export function backupDue(status: Status, settings: Settings): number {
+  const interval = settings.intervalHours * 3600_000;
+  const due = status.error ? Date.parse(status.lastAttempt ?? '') + Math.min(interval, 3600_000) : Date.parse(status.lastSuccess ?? '') + interval;
+  return Number.isFinite(due) ? due : 0;
+}
+
+export type ServiceHooks = {
+  /** When a person last asked for a backup now, in milliseconds. */
+  requested?: () => Promise<number | undefined>;
+  /** Called on every step of the loop. */
+  tick?: (running: boolean) => Promise<void>;
+  /** Called after every backup. */
+  after?: (ok: boolean) => Promise<void>;
+};
+
+export async function backupService(settings: Settings, volumes: Volume[], hooks: ServiceHooks = {}): Promise<void> {
   await mkdir(settings.directory, { recursive: true, mode: 0o700 });
   const stop = heartbeat(settings.directory);
   const shutdown = () => { void stop().finally(() => process.exit(0)); };
   process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
-  const interval = settings.intervalHours * 3600_000;
-  console.log(`Backing up every ${settings.intervalHours} h, keeping ${settings.keep}, in ${settings.directory}`);
+  // Without automatic backups it stays up, for the ones asked for in the app.
+  console.log(settings.enabled ? `Backing up every ${settings.intervalHours} h, keeping ${settings.keep}, in ${settings.directory}` : 'Automatic backups are off (QUOTIENT_BACKUP_ENABLED).');
+  // Also held here: a status that cannot be written must not answer one request over and over.
+  let answered = 0;
   for (;;) {
     const status = await readStatus(settings.directory);
-    // A restart does not take another backup before one is due; a failure is tried again within the hour.
-    const due = status.error ? Date.parse(status.lastAttempt ?? '') + Math.min(interval, 3600_000) : Date.parse(status.lastSuccess ?? '') + interval;
-    const wait = Number.isFinite(due) ? due - Date.now() : 0;
-    // Short steps, so a changed clock does not put a backup off for days.
-    if (wait > 0) { await new Promise(done => setTimeout(done, Math.min(wait, 60_000))); continue; }
-    await runBackup(settings, volumes);
+    const asked = await hooks.requested?.();
+    const wanted = asked !== undefined && asked !== answered && !(Date.parse(status.lastAttempt ?? '') >= asked);
+    // A restart does not take another backup before one is due.
+    const wait = wanted ? 0 : settings.enabled ? backupDue(status, settings) - Date.now() : Infinity;
+    await hooks.tick?.(wait <= 0);
+    // Short steps, so a changed clock does not put a backup off for days, and a request is seen soon.
+    if (wait > 0) { await new Promise(done => setTimeout(done, Math.min(wait, 5000))); continue; }
+    if (asked !== undefined) answered = asked;
+    const ok = await runBackup(settings, volumes);
+    await hooks.after?.(ok);
   }
 }
 
-export async function backupCommand(command: 'backup' | 'restore', [action, ...rest]: string[], confirmed: boolean): Promise<void> {
+export async function backupCommand(command: 'backup' | 'restore', [action, ...rest]: string[], confirmed: boolean, hooks: ServiceHooks = {}): Promise<void> {
   const settings = backupSettings(), volumes = stateVolumes();
   if (command === 'backup') {
-    if (!action) return backupService(settings, volumes);
-    if (action === 'now') { if (!await runBackup(settings, volumes)) process.exitCode = 1; return; }
+    if (!action) return backupService(settings, volumes, hooks);
+    if (action === 'now') {
+      const ok = await runBackup(settings, volumes);
+      if (!ok) process.exitCode = 1;
+      await hooks.after?.(ok);
+      return;
+    }
     if (action === 'health') {
       const problem = await backupProblem(settings);
       if (problem) throw new Error(problem);

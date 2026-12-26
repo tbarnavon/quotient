@@ -62,6 +62,8 @@ services:
       QUOTIENT_BIND_WORKSPACE: /projects
       QUOTIENT_ENVIRONMENT_NAME: ${QUOTIENT_LOCAL_NAME:-}
       QUOTIENT_LINK_RELAY_URL: ${QUOTIENT_LINK_RELAY_URL:-}
+      # Backups of paired computers that were allowed to leave theirs here: docs/19-backup.md
+      QUOTIENT_BACKUP_INBOX: /received-backups
     volumes:
       - *projects
       - scratch:/scratch
@@ -69,6 +71,7 @@ services:
       - claude-home:/home/node
       - sessions:/sessions
       - github:/github
+      - received-backups:/received-backups
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health',{headers:{authorization:'Bearer '+process.env.QUOTIENT_TOKEN},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
       interval: 10s
@@ -131,6 +134,7 @@ volumes:
   fork-state:
   github:
   gateway:
+  received-backups:
 networks:
   client:
   egress:

@@ -29,6 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { QuotientSettings } from "../settings.ts";
 import {
   extractQuotientWorker,
+  handoffExcerpt,
   makeQuotientFlavor,
   quotientRuntimeInput,
   QuotientDriver,
@@ -76,6 +77,7 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     signedInAt: undefined as Record<string, number> | undefined,
     usageWindow: undefined as { from: number; to: number } | undefined,
     environmentChanges: [] as unknown[],
+    chatUsage: undefined as object | undefined,
     /** How the core answers `/settings/environments`; without one it has no such route. */
     environments: undefined as
       | ((method: string | undefined, response: NodeHttp.ServerResponse) => void)
@@ -95,7 +97,8 @@ const core = Effect.fn("QuotientTest.core")(function* () {
         "/settings/native-provider",
         "/settings/native-auth/qoder",
         "/settings/environments",
-      ].includes(url.pathname)
+      ].includes(url.pathname) &&
+        !url.pathname.startsWith("/chats/")
     ) {
       response.writeHead(401);
       response.end();
@@ -107,6 +110,11 @@ const core = Effect.fn("QuotientTest.core")(function* () {
       return;
     }
     response.setHeader("Content-Type", "application/json");
+    if (url.pathname.startsWith("/chats/")) {
+      if (!state.chatUsage) response.writeHead(404);
+      response.end(JSON.stringify(state.chatUsage ?? { error: "Unknown chat" }));
+      return;
+    }
     if (url.pathname === "/settings/environments") {
       let body = "";
       request.setEncoding("utf8");
@@ -646,6 +654,33 @@ it.effect("reads and changes linked environments, passing on the core's refusals
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 
+it.effect("relays a chat's usage, and nothing when the core has none", () =>
+  Effect.gen(function* () {
+    const { instance, state } = yield* linkingInstance();
+    const chat = "4d5e3275-0000-4000-8000-000000000001";
+    expect(yield* instance.readQuotientChatUsage!(chat)).toBeNull();
+    const usage = {
+      totals: {
+        input: 1,
+        output: 2,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total: 3,
+        estimatedTokens: 0,
+      },
+      byModel: [],
+      quota: [],
+      contextTokens: null,
+      expensive: false,
+    };
+    state.chatUsage = usage;
+    expect(yield* instance.readQuotientChatUsage!(chat)).toEqual(usage);
+    const requests = state.requests;
+    expect(yield* instance.readQuotientChatUsage!("../settings")).toBeNull();
+    expect(state.requests).toBe(requests);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
 it.effect("waits longer for pairing than for other environment changes", () =>
   Effect.gen(function* () {
     const { instance, state } = yield* linkingInstance();
@@ -1164,3 +1199,13 @@ it.effect("projects live worker updates and reloadable milestones into one child
     ).toEqual(["subagent", "subagent", "subagent", "assistant_message"]);
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
+
+it("offers the core only the history excerpt of a prompt's inline context", () => {
+  const excerpt = "Context handoff (full_thread_summary):\nearlier";
+  const scheduled =
+    "The preceding assistant response in this thread came from a separate scheduled run.";
+  expect(handoffExcerpt(`${excerpt}\n\nUser message:\n`)).toBe(excerpt);
+  expect(handoffExcerpt(`${excerpt}\n\n${scheduled}\n\nUser message:\n`)).toBe(excerpt);
+  expect(handoffExcerpt("Side chat notes\n\nUser message:\n")).toBeUndefined();
+  expect(handoffExcerpt("")).toBeUndefined();
+});

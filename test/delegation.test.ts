@@ -161,3 +161,67 @@ test('the native file hook hands the reminder to Claude', async t => {
   note = undefined;
   assert.deepEqual(JSON.parse(await hook()), {});
 });
+
+function accounts(s: ReturnType<typeof setup>) {
+  s.config.accounts.push({ id: 'spare', provider: 'claude', credential_home: '/tmp/spare' });
+  s.config.models.push({ id: 'sonnet-spare', provider: 'claude', account: 'spare', model: 'sonnet', relative_cost: 1 });
+  return (subscription: string, percent: number) => s.store.quota({ subscription, window: 'five_hour', percent, resetsAt: Date.now() + 3_600_000, limited: false, source: 'cli' });
+}
+type Started = { id: string; model: string; account?: string; switched_from?: string };
+for (const [name, used, requests, expected] of [
+  // 80% and 50% left: the second worker would leave the main account 40% each, so it goes to the spare one.
+  ['parallel workers spread over the accounts by their room', { claude: 20, 'claude/spare': 50 }, [{}, {}], ['claude-sonnet', 'sonnet-spare']],
+  ['a worker moves to the account with more room', { claude: 80, 'claude/spare': 10 }, [{}], ['sonnet-spare']],
+  ['the account the user asked for is kept', { claude: 80, 'claude/spare': 10 }, [{ keep_account: true }], ['claude-sonnet']],
+  ['unknown usage of the requested account keeps it', { 'claude/spare': 10 }, [{}], ['claude-sonnet']],
+  ['unknown usage elsewhere is not room', { claude: 80 }, [{}], ['claude-sonnet']],
+  ['an account at its limit is left', { claude: 100 }, [{}], ['sonnet-spare']],
+  ['an account at its limit is not chosen', { claude: 80, 'claude/spare': 100 }, [{}], ['claude-sonnet']],
+] as const) {
+  test(name, async t => {
+    const started: Started[] = []; let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    const s = setup(t, async function* (engine, r) {
+      if (r.role === 'worker') { await gate; yield { type: 'done' }; return; }
+      try {
+        for (const request of requests) started.push(await engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: 'x', context: '', ...request }) as Started);
+      } finally { release(); }
+      for (const { id } of started) await engine.tool(r.mcpToken, 'wait_worker', { id });
+      yield { type: 'done' };
+    }, { orchestrator: { parallelism: { enabled: true, max_workers: 3, native_subagents: false } } });
+    const quota = accounts(s);
+    for (const [subscription, percent] of Object.entries(used)) quota(subscription, percent);
+    assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+    assert.deepEqual(started.map(worker => worker.model), expected);
+    for (const worker of started) {
+      assert.equal(worker.account, worker.model === 'sonnet-spare' ? 'spare' : 'main');
+      assert.equal(worker.switched_from, worker.model === 'sonnet-spare' ? 'claude-sonnet' : undefined);
+    }
+  });
+}
+
+test('a signed-out account is not chosen', async t => {
+  let model = '';
+  const s = setup(t, async function* (engine, r) {
+    if (r.role === 'orchestrator') {
+      const worker = await engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: 'x', context: '' }) as Started;
+      model = worker.model; await engine.tool(r.mcpToken, 'wait_worker', { id: worker.id });
+    }
+    yield { type: 'done' };
+  });
+  const quota = accounts(s); quota('claude', 80); quota('claude/spare', 10);
+  (s.engine as any).providers.claude.auth = async (account?: string) => ({ loggedIn: account !== 'spare', detail: 'test' });
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+  assert.equal(model, 'claude-sonnet');
+});
+
+test('a long command of a model that reaches the tools over HTTP keeps the time it asks for', async t => {
+  let allowed = 0;
+  const s = setup(t, async function* (engine, r) {
+    await engine.tool(r.mcpToken, 'exec', { command: 'pwd', timeout_ms: 600_000 });
+    yield { type: 'done' };
+  }, { models: [{ id: 'qoder-auto', provider: 'qoder', model: 'auto', relative_cost: 1 }], orchestrator: { model: 'qoder-auto' }, permissions: { default_mode: 'full-access' }, sessions: { qoder_entry: '/bin/true' } });
+  (s.engine as any).runtimes.exec = async (_ctx: unknown, _id: string, _command: string, timeout: number) => { allowed = timeout; return { stdout: '', stderr: '', exitCode: 0, timedOut: false, truncated: false }; };
+  (s.engine as any).runtimes.open = async () => 'sandbox';
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+  assert.equal(allowed, 600_000);
+});

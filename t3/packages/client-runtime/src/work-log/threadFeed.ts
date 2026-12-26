@@ -51,6 +51,10 @@ import {
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
+  deriveThinkingQuietSince,
+  type ThinkingActivity,
+} from "@t3tools/shared/orchestrationTiming";
+import {
   resolveT3McpToolDefinition,
   type T3McpToolLogo,
   type T3McpToolPresentation,
@@ -316,6 +320,8 @@ type ThreadFeedEntryContent =
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly label?: string;
+      /** The last visible activity; long after it, the row says how long it has been thinking. */
+      readonly quietSince?: string;
       /** Shown instead of "Thinking" while the provider has not started a turn. */
       readonly providerStartingLabel?: string;
       /** The starting provider's driver, whose logo replaces the thinking icon. */
@@ -2760,9 +2766,23 @@ export function deriveThreadFeedPresentation(
       ).length === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
       const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
+      const quietSince =
+        waitingOn > 0 || providerStartingLabel !== undefined || zenPreview
+          ? null
+          : deriveThinkingQuietSince(
+              activeWorkStartedAt,
+              feed.flatMap<ThinkingActivity>((entry) =>
+                entry.type === "message"
+                  ? [{ updatedAt: entry.message.updatedAt }]
+                  : entry.type === "activity-group"
+                    ? entry.activities.map(({ projectedItem }) => ({ item: projectedItem.item }))
+                    : [],
+              ),
+            );
       result.push(
         thinkingRow(
           activeWorkStartedAt,
+          quietSince,
           activeRunId,
           waitingOn > 0 ? waitingOnSubagentsLabel(waitingOn, resolve) : (zenPreview?.line ?? null),
           providerStartingLabel,
@@ -2903,6 +2923,7 @@ function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
 
 function thinkingRow(
   createdAt: string,
+  quietSince: string | null,
   runId: RunId | null,
   label: string | null,
   providerStartingLabel: string | undefined,
@@ -2912,6 +2933,7 @@ function thinkingRow(
   if (
     cachedThinkingRow?.createdAt !== createdAt ||
     cachedThinkingRow.runId !== runId ||
+    (cachedThinkingRow.quietSince ?? null) !== quietSince ||
     (cachedThinkingRow.label ?? null) !== label ||
     cachedThinkingRow.providerStartingLabel !== providerStartingLabel ||
     cachedThinkingRow.providerStartingDriver !== providerStartingDriver ||
@@ -2923,6 +2945,7 @@ function thinkingRow(
       id: LIVE_ACTIVITY_ROW_ID,
       createdAt,
       runId,
+      ...(quietSince === null ? {} : { quietSince }),
       ...(label === null ? {} : { label }),
       ...(providerStartingLabel === undefined ? {} : { providerStartingLabel }),
       ...(providerStartingLabel === undefined || providerStartingDriver === undefined

@@ -7,7 +7,13 @@ The desktop and Android apps update themselves from this repository's GitHub rel
 | **Release** | Published releases only | Push a tag such as `v0.2.0`, or publish a GitHub release with that tag |
 | **Preview** | The latest successful build of `main` | Every push to `main` that changes the apps, once the builds pass. Mac builds may be missing |
 
+The Android app needs **Android 9** (API 28) or later, the first that understands a [change of signing key](#android-signing-key).
+
 Pull requests and other branches are built but never published. [publish.yml](../.github/workflows/publish.yml) does all of it; [release.mjs](../scripts/release.mjs) picks the version.
+
+The [app test workflow](../.github/workflows/app-tests.yml) runs on pushes to `main` and pull requests that touch `t3/` or the workflow itself. It checks types and translations and runs the web (including Chromium), Android app, desktop, and shared package test suites.
+
+**What turns a publish run red.** Anything that fails in a Release, any build but a Mac one in a Preview, and a failed publication. A missing Mac build in a Preview does not: GitHub marks a run as failed when one of its jobs never gets a machine, and no job setting prevents that, so a Preview starts its Macs as a separate run of [client-desktop.yml](../.github/workflows/client-desktop.yml) and waits for it. A Mac build still waiting for a machine after 14 minutes is cancelled (that run shows as cancelled), and one that breaks shows as failed there. If the publish run cannot start it at all, the Preview still goes out and the publish run is red.
 
 **Choosing a channel.** Desktop: **Settings → About → Update channel**. Android: **Settings → About**. An app starts on the channel it was downloaded from. Changing channel never installs an older version: going from Preview to Release waits for the next release.
 
@@ -20,7 +26,8 @@ Pull requests and other branches are built but never published. [publish.yml](..
 
 **Limits**
 
-- GitHub sometimes has no Mac free and cancels those builds after 15 minutes. A Preview then comes out without them, and Macs wait for the next one. A Release needs every build: run the failed jobs again.
+- GitHub sometimes has no Mac free. A Preview then comes out without the Mac builds, with a warning naming them, and Macs wait for the next one. A Release needs every build: run the failed jobs again.
+- A phone on Android 7 or 8 that still has an older Quotient is offered new versions but cannot install them. Updating Android, or a newer phone, is the only way on.
 - Until the [private Android key](#android-signing-key) is set up, APKs carry Expo's public development key, so the signature does not prove where an APK comes from. The app only takes APKs from this repository over HTTPS and checks their SHA-256.
 - Preview versions look like `0.1.17-nightly.20261225.42`: the desktop updater knows the channel by that word. The 10 newest are kept.
 - The release named `update-feed` tells the apps which Preview is newest. Do not delete it.
@@ -42,7 +49,6 @@ It creates the key in `~/.quotient-android-key` (change with `--dir`) and sets t
 
 **What it does not cover**
 
-- **Android 7 to 8.1** do not read a lineage. They still see only the public key, so on those phones anyone can still make an update Android accepts. The app supports Android 7 and later.
 - A phone is protected once it has installed one build signed with the private key. Until then, and for someone installing for the first time from an untrusted place, the old key is as good as before.
 - After a phone has the new key, Android refuses builds signed only with the development key, such as a pull request's or your own local one. Uninstall first.
 - Pull requests and manual workflow runs keep development signing; only publishing uses the key.

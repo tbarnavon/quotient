@@ -139,7 +139,8 @@ export function QuotientSettings(props: {
   };
   const discard = (key: keyof SettingsChanges) =>
     setChanges((current) => {
-      const { [key]: _, ...rest } = current;
+      const rest = { ...current };
+      delete rest[key];
       return rest;
     });
 

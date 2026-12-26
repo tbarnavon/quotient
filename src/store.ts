@@ -23,7 +23,8 @@ export type EvaluationSample = {
   delegations: number; escalations: number; duration_ms: number; quotaBefore: unknown; quotaAfter: unknown;
 };
 
-export type EvaluationCostFactor = { factor: number; cases: number };
+/** `basis` is set when the factor comes from finished tasks rather than an evaluation. */
+export type EvaluationCostFactor = { factor: number; cases: number; basis?: 'measured_quota' | 'measured_credits' | 'measured_tokens' };
 
 export class Store {
   readonly db: DatabaseSync;
@@ -352,6 +353,17 @@ export class Store {
   latestTasks(chat: string): Task[] | undefined {
     const row = this.db.prepare(`SELECT e.payload FROM events e JOIN prompts p ON p.id=e.prompt_id WHERE p.chat_id=? AND substr(e.payload,1,15)='{"type":"tasks"' ORDER BY e.id DESC LIMIT 1`).get(chat);
     return row ? (JSON.parse(row.payload as string) as { tasks: Task[] }).tasks : undefined;
+  }
+  chatEvents(chat: string): { promptId: string; event: unknown }[] {
+    return this.db.prepare('SELECT e.prompt_id AS promptId,e.payload FROM events e JOIN prompts p ON p.id=e.prompt_id WHERE p.chat_id=? ORDER BY e.id')
+      .all(chat).map(row => ({ promptId: String(row.promptId), event: JSON.parse(String(row.payload)) }));
+  }
+  lastPromptAt(chat: string): number { return Number(this.db.prepare('SELECT MAX(ts) AS ts FROM prompts WHERE chat_id=?').get(chat)?.ts ?? 0); }
+  /** The model that last ran the chat's session. */
+  lastCoordinator(chat: string, session: string): { provider: string; modelId: string | null } | undefined {
+    const row = this.db.prepare(`SELECT v.cli AS provider,v.model_id AS modelId FROM conversations v JOIN prompts p ON p.id=v.prompt_id
+      WHERE p.chat_id=? AND v.role='orchestrator' AND v.session_id=? ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1`).get(chat, session);
+    return row ? { provider: String(row.provider), modelId: row.modelId === null ? null : String(row.modelId) } : undefined;
   }
   quota(q: Quota): void {
     this.db.prepare('INSERT INTO quota_snapshots(ts,subscription,window,percent_used,resets_at,limited,source) VALUES(?,?,?,?,?,?,?)').run(Date.now(), q.subscription, q.window, q.percent, q.resetsAt, Number(q.limited), q.source);

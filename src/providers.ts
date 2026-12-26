@@ -65,7 +65,10 @@ export function toolResult(call: unknown, error: boolean, content?: unknown, exe
 }
 /** `execCalls` carries the IDs of exec calls from one line of a run to the next; their results name no tool. */
 export function claudeEvents(e: Json, execCalls = new Set<unknown>()): ProviderEvent[] {
-  if (e.type === 'system' && e.subtype === 'init') return [{ type: 'session', id: e.session_id }];
+  if (e.type === 'system' && e.subtype === 'init') {
+    const failed = Array.isArray(e.mcp_servers) && e.mcp_servers.some((server: Json) => server?.name === 'quotient' && server.status === 'failed');
+    return [{ type: 'session', id: e.session_id }, ...(failed ? [{ type: 'tools_unavailable' } as const] : [])];
+  }
   if (e.type === 'system' && e.subtype === 'compact_boundary') return [{ type: 'compacted' }];
   if (e.type === 'assistant') {
     const events: ProviderEvent[] = (e.message?.content ?? []).flatMap((b: Json): ProviderEvent[] => {

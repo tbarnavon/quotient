@@ -1710,6 +1710,23 @@ describe("buildThreadFeed", () => {
     ).toEqual(["user", "run-fold", "assistant"]);
   });
 
+  it("times Thinking from the last visible text of the turn", () => {
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed([projected({ ...userMessage(), runId: null }, 0)]),
+      null,
+      new Set(),
+      new Set(),
+      startedAt,
+      true,
+    );
+    const row = presented.find((entry) => entry.type === "thinking");
+    expect(row?.type === "thinking" && row.quietSince).toBeTruthy();
+    expect(Date.parse((row as { quietSince: string }).quietSince)).toBeGreaterThanOrEqual(
+      Date.parse(startedAt),
+    );
+  });
+
   it("keeps a provider-native subagent's runless tool call live while it works", () => {
     const startedAt = "2026-06-20T00:00:01.000Z";
     const { exitCode: _exitCode, ...completedCommand } = command();

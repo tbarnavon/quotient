@@ -450,30 +450,36 @@ test('signing in with another account forgets the limits of the last one', async
   assert.equal(await s.engine.turn(s.chat.id, 'one', () => {}), 'ok');
 });
 
-test('Efficient stays serial with parallelism enabled, and selecting a model disables delegation', async t => {
-  const gate = deferred();
-  let s: ReturnType<typeof setup>;
-  s = setup(t, async function* (r) {
-    if (r.role === 'worker') { await gate.promise; yield { type: 'done' }; return; }
-    if (r.model === 'haiku') {
-      assert.match(r.instructions, /direct execution/);
-      assert.ok(!r.toolNames?.includes('start_worker'));
-      await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-opus', task: 'inspect', context: '' }), /unavailable/);
-    } else {
-      assert.match(r.instructions, /Efficient mode/);
-      assert.match(r.instructions, /stronger model upfront/);
-      const request = { model: 'claude-haiku', task: 'inspect', context: '' };
-      const worker = await s.engine.tool(r.mcpToken, 'start_worker', request) as { id: string };
-      try { await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', request), /Wait for the current worker/); }
-      finally { gate.resolve(); }
-      await s.engine.tool(r.mcpToken, 'wait_worker', { id: worker.id });
-    }
-    yield { type: 'done' };
-  }, {}, { parallelism: { enabled: true, max_workers: 2, native_subagents: false } });
-  assert.equal(await s.engine.turn(s.chat.id, 'inspect', () => {}), 'ok');
-  s.engine.setModel(s.chat.id, 'claude-haiku');
-  assert.equal(await s.engine.turn(s.chat.id, 'inspect', () => {}), 'ok');
-  assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n, 1);
+test('Efficient runs up to three independent workers, one without parallelism, and selecting a model disables delegation', async t => {
+  for (const [parallelism, cap] of [[{ enabled: true, max_workers: 5 }, 3], [{ enabled: true, max_workers: 2 }, 2], [{ enabled: false, max_workers: 5 }, 1]] as const) {
+    const gate = deferred();
+    let s: ReturnType<typeof setup>;
+    s = setup(t, async function* (r) {
+      if (r.role === 'worker') { await gate.promise; yield { type: 'done' }; return; }
+      if (r.model === 'haiku') {
+        assert.match(r.instructions, /direct execution/);
+        assert.ok(!r.toolNames?.includes('start_worker'));
+        await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-opus', task: 'inspect', context: '' }), /unavailable/);
+      } else {
+        assert.match(r.instructions, /Efficient mode/);
+        assert.match(r.instructions, /stronger model upfront/);
+        assert.match(r.instructions, /keep small requests simple/);
+        assert.match(r.instructions, new RegExp(`At most ${cap} workers`));
+        const request = { model: 'claude-haiku', task: 'inspect', context: '' };
+        const ids: string[] = [];
+        try {
+          for (let i = 0; i < cap; i++) ids.push((await s.engine.tool(r.mcpToken, 'start_worker', request) as { id: string }).id);
+          await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', request), cap > 1 ? /worker limit reached/ : /Wait for the current worker/);
+        } finally { gate.resolve(); }
+        for (const id of ids) await s.engine.tool(r.mcpToken, 'wait_worker', { id });
+      }
+      yield { type: 'done' };
+    }, { max_delegations: 10 }, { parallelism: { ...parallelism, native_subagents: false } });
+    assert.equal(await s.engine.turn(s.chat.id, 'inspect', () => {}), 'ok');
+    s.engine.setModel(s.chat.id, 'claude-haiku');
+    assert.equal(await s.engine.turn(s.chat.id, 'inspect', () => {}), 'ok');
+    assert.equal(s.store.db.prepare("SELECT COUNT(*) n FROM conversations WHERE role='worker'").get()!.n, cap);
+  }
 });
 
 test('account configuration changes cannot resume an incompatible stored session', async t => {

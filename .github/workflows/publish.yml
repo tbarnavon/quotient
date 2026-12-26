@@ -2,6 +2,7 @@ name: Publish
 
 # The apps' update channels. Release: push a vX.Y.Z tag (or publish a GitHub release with one).
 # Preview: every push to main whose builds succeed; Mac builds may be missing, as GitHub often has no Mac free. Pull requests and other branches never get here.
+# This run fails when something is wrong: a Release without every build, a Preview without a build other than a Mac one, or a failed publish.
 on:
   push:
     branches: [main]
@@ -54,6 +55,51 @@ jobs:
     uses: ./.github/workflows/client-desktop.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      platforms: ${{ needs.version.outputs.channel == 'preview' && 'no-mac' || 'all' }}
+
+  # GitHub often has no Mac free, and a job it never starts marks its whole run as failed, whatever the job's
+  # settings. So a Preview builds its Macs in a run of their own and only waits for it here.
+  mac:
+    needs: version
+    if: needs.version.outputs.channel == 'preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      run: ${{ steps.wait.outputs.run }}
+      missing: ${{ steps.wait.outputs.missing }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - id: start
+        name: Start the Mac builds
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          run="$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/client-desktop.yml/dispatches" \
+            --raw-field ref="$GITHUB_REF_NAME" --raw-field "inputs[platforms]=mac" --raw-field "inputs[version]=$VERSION" \
+            --raw-field "inputs[commit]=$GITHUB_SHA" --field return_run_details=true --jq .workflow_run_id)"
+          [ -n "$run" ]
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Mac builds: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+      - id: wait
+        name: Wait for them
+        env:
+          RUN: ${{ steps.start.outputs.run }}
+        run: node scripts/release.mjs mac "$RUN"
+      - name: Stop them along with this run
+        if: cancelled() && steps.start.outputs.run != ''
+        env:
+          RUN: ${{ steps.start.outputs.run }}
+        run: gh run cancel "$RUN" --repo "$GITHUB_REPOSITORY"
 
   android:
     needs: version
@@ -68,11 +114,11 @@ jobs:
       QUOTIENT_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.QUOTIENT_ANDROID_KEYSTORE_PASSWORD }}
 
   publish:
-    needs: [version, desktop, android]
-    # A Preview does not wait for a working Mac build; the first step checks that nothing else is missing.
+    needs: [version, desktop, mac, android]
+    # mac only ever decides which files a Preview has, so it never holds a publication back.
     if: >-
-      !cancelled() && needs.version.result == 'success' && needs.android.result == 'success' &&
-      (needs.desktop.result == 'success' || needs.version.outputs.channel == 'preview')
+      !cancelled() && needs.version.result == 'success' && needs.desktop.result == 'success' &&
+      needs.android.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -86,13 +132,6 @@ jobs:
       VERSION_CODE: ${{ needs.version.outputs.version_code }}
       ANDROID_SIGNER: ${{ needs.android.outputs.signer }}
     steps:
-      - name: Allow only Mac builds to be missing
-        if: needs.desktop.result != 'success'
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
-            --jq '.jobs[] | select(.status == "completed" and .conclusion != "success") | .name' > "$RUNNER_TEMP/failed"
-          cat "$RUNNER_TEMP/failed"
-          ! grep --invert-match '^desktop / mac-' "$RUNNER_TEMP/failed"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -113,7 +152,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: built
+      - uses: actions/download-artifact@v4
+        if: needs.mac.outputs.run != ''
+        with:
+          path: built
+          pattern: quotient-mac-*
+          run-id: ${{ needs.mac.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Collect the files
+        env:
+          MISSING_MAC: ${{ needs.mac.outputs.missing }}
         run: |
           # A missing file stops the release here.
           shopt -s failglob
@@ -128,7 +176,9 @@ jobs:
             cp built/quotient-mac-arm64-unsigned/{*.dmg,"$feed-mac.yml"} assets/
             cp built/quotient-mac-x64-unsigned/*.dmg assets/
           else
-            echo '::warning::This Preview has no Mac build'
+            warning="This Preview goes out without a Mac build (missing: ${MISSING_MAC:-mac-arm64 and mac-x64}). Macs get the next one."
+            echo "::warning title=Missing Mac build::$warning"
+            echo "$warning" >> "$GITHUB_STEP_SUMMARY"
           fi
           apks=(built/quotient-android/*.apk)
           [ "${#apks[@]}" = 1 ]

@@ -1,3 +1,4 @@
+import { cliToolMs } from './http.js';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -83,6 +84,8 @@ export async function kimiSessionConfig(home: string, model?: string) {
         moonshot_fetch: { base_url: `${provider.base_url}/fetch`, api_key: '', oauth: provider.oauth },
       },
       tools: { enabled: ['mcp__quotient__*', 'WebSearch', 'FetchURL'] },
+      // Kimi gives an MCP tool 60 s unless told otherwise; Quotient's wait for commands, workers and the user.
+      mcp: { tool_timeout_ms: cliToolMs },
     }),
   };
 }

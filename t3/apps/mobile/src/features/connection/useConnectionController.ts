@@ -105,14 +105,10 @@ export function useConnectionController() {
       const deadline = new Promise<void>((resolve) =>
         controller.signal.addEventListener("abort", () => resolve(), { once: true }),
       );
-      try {
-        await Promise.race([
-          registerPrivateAndroidPush(environmentId, { action: "disable" }, controller.signal),
-          deadline,
-        ]);
-      } finally {
-        clearTimeout(timeout);
-      }
+      await Promise.race([
+        registerPrivateAndroidPush(environmentId, { action: "disable" }, controller.signal),
+        deadline,
+      ]).finally(() => clearTimeout(timeout));
     }
     const link = entryLinkAddress(
       appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.get(environmentId),

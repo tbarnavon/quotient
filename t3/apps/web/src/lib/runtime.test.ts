@@ -26,7 +26,8 @@ describe("web runtime relay telemetry policy", () => {
     {
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
-      exports: true,
+      // Quotient sends no relay telemetry, whatever the desktop setting says.
+      exports: false,
     },
     {
       surface: "desktop opt-out found in the login shell",

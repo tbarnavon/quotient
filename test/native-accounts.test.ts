@@ -128,3 +128,36 @@ test('reads the email of a ChatGPT login and none from a broken one', async t =>
   assert.equal(await loginEmail('codex', home), undefined);
   assert.equal(await loginEmail('claude', home), undefined);
 });
+
+test('a deleted Claude entry loses its stored login, and nothing else does', async t => {
+  const s = await setup(t);
+  s.signIn('claude', 'main@example.com');
+  const second = s.signIn('claude-two', 'two@example.com')!, third = s.signIn('claude-three', 'three@example.com')!;
+  const stored = (account: string) => existsSync(join(s.home, '.quotient-accounts', account, '.claude/.credentials.json'));
+  const report = (instances: unknown, named: string[] = ['claude-two', 'claude-three']) => s.post('native-accounts', { provider: 'claude', instances, named });
+  const deleted = (instances: string[], removed: string[]) => s.post('native-accounts', { provider: 'claude', instances, removed });
+  // A reset settings file names no added account: nothing is removed.
+  assert.deepEqual((await report(['claude'], [])).body, { removed: [] });
+  assert.deepEqual((await report(['claude'], ['claude'])).body, { removed: [] });
+  assert.ok(stored(second) && stored(third));
+
+  // A list that could not be read must not look like "everything was deleted".
+  for (const list of [[], undefined, null]) assert.equal((await report(list)).status, 400);
+  assert.ok(stored(second) && stored(third));
+
+  assert.deepEqual((await deleted(['claude', 'claude-three'], ['claude-two'])).body, { removed: ['claude-two'] });
+  assert.equal(stored(second), false);
+  assert.ok(stored(third) && existsSync(join(s.home, '.claude/.credentials.json')));
+  assert.equal(s.engine.instanceModels('claude', second).models.length, 0);
+
+  // The main login stays even when its entry is gone.
+  assert.deepEqual((await report(['something-else', 'claude-two'], ['claude-two'])).body, { removed: ['claude-three'] });
+  assert.ok(existsSync(join(s.home, '.claude/.credentials.json')));
+  assert.equal(stored(third), false);
+
+  // The core's own list cannot be read: nothing is touched.
+  const fourth = s.signIn('claude-four', 'four@example.com')!;
+  s.store.db.prepare("UPDATE server_preferences SET value='[{' WHERE key='native_accounts'").run();
+  assert.notEqual((await report(['claude'])).status, 200);
+  assert.ok(stored(fourth));
+});

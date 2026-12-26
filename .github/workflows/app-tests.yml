@@ -1,0 +1,88 @@
+name: App tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 't3/**'
+      - '.github/workflows/app-tests.yml'
+  pull_request:
+    paths:
+      - 't3/**'
+      - '.github/workflows/app-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Tests get 30 s instead of 5 s, as GitHub's runners are slow.
+        include:
+          - name: Type checks
+            command: |
+              failed=0
+              for project in apps/web apps/mobile apps/desktop apps/server packages/contracts packages/client-runtime packages/shared packages/provider-core packages/provider-quotient; do
+                echo "== $project"
+                (cd "$project" && pnpm exec effect-tsgo tsc --noEmit) || failed=1
+              done
+              exit "$failed"
+          - name: Web tests
+            browser: true
+            command: pnpm -C apps/web test --testTimeout=30000
+          - name: Android app tests
+            command: pnpm -C apps/mobile test --testTimeout=30000
+          - name: Desktop tests
+            libsecret: true
+            command: pnpm -C apps/desktop test --testTimeout=30000
+          - name: Contracts tests
+            command: pnpm -C packages/contracts test --testTimeout=30000
+          - name: Client runtime tests
+            command: pnpm -C packages/client-runtime test --testTimeout=30000
+          - name: Shared tests
+            command: pnpm -C packages/shared test --testTimeout=30000
+          - name: Provider core tests
+            command: pnpm -C packages/provider-core test --testTimeout=30000
+          - name: Quotient provider tests
+            command: pnpm -C packages/provider-quotient test --testTimeout=30000
+          - name: Translation checks
+            command: |
+              pnpm exec vp test run scripts/i18n-check.test.ts
+              pnpm run i18n:check
+    defaults:
+      run:
+        shell: bash
+        working-directory: t3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+          cache: pnpm
+          cache-dependency-path: t3/pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install libsecret for the desktop helper
+        if: matrix.libsecret
+        run: sudo apt-get update && sudo apt-get install --yes libsecret-1-dev pkg-config
+      - name: Install Chromium for Playwright
+        if: matrix.browser
+        run: pnpm -C apps/web exec playwright install --with-deps chromium
+      - name: Run ${{ matrix.name }}
+        run: ${{ matrix.command }}

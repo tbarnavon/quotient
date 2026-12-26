@@ -1,4 +1,5 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { useThinkingFor } from "./use-thinking-for";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
@@ -1835,6 +1836,8 @@ export function ThreadThinkingRow(props: {
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;
   readonly label?: string;
+  /** The last visible activity, for "Thinking for 2m". */
+  readonly quietSince?: string | undefined;
   /** Replaces "Thinking" while the provider has not started a turn. */
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
@@ -1853,7 +1856,12 @@ export function ThreadThinkingRow(props: {
       : NO_STREAMING_TEXT,
   );
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
-  const label = props.providerStartingLabel ?? liveLabel ?? props.label ?? gt`Thinking`;
+  const thinkingFor = useThinkingFor(
+    props.quietSince ?? null,
+    props.detailRef?.environmentId ?? null,
+  );
+  const label =
+    props.providerStartingLabel ?? liveLabel ?? props.label ?? thinkingFor ?? gt`Thinking`;
   const driver = props.providerStartingDriver;
   return (
     <View

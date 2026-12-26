@@ -8,7 +8,11 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { desktopWslStateAtom } from "~/state/desktopWslState";
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { hasMcpFailuresAtom } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";
@@ -46,6 +50,7 @@ export function useHasMcpGatewayEnvironment() {
 
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
+  const providersByEnvironment = useEnvironmentProviders();
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
   const hasEnvironment =
     environments.some((environment) => environment.serverConfig !== null) === true;
@@ -73,7 +78,7 @@ export function useAvailableSettingsSearchItems() {
     environments.some(
       (environment) =>
         environment.connection.phase === "connected" &&
-        environment.serverConfig?.providers?.some(
+        providersByEnvironment.get(environment.environmentId)?.some(
           (provider) => provider.driver === "quotient" && provider.enabled,
         ) === true,
     ) === true;

@@ -371,6 +371,8 @@ export default defineConfig({
       "apps/mobile-nitro/Modules/T3Highlights/lexer/Vendor/**",
       "apps/mobile-nitro/Modules/T3Highlights/lexer/generated/**",
       "*.icon/**",
+      // A verbatim copy of ../src/backup.ts, compared by the core's tests.
+      "apps/desktop/src/backup/backup.ts",
     ],
     sortPackageJson: {},
     overrides: [

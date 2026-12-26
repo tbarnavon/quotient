@@ -44,6 +44,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverUpdateQuotientGitHub]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateQuotientNetwork]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateQuotientEnvironments]: AuthSettingsWriteScope,
+  // Backups hold the logins, so the server lets only administrators see or change them.
+  [WS_METHODS.serverUpdateQuotientBackup]: AuthAccessWriteScope,
   [WS_METHODS.serverUpdateQuotientMemory]: AuthSettingsWriteScope,
   [WS_METHODS.serverUpdateQuotientUsageData]: AuthSettingsWriteScope,
   [WS_METHODS.serverPrivateAndroidPush]: AuthOrchestrationOperateScope,

@@ -6,6 +6,8 @@
 
 Backing up the server: [Server backups](docs/19-backup.md).
 
+Saving tokens, research and options: [Token optimisation](docs/20-token-optimisation/README.md).
+
 ## Downloads from sandboxes
 
 Sandboxes have no network. The `gateway` service (`quotient gateway`) can let them download packages from the sources and domains you allow, in Settings or when a model asks with `request_network`; nothing is allowed by default, and nothing can be uploaded. Details: [Execution model](docs/04-execution-model.md#network-access) and [Security](docs/10-security.md).

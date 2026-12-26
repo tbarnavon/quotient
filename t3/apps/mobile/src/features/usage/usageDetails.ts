@@ -12,7 +12,7 @@ export function usageBreakdownPeriods(
   return (hourly ? usage.hourly : usage.daily)
     .map((period) => ({
       calendarDay: period.day,
-      day: "hourStart" in period ? period.hourStart : period.day,
+      day: "hourStart" in period ? String(period.hourStart) : period.day,
       costUsd: period.costUsd,
       totalTokens: period.totalTokens,
       byProvider: period.byProvider,

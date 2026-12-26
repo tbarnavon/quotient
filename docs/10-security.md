@@ -9,6 +9,7 @@
 | Executed code steals CLI credentials | Credentials only in orchestrator; sandboxes have none |
 | Prompt-injected agent reads credentials via file tools | Per-session Unix user, path deny rules |
 | Agent steals or misuses the GitHub sign-in | `gh` and authenticated git run in the core, never in a sandbox. Agents pass arguments to an allowlist that refuses local files, other hosts and token output; git never runs inside the agent-writable checkout. Changes to GitHub follow the chat's permission mode, and evaluations cannot reach GitHub |
+| A secret set on GitHub ends up in the chat or its records | `set_github_secret` takes a workspace file path or a length, never a value, and `gh secret` is refused by the `github` tool. The core reads the file only if it is a regular file in the chat's workspace, reached through no link, and passes it to `gh secret set` on standard input, where gh encrypts it for GitHub. The approval (same rules as other GitHub changes) names the repository, secret, environment and file name; errors from gh are redacted. Accepted risk: the file itself stays in the workspace, where the agent can read it |
 | Agent plants a git hook or command in a repository T3 also uses | T3's git (`native/git.c`) can only start git, its own helpers and `gh`, enforced by Landlock, and refuses repository settings that redirect connections. Repository hooks and `git submodule` therefore do not run from T3. Accepted risk: git run by hand in a T3 terminal is plain git and does run hooks |
 | A planted link redirects an attached file | Files the user attaches are saved in the project's `.quotient-attachments/`, which git ignores. The core creates each one by open directory, never follows links there and never overwrites. They stay until deleted by hand |
 | Someone answers an approval in the user's place through the notification route | Each answer is signed with a key held by one paired phone, tied to its session and to this route, and expires after 5 minutes. The phone must be unlocked. The server offers **Allow** only when the notification shows the whole request, and enforces that itself |
@@ -32,6 +33,26 @@
 | Runaway loops burning quota | Per-prompt budget, ask above it |
 | Quota bursts from fan-out | Parallelism off by default; when on, capped by `max_workers` and still bound by the per-prompt budget |
 | ToS | Official CLIs only, on-demand use, no OAuth reuse in third-party proxies |
+
+## Backups
+
+[Backup and restore](19-backup.md). Only administrators see or change backups in the app.
+
+| Risk | Mitigation |
+|---|---|
+| Someone reads the backups on the server | Not encrypted, mode `0600`, readable by root only. Accepted risk: root on the server already has the data |
+| A copy sent away is read, or changed on the way or where it is kept | Encrypted before it leaves (AES-256-GCM in chunks, new salt each time) with a key from a 160-bit recovery code. Cut, reordered, changed and extended files are refused |
+| Backups go somewhere nobody chose | Off by default. Only an administrator picks the computer, and that computer's user must separately accept backups from this one |
+| The recovery code leaks | It is shown once, sent only in the answer that turns the feature on, never stored or logged. The command line asks for it or reads an environment variable |
+| The key on the server is stolen | `offsite.json`, mode `0600`, outside what sandboxes and CLI sessions can read. Accepted risk: whoever can read it can read the data itself |
+| A paired computer fills the disk or writes elsewhere | Refused unless allowed, checked on every message. The receiver chooses folder and file names, takes one transfer per sender, 4 GB each by default, keeps 7, and checks the whole file's hash |
+| A compromised sender pushes junk until good copies are rotated out | Accepted risk: only the last 7 are kept |
+| An agent plants files that end up in a backup | Only real folders named `.git/quotient-android-key` are added to the encrypted copy, and links out of the projects are not followed. Accepted risk: it can make them large |
+| The Android signing key is exposed by a backup | With projects left out it is only in the encrypted copy. With projects included it is in the local backups too |
+
+## Claude logins of deleted account entries
+
+The app tells the core which Claude entries disappeared between two lists it read, and once at startup which ones `settings.json` names; the core removes the stored login of a deleted entry. It never removes the main login, a login a remaining entry uses, or one from the configuration file. A missing, `{}` or unreadable settings file removes nothing, and at startup orphans are removed only if the file still names at least one added account, so a reset signs nobody out. Accepted limit: an orphan can stay (delete the only added account while the core is unreachable, then restart); and a settings file rewritten by hand without an entry counts as deleting it. This assumes one app server per core.
 
 ## Devices paired over the relay
 
@@ -81,7 +102,7 @@ A paired environment is authenticated, not trusted. It may be hostile or comprom
 | With work allowed, it uses up quota | Budgets, the quota switch threshold, blocked models and timeouts of this environment apply; anything that would ask for approval fails instead. Two tasks at a time per environment; a task nobody asks about for 10 minutes is cancelled. Accepted risk: it can start further tasks while it is allowed to |
 | It touches another environment's task | A task belongs to the environment that started it |
 | Its report or names carry instructions for the orchestrator (prompt injection) | Reports are labelled as another model's output and bounded; names lose control characters and never enter the system instructions. Accepted risk: a model can still be misled, above all with full access |
-| The orchestrator here sends it more than intended | The first remote worker of a chat for each environment asks for approval in every permission mode, naming the number of attached images it sends, and asks again before images are sent for the first time. Accepted risk: later ones do not, images attached later included, and the brief includes the original request |
+| The orchestrator here sends it more than intended | The first remote worker of a chat for each environment asks for approval in every permission mode, naming the number of attached images it sends, and asks again before images are sent for the first time. Accepted risk: later ones do not, images attached later included, and the brief includes the original request. Images attached later go with a message to that worker only once images to that computer were approved in the chat, and the question names their number |
 
 ---
 

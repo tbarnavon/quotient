@@ -13,7 +13,8 @@ interface NumberField {
   readonly set: (values: Values, value: number) => Values;
 }
 
-function field<S extends keyof Values>(
+// The sections with numbers in them: the other keys are single switches.
+function field<S extends Exclude<keyof Values, "auto_model_research">>(
   section: S,
   name: keyof Values[S],
   unit: FieldUnit,
@@ -30,7 +31,7 @@ function field<S extends keyof Values>(
 }
 
 export const NUMBER_FIELDS = {
-  approval: field("permissions", "approval_timeout_ms", "seconds", 1000, 600_000),
+  approval: field("permissions", "approval_timeout_ms", "seconds", 1000, 3_600_000),
   workers: field("parallelism", "max_workers", "count", 1, 10),
   delegations: field("budget", "max_delegations", "count", 0, 10),
   tokens: field("budget", "max_tokens", "tokens", 100, 100_000_000),

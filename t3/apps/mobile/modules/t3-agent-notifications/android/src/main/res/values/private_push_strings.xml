@@ -1,6 +1,6 @@
 <resources>
     <string name="quotient_push_channel">Quotient run alerts</string>
-    <string name="quotient_push_title">Quotient</string>
+    <string name="quotient_push_title" translatable="false">Quotient</string>
     <string name="quotient_push_approval">An approval needs your attention.</string>
     <string name="quotient_push_completed">A run finished.</string>
     <string name="quotient_push_blocked">A run needs your attention.</string>

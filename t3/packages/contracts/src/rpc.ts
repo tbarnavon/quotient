@@ -473,12 +473,15 @@ import {
 import {
   QuotientGitHubAction,
   QuotientGitHubView,
+  QuotientBackupChange,
+  QuotientBackupView,
   QuotientEnvironmentsChange,
   QuotientEnvironmentsView,
   QuotientNetworkChange,
   QuotientNetworkView,
   QuotientMemoryChange,
   QuotientMemoryView,
+  QuotientChatUsage,
   QuotientUsageDataChange,
   QuotientUsageDataView,
   QuotientSettingsChange,
@@ -762,10 +765,13 @@ export const WS_METHODS = {
   serverRemoveDevice: "server.removeDevice",
   serverStopDeviceTask: "server.stopDeviceTask",
   serverSetDeviceLinkRelay: "server.setDeviceLinkRelay",
+  serverGetQuotientBackup: "server.getQuotientBackup",
+  serverUpdateQuotientBackup: "server.updateQuotientBackup",
   serverGetQuotientEnvironments: "server.getQuotientEnvironments",
   serverUpdateQuotientEnvironments: "server.updateQuotientEnvironments",
   serverGetQuotientMemory: "server.getQuotientMemory",
   serverUpdateQuotientMemory: "server.updateQuotientMemory",
+  serverGetQuotientChatUsage: "server.getQuotientChatUsage",
   serverGetQuotientUsageData: "server.getQuotientUsageData",
   serverUpdateQuotientUsageData: "server.updateQuotientUsageData",
   serverRefreshUsageRates: "server.refreshUsageRates",
@@ -1557,6 +1563,18 @@ const WsServerSetDeviceLinkRelayRpc = Rpc.make(WS_METHODS.serverSetDeviceLinkRel
   error: DeviceLinkRpcError,
 });
 
+const WsServerGetQuotientBackupRpc = Rpc.make(WS_METHODS.serverGetQuotientBackup, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId }),
+  success: QuotientBackupView,
+  error: QuotientSettingsRpcError,
+});
+
+const WsServerUpdateQuotientBackupRpc = Rpc.make(WS_METHODS.serverUpdateQuotientBackup, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, change: QuotientBackupChange }),
+  success: QuotientBackupView,
+  error: QuotientSettingsRpcError,
+});
+
 const WsServerGetQuotientEnvironmentsRpc = Rpc.make(WS_METHODS.serverGetQuotientEnvironments, {
   payload: Schema.Struct({ instanceId: ProviderInstanceId }),
   success: QuotientEnvironmentsView,
@@ -1581,6 +1599,12 @@ const WsServerGetQuotientMemoryRpc = Rpc.make(WS_METHODS.serverGetQuotientMemory
 const WsServerUpdateQuotientMemoryRpc = Rpc.make(WS_METHODS.serverUpdateQuotientMemory, {
   payload: Schema.Struct({ instanceId: ProviderInstanceId, change: QuotientMemoryChange }),
   success: QuotientMemoryView,
+  error: QuotientSettingsRpcError,
+});
+
+const WsServerGetQuotientChatUsageRpc = Rpc.make(WS_METHODS.serverGetQuotientChatUsage, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, chatId: Schema.String }),
+  success: Schema.NullOr(QuotientChatUsage),
   error: QuotientSettingsRpcError,
 });
 
@@ -3173,10 +3197,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRemoveDeviceRpc,
   WsServerStopDeviceTaskRpc,
   WsServerSetDeviceLinkRelayRpc,
+  WsServerGetQuotientBackupRpc,
+  WsServerUpdateQuotientBackupRpc,
   WsServerGetQuotientEnvironmentsRpc,
   WsServerUpdateQuotientEnvironmentsRpc,
   WsServerGetQuotientMemoryRpc,
   WsServerUpdateQuotientMemoryRpc,
+  WsServerGetQuotientChatUsageRpc,
   WsServerGetQuotientUsageDataRpc,
   WsServerUpdateQuotientUsageDataRpc,
   WsServerRefreshUsageRatesRpc,

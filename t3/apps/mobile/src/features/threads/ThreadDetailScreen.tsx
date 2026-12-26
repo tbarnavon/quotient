@@ -221,6 +221,8 @@ import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
+import { ChatUsageSection } from "./ChatUsageSection";
+import { quotientChatTarget } from "@t3tools/client-runtime/state/quotient-chat-usage";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
@@ -2154,7 +2156,23 @@ function ThreadDetailBody(
                           environmentId={props.environmentId}
                           maxHeight={usageLimitsMaxHeight}
                           onClose={dismissUsageLimits}
-                        />
+                        >
+                          <ChatUsageSection
+                            environmentId={props.environmentId}
+                            target={quotientChatTarget(
+                              threadStructure,
+                              props.serverConfig?.providers ?? [],
+                            )}
+                            onFreshSession={
+                              freshSessionAvailable
+                                ? () => {
+                                    setFreshSessionPending(selectedThreadKey, true);
+                                    dismissUsageLimits();
+                                  }
+                                : undefined
+                            }
+                          />
+                        </ComposerUsageLimits>
                       </Animated.View>
                     ) : null}
                     {props.creationState?.kind === "failed" ? (

@@ -1,0 +1,203 @@
+import { basename } from 'node:path';
+import { parseSurface, surfaceFence, updateSurface, updateTarget } from '../../../t3/packages/shared/src/a2ui.js';
+import { checkGithubArgs, githubGitSchema, githubSchema, waitRunSchema, type RunReport, readSecretFile, randomSecret, type secretSchema } from '../../github.js';
+import { z } from 'zod';
+import { HttpError } from '../../http.js';
+import { projectKey } from '../../settings.js';
+import { accessDomains, networkSources, patternCovered } from '../../network-rules.js';
+import { Artifacts } from '../../artifacts.js';
+import { type Sandbox } from '../../spawner.js';
+import { yieldToSteer, type Context } from '../types.js';
+import { toolSchemas } from '../tool-schemas.js';
+import type { ToolHandler, ToolDeps } from './handler.js';
+
+/** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
+const orchestratorFailureLimit = 8;
+async function waitForRun(deps: ToolDeps, ctx: Context, args: z.output<typeof waitRunSchema>): Promise<RunReport> {
+  const t = ctx.turn, steer = new AbortController();
+  await deps.approvals.toolPermission(ctx, 'github', { command: 'gh run view', repo: args.repo }, false);
+  // Only the orchestrator hears the user; a worker's wait goes on.
+  const listens = ctx.role === 'orchestrator';
+  if (listens) { t.onSteer = () => steer.abort(); if (t.steers.length) steer.abort(); }
+  const alive = deps.workers.keepAlive(ctx);
+  let report: RunReport;
+  try {
+    report = await deps.host.github.waitForRun(args, { signal: ctx.signal, wake: steer.signal, intervalMs: deps.host.runPollMs, findMs: deps.host.runFindMs,
+      maxMs: ctx.provider === 'claude' ? deps.host.claudeWaitMs : deps.host.workerWaitMs });
+  } finally { alive(); if (listens) t.onSteer = undefined; }
+  if (report.returned_because === 'user_message') yieldToSteer(ctx);
+  if (ctx.worker) deps.workers.progress(t, ctx.worker, 'wait_github_run');
+  return report;
+}
+/** Asks every time, even with full access: installs are the one sandbox operation with network access. */
+async function installPackages(deps: ToolDeps, ctx: Context, packages: string[], reason: string): Promise<unknown> {
+  const t = ctx.turn, path = t.chat.workspace;
+  if (!deps.sandbox.packages || !deps.sandbox.install) throw new HttpError(503, 'Package installation is unavailable');
+  const state = await deps.sandbox.packages(path, ctx.signal);
+  if (!packages.every(name => state.installed.includes(name))) {
+    // Repeating the call while an approved install runs only waits for its result.
+    const approved = state.pending?.length === packages.length && packages.every(name => state.pending!.includes(name));
+    if (!approved) {
+      await deps.approvals.ask(ctx, { operation: 'install_packages', detail: { packages, reason, project: path } });
+    }
+    const alive = deps.workers.keepAlive(ctx);
+    let result;
+    try {
+      result = await deps.sandbox.install(path, packages, ctx.signal);
+      // Each call waits up to two minutes. Waiting on here saves a model call for every one of them.
+      for (let more = 4; more && result.status === 'installing' && !t.steers.length; more--) {
+        ctx.signal.throwIfAborted();
+        result = await deps.sandbox.install(path, packages, ctx.signal);
+      }
+    } finally { alive(); }
+    if (ctx.worker) deps.workers.progress(t, ctx.worker, 'install_packages');
+    if (result.status === 'installing') return { ...result, next: 'Call install_packages again with the same packages to keep waiting. It will not ask for approval again.' };
+    if (result.status === 'failed') return result;
+  }
+  for (const id of t.sandboxes) deps.runtimes.stale.add(id);
+  return { status: 'installed', packages, note: 'Available from the next exec, which starts a fresh sandbox: /tmp is empty and background processes are gone.' };
+}
+/** Asks every time, even with full access, unless all of it is already allowed. */
+async function requestNetwork(deps: ToolDeps, ctx: Context, sources: string[], domains: string[], reason: string): Promise<unknown> {
+  const t = ctx.turn;
+  if (!sources.length && !domains.length) throw new HttpError(400, 'Name at least one source or domain');
+  if (!await deps.runtimes.pushNetwork()) throw new HttpError(503, 'Network access is unavailable: no gateway is configured or reachable');
+  const project = await projectKey(t.chat.workspace, deps.config), all = accessDomains({ sources, domains });
+  const granted = deps.runtimes.network.domains(project);
+  if (!all.every(domain => patternCovered(domain, granted))) {
+    const named = networkSources.filter(source => sources.includes(source.id)).map(source => `${source.name}: ${source.domains.join(', ')}`);
+    await deps.approvals.ask(ctx, { operation: 'request_network', detail: {
+      domains: all, ...(named.length ? { sources: named.join('\n') } : {}), reason,
+      access: 'Download only (GET and HEAD over HTTPS). These domains see the requested URLs.',
+      kept: 'Kept for this project until removed in Settings', project: project === 'scratch' ? 'All scratch chats' : project,
+    } });
+    deps.runtimes.network.add(project, { sources, domains });
+    if (!await deps.runtimes.pushNetwork()) return { status: 'saved', domains: all, note: 'Approved and saved, but the gateway did not answer. It applies once the gateway is reachable.' };
+  }
+  if (ctx.worker) deps.workers.progress(t, ctx.worker, 'request_network');
+  return { status: 'allowed', domains: all, note: 'Download only (GET and HEAD over HTTPS). Applies to running sandboxes; retry the command.' };
+}
+/** Tools that act: commands, the sandbox, GitHub, images, files and the chat itself. */
+export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
+  return {
+    show_ui: async (ctx, args) => {
+      const t = ctx.turn;
+      let json: string, update = false;
+      try {
+        let message: unknown;
+        try { message = JSON.parse(args.json); } catch { throw new Error('Send valid JSON'); }
+        const target = updateTarget(message);
+        if (target === undefined) parseSurface(args.json);
+        else {
+          const shown = deps.store.latestSurface(t.chat.id, target);
+          if (!shown) throw new Error(`No surface ${target} is shown in this chat. Send createSurface first`);
+          message = JSON.parse(updateSurface(shown, message)); update = true;
+        }
+        json = JSON.stringify(message);
+      } catch (error) { throw new HttpError(400, (error as Error).message); }
+      deps.log.emit(t, { type: 'text', role: 'orchestrator', text: `\n\n${surfaceFence(json, update)}\n\n` });
+      return update ? { updated: true } : { displayed: true };
+    },
+    publish_artifact: async (ctx, args) => {
+      const t = ctx.turn;
+      const artifact = await new Artifacts(deps.store).publish(t.chat.id, args.path, ctx.uid);
+      deps.log.emit(t, { type: 'artifact', artifact, ...(ctx.worker ? { workerId: ctx.worker.snapshot.id } : {}) });
+      return { ...artifact, download: `/artifacts/${artifact.id}` };
+    },
+    wait_github_run: async (ctx, args) => await waitForRun(deps, ctx, args as z.output<typeof waitRunSchema>),
+    github: async (ctx, args) => {
+      const t = ctx.turn;
+      const { writes } = checkGithubArgs(args.args);
+      await deps.approvals.toolPermission(ctx, 'github', { command: ['gh', ...args.args].join(' '), ...(args.repo ? { repo: args.repo } : {}), ...(args.input === undefined ? {} : { input: args.input }) }, writes);
+      if (writes) deps.log.markEffect(ctx, 'github');
+      let completed = false;
+      const alive = deps.workers.keepAlive(ctx);
+      try {
+        const result = await deps.host.github.run(githubSchema.parse(args), ctx.signal);
+        completed = result.exitCode === 0 && !result.timedOut;
+        return result;
+      } finally {
+        alive();
+        if (writes) deps.log.markEffect(ctx, undefined, !completed);
+        if (ctx.worker) deps.workers.progress(t, ctx.worker, 'github');
+      }
+    },
+    set_github_secret: async (ctx, args) => {
+      const t = ctx.turn, { repo, name, file, random_length: length, environment } = args as z.output<typeof secretSchema>;
+      const value = file === undefined ? randomSecret(length!) : await readSecretFile(t.chat.workspace, file);
+      // The approval and everything kept about the call name the file, never what is in it.
+      await deps.approvals.toolPermission(ctx, 'set_github_secret', { repo, secret: name, ...(environment === undefined ? {} : { environment }),
+        source: file === undefined ? `Random value, ${length} characters` : basename(file) }, true);
+      deps.log.markEffect(ctx, 'set_github_secret');
+      let completed = false;
+      const alive = deps.workers.keepAlive(ctx);
+      try {
+        await deps.host.github.setSecret({ repo, name, environment }, value, ctx.signal);
+        completed = true;
+        return { set: true, repo, name, ...(environment === undefined ? {} : { environment }) };
+      } finally {
+        alive(); value.fill(0);
+        deps.log.markEffect(ctx, undefined, !completed);
+        if (ctx.worker) deps.workers.progress(t, ctx.worker, 'set_github_secret');
+      }
+    },
+    github_git: async (ctx, args) => {
+      const t = ctx.turn;
+      await deps.approvals.toolPermission(ctx, `git ${args.action}`, { repo: args.repo, directory: args.directory, ...(args.branch ? { branch: args.branch } : {}), ...(args.force ? { force: true } : {}) }, true);
+      const runtimeId = await deps.runtimes.open(ctx);
+      deps.log.markEffect(ctx, `git ${args.action}`);
+      let completed = false;
+      try {
+        const result = await deps.host.github.git(githubGitSchema.parse(args), t.chat.workspace, async (command, timeout) => {
+          const output = await deps.runtimes.exec(ctx, runtimeId, command, args.timeout_ms);
+          if (output.timedOut) await deps.runtimes.discard(t, runtimeId);
+          return output;
+        }, ctx.signal);
+        completed = true;
+        return result;
+      } finally {
+        deps.log.markEffect(ctx, undefined, !completed);
+        if (ctx.worker) deps.workers.progress(t, ctx.worker, 'github_git');
+      }
+    },
+    generate_image: async (ctx, args) => await deps.images.generate(ctx, args as z.output<typeof toolSchemas.generate_image>),
+    install_packages: async (ctx, args) => await installPackages(deps, ctx, [...new Set<string>(args.packages)], args.reason),
+    request_network: async (ctx, args) => await requestNetwork(deps, ctx, [...new Set<string>(args.sources ?? [])], [...new Set<string>(args.domains ?? [])], args.reason),
+    exec: async (ctx, args) => {
+      const t = ctx.turn;
+    await deps.approvals.toolPermission(ctx, 'exec', { command: args.command }, true);
+    const runtimeId = await deps.runtimes.open(ctx);
+    const command = args.command;
+    deps.log.markEffect(ctx, 'exec');
+    let result: Awaited<ReturnType<Sandbox['exec']>>;
+    const alive = deps.workers.keepAlive(ctx);
+    try {
+      result = await deps.runtimes.exec(ctx, runtimeId, command, args.timeout_ms);
+    } catch (error) {
+      deps.log.markEffect(ctx, undefined, true);
+      throw error;
+    } finally { alive(); }
+    deps.log.markEffect(ctx, undefined, result.exitCode !== 0 || result.timedOut || ctx.signal.aborted);
+    if (result.timedOut) await deps.runtimes.discard(t, runtimeId);
+    // A silent exit 1 is how grep, diff and test answer "no".
+    const answeredNo = result.exitCode === 1 && !result.timedOut && !result.stderr.trim();
+    const failed = (result.exitCode !== 0 || result.timedOut) && !answeredNo;
+    if (failed) {
+      const signature = `exec:${result.timedOut ? 'timeout' : result.stderr.replace(/(?:\/[\w.:-]+)+|\b\d+\b/g, '*').trim().slice(0, 500) || `exit:${result.exitCode}`}`;
+      const count = (ctx.failures.get(signature) ?? 0) + 1; ctx.failures.set(signature, count);
+      if (count > 1) t.retries++;
+      if (ctx.worker) ctx.worker.snapshot.failures++;
+      if (count >= 3 && !ctx.worker && count < orchestratorFailureLimit) {
+        return { ...result, notice: `This is failure ${count} in a row with the same problem. Change approach or explain the blocker to the user; the chat stops at ${orchestratorFailureLimit}.` };
+      }
+      if (count >= 3) {
+        deps.log.emit(t, { type: ctx.worker ? 'worker_alert' : 'execution_alert', ...(ctx.worker ? { workerId: ctx.worker.snapshot.id } : {}), kind: 'repeated_failure', failures: count });
+        if (ctx.worker) { ctx.worker.snapshot.status = 'escalated:blocked'; ctx.worker.snapshot.summary = 'Same execution problem failed three times'; ctx.worker.controller.abort(new Error('Same execution problem failed three times')); }
+        else { t.status = 'error'; t.controller.abort(new Error(`The same command problem happened ${count} times in a row, so this turn was stopped`)); }
+      }
+    } else for (const key of ctx.failures.keys()) if (key.startsWith('exec:')) ctx.failures.delete(key);
+    if (ctx.worker) deps.workers.progress(t, ctx.worker, 'exec');
+    return result;
+    },
+  };
+}

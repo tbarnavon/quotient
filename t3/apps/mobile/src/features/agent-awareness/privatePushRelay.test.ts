@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { makePushRelay, pushRoute, RelayDeviceGone } from "./privatePushRelay";
 
 const url = "https://relay.example";

@@ -16,7 +16,7 @@ type NumberSpec = {
 
 /** Ranges mirror QuotientSettingsValues; durations are stored in milliseconds. */
 export const QUOTIENT_NUMBER_FIELDS = {
-  approval_timeout_ms: { kind: "duration", min: 1000, max: 600_000 },
+  approval_timeout_ms: { kind: "duration", min: 1000, max: 3_600_000 },
   max_workers: { kind: "integer", min: 1, max: 10 },
   worker_idle_timeout_ms: { kind: "duration", min: 1000, max: 3_600_000 },
   max_messages: { kind: "integer", min: 1, max: 100 },

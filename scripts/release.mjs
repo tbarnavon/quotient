@@ -4,6 +4,8 @@
 //   Preview: every successful build of the default branch, published as a prerelease. Its version uses the
 //            "nightly" identifier because the desktop updater already knows that channel by this name.
 // Usage: release.mjs version | android <apk> <output> | signer | outdated     (tags, manifests or releases are read from stdin)
+//        release.mjs mac <run id>                                             (waits for a Preview's Mac builds)
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -12,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 const stable = /^v(\d+)\.(\d+)\.(\d+)$/;
 const preview = /^v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/;
 const kept = 10;
+const macBuilds = ['mac-arm64', 'mac-x64'];
 
 function compare(left, right) {
   for (let index = 0; index < 3; index += 1) if (left[index] !== right[index]) return left[index] - right[index];
@@ -61,7 +64,55 @@ export function checkSigner(published, signer) {
     + 'Phones would refuse it. Set the QUOTIENT_ANDROID_KEYSTORE secrets to the original key (docs/18-releases.md).');
 }
 
-function main([command, ...args]) {
+/**
+ * A Preview builds its Macs in a workflow run of their own, because GitHub often has no Mac free and marks a run
+ * as failed when one of its jobs never gets a runner. This waits for that run and names what it built. It cancels
+ * a queued build before GitHub gives up on it (15 minutes), which leaves that run cancelled rather than failed.
+ *
+ * @param {{ read: () => { status: string, jobs: { name: string, status: string, conclusion: string | null, created_at: string }[] }, cancel: () => void, sleep: (ms: number) => Promise<unknown>, now?: () => number, queueMinutes?: number, totalMinutes?: number }} input
+ */
+export async function waitForMac({ read, cancel, sleep, now = Date.now, queueMinutes = 14, totalMinutes = 75 }) {
+  const started = now();
+  let jobs = [];
+  for (;;) {
+    let run;
+    // A request that fails is tried again; the time limit below still ends the wait.
+    try { run = read(); jobs = run.jobs; } catch (error) { console.log(error.message); }
+    if (run?.status === 'completed') break;
+    const starved = jobs.some(job => macBuilds.includes(job.name) && job.status !== 'in_progress' && job.status !== 'completed'
+      && now() - Date.parse(job.created_at) >= queueMinutes * 60_000);
+    if (starved || now() - started >= totalMinutes * 60_000) {
+      try { cancel(); } catch (error) { console.log(error.message); }
+      break;
+    }
+    await sleep(30_000);
+  }
+  const built = macBuilds.filter(name => jobs.some(job => job.name === name && job.conclusion === 'success'));
+  return { built, missing: macBuilds.filter(name => !built.includes(name)) };
+}
+
+function gh(...args) {
+  const result = spawnSync('gh', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`gh ${args.join(' ')} failed: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+async function mac(runId) {
+  const env = process.env;
+  const url = `repos/${env.GITHUB_REPOSITORY}/actions/runs/${runId}`;
+  const { built, missing } = await waitForMac({
+    read: () => ({ status: JSON.parse(gh('api', url)).status, jobs: JSON.parse(gh('api', `${url}/jobs?per_page=100`)).jobs }),
+    cancel: () => gh('api', '--method', 'POST', `${url}/cancel`),
+    sleep: milliseconds => new Promise(done => setTimeout(done, milliseconds)),
+  });
+  console.log(`Built: ${built.join(', ') || 'none'}. Missing: ${missing.join(', ') || 'none'}.`);
+  // The app's update feed covers both Macs, so a Preview takes both or neither.
+  const lines = `missing=${missing.join(' and ')}\nrun=${missing.length ? '' : runId}\n`;
+  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, lines);
+}
+
+async function main([command, ...args]) {
   const env = process.env;
   if (command === 'version') {
     const packageVersion = JSON.parse(readFileSync(new URL('../t3/apps/desktop/package.json', import.meta.url), 'utf8')).version;
@@ -79,7 +130,9 @@ function main([command, ...args]) {
     checkSigner(JSON.parse(readFileSync(0, 'utf8')), env.ANDROID_SIGNER ?? '');
   } else if (command === 'outdated') {
     process.stdout.write(outdatedPreviews(JSON.parse(readFileSync(0, 'utf8'))).map(tag => `${tag}\n`).join(''));
-  } else throw new Error('Usage: release.mjs version | android <apk> <output> | signer | outdated');
+  } else if (command === 'mac' && /^\d+$/.test(args[0] ?? '')) {
+    await mac(args[0]);
+  } else throw new Error('Usage: release.mjs version | android <apk> <output> | signer | outdated | mac <run id>');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));

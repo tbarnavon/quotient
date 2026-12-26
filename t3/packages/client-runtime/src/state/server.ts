@@ -1500,10 +1500,23 @@ export function createServerEnvironmentAtoms<R, E>(
     // Agents' approved requests add to it at any time.
     staleTimeMs: 0,
   });
+  const quotientBackup = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:quotient-backup",
+    tag: WS_METHODS.serverGetQuotientBackup,
+    // A backup under way or a computer coming back changes it.
+    staleTimeMs: 0,
+    refreshIntervalMs: 10_000,
+  });
   const quotientMemory = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:quotient-memory",
     tag: WS_METHODS.serverGetQuotientMemory,
     // The orchestrator adds notes at any time.
+    staleTimeMs: 0,
+  });
+  const quotientChatUsage = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:quotient-chat-usage",
+    tag: WS_METHODS.serverGetQuotientChatUsage,
+    // Read as it is shown, and again by the view when a turn ends.
     staleTimeMs: 0,
   });
   const quotientUsageData = createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -1982,6 +1995,21 @@ export function createServerEnvironmentAtoms<R, E>(
           ),
         ),
     }),
+    quotientBackup,
+    updateQuotientBackup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-quotient-backup",
+      tag: WS_METHODS.serverUpdateQuotientBackup,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.instanceId]),
+      },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(
+            quotientBackup({ environmentId, input: { instanceId: input.instanceId } }),
+          ),
+        ),
+    }),
     quotientMemory,
     updateQuotientMemory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:update-quotient-memory",
@@ -1997,6 +2025,7 @@ export function createServerEnvironmentAtoms<R, E>(
           ),
         ),
     }),
+    quotientChatUsage,
     quotientUsageData,
     updateQuotientUsageData: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:update-quotient-usage-data",

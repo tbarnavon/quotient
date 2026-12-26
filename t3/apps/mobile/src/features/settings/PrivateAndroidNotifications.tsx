@@ -40,42 +40,43 @@ function EnvironmentPushRow(props: { readonly id: EnvironmentId; readonly label:
     };
   }, [props.id, connected, canOperate, canRead]);
 
+  const apply = async (enabled: boolean) => {
+    if (enabled) {
+      const result = await enablePrivateAndroidPush(props.id, gt`Quotient run alerts`);
+      if (result === "permission-denied") {
+        Dialog.alert(
+          gt`Allow notifications`,
+          gt`Allow Quotient notifications in Android Settings.`,
+          [
+            { text: gt`Cancel`, style: "cancel" },
+            {
+              text: gt`Open Settings`,
+              onPress: () => {
+                void Linking.openSettings();
+              },
+            },
+          ],
+        );
+        return;
+      }
+      if (result !== "enabled") throw new Error("Android push registration failed");
+      setStatus({ available: true, enabled: true });
+    } else {
+      const result = await registerPrivateAndroidPush(props.id, { action: "disable" });
+      if (!result) throw new Error("Android push unregistration failed");
+      setStatus(result);
+    }
+  };
   const change = async (enabled: boolean) => {
     setSaving(true);
-    try {
-      if (enabled) {
-        const result = await enablePrivateAndroidPush(props.id, gt`Quotient run alerts`);
-        if (result === "permission-denied") {
-          Dialog.alert(
-            gt`Allow notifications`,
-            gt`Allow Quotient notifications in Android Settings.`,
-            [
-              { text: gt`Cancel`, style: "cancel" },
-              {
-                text: gt`Open Settings`,
-                onPress: () => {
-                  void Linking.openSettings();
-                },
-              },
-            ],
-          );
-          return;
-        }
-        if (result !== "enabled") throw new Error("Android push registration failed");
-        setStatus({ available: true, enabled: true });
-      } else {
-        const result = await registerPrivateAndroidPush(props.id, { action: "disable" });
-        if (!result) throw new Error("Android push unregistration failed");
-        setStatus(result);
-      }
-    } catch {
-      Dialog.alert(
-        gt`Could not update notifications`,
-        gt`Reconnect to the environment and try again.`,
-      );
-    } finally {
-      setSaving(false);
-    }
+    await apply(enabled)
+      .catch(() => {
+        Dialog.alert(
+          gt`Could not update notifications`,
+          gt`Reconnect to the environment and try again.`,
+        );
+      })
+      .finally(() => setSaving(false));
   };
 
   if (!connected || !canOperate || !canRead || status?.available === false) {

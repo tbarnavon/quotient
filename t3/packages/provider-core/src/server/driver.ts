@@ -21,12 +21,15 @@ import type {
   PromptingView,
   QuotientGitHubAction,
   QuotientGitHubView,
+  QuotientBackupChange,
+  QuotientBackupView,
   QuotientEnvironmentsChange,
   QuotientEnvironmentsView,
   QuotientNetworkChange,
   QuotientNetworkView,
   QuotientMemoryChange,
   QuotientMemoryView,
+  QuotientChatUsage,
   QuotientUsageDataChange,
   QuotientUsageDataView,
   QuotientSettingsChange,
@@ -66,6 +69,12 @@ export type ProviderWorkspaceSnapshot = ServerProvider &
     /** The directory's catalog could not be read, so keep the models found before. */
     readonly workspaceModelsPending?: boolean;
   };
+
+/** The entries that exist, with those that disappeared, or those the settings file named at startup. */
+export type QuotientClaudeEntries = { readonly instances: ReadonlyArray<string> } & (
+  | { readonly removed: ReadonlyArray<string> }
+  | { readonly named: ReadonlyArray<string> }
+);
 
 export interface ProviderInstance {
   readonly instanceId: ProviderInstanceId;
@@ -122,6 +131,14 @@ export interface ProviderInstance {
   readonly updateQuotientNetwork?: (
     change: QuotientNetworkChange,
   ) => Effect.Effect<QuotientNetworkView, QuotientSettingsError>;
+  readonly readQuotientBackup?: () => Effect.Effect<QuotientBackupView, QuotientSettingsError>;
+  readonly updateQuotientBackup?: (
+    change: QuotientBackupChange,
+  ) => Effect.Effect<QuotientBackupView, QuotientSettingsError>;
+  /** Tells the core about deleted Claude entries, so it can remove their logins. */
+  readonly reportQuotientClaudeEntries?: (
+    list: QuotientClaudeEntries,
+  ) => Effect.Effect<void, QuotientSettingsError>;
   readonly readQuotientEnvironments?: () => Effect.Effect<
     QuotientEnvironmentsView,
     QuotientSettingsError
@@ -130,6 +147,10 @@ export interface ProviderInstance {
     change: QuotientEnvironmentsChange,
   ) => Effect.Effect<QuotientEnvironmentsView, QuotientSettingsError>;
   readonly readQuotientMemory?: () => Effect.Effect<QuotientMemoryView, QuotientSettingsError>;
+  /** Null when the core has no figures for the chat. */
+  readonly readQuotientChatUsage?: (
+    chatId: string,
+  ) => Effect.Effect<QuotientChatUsage | null, QuotientSettingsError>;
   readonly readQuotientUsageData?: () => Effect.Effect<QuotientUsageDataView, QuotientSettingsError>;
   readonly updateQuotientMemory?: (
     change: QuotientMemoryChange,

@@ -33,7 +33,7 @@ The cheat sheet shows the pass rate among graded samples, mean elapsed time and 
 
 For routing calibration, Quotient records each role's own budget tokens, including cache reads at a tenth. A model's cost per solved case is the sum of its measured attempt costs, including failed attempts, divided by its successful attempts for that case. The calibration requires at least two models with at least three shared cases solved with fully measured usage. On those shared cases, Quotient multiplies each configured relative cost by the model's mean cost per solved case divided by the compared models' mean. When there is more than one eligible comparison, routing uses the one with the most shared cases, then the most models. Older rows lack role-specific budget measurements and stay unmeasured for calibration.
 
-Explicit costs in the configured model list take precedence. Quotient snapshots evaluation factors when a chat first uses the routing catalog, and the evaluation fingerprint continues to use the configured catalog. Ordinary chat averages remain task evidence. Both configured and measured costs are provisional. No pilot has been run, so every model keeps its estimate until qualifying evaluations are recorded.
+Explicit costs in the configured model list take precedence. Quotient snapshots evaluation factors when a chat first uses the routing catalog, and the evaluation fingerprint continues to use the configured catalog. Ordinary chat averages remain task evidence. Both configured and measured costs are provisional. No pilot has been run, so no model has an evaluated cost yet. Without one, finished tasks may refine the estimate ([05-routing.md](05-routing.md#measured-costs-from-finished-tasks)).
 
 ---
 

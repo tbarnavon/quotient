@@ -5,6 +5,7 @@ import {
   SettingsSecretValue,
   TrimmedString,
 } from "@t3tools/contracts";
+import { ClaudeSettings } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
@@ -71,18 +72,21 @@ describe("ProviderSettingsForm helpers", () => {
     ]);
   });
 
-  it("preserves unknown config keys while omitting empty configurable fields", () => {
-    const opencode = providerClients.get(ProviderDriverKind.make("opencode"));
-    expect(opencode).toBeDefined();
+  // Quotient ships one provider in `providerClients`, so these use a shared settings schema.
+  const claude = {
+    driverKind: ProviderDriverKind.make("claudeAgent"),
+    settingsSchema: ClaudeSettings,
+  };
 
-    const serverUrl = deriveProviderSettingsFields(opencode!).find(
-      (field) => field.key === "serverUrl",
+  it("preserves unknown config keys while omitting empty configurable fields", () => {
+    const binaryPath = deriveProviderSettingsFields(claude).find(
+      (field) => field.key === "binaryPath",
     );
-    expect(serverUrl).toBeDefined();
+    expect(binaryPath).toBeDefined();
 
     const next = nextProviderConfigWithFieldValue(
-      { forkOwned: 1, serverUrl: "http://127.0.0.1:4096" },
-      serverUrl!,
+      { forkOwned: 1, binaryPath: "/usr/local/bin/claude" },
+      binaryPath!,
       "",
     );
 
@@ -90,9 +94,7 @@ describe("ProviderSettingsForm helpers", () => {
   });
 
   it("does not store a text value its field's schema rejects", () => {
-    const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
-    expect(claude).toBeDefined();
-    const autoCompactWindow = deriveProviderSettingsFields(claude!).find(
+    const autoCompactWindow = deriveProviderSettingsFields(claude).find(
       (field) => field.key === "autoCompactWindow",
     );
     expect(autoCompactWindow).toBeDefined();

@@ -235,8 +235,8 @@ describe("scoreThreadSearch", () => {
       ])[0],
     ).toBe("T3 Connect Tunnel Lifecycle Review");
     expect(
-      rankTitles("t3code", [
-        thread("Fix sidebar lag", { ...busy, projectTitle: "t3code", branch: "t3code/sidebar" }),
+      rankTitles("quotient", [
+        thread("Fix sidebar lag", { ...busy, projectTitle: "quotient", branch: "quotient/sidebar" }),
         thread("Quotient vs Gemini Token Volume", { projectTitle: "slophouse" }),
       ])[0],
     ).toBe("Quotient vs Gemini Token Volume");

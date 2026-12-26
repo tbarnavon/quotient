@@ -7,6 +7,7 @@ import {
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as ProviderClients from "./providerClients.ts";
 
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
@@ -101,8 +102,14 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     ).toEqual([{ name: "compact" }]);
   });
 
-  it("prefers a matching native Antigravity command and keeps the skill as a fallback", () => {
-    const driver = ProviderDriverKind.make("antigravity");
+  it("prefers a matching native command when the provider gives it precedence", () => {
+    const driver = ProviderDriverKind.make("quotient");
+    const client = ProviderClients.getProviderClient(driver);
+    if (client === undefined) throw new Error("Missing provider fixture");
+    using lookup = vi.spyOn(ProviderClients, "getProviderClient").mockReturnValue({
+      ...client,
+      nativeCommandsShadowSkills: true,
+    });
     const skill = { name: "review", path: "/review/SKILL.md", enabled: true };
     const command = { name: "Review" };
     const skillItem = { type: "skill", skill };

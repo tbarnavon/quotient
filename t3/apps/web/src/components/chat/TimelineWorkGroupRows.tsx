@@ -1,7 +1,8 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { type ToolActivityIcon } from "@t3tools/contracts";
+import { type EnvironmentId, type ToolActivityIcon } from "@t3tools/contracts";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
@@ -14,7 +15,17 @@ import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
+import { deriveQuietThinkingMs } from "@t3tools/shared/orchestrationTiming";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
@@ -499,6 +510,26 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
   );
 }
 
+/** "Thinking for 2m" once nothing has arrived for a while. Ticks on this device only. */
+export function useThinkingFor(
+  since: string | null,
+  environmentId: EnvironmentId | null,
+): string | null {
+  const gt = useGT();
+  const m = useMessages();
+  const seconds = useSyncExternalStore(secondTick.subscribe, () => {
+    const now = secondTick.getSnapshot();
+    const quietMs = deriveQuietThinkingMs(
+      since,
+      environmentId === null ? now : toServerClock(environmentId, now),
+    );
+    return quietMs === null ? null : Math.floor(quietMs / 1000);
+  });
+  return seconds === null
+    ? null
+    : gt`Thinking for ${{ duration: formatDuration(seconds * 1000, m) }}`;
+}
+
 export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -510,15 +541,20 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
-  if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
+  const thinkingFor = useThinkingFor(
+    live ? (row.quietSince ?? null) : null,
+    ctx.activeThreadEnvironmentId ?? null,
+  );
+  if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   const activity = (
     <LiveActivityRow
       label={
         (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
         row.label ??
         liveAnswerPreview ??
+        thinkingFor ??
         gt`Thinking`
       }
       iconName="brain"

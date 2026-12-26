@@ -3245,6 +3245,7 @@
   "3625049ca3119da9": "Skills",
   "f7ac5250636f5042": "Mentions",
   "1dababaacd5f2de7": "Les pull requests ne sont pas disponibles pour ce projet.",
+  "67e8ccdf8eebb2b2": ["Réflexion depuis ", ["duration"]],
   "0da821c9ea7d44c7": "Aucune pull request correspondante.",
   "134dda79db45a126": "Copier l’ID",
   "3511278d5dd9baa7": "en avance",
@@ -10079,7 +10080,7 @@
   "398d542a78877bd4": "Commenter la citation",
   "cf063d4a1ffd5c6e": "Avec ce commentaire, le message est trop long pour être envoyé. Raccourcissez-le pour enregistrer et fermer.",
   "359a378d204fef31": "Dev",
-  "5d4dcc8a1fbee6bf": "Preview",
+  "5d4dcc8a1fbee6bf": "Aperçu",
   "72204cfcf2944f48": "Surface de contrôle mobile pour vos environnements de développement actifs",
   "fef8fba3d31d6e90": ["Relancer l’envoi de ", ["name"]],
   "c487d01b5d9e8bf4": ["Envoi de ", ["name"], ", ", ["percent"], " %"],
@@ -12046,6 +12047,10 @@
   "bb5a5ea74c0d66a4": "Fast et Ultrafast ne sont pas disponibles avec cette connexion ChatGPT. Utilisez une connexion Codex CLI existante pour les options de vitesse prises en charge par votre compte.",
   "5c0eb4217bb673bd": "Forfait ChatGPT utilisé",
   "6df4c22a9ae17336": "Gérer l’utilisation",
+  "256c13ce072cd267": "Cette discussion",
+  "2b92dd9175591ebf": ["environ ", ["percent"], " (estimation)"],
+  "736950e8383e4ea1": "Cette discussion devient coûteuse. Une nouvelle coûte moins cher.",
+  "f414a262d92484df": "Repartir de zéro",
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
   "9230d94c079eb365": [
     "Approbation de ",
@@ -14065,10 +14070,10 @@
   "93902ae6b146be33": "Environnements associés",
   "03b258877e4bdd75": "Recevez des alertes pour les approbations, les exécutions terminées, les réinitialisations de quota exigeant une reprise manuelle et les quotas atteignant 80 % ou 95 %.",
   "0371f34bf8cfe72e": "Associez un environnement pour recevoir des alertes",
-  "72c46764bce53f94": ["Update Quotient on ", ["environment"]],
+  "72c46764bce53f94": ["Mettez à jour Quotient sur ", ["environment"]],
   "b026180ba818b14c": [
     ["environment"],
-    " runs a version of Quotient that can't open its localhost pages on this device. Update it there, then try again."
+    " exécute une version de Quotient qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez."
   ],
   "742626c74fd34223": "Chargement de la fiche…",
   "7ee4a016c6dc77c3": "La recherche automatique sur les modèles est activée.",
@@ -14146,41 +14151,41 @@
   "532bb23ab2ea41be": "Non proposé",
   "70c368b2c7ac216a": [
     ["device"],
-    " connected through ",
+    " s’est connecté via ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in Quotient on that computer."
+    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de Quotient sur cet ordinateur."
   ],
   "402004bca2037812": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
+        "one": [["count"], " appareil s’est connecté"],
+        "other": [["count"], " appareils se sont connectés"]
       }
     ],
-    " connected through ",
+    " via ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in Quotient on that computer."
+    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de Quotient sur cet ordinateur."
   ],
   "d72eeba635226bf5": [
     ["device"],
-    " connected through ",
+    " s’est connecté via ",
     ["product"],
-    ". If this was not you, remove it in Settings → Access in Quotient on each computer."
+    ". Si ce n’était pas vous, supprimez-le dans Paramètres → Accès de Quotient sur chaque ordinateur."
   ],
   "14719a26dd19f835": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " device"],
-        "other": [["count"], " devices"]
+        "one": [["count"], " appareil s’est connecté"],
+        "other": [["count"], " appareils se sont connectés"]
       }
     ],
-    " connected through ",
+    " via ",
     ["product"],
-    ". If this was not you, remove them in Settings → Access in Quotient on each computer."
+    ". Si ce n’était pas vous, supprimez-les dans Paramètres → Accès de Quotient sur chaque ordinateur."
   ],
   "e13121c85b52f04a": "Projet inconnu",
   "6483993ec3034562": ["pour ", ["name"], " uniquement"],
@@ -14229,21 +14234,22 @@
   "4a251cb25f5b6467": ["Afficher les éléments retirés (", ["count"], ")"],
   "38cff4f1fa314e4a": "Restaurer",
   "fb9a6ffc5b990323": [
+    "Il reste ",
     ["free"],
-    " left where Quotient keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " là où Quotient conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
   ],
-  "b71cc3bf5596ad7e": "macOS can include local agents and their tools in Quotient’s memory total.",
+  "b71cc3bf5596ad7e": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Quotient.",
   "ead1e13e378ee934": [
-    "Local agents and their tools use about ",
+    "Les agents locaux et leurs outils utilisent environ ",
     ["usage"],
-    ". macOS can include this in Quotient’s memory total."
+    ". macOS peut inclure cette mémoire dans le total de Quotient."
   ],
-  "6b1e1ad82f6b5ddc": "Update the environment's Quotient server to browse issues.",
+  "6b1e1ad82f6b5ddc": "Mettez à jour le serveur Quotient de l’environnement pour parcourir les tickets.",
   "9af41779502534ed": "Texte",
   "bb628d54f9b0aafd": [
-    "When the app connects to a computer through ",
+    "Quand l’app se connecte à un ordinateur via ",
     ["product"],
-    ", it sends the Quotient team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+    ", elle envoie à l’équipe Quotient la durée de chaque étape, le type d’erreur, un identifiant de cette session de l’app et la version de l’app. Les traces n’incluent jamais vos fils, prompts ni votre code."
   ],
   "2336aeedb9bb9c14": "Note",
   "1fb527fa3a185328": "Ajouter une note pour l’orchestrateur",
@@ -14270,9 +14276,9 @@
   "080ff64be4afcaa7": "Aucune évaluation pour l’instant.",
   "3f0c16a04255717e": "Résultats des évaluations",
   "8834627e36b84fa3": ["Résultats sur les ", ["days"], " derniers jours"],
-  "fa86f29ee41fae18": "Helps the Quotient team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Quotient > Diagnostics.",
-  "2f1fbe5e223ab62d": "Agents also report Quotient problems they hit on their own.",
-  "df0b1926f0b24578": "Add provider",
+  "fa86f29ee41fae18": "Aide l’équipe Quotient à résoudre les problèmes de connexion. Les traces contiennent des durées, des types d’erreur, un identifiant de cette session de l’app et la version de l’app, jamais vos fils, prompts ni votre code. Modifiable dans Réglages > À propos de Quotient > Diagnostic.",
+  "2f1fbe5e223ab62d": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans Quotient.",
+  "df0b1926f0b24578": "Ajouter un fournisseur",
   "7471dec1deaa688e": "Retirer un fournisseur",
   "65b2bd09ed92bcab": ["Retirer ", ["provider"], " ?"],
   "fb7956463810a673": [
@@ -14284,7 +14290,7 @@
   "ba30007427030d21": "Aucun",
   "b7dcaceff5f6213c": "Prend le relais quand le modèle de l’orchestrateur ne peut pas s’exécuter. S’applique dès votre prochain message.",
   "084169b42ea09116": "Le modèle qui planifie le travail et le délègue. S’applique dès votre prochain message.",
-  "12407e47c9826003": ["Turn off ", ["server"], " for agents in Quotient"],
+  "12407e47c9826003": ["Désactiver ", ["server"], " pour les agents dans Quotient"],
   "8b55896cd9047cf2": "Gratuit",
   "360f6845a5a9eee1": "Point fort",
   "6e438ef59441f304": "Point faible",
@@ -14313,78 +14319,86 @@
   "d71bc0e87e7d0fe3": "Écrire un guide",
   "297f415036fbc412": "Historique",
   "63bca945aaf88c61": "Résultats",
-  "0ab15e5c6e719595": [["organization"], " manages Quotient updates."],
+  "0ab15e5c6e719595": [["organization"], " gère les mises à jour de Quotient."],
   "385c74598c34ccf2": [
     ["organization"],
-    " manages Quotient updates. Only stable releases can be installed."
+    " gère les mises à jour de Quotient. Seules les versions stables peuvent être installées."
   ],
   "7af3f224584fd5f6": [
-    "Prepare context while the agent works with ",
+    "Prépare le contexte pendant que l’agent travaille avec ",
     ["providers"],
-    ". For ",
+    ". Pour ",
     ["openCode"],
-    ", changes apply the next time Quotient starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+    ", les changements prennent effet au prochain démarrage du serveur par Quotient. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
-  "7ead5d3edd290d06": "Give Quotient Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "7ead5d3edd290d06": "Accordez à Quotient l’accès complet au disque dans Réglages Système → Confidentialité et sécurité, puis réessayez.",
   "7ae41b5fbd803f71": "Fiche des modèles",
   "5d70951c139b886d": [
-    "This client requires a newer server. Update Quotient on ",
+    "Ce client nécessite un serveur plus récent. Mettez à jour Quotient sur ",
     ["host"],
-    " to connect."
+    " pour vous connecter."
   ],
-  "837933a154544e05": [["host"], " runs an older Quotient"],
-  "d7d4dc88c2caa4b0": ["Tunnel works, but Quotient on ", ["host"], " did not answer"],
-  "dd06ddf9da8d1d97": ["Quotient on ", ["host"], " sent an unexpected answer"],
-  "1b2d11876d06d18b": "Connect this device to the internet. Quotient reconnects on its own.",
-  "89f730b3c0d7fa33": "Wait a moment. Quotient retries on its own.",
-  "1f1883b32b092b9f": "If it keeps waiting, reload or restart Quotient on this device.",
-  "a43a3162b1bc623d": ["Update Quotient on ", ["host"], "."],
-  "ceb42140a73e49e5": "Wait a minute. Quotient retries on its own.",
-  "8e02ece8d3e0d04e": "Wait a few minutes. Quotient retries on its own.",
-  "85bc5918f37fb7bf": ["Make sure ", ["host"], " is awake and Quotient is running on it."],
-  "37c3827c49942f57": ["Open or restart Quotient on ", ["host"], "."],
-  "f62d39a2a78b3055": "Restart Quotient on this device.",
-  "a8835972cedd6868": ["Make sure Quotient is running on ", ["host"], "."],
-  "321f075d0a3d7912": ["Quotient on ", ["host"]],
+  "837933a154544e05": [["host"], " utilise une ancienne version de Quotient"],
+  "d7d4dc88c2caa4b0": ["Le tunnel fonctionne, mais Quotient sur ", ["host"], " n’a pas répondu"],
+  "dd06ddf9da8d1d97": ["Quotient sur ", ["host"], " a envoyé une réponse inattendue"],
+  "1b2d11876d06d18b": "Connectez cet appareil à Internet. Quotient se reconnecte tout seul.",
+  "89f730b3c0d7fa33": "Patientez un instant. Quotient réessaie tout seul.",
+  "1f1883b32b092b9f": "Si l’attente se prolonge, rechargez ou redémarrez Quotient sur cet appareil.",
+  "a43a3162b1bc623d": ["Mettez à jour Quotient sur ", ["host"], "."],
+  "ceb42140a73e49e5": "Patientez une minute. Quotient réessaie tout seul.",
+  "8e02ece8d3e0d04e": "Patientez quelques minutes. Quotient réessaie tout seul.",
+  "85bc5918f37fb7bf": ["Vérifiez que ", ["host"], " est allumé et que Quotient y est lancé."],
+  "37c3827c49942f57": ["Ouvrez ou redémarrez Quotient sur ", ["host"], "."],
+  "f62d39a2a78b3055": "Redémarrez Quotient sur cet appareil.",
+  "a8835972cedd6868": ["Vérifiez que Quotient est lancé sur ", ["host"], "."],
+  "321f075d0a3d7912": ["Quotient sur ", ["host"]],
   "24f04a418b890764": [
-    "This address now runs a different Quotient install (",
+    "Cette adresse exécute désormais une autre installation de Quotient (",
     ["actual"],
-    ", not ",
+    ", et non ",
     ["expected"],
-    "). Remove this connection and add it again."
+    "). Supprimez cette connexion et ajoutez-la à nouveau."
   ],
-  "faa9bcd28a4a3320": ["Quotient on ", ["host"], " was too busy to answer."],
-  "29b2b170ca95f155": ["Update Quotient on ", ["host"], " manually; it cannot update itself."],
-  "a6ef3bb3a0ac53a5": [["host"], " did not come back on a compatible Quotient version."],
-  "5e403069db563aed": "Offline for a while, so its T3 Connect tunnel was removed. Start Quotient on that computer and update it to the latest version to reconnect.",
-  "13e7d870eab6622a": "Those threads and any archived threads are deleted from Quotient. Provider sessions are kept.",
-  "2ef68bcd793ee7b4": "Any archived threads are deleted from Quotient. Provider sessions are kept.",
-  "f650e69bb554e658": "Quotient tools",
-  "78ed0ae9475ab8a4": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Quotient can't turn these off, so check the request and approve it if it's what you expect.",
-  "aec136df8dc40c54": [
-    "This prompt is longer than ",
-    ["maxLength"],
-    " characters, so Quotient did not open it."
-  ],
-  "00dbb01e7c1cb64f": "This prompt had only hidden characters, so it may be malicious. Quotient did not open it.",
-  "8a87ff5069a2e9dc": "This link names a pull request Quotient cannot read.",
-  "669c9b79ad599fa3": "This link names a repository Quotient cannot read.",
-  "a343a3a16cd54f5c": "Quotient, Threads",
-  "04d0eb82cfbf3968": "Sent by Quotient",
-  "fa0324f83d072b4c": "Quotient reads these from each agent, system-wide. Pick which agents to allow.",
-  "3f203bc976ddca60": "Update Quotient to transcribe on an environment.",
-  "ed5757199fc78856": ["Quotient on ", ["host"], " did not receive this device's sign-in"],
-  "903553097f050d7b": ["Quotient on ", ["host"], " rejected this device's sign-in proof"],
-  "4e7cb9c25cbe6981": ["Quotient on ", ["host"], " did not accept this device"],
-  "12204cd2b368348b": ["Quotient on ", ["host"], " did not answer"],
-  "c1a0080352d5749a": [
-    "Quotient on ",
+  "faa9bcd28a4a3320": ["Quotient sur ", ["host"], " était trop occupé pour répondre."],
+  "29b2b170ca95f155": [
+    "Mettez à jour Quotient sur ",
     ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
+    " manuellement ; il ne peut pas se mettre à jour seul."
   ],
-  "d53cb947184502ef": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Quotient.",
-  "95ae3d7e2c28b6b2": "This is Quotient. Your agent’s response is ready to read aloud.",
-  "caca7271c6a2b0ca": "Update Quotient on this environment to pair directly.",
-  "20c5acaff240dcfb": [["target"], " is not online in Quotient."],
-  "22c1a412c9f422d0": "Start Quotient there, then reconnect to link without a pairing code."
+  "a6ef3bb3a0ac53a5": [["host"], " n’est pas revenu sur une version compatible de Quotient."],
+  "5e403069db563aed": "Hors ligne depuis un moment, son tunnel T3 Connect a donc été supprimé. Lancez Quotient sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
+  "13e7d870eab6622a": "Ces fils et tous les fils archivés sont supprimés de Quotient. Les sessions du fournisseur sont conservées.",
+  "2ef68bcd793ee7b4": "Tous les fils archivés sont supprimés de Quotient. Les sessions du fournisseur sont conservées.",
+  "f650e69bb554e658": "Outils Quotient",
+  "78ed0ae9475ab8a4": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. Quotient ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
+  "aec136df8dc40c54": [
+    "Ce prompt dépasse ",
+    ["maxLength"],
+    " caractères, Quotient ne l’a donc pas ouvert."
+  ],
+  "00dbb01e7c1cb64f": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. Quotient ne l’a pas ouvert.",
+  "8a87ff5069a2e9dc": "Ce lien désigne une pull request que Quotient ne peut pas lire.",
+  "669c9b79ad599fa3": "Ce lien désigne un dépôt que Quotient ne peut pas lire.",
+  "a343a3a16cd54f5c": "Quotient, Conversations",
+  "04d0eb82cfbf3968": "Envoyé par Quotient",
+  "fa0324f83d072b4c": "Quotient lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
+  "3f203bc976ddca60": "Mettez à jour Quotient pour transcrire dans un environnement.",
+  "ed5757199fc78856": ["Quotient sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
+  "903553097f050d7b": [
+    "Quotient sur ",
+    ["host"],
+    " a rejeté la preuve de connexion de cet appareil"
+  ],
+  "4e7cb9c25cbe6981": ["Quotient sur ", ["host"], " n’a pas accepté cet appareil"],
+  "12204cd2b368348b": ["Quotient sur ", ["host"], " n’a pas répondu"],
+  "c1a0080352d5749a": [
+    "Quotient sur ",
+    ["host"],
+    " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
+  ],
+  "d53cb947184502ef": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez Quotient.",
+  "95ae3d7e2c28b6b2": "Voici Quotient. La réponse de votre agent est prête à être lue à voix haute.",
+  "caca7271c6a2b0ca": "Mettez à jour Quotient sur cet environnement pour l’associer directement.",
+  "20c5acaff240dcfb": [["target"], " n’est pas en ligne dans Quotient."],
+  "22c1a412c9f422d0": "Lancez Quotient dessus, puis reconnectez-vous pour associer sans code d’appairage."
 }

@@ -761,8 +761,9 @@ function ThreadRouteContent(
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const approvalId =
-    selectedThread?.id === firstRouteParam(props.route.params?.threadId) &&
-    selectedThread?.environmentId === firstRouteParam(props.route.params?.environmentId)
+    selectedThread !== null &&
+    selectedThread.id === firstRouteParam(props.route.params?.threadId) &&
+    selectedThread.environmentId === firstRouteParam(props.route.params?.environmentId)
       ? firstRouteParam(props.route.params?.approvalId)
       : null;
   const requests = useSelectedThreadRequests(approvalId);

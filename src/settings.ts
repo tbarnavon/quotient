@@ -29,7 +29,7 @@ export const userSettingsSchema = z.object({
     cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict(),
   permissions: z.object({
     default_mode: z.enum(['supervised', 'auto-edits', 'full-access']),
-    approval_timeout_ms: z.number().int().min(1000).max(600000),
+    approval_timeout_ms: z.number().int().min(1000).max(3600000),
   }).strict(),
   runtime: z.object({ idle_timeout_ms: z.number().int().min(1000).max(3600000),
     cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict(),
@@ -55,8 +55,25 @@ export class UserSettingsStore {
   private readonly defaults: UserSettings;
   constructor(private readonly store: Store, private readonly config: Config) {
     this.defaults = settingsOf(config);
+    this.raiseOldApprovalDefault();
     const saved = this.saved();
     if (saved) apply(config, saved);
+  }
+  /**
+   * Saving any setting stored all of them, so installs hold the old 60 s approval default although nobody chose it.
+   * Only exactly that value is raised, and only once, so that 60 s chosen afterwards stays.
+   */
+  private raiseOldApprovalDefault(): void {
+    const marker = 'approval_timeout_default_raised';
+    const read = this.store.db.prepare('SELECT value FROM server_preferences WHERE key=?');
+    if (read.get(marker)) return;
+    const value = read.get(key)?.value;
+    const settings = value === undefined ? undefined : JSON.parse(String(value));
+    if (settings?.permissions?.approval_timeout_ms === 60_000) {
+      settings.permissions.approval_timeout_ms = 600_000;
+      this.store.db.prepare('UPDATE server_preferences SET value=? WHERE key=?').run(JSON.stringify(settings), key);
+    }
+    this.store.db.prepare('INSERT INTO server_preferences(key,value) VALUES(?,?)').run(marker, '1');
   }
   private saved(): UserSettings | undefined {
     const value = this.store.db.prepare('SELECT value FROM server_preferences WHERE key=?').get(key)?.value;

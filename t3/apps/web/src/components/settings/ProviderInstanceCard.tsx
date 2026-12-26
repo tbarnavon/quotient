@@ -72,6 +72,7 @@ import { quotientNativeClients } from "@t3tools/client-runtime/provider-clients"
 import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
+import { QuotientBackupSection } from "./QuotientBackupSection";
 import { QuotientGitHubSection } from "./QuotientGitHubSection";
 import { QuotientMemorySection } from "./QuotientMemorySection";
 import { QuotientNetworkSection } from "./QuotientNetworkSection";
@@ -1617,6 +1618,11 @@ export function ProviderInstanceCard({
             readOnly={readOnly}
           />
           <QuotientNetworkSection
+            environmentId={environmentId}
+            instanceId={instanceId}
+            readOnly={readOnly}
+          />
+          <QuotientBackupSection
             environmentId={environmentId}
             instanceId={instanceId}
             readOnly={readOnly}

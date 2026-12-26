@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { GitHubAuth } from './github.js';
-import { backupCommand, heartbeat } from './backup.js';
+import { backupCommand, backupSettings, heartbeat, stateVolumes } from './backup.js';
+import { CoreBackups } from './backup-core.js';
+import { askRecoveryCode, copyOptions, decryptBackup, serviceHooks } from './backup-service.js';
 import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
 import { loadConfig, secret } from './config.js';
@@ -53,6 +55,7 @@ npm start -- <command> [options]
   backup [now|health]     Back up the server's state on a schedule, once, or report whether that works
   restore list            List the backups
   restore FILE --yes      Put a backup back while the other services are stopped (docs/19-backup.md)
+  decrypt-backup FILE OUT Open an encrypted copy with its recovery code (asked for, or QUOTIENT_RECOVERY_CODE)
 
 Options: --config PATH (default quotient.yaml), --url URL, --model ID, --orchestrator-mode efficient|fast
 Tokens: QUOTIENT_TOKEN and QUOTIENT_SPAWNER_TOKEN (32+ characters each).
@@ -81,7 +84,20 @@ async function main(): Promise<void> {
     await bridge.run(process.stdin); return;
   }
   // Before the configuration: these need only the volumes, and no token.
-  if (command === 'backup' || command === 'restore') { await backupCommand(command, positionals.slice(1), values.yes ?? false); return; }
+  if (command === 'backup' || command === 'restore') {
+    const hooks = command === 'backup' && positionals[1] !== 'health' ? serviceHooks(backupSettings(), copyOptions(stateVolumes())) : undefined;
+    try { await backupCommand(command, positionals.slice(1), values.yes ?? false, hooks); }
+    // The service stays; a single run is over.
+    finally { if (positionals[1]) hooks?.close(); }
+    return;
+  }
+  if (command === 'decrypt-backup') {
+    const [, file, output] = positionals;
+    if (!file || !output) throw new Error('Use: decrypt-backup <encrypted file> <output .tar.gz>');
+    await decryptBackup(file, output, await askRecoveryCode());
+    console.log(`Opened and checked: ${output}. Restore it with: restore ${output} --yes`);
+    return;
+  }
   if (command === 'local-credential') {
     // Before the configuration: it needs only the running server's state, and stdout is the credential alone.
     console.log(JSON.stringify({ credential: await localCredential(values['fork-home'] ?? '/fork-state') })); return;
@@ -135,9 +151,11 @@ async function main(): Promise<void> {
     engine.remote = new RemoteEnvironments(store, join(config.data_dir, 'link'), engine);
     const nativeAuth = new NativeAuth(config, (provider, fresh, account) => engine.loggedIn(provider, fresh, account), (provider, account) => engine.signedIn(provider, account));
     const githubAuth = new GitHubAuth();
-    const server = apiServer(engine, token, usageLookup, nativeAuth, githubAuth);
+    const backups = new CoreBackups(join(config.data_dir, 'backup'), process.env.QUOTIENT_BACKUP_SHARE || '/backup-share', engine.remote);
+    const server = apiServer(engine, token, usageLookup, nativeAuth, githubAuth, backups);
     await listen(server, config.server.port, config.server.host);
     claudeLogins.start(config);
+    backups.start();
     usageLookup.startQoderRefresh();
     engine.startNativeModelRefresh();
     engine.startAutomaticModelResearch();
@@ -145,7 +163,7 @@ async function main(): Promise<void> {
     let closing = false;
     const shutdown = async () => {
       if (closing) return; closing = true;
-      server.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close(), claudeLogins.close()]); engine.remote!.close(); server.closeAllConnections(); store.close(); await alive();
+      server.close(); await backups.close(); await Promise.all([engine.close(), usageLookup.close(), nativeAuth.close(), githubAuth.close(), claudeLogins.close()]); engine.remote!.close(); server.closeAllConnections(); store.close(); await alive();
     };
     process.once('SIGINT', shutdown); process.once('SIGTERM', shutdown);
     return;

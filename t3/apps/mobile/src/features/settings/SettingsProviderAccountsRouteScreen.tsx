@@ -231,7 +231,7 @@ function AddNativeProvider({ environment }: { readonly environment: SettingsTarg
     );
     pendingRef.current = true;
     setPending(true);
-    try {
+    const create = async () => {
       const result = await add({
         environmentId: environment.environmentId,
         input: {
@@ -249,10 +249,11 @@ function AddNativeProvider({ environment }: { readonly environment: SettingsTarg
           input: { refreshModels: true },
         });
       }
-    } finally {
+    };
+    await create().finally(() => {
       pendingRef.current = false;
       setPending(false);
-    }
+    });
   }
 
   if (options.length === 0) return null;
@@ -374,19 +375,15 @@ function OrchestratorModelSetting({
     if (!canWrite || pending || model === selected) return;
     setPending(true);
     setFailed(false);
-    try {
-      const result = await save({
-        environmentId: environment.environmentId,
-        input: {
-          instanceId: provider.instanceId,
-          model: model === NONE ? null : model,
-          ...(backup ? { backup } : {}),
-        },
-      });
-      setFailed(result._tag === "Failure" && !isAtomCommandInterrupted(result));
-    } finally {
-      setPending(false);
-    }
+    const result = await save({
+      environmentId: environment.environmentId,
+      input: {
+        instanceId: provider.instanceId,
+        model: model === NONE ? null : model,
+        ...(backup ? { backup } : {}),
+      },
+    }).finally(() => setPending(false));
+    setFailed(result._tag === "Failure" && !isAtomCommandInterrupted(result));
   }
   const value = selected === NONE ? gt`None` : (active?.name ?? selected ?? label);
   return (

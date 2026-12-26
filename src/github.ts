@@ -1,8 +1,9 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { access, mkdtemp, open, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { randomInt, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { HttpError } from './http.js';
@@ -26,6 +27,53 @@ export const githubGitSchema = z.object({
   branch: branchName.optional(),
   force: z.boolean().default(false),
 }).strict();
+export const secretSchema = z.object({
+  repo: repoName,
+  name: z.string().max(100).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'Use letters, digits and underscores, not starting with a digit'),
+  file: z.string().min(1).max(4096).optional().describe('A file in the workspace that holds the value. Give file or random_length'),
+  random_length: z.number().int().min(16).max(1024).optional().describe('Set a new random value of this many letters and digits, which nobody sees'),
+  environment: z.string().min(1).max(255).regex(/^[^\x00-\x1f\x7f]+$/u).optional(),
+}).strict().refine(args => (args.file === undefined) !== (args.random_length === undefined), 'Give either file or random_length');
+/** GitHub takes no larger secret. */
+export const maxSecretBytes = 48 * 1024;
+export function randomSecret(length: number): Buffer {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  return Buffer.from(Array.from({ length }, () => letters[randomInt(letters.length)]).join(''));
+}
+/** Reads a secret from a file that really is in the workspace, with no link on the way. Errors never quote it. */
+export async function readSecretFile(workspace: string, path: string): Promise<Buffer> {
+  const wanted = resolve(workspace, path);
+  if (/(?:^|\/)\.credentials\.json(?:$|\/)/.test(wanted)) throw new HttpError(403, 'Credential files are unavailable to model tools');
+  if (!inside(workspace, wanted)) throw new HttpError(403, 'The file is outside this chat workspace');
+  const missing = (error: NodeJS.ErrnoException) => { throw error.code === 'ENOENT' || error.code === 'ENOTDIR' ? new HttpError(404, `No such file: ${path}`) : error; };
+  if (await realpath(wanted).catch(missing) !== wanted) throw new HttpError(403, 'The file must not be reached through a link');
+  const file = await open(wanted, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    // A link put in the path since the check would show here.
+    if (await realpath(`/proc/self/fd/${file.fd}`) !== wanted) throw new HttpError(403, 'The file must not be reached through a link');
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.nlink > 1) throw new HttpError(400, 'The value must be in a regular file of its own');
+    if (stat.size > maxSecretBytes) throw new HttpError(413, 'The file exceeds 48 KB, the most a GitHub secret holds');
+    const data = Buffer.alloc(maxSecretBytes + 1);
+    let size = 0;
+    for (;;) {
+      const { bytesRead } = await file.read(data, size, data.length - size, size);
+      if (!bytesRead) break;
+      size += bytesRead;
+    }
+    if (size !== stat.size) throw new HttpError(409, 'The file changed while being read');
+    // gh drops trailing line breaks, so a file of them holds nothing.
+    if (!data.subarray(0, size).toString().replace(/[\r\n]+$/, '')) throw new HttpError(400, 'The file is empty');
+    return data.subarray(0, size);
+  } finally { await file.close(); }
+}
+/** Takes a secret out of a message, should gh ever quote what it was given. */
+function withoutSecret(message: string, value: Buffer): string {
+  const lines = value.toString().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  // Too short to find and replace without guessing: none of gh's words are passed on.
+  if (lines.every(line => line.length < 4)) return '';
+  return lines.filter(line => line.length >= 4).reduce((text, line) => text.replaceAll(line, '[REDACTED]'), message);
+}
 export const waitRunSchema = z.object({
   repo: repoName,
   run_id: z.number().int().positive().optional(),
@@ -55,6 +103,7 @@ export function checkGithubArgs(args: readonly string[]): { writes: boolean } {
   const refuse = (message: string): never => { throw new HttpError(400, message); };
   const api = args[0] === 'api';
   const command = api ? 'api' : args.slice(0, 2).join(' ');
+  if (args[0] === 'secret') refuse('gh secret is not available here. To set an Actions secret use set_github_secret, which takes the value from a file or generates it, so it never reaches the chat.');
   if (!api && !readCommands.has(command) && !writeCommands.has(command)) {
     refuse(`gh ${command} is not available. Use gh api, or one of: ${[...readCommands, ...writeCommands].join(', ')}`);
   }
@@ -226,7 +275,7 @@ export function logExcerpt(log: string): string {
 
 /** Runs the GitHub CLI and authenticated git transfers in the core. The credential never reaches a model or a sandbox. */
 export class GitHub {
-  constructor(private options: { remote?: (repo: string) => string; protocol?: string } = {}) {}
+  constructor(private options: { remote?: (repo: string) => string; protocol?: string; secretCommand?: string } = {}) {}
 
   async run(args: z.infer<typeof githubSchema>, signal: AbortSignal): Promise<Output> {
     checkGithubArgs(args.args);
@@ -235,6 +284,20 @@ export class GitHub {
       const result = await this.spawn('gh', args.args, home, signal, args.timeout_ms, { input: args.input, env: args.repo ? { GH_REPO: args.repo } : {} });
       if (result.exitCode === 4 || /gh auth login/.test(result.stderr)) throw new HttpError(401, notSignedIn);
       return { ...result, stdout: clip(result.stdout), stderr: clip(result.stderr) };
+    } finally { await rm(home, { recursive: true, force: true }); }
+  }
+
+  /** Sets an Actions secret. gh encrypts it for the repository; the value only goes to its input. */
+  async setSecret(args: { repo: string; name: string; environment?: string | undefined }, value: Buffer, signal: AbortSignal): Promise<void> {
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-github-'));
+    try {
+      const result = await this.spawn(this.options.secretCommand ?? 'gh', ['secret', 'set', args.name, `--repo=${args.repo}`, '--app=actions', ...(args.environment === undefined ? [] : [`--env=${args.environment}`])], home, signal, 60000, { input: value });
+      if (result.exitCode === 4 || /gh auth login/.test(result.stderr)) throw new HttpError(401, notSignedIn);
+      if (result.timedOut) throw new HttpError(504, 'GitHub did not answer in time. The secret may or may not be set.');
+      if (result.exitCode !== 0) {
+        const reason = withoutSecret(result.stderr, value).trim().slice(-500);
+        throw new HttpError(400, `GitHub did not set the secret${reason ? `: ${reason}` : ''}`);
+      }
     } finally { await rm(home, { recursive: true, force: true }); }
   }
 
@@ -408,7 +471,7 @@ awk 'FILENAME==ARGV[1] { have[$1]=1; next } $1=="update" || !($2 in have) { prin
     }
   }
 
-  private async spawn(command: string, args: string[], home: string, signal: AbortSignal, timeout: number, options: { input?: string | undefined; output?: string; env?: NodeJS.ProcessEnv } = {}): Promise<Output> {
+  private async spawn(command: string, args: string[], home: string, signal: AbortSignal, timeout: number, options: { input?: string | Buffer | undefined; output?: string; env?: NodeJS.ProcessEnv } = {}): Promise<Output> {
     signal.throwIfAborted();
     const file = options.output ? await open(options.output, 'wx', 0o644) : undefined;
     try {

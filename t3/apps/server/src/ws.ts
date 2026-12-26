@@ -1259,10 +1259,13 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverRemoveDevice,
   WS_METHODS.serverStopDeviceTask,
   WS_METHODS.serverSetDeviceLinkRelay,
+  WS_METHODS.serverGetQuotientBackup,
+  WS_METHODS.serverUpdateQuotientBackup,
   WS_METHODS.serverGetQuotientEnvironments,
   WS_METHODS.serverUpdateQuotientEnvironments,
   WS_METHODS.serverGetQuotientMemory,
   WS_METHODS.serverUpdateQuotientMemory,
+  WS_METHODS.serverGetQuotientChatUsage,
   WS_METHODS.serverGetQuotientUsageData,
   WS_METHODS.serverUpdateQuotientUsageData,
 ] as const;
@@ -2683,6 +2686,23 @@ export const layerServerConfigWsRpc = (options: {
           Effect.flatMap(requireDeviceLinks, (links) => links.stopDeviceTask(id)),
         [WS_METHODS.serverSetDeviceLinkRelay]: ({ relayUrl }) =>
           Effect.flatMap(requireDeviceLinks, (links) => links.setRelayUrl(relayUrl)),
+        [WS_METHODS.serverGetQuotientBackup]: Effect.fnUntraced(function* ({ instanceId }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientBackup) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.readQuotientBackup();
+        }),
+        [WS_METHODS.serverUpdateQuotientBackup]: Effect.fnUntraced(function* ({
+          instanceId,
+          change,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.updateQuotientBackup) {
+            return yield* new QuotientSettingsError({ detail: noQuotientSettings });
+          }
+          return yield* instance.updateQuotientBackup(change);
+        }),
         [WS_METHODS.serverGetQuotientEnvironments]: Effect.fnUntraced(function* ({ instanceId }) {
           const instance = yield* providerInstances.getInstance(instanceId);
           if (!instance?.enabled || !instance.readQuotientEnvironments) {
@@ -2716,6 +2736,14 @@ export const layerServerConfigWsRpc = (options: {
             return yield* new QuotientSettingsError({ detail: noQuotientSettings });
           }
           return yield* instance.updateQuotientMemory(change);
+        }),
+        [WS_METHODS.serverGetQuotientChatUsage]: Effect.fnUntraced(function* ({
+          instanceId,
+          chatId,
+        }) {
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientChatUsage) return null;
+          return yield* instance.readQuotientChatUsage(chatId);
         }),
         [WS_METHODS.serverGetQuotientUsageData]: Effect.fnUntraced(function* ({ instanceId }) {
           const instance = yield* providerInstances.getInstance(instanceId);

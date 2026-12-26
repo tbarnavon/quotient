@@ -30,7 +30,7 @@ export const QuotientSettingsValues = Schema.Struct({
   }),
   permissions: Schema.Struct({
     default_mode: Schema.Literals(["supervised", "auto-edits", "full-access"]),
-    approval_timeout_ms: Int(1000, 600_000),
+    approval_timeout_ms: Int(1000, 3_600_000),
   }),
   runtime: Schema.Struct({
     idle_timeout_ms: Int(1000, 3_600_000),
@@ -223,6 +223,58 @@ export const QuotientUsageDataChange = Schema.Struct({
 });
 export type QuotientUsageDataChange = typeof QuotientUsageDataChange.Type;
 
+/** Backups of the server, and the encrypted copy on a paired computer. Times are epoch milliseconds. */
+export const QuotientBackupView = Schema.Struct({
+  /** Whether the server's backup service is running. */
+  available: Schema.Boolean,
+  running: Schema.Boolean,
+  lastSuccessAt: Schema.NullOr(Schema.Number),
+  size: Schema.NullOr(Schema.Number),
+  lastFailure: Schema.NullOr(Schema.Struct({ at: Schema.Number, error: Schema.String })),
+  /** Null while backups stay on the server only. */
+  offsite: Schema.NullOr(
+    Schema.Struct({
+      address: Schema.String,
+      name: Schema.String,
+      state: Schema.Literals(["preparing", "waiting", "sending", "sent", "failed"]),
+      /** Percent sent. */
+      progress: Schema.NullOr(Schema.Number),
+      sentAt: Schema.NullOr(Schema.Number),
+      size: Schema.NullOr(Schema.Number),
+      error: Schema.NullOr(Schema.String),
+    }),
+  ),
+  computers: Schema.Array(
+    Schema.Struct({
+      address: Schema.String,
+      name: Schema.String,
+      online: Schema.Boolean,
+      /** Whether this computer may keep its backups here. */
+      receiveAllowed: Schema.Boolean,
+      received: Schema.Struct({
+        count: Schema.Number,
+        bytes: Schema.Number,
+        lastAt: Schema.NullOr(Schema.Number),
+      }),
+    }),
+  ),
+  /** A secret, sent only in the answer to `enable`. */
+  recoveryCode: Schema.optionalKey(Schema.String),
+});
+export type QuotientBackupView = typeof QuotientBackupView.Type;
+
+export const QuotientBackupChange = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("now") }),
+  Schema.Struct({ action: Schema.Literal("enable"), address: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("disable") }),
+  Schema.Struct({
+    action: Schema.Literal("receive"),
+    address: Schema.String,
+    allowed: Schema.Boolean,
+  }),
+]);
+export type QuotientBackupChange = typeof QuotientBackupChange.Type;
+
 export class QuotientSettingsError extends Schema.TaggedError<QuotientSettingsError>()(
   "QuotientSettingsError",
   { detail: Schema.String },
@@ -231,3 +283,41 @@ export class QuotientSettingsError extends Schema.TaggedError<QuotientSettingsEr
     return this.detail;
   }
 }
+
+const chatTokens = {
+  input: Schema.Number,
+  output: Schema.Number,
+  cacheRead: Schema.Number,
+  cacheWrite: Schema.Number,
+  total: Schema.Number,
+  /** Tokens counted by estimate because the provider reported none. */
+  estimatedTokens: Schema.Number,
+};
+
+/** What one core chat has used. */
+export const QuotientChatUsage = Schema.Struct({
+  totals: Schema.Struct(chatTokens),
+  byModel: Schema.Array(
+    Schema.Struct({
+      provider: Schema.String,
+      /** "default" is the core's own sign-in. */
+      account: Schema.String,
+      model: Schema.String,
+      calls: Schema.Number,
+      ...chatTokens,
+    }),
+  ),
+  /** Estimated share of each quota window; empty when nothing can be estimated. */
+  quota: Schema.Array(
+    Schema.Struct({
+      subscription: Schema.String,
+      window: Schema.String,
+      percent: Schema.Number,
+      confidence: Schema.Literals(["low", "medium", "high"]),
+    }),
+  ),
+  contextTokens: Schema.NullOr(Schema.Number),
+  /** Continuing this chat costs noticeably more than a fresh one. */
+  expensive: Schema.Boolean,
+});
+export type QuotientChatUsage = typeof QuotientChatUsage.Type;

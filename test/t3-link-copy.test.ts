@@ -6,6 +6,12 @@ import test from 'node:test';
 
 // Compiled tests run from dist/test, so the sources are found from the repository root.
 const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8');
+test("the desktop app's copy of src/backup.ts has not drifted", () => {
+  const copy = read('t3/apps/desktop/src/backup/backup.ts').split('\n');
+  assert.match(copy[0]!, /^\/\/ COPY of src\/backup\.ts/);
+  assert.equal(copy.slice(2).join('\n'), read('src/backup.ts'));
+});
+
 /** Everything but where modules come from, which is all a copy may change. */
 const body = (text: string) => text.replace(/^(import .* from )'[^']*';$/gm, "$1'';");
 

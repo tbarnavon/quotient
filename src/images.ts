@@ -1,13 +1,31 @@
 import { constants } from 'node:fs';
 import { open, readdir, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { modelKeyOf, modelKeyString, type ModelCheatSheet } from './cheat-sheet.js';
+import type { Model } from './config.js';
 import { HttpError } from './http.js';
-import { imageLimits, type PromptImage } from './types.js';
+import { imageLimits, type PromptImage, type Provider } from './types.js';
 
 export const generatedImageMaxBytes = 16 * 1024 * 1024;
 export const imageInstructions = 'You make one image. Call your built-in image generation tool exactly once, for the request below, wait until it is finished, then answer with one short sentence. Attached images are what the request refers to: edit them or use them as references, as it says. Do nothing else. If the image cannot be made, say why in one sentence.';
 const extensions: Record<PromptImage['mimeType'], string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 
+export function readsImages(providers: Record<string, Provider>, cheatSheet: ModelCheatSheet, model: Pick<Model, 'provider' | 'model'>): boolean {
+  const key = modelKeyOf(model);
+  return Boolean(providers[model.provider]?.capabilities.image) && cheatSheet.promptContext([key], null).get(modelKeyString(key))?.vision !== false;
+}
+/** The attached images a worker does not have yet, as far as its session can take more; `over` counts the rest. */
+export function newImages(held: readonly PromptImage[], attached: readonly PromptImage[]): { images: PromptImage[]; over: number } {
+  const known = new Set(held.map(image => image.data)), images: PromptImage[] = [];
+  let count = held.length, size = held.reduce((sum, image) => sum + image.data.length, 0), over = 0;
+  for (const image of attached) {
+    if (known.has(image.data)) continue;
+    known.add(image.data);
+    if (count >= imageLimits.count || size + image.data.length > imageLimits.total) { over++; continue; }
+    count++; size += image.data.length; images.push(image);
+  }
+  return { images, over };
+}
 /** The type its first bytes show, whatever the file is called. */
 export function imageType(data: Buffer): PromptImage['mimeType'] | undefined {
   if (data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';

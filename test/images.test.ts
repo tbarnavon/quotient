@@ -7,9 +7,9 @@ import { configSchema } from '../src/config.js';
 import { Store } from '../src/store.js';
 import { Orchestrator } from '../src/orchestrator.js';
 import { CliProvider } from '../src/providers.js';
-import { imageName, readGeneratedImage, readWorkspaceImage } from '../src/images.js';
+import { imageName, readGeneratedImage, readWorkspaceImage, newImages } from '../src/images.js';
 import { pathInside, saveNewFile } from '../src/attached-files.js';
-import { emptyUsage, orchestratorSelection, type Event, type PromptImage, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
+import { emptyUsage, orchestratorSelection, type Event, type PromptImage, type Provider, type ProviderEvent, type RunRequest, imageLimits } from '../src/types.js';
 
 const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('pixels')]), jpeg = Buffer.concat([Buffer.from('ffd8ffe0', 'hex'), Buffer.from('pixels')]);
 const folder = (t: TestContext) => {
@@ -92,7 +92,7 @@ async function engine(t: TestContext, make: (request: RunRequest) => AsyncIterab
     if (failure) throw failure;
     return status;
   };
-  return { value, store, project, turn, events, config };
+  return { value, store, project, turn, events, config, chat };
 }
 const drawn: (data: Buffer) => AsyncIterable<ProviderEvent> = async function* (data) {
   yield { type: 'session', id: 's' }; yield { type: 'usage', usage: { ...emptyUsage(), input: 1000, output: 50 } }; yield { type: 'done' }; yield { type: 'image', data };
@@ -142,4 +142,40 @@ test('the tool is absent without a model that makes images', async t => {
     assert.ok(!request.toolNames!.includes('generate_image'));
     await assert.rejects(tool({ prompt: 'x' }), /unavailable/);
   });
+});
+
+test('images attached after a worker started go to it with the next message, once', async t => {
+  const workers: RunRequest[] = [];
+  const { value, turn, chat } = await engine(t, async function* (request) {
+    workers.push(request);
+    yield { type: 'session', id: 's' }; yield { type: 'done' };
+  });
+  const first: PromptImage = { mimeType: 'image/png', data: png.toString('base64') }, later: PromptImage = { mimeType: 'image/jpeg', data: jpeg.toString('base64') };
+  let calls = 0, id = '';
+  await turn(async (_tool, request) => {
+    const tool = (name: string, args: object): Promise<any> => value.tool(request.mcpToken, name, args);
+    if (++calls === 1) {
+      id = (await tool('start_worker', { model: 'codex-sol', task: 'look', context: '' })).id;
+      await tool('wait_worker', { id });
+      value.steer(chat.id, 'and these', { images: [first, later], omitted: 1 });
+      return;
+    }
+    if (calls > 2) return;
+    const asked = await tool('ask_worker', { id, question: 'see?' });
+    assert.equal(asked.images_sent, 1);
+    assert.match(asked.images_not_sent, /1 attached image\(s\) cannot be sent/);
+    await tool('wait_worker', { id });
+    const again = await tool('redirect_worker', { id, instruction: 'go on' });
+    assert.equal(again.images_sent ?? again.images_not_sent, undefined);
+    await tool('wait_worker', { id });
+  }, [first]);
+  assert.deepEqual(workers.map(request => request.images), [[first], [later], undefined]);
+  assert.match(workers[1]!.prompt, /1 attached image\(s\) are included/);
+});
+
+test('one worker is given no more images than a session may hold', () => {
+  const image = (name: string, length = 4): PromptImage => ({ mimeType: 'image/png', data: name.padEnd(length, 'A') });
+  const held = Array.from({ length: imageLimits.count - 1 }, (_, index) => image(`h${index}`));
+  assert.deepEqual(newImages(held, [held[0]!, image('new'), image('new'), image('more')]), { images: [image('new')], over: 1 });
+  assert.equal(newImages([image('big', imageLimits.total - 2)], [image('next')]).over, 1);
 });

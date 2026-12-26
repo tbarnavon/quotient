@@ -16,11 +16,14 @@ import {
   PromptingError,
   PromptingView,
   QuotientGitHubView,
+  QuotientBackupView,
+  type QuotientBackupChange,
   QuotientEnvironmentsView,
   type QuotientEnvironmentsChange,
   QuotientNetworkView,
   type QuotientNetworkChange,
   QuotientMemoryView,
+  QuotientChatUsage,
   QuotientUsageDataView,
   type QuotientMemoryChange,
   type QuotientUsageDataChange,
@@ -52,6 +55,7 @@ import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
+  type QuotientClaudeEntries,
   type ProviderDriverCreateInput,
 } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
@@ -203,6 +207,9 @@ const decodeQuotientSettings = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientSettingsView),
 );
 const decodeQuotientGitHub = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientGitHubView));
+const decodeQuotientBackup = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(QuotientBackupView),
+);
 const decodeQuotientEnvironments = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientEnvironmentsView),
 );
@@ -211,6 +218,10 @@ const decodeQuotientNetwork = Schema.decodeUnknownEffect(
 );
 const decodeQuotientMemory = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientMemoryView));
 const decodeQuotientUsageData = Schema.decodeUnknownEffect(Schema.fromJsonString(QuotientUsageDataView));
+const decodeQuotientChatUsage = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(QuotientChatUsage),
+);
+const CORE_CHAT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const settingsBody = (request: HttpClientRequest.HttpClientRequest, value: unknown) =>
   HttpClientRequest.bodyJson(request, value);
 const isQuotientSettingsError = Schema.is(QuotientSettingsError);
@@ -418,6 +429,20 @@ export function quotientRuntimeInput(runtime: AcpAdapterRuntimeInput) {
 
 const RESUME_PROMPT = "Continue where you left off.";
 
+/**
+ * The history excerpt at the start of a prompt's inline context, which the core can replace with a
+ * summary of its own record. The message marker and a scheduled run's quotation stay where they are.
+ */
+export function handoffExcerpt(context: string): string | undefined {
+  if (!context.startsWith("Context handoff (")) return undefined;
+  const scheduled = context.indexOf("\n\nThe preceding assistant response in this thread came from");
+  const excerpt = (scheduled < 0 ? context : context.slice(0, scheduled)).replace(
+    /\n\nUser message:\n$/,
+    "",
+  );
+  return excerpt.length <= 65_536 ? excerpt : undefined;
+}
+
 export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "makeRuntime"> {
   return {
     driver,
@@ -438,11 +463,18 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
           .pipe(Effect.as(undefined)),
     },
     resumePrompt: RESUME_PROMPT,
-    promptMeta: ({ message, inlineContextLength, restartContinuationOfRunId }) =>
-      restartContinuationOfRunId !== undefined ||
-      message.text.slice(inlineContextLength ?? 0).trim() === RESUME_PROMPT
-        ? { "quotient/resumeRun": true }
-        : undefined,
+    promptMeta: ({ message, inlineContextLength, restartContinuationOfRunId }) => {
+      const resume =
+        restartContinuationOfRunId !== undefined ||
+        message.text.slice(inlineContextLength ?? 0).trim() === RESUME_PROMPT;
+      const excerpt = handoffExcerpt(message.text.slice(0, inlineContextLength ?? 0));
+      return resume || excerpt !== undefined
+        ? {
+            ...(resume ? { "quotient/resumeRun": true } : {}),
+            ...(excerpt === undefined ? {} : { "quotient/handoffExcerpt": excerpt }),
+          }
+        : undefined;
+    },
     sessionModeForPolicy: (policy) =>
       policy.runtimeMode === "full-access"
         ? "full-access"
@@ -1262,6 +1294,32 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       "Quotient could not save the network access.",
       noNetworkSettings,
     );
+  const noBackups = "Update the Quotient server to manage backups.";
+  const readQuotientBackup = () =>
+    settingsCall(
+      (url) => Effect.succeed(HttpClientRequest.get(`${url}/settings/backup`)),
+      decodeQuotientBackup,
+      "Could not read the backup status.",
+      noBackups,
+    );
+  const updateQuotientBackup = (change: QuotientBackupChange) =>
+    settingsCall(
+      (url) => settingsBody(HttpClientRequest.post(`${url}/settings/backup`), change),
+      decodeQuotientBackup,
+      "Quotient could not change the backups.",
+      // A change can answer 404 for an unknown computer, so the core's words are kept.
+      undefined,
+    );
+  const reportQuotientClaudeEntries = (list: QuotientClaudeEntries) =>
+    settingsCall(
+      (url) =>
+        settingsBody(HttpClientRequest.post(`${url}/settings/native-accounts`), {
+          provider: "claude",
+          ...list,
+        }),
+      () => Effect.void,
+      "Quotient could not check for deleted Claude accounts.",
+    );
   const noLinkedEnvironments = "Update the Quotient server to link environments.";
   const readQuotientEnvironments = () =>
     settingsCall(
@@ -1310,6 +1368,15 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       "Quotient could not reset the usage data.",
       noUsageData,
     );
+  // An older core has no such endpoint; the app then shows nothing.
+  const readQuotientChatUsage = (chatId: string) =>
+    CORE_CHAT_ID.test(chatId)
+      ? settingsCall(
+          (url) => Effect.succeed(HttpClientRequest.get(`${url}/chats/${chatId}/usage`)),
+          decodeQuotientChatUsage,
+          "Could not read this chat's usage.",
+        ).pipe(Effect.orElseSucceed(() => null))
+      : Effect.succeed(null);
   const generate = Effect.fn("QuotientDriver.generate")(
     function* (
       input: { cwd: string; modelSelection: ModelSelection },
@@ -1490,8 +1557,12 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           updateQuotientNetwork,
           readQuotientEnvironments,
           updateQuotientEnvironments,
+          readQuotientBackup,
+          updateQuotientBackup,
+          reportQuotientClaudeEntries,
           readQuotientMemory,
           updateQuotientMemory,
+          readQuotientChatUsage,
           readQuotientUsageData,
           updateQuotientUsageData,
         }

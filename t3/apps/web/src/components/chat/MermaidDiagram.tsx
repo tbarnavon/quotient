@@ -164,7 +164,7 @@ function sanitizeDiagramSvg(svg: string): Node {
     FORBID_TAGS: ["a", "image", "foreignObject", "style"],
     USE_PROFILES: { svg: true, svgFilters: true },
     RETURN_DOM_FRAGMENT: true,
-  });
+  })!;
 }
 
 // Pele puts MathML labels in a <foreignObject> with an HTML <div> around them.
@@ -181,7 +181,7 @@ function sanitizeMathDiagramSvg(svg: string): Node {
     FORBID_TAGS: ["a", "img", "image", "script", "style"],
     USE_PROFILES: { svg: true, svgFilters: true, html: true },
     RETURN_DOM_FRAGMENT: true,
-  });
+  })!;
 }
 
 // Pele colors diagrams through these, which a standalone image cannot inherit.
