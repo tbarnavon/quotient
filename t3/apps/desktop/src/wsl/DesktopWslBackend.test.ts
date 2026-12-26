@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { vi } from "vite-plus/test";
 
 import * as NetService from "@t3tools/shared/Net";
 
@@ -83,6 +84,13 @@ const layerNet = Layer.succeed(NetService.NetService, {
   reserveLoopbackPort: () => Effect.succeed(41773),
   findAvailablePort: (preferred) => Effect.succeed(preferred),
 } satisfies NetService.NetService["Service"]);
+
+// The app ships with the native backend off (it runs in Docker). Turn it on to keep testing
+// the WSL lifecycle that stays in the code.
+vi.mock("../settings/DesktopAppSettings.ts", async (importOriginal) => ({
+  ...(await importOriginal()),
+  nativeBackendEnabled: true,
+}));
 
 describe("DesktopWslBackend", () => {
   it.effect("clears the stored preflight error when a registered WSL backend becomes ready", () => {
@@ -175,9 +183,11 @@ describe("DesktopWslBackend", () => {
       assert.deepEqual(yield* backend.lastPreflightError, Option.some("Incompatible database"));
       yield* settings.setWslBackendEnabled(false);
       yield* backend.reconcile;
+      // The setting can be switched off but never back on, so nothing starts again.
       yield* settings.setWslBackendEnabled(true);
       yield* backend.reconcile;
-      assert.equal(startCount, 3);
+      assert.equal(startCount, 2);
+      assert.isUndefined(registeredWsl);
       assert.deepEqual(yield* backend.lastPreflightError, Option.none());
     }).pipe(
       Effect.provide(

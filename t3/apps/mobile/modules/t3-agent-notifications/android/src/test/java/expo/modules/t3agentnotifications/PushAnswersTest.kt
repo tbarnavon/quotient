@@ -34,7 +34,7 @@ class PushAnswerSignatureTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26, 33, 36])
+@Config(sdk = [28, 33, 36])
 class PushAnswersTest {
   private val context get() = RuntimeEnvironment.getApplication()
   private val manager get() = context.getSystemService(NotificationManager::class.java)

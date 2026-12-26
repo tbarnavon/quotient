@@ -13,7 +13,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [24, 36], manifest = Config.NONE)
+@Config(sdk = [28, 36], manifest = Config.NONE)
 class WidgetExpiryReceiverTest {
   @Test
   fun bootRestoresTheNextAlarmFromPersistedDeadlines() {

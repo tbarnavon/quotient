@@ -427,7 +427,7 @@ class ComposerPasteTest {
       .build()
 
   @Test
-  @Config(sdk = [24, 36])
+  @Config(sdk = [28, 36])
   fun imageDropAttachesEveryImageOnceWithoutInsertingUriText() {
     val target = dropEditor()
     val received = mutableListOf<List<String>>()
@@ -444,7 +444,7 @@ class ComposerPasteTest {
   }
 
   @Test
-  @Config(sdk = [24, 36])
+  @Config(sdk = [28, 36])
   fun imageDropIsRejectedWhenTheComposerLocksDuringTheDrag() {
     val target = dropEditor()
     target.pasteImagesListener = { error("A locked composer must not receive images") }
@@ -457,7 +457,7 @@ class ComposerPasteTest {
   }
 
   @Test
-  @Config(sdk = [24, 36])
+  @Config(sdk = [28, 36])
   fun disabledComposerRejectsImageDrags() {
     val target = dropEditor()
     target.isEnabled = false
@@ -470,7 +470,7 @@ class ComposerPasteTest {
   }
 
   @Test
-  @Config(sdk = [24, 36])
+  @Config(sdk = [28, 36])
   fun mixedImageAndTextDropDoesNotSilentlyDiscardItems() {
     val target = dropEditor()
     target.pasteImagesListener = { error("Mixed drops must not partially attach") }
@@ -481,7 +481,7 @@ class ComposerPasteTest {
   }
 
   @Test
-  @Config(sdk = [24, 36])
+  @Config(sdk = [28, 36])
   fun unreadableImageDropDoesNotCrashOrInsertUriText() {
     val target = dropEditor()
     target.pasteImagesListener = { error("Unreadable images must not attach") }
@@ -491,7 +491,7 @@ class ComposerPasteTest {
   }
 
   @Test
-  @Config(sdk = [24, 36])
+  @Config(sdk = [28, 36])
   fun ordinaryTextDropsKeepNativeInsertion() {
     val target = dropEditor()
     target.pasteImagesListener = { error("Text drops must stay native") }

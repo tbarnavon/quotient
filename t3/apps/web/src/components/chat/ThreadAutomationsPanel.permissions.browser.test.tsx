@@ -1,7 +1,7 @@
 import { EnvironmentId, ThreadId, ScheduledTaskId, type ScheduledTask } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
+const state = vi.hoisted(() => ({ allowed: true }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => state.allowed,
@@ -15,14 +15,6 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   ...(await importOriginal()),
   useNavigate: () => vi.fn(),
 }));
-vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
-  const { serverEnvironment } = await import("../../state/server");
-  return {
-    ...(await importOriginal()),
-    useAtomCommand: ((command: unknown) =>
-      command === serverEnvironment.setScheduledTaskEnabled ? state.toggle : state.run) as never,
-  };
-});
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
@@ -42,10 +34,6 @@ const task = {
 } as ScheduledTask;
 
 async function setup() {
-  state.allowed = true;
-  state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
-  state.run.mockReset().mockResolvedValue({ _tag: "Success" });
-
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await renderUi(null));
   const container = screen.container;
@@ -58,17 +46,20 @@ async function setup() {
     );
   }
 
-  const byLabel = (label: string) =>
-    container.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
-
   const environment = stack.move();
-  return { renderPanel, byLabel, [Symbol.asyncDispose]: () => environment.disposeAsync() };
+  return { container, renderPanel, [Symbol.asyncDispose]: () => environment.disposeAsync() };
 }
-it.each([true, false])("runs scheduled work only with task permission (%s)", async (allowed) => {
+// Quotient does not run scheduled tasks, so task permission must not bring the controls back.
+it.each([true, false])("offers no way to run scheduled work (task permission: %s)", async (allowed) => {
   await using fixture = await setup();
-  const { renderPanel, byLabel } = fixture;
+  const { container, renderPanel } = fixture;
   state.allowed = allowed;
   await renderPanel();
-  await act(async () => byLabel("Run Daily review now").click());
-  expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  expect(container.textContent).toContain("Daily review");
+  expect(container.textContent).toContain("Quotient does not run scheduled tasks.");
+  expect(container.querySelector('[aria-label="Manage scheduled tasks"]')).not.toBeNull();
+  for (const label of ["Run Daily review now", "Pause Daily review", "Edit Daily review"]) {
+    expect(container.querySelector(`[aria-label="${label}"]`), label).toBeNull();
+  }
+  expect(container.querySelector('[role="switch"]')).toBeNull();
 });

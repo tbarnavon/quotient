@@ -84,7 +84,8 @@ const layerUnusedLifecycleRuntime = Layer.mergeAll(
 );
 
 describe("WSL IPC", () => {
-  it.effect("stages WSL-only preferences and relaunches only after enabling", () => {
+  // The local environment runs in Docker, so WSL is never offered and WSL-only cannot be chosen.
+  it.effect("keeps WSL unavailable and WSL-only off, without relaunching", () => {
     const relaunchReasons: Array<string> = [];
     const layer = Layer.mergeAll(
       DesktopAppSettings.layerTest({
@@ -101,7 +102,7 @@ describe("WSL IPC", () => {
     return Effect.gen(function* () {
       const stagedMode = yield* invokeSetWslOnly(true);
       assert.equal(stagedMode.enabled, false);
-      assert.equal(stagedMode.wslOnly, true);
+      assert.equal(stagedMode.wslOnly, false);
       assert.deepEqual(relaunchReasons, []);
 
       yield* invokeSetWslDistro("Debian");
@@ -109,14 +110,14 @@ describe("WSL IPC", () => {
 
       const state = yield* invokeSetWslBackendEnabled(true);
       assert.deepEqual(state, {
-        enabled: true,
+        enabled: false,
         distro: "Debian",
-        available: true,
-        wslOnly: true,
+        available: false,
+        wslOnly: false,
         distros: [],
         preflightError: null,
       });
-      assert.deepEqual(relaunchReasons, ["wslBackendEnabled=true"]);
+      assert.deepEqual(relaunchReasons, []);
     }).pipe(Effect.provide(layer));
   });
 
@@ -147,7 +148,7 @@ describe("WSL IPC", () => {
       assert.deepEqual(state, {
         enabled: false,
         distro: null,
-        available: true,
+        available: false,
         wslOnly: false,
         distros: [],
         preflightError: null,

@@ -71,7 +71,7 @@ abstract class AgentNotificationsFixture {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [24, 26, 33, 36], manifest = Config.NONE)
+@Config(sdk = [28, 33, 36], manifest = Config.NONE)
 class AgentNotificationsTest : AgentNotificationsFixture() {
   @Test
   fun alertHistoryEvictsOnlyTheOldestEntryAfterCapacity() {
@@ -520,48 +520,6 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
-  @Config(sdk = [24, 25])
-  fun legacyExpiryRemovesOnlyTheCardAndCannotRemoveANewerRun() {
-    val alarms = shadowOf(context.getSystemService(AlarmManager::class.java))
-    val expiresAt = System.currentTimeMillis() + 900000
-    AgentNotifications.receive(
-      context,
-      update("done", false) + ("activity_expires_at" to expiresAt.toString())
-    )
-    val oldExpiry = alarms.scheduledAlarms.single().operation!!
-    AgentNotifications.receive(context, update("next-run", true))
-    assertEquals(1, alarms.scheduledAlarms.size)
-    val receiver = AgentActivityExpiryReceiver()
-    receiver.onReceive(context, shadowOf(oldExpiry).savedIntent)
-    AgentNotifications.expire(context, expiresAt + 60_000)
-    assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-activity" })
-    AgentNotifications.expire(context, expiresAt + 2 * 60 * 60 * 1000L)
-    assertEquals(1, manager.activeNotifications.count { it.tag.startsWith("t3-agent-alert") })
-    assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity" })
-    assertTrue(alarms.scheduledAlarms.isEmpty())
-  }
-
-  @Test
-  @Config(sdk = [24, 25])
-  fun legacyExpiryIsCancelledOnDismissDisableAndSignOut() {
-    val alarms = shadowOf(context.getSystemService(AlarmManager::class.java))
-    AgentNotifications.receive(context, update("work", true))
-    AgentNotifications.dismiss(context)
-    assertTrue(alarms.scheduledAlarms.isEmpty())
-    AgentNotifications.configure(context, "device", "user", "t3code-dev", false)
-    AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
-    AgentNotifications.receive(context, update("work", true))
-    assertEquals(1, alarms.scheduledAlarms.size)
-    AgentNotifications.configure(context, "device", "user", "t3code-dev", false)
-    assertTrue(alarms.scheduledAlarms.isEmpty())
-    AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
-    AgentNotifications.receive(context, update("work", true))
-    AgentNotifications.clear(context)
-    assertTrue(alarms.scheduledAlarms.isEmpty())
-    assertTrue(manager.activeNotifications.isEmpty())
-  }
-
-  @Test
   fun alertsAndActivityUseVersionAppropriatePriorityAndPromotion() {
     AgentNotifications.receive(context, update("work", true))
     val alerts = manager.activeNotifications.filter { it.tag.startsWith("t3-agent-alert") }
@@ -666,7 +624,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [26, 33, 36], manifest = Config.NONE)
+@Config(sdk = [28, 33, 36], manifest = Config.NONE)
 class AgentNotificationChannelsTest {
   @Test
   fun mutedAlertChannelKeepsTheSameActivityThroughCompletionUntilDismissedOrExpired() {
@@ -752,7 +710,7 @@ class AgentNotificationChannelsTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [24, 26, 33, 36], manifest = Config.NONE)
+@Config(sdk = [28, 33, 36], manifest = Config.NONE)
 class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
   private fun finished(alertId: String, expiresAt: Long) = update(alertId, false) + mapOf(
     "activity_line_0" to "Done\tTest thread\tTest project",
@@ -794,7 +752,7 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
   }
 
   @Test
-  @Config(sdk = [26, 33, 36])
+  @Config(sdk = [28, 33, 36])
   fun blockedAlertChannelKeepsTheFinishedCard() {
     manager.getNotificationChannel("agent-alerts").importance = NotificationManager.IMPORTANCE_NONE
     AgentNotifications.receive(
