@@ -16,9 +16,9 @@ import {
   DEVICE_LINK_CLIENT_ADDRESS,
 } from "../auth/utils.ts";
 import { DeviceLinkHost, phoneName, type DeviceLinkHostOptions } from "./host.ts";
-import { Link, type LinkTiming } from "./link.ts";
-import { frame, FRAME } from "./streams.ts";
-import { TestRelay } from "./testRelay.ts";
+import { Link, type LinkTiming } from "@t3tools/shared/deviceLink/link";
+import { frame, FRAME } from "@t3tools/shared/deviceLink/streams";
+import { TestRelay } from "@t3tools/shared/testing/linkRelay";
 import { registerTunnelSocket } from "./tunnelSockets.ts";
 
 const quick: Partial<LinkTiming> = {

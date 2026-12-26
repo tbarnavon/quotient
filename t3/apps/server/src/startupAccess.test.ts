@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { ServerDirectEndpoint } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { QrCode } from "@t3tools/shared/qrCode";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -28,6 +29,7 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import {
   acceptsPrivateNetworkConnection,
+  renderTerminalQrCode,
   closeNonPrivateNetworkConnections,
   headlessServeOutput,
   loopbackUrlHostForAddress,
@@ -412,4 +414,22 @@ describe("headlessServeOutput", () => {
       expect(text).toContain("Run `t3 pair --base-dir '/srv/t3 home'` on this machine");
     }).pipe(Effect.provideService(HostProcess.HomeDirectory, "/home/tester")),
   );
+});
+
+it("draws a screen QR code black on white, with a full quiet zone", () => {
+  const text = `quotient-device:${"aB3".repeat(177)}`;
+  const rows = renderTerminalQrCode(text, 4, true).split("\n");
+  const paper = "\u001b[38;5;16;48;5;231m";
+  const pixels = rows.flatMap((row) => {
+    expect(row.startsWith(paper) && row.endsWith("\u001b[0m")).toBe(true);
+    const cells = [...row.slice(paper.length, -"\u001b[0m".length)];
+    return [cells.map((cell) => "█▀".includes(cell)), cells.map((cell) => "█▄".includes(cell))];
+  });
+  const code = QrCode.encodeText(text, QrCode.Ecc.LOW);
+  for (let y = 0; y < code.size + 8; y += 1) {
+    for (let x = 0; x < code.size + 8; x += 1) {
+      const inside = x >= 4 && y >= 4 && x < code.size + 4 && y < code.size + 4;
+      expect(pixels[y]![x]).toBe(inside && code.getModule(x - 4, y - 4));
+    }
+  }
 });

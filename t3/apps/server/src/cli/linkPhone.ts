@@ -106,12 +106,13 @@ export const linkPhoneCommand = Command.make("link-phone", { baseDir: baseDirFla
 
         yield* Console.log(
           [
-            renderTerminalQrCode(invitation.text),
+            renderTerminalQrCode(invitation.text, 4, true),
             "",
             invitation.text,
             "",
             `Expires: ${DateTime.formatIso(DateTime.makeUnsafe(invitation.expiresAt))}`,
-            "In the phone app, open Add Environment and scan the code or paste the text.",
+            "In the phone app, open Add Environment and scan the code.",
+            "Terminal open on that same phone? Copy the text above and tap Paste link instead.",
             "Waiting for the phone. Press Ctrl+C to cancel.",
           ].join("\n"),
         );

@@ -109,6 +109,8 @@ import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
+import { desktopLink, forgetRemovedLinks } from "~/connection/desktopLink";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -783,6 +785,13 @@ function ConnectionsSettingsContent({
     setRemovingSavedEnvironmentId(environmentId);
     setSavedBackendError(null);
     const result = await removeEnvironment(environmentId);
+    if (result._tag !== "Failure") {
+      void forgetRemovedLinks(
+        desktopLink(),
+        { entry: environment.entry },
+        appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.values(),
+      );
+    }
     setRemovingSavedEnvironmentId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

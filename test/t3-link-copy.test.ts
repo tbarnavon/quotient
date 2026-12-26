@@ -16,8 +16,8 @@ test("the desktop app's copy of src/backup.ts has not drifted", () => {
 const body = (text: string) => text.replace(/^(import .* from )'[^']*';$/gm, "$1'';");
 
 for (const file of ['link.ts', 'link-noise.ts']) {
-  test(`the T3 server's copy of src/${file} has not drifted`, () => {
-    const copy = read(`t3/apps/server/src/phoneLink/${file}`).split('\n');
+  test(`the T3 fork's copy of src/${file} has not drifted`, () => {
+    const copy = read(`t3/packages/shared/src/deviceLink/${file}`).split('\n');
     assert.match(copy[0]!, new RegExp(`^// COPY of src/${file.replace('.', '\\.')}`));
     // The two header lines are the only addition.
     assert.equal(body(copy.slice(2).join('\n')), body(read(`src/${file}`)));

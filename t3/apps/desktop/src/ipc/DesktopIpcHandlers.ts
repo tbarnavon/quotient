@@ -12,6 +12,12 @@ import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
+  forgetDeviceLink,
+  listDeviceLinks,
+  openDeviceLink,
+  pairDeviceLink,
+} from "./methods/deviceLink.ts";
+import {
   getHostEnvironmentId,
   getLocalEnvironmentStatus,
   getLocalEnvironmentEnabled,
@@ -148,6 +154,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(dismissSnapShotAnimation);
   yield* ipc.handle(acknowledgeSnapShot);
   yield* ipc.handle(setConnectionCatalog);
+  yield* ipc.handle(pairDeviceLink);
+  yield* ipc.handle(openDeviceLink);
+  yield* ipc.handle(forgetDeviceLink);
+  yield* ipc.handle(listDeviceLinks);
 
   yield* ipc.handle(discoverSshHosts);
   yield* ipc.handle(resolveSshHost);

@@ -8774,6 +8774,11 @@
   ],
   "536d19946cd9f550": "Die aktuellen Titel passen bereits zu diesen Threads.",
   "086b6cef06dbbd41": "Diese Titel passen bereits zu ihren Threads.",
+  "dc71c521693e4da4": "Dieser Computer ist nur über die Quotient-Desktop-App erreichbar, in der er hinzugefügt wurde.",
+  "69ef1ac29cf59969": "Diese App ist nicht mehr mit dem anderen Computer gekoppelt. Entferne ihn hier und füge dann einen neuen Link ein.",
+  "3429869f4aa61a81": "Der andere Computer hat über das Relay nicht geantwortet. Er ist möglicherweise ausgeschaltet, im Ruhezustand oder offline.",
+  "fb21133fefa41cef": "Die gespeicherten Kopplungen konnten nicht aus dem sicheren Speicher dieses Computers gelesen werden. Entsperre den Schlüsselbund des Systems und versuche es erneut.",
+  "cf67266927bc54a7": "Das Relay ist nicht erreichbar. Prüfe die Internetverbindung dieses Computers.",
   "5bbacca51fb6de81": ["Die SSH-Umgebung konnte nicht vorbereitet werden: ", ["message"]],
   "7961921fa0027283": "Die SSH-Umgebung hat keine Kopplungsdaten ausgestellt.",
   "5f186df546f1f73c": [
@@ -21617,6 +21622,10 @@
   "fa7492ef31fb29a0": "Das ist kein Kopplungslink. Öffne auf dem anderen Computer Einstellungen → Freigabe & Zugriff → Geräte, wähle „Gerät hinzufügen“ und kopiere den Link.",
   "57aaafac675742e6": "Das funktioniert nur in der Quotient-Desktop-App oder in Quotient, das von einem eigenen Computer aus geöffnet wurde.",
   "e41377bd0bd07672": "Der andere Computer konnte nicht erreicht werden. Aktualisiere Quotient auf beiden Computern und versuche es erneut.",
+  "7f2f508bb21757c3": "Der andere Computer hat diesen Link abgelehnt. Der Link ist möglicherweise abgelaufen oder wurde bereits verwendet, oder der Computer ist offline. Erstelle dort einen neuen Link und versuche es erneut.",
+  "2fce1136bf968395": "Der andere Computer hat nicht rechtzeitig geantwortet. Prüfe, ob er eingeschaltet und online ist, erstelle dort dann einen neuen Link und versuche es erneut.",
+  "b523d46cb7981223": "Das Relay ist nicht erreichbar. Prüfe die Internetverbindung dieses Computers und versuche es erneut.",
+  "80769f34adcdf6f4": "Die Kopplung konnte nicht im sicheren Speicher dieses Computers gespeichert werden. Entsperre den Schlüsselbund des Systems oder richte ihn ein und versuche es erneut.",
   "58b778f86e127213": "Verbindung fehlgeschlagen. Versuche es erneut.",
   "2f13d884edf6c334": [
     ["name"],

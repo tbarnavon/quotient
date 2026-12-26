@@ -1,3 +1,4 @@
+import type { DeviceLinkNative } from "@t3tools/client-runtime/connection";
 import { DeviceLinkError, EnvironmentId, type DeviceAccess } from "@t3tools/contracts";
 import { formatDevicePairing } from "@t3tools/shared/phoneLink";
 import * as Cause from "effect/Cause";
@@ -124,5 +125,91 @@ describe("connectDevice", () => {
       input: { address: "peer-desk" },
     });
     expect(run.join).not.toHaveBeenCalled();
+  });
+});
+
+describe("connectDevice without a server", () => {
+  const address = "peer-desk";
+  function own(inUse = false) {
+    const native = {
+      pair: vi.fn<DeviceLinkNative["pair"]>(async () => ({
+        address,
+        name: "Desk",
+        port: 41234,
+        path: "/device-link/s3cret/",
+      })),
+      open: vi.fn<DeviceLinkNative["open"]>(),
+      forget: vi.fn<DeviceLinkNative["forget"]>(async () => undefined),
+      list: vi.fn<DeviceLinkNative["list"]>(async () => []),
+      addListener: vi.fn<DeviceLinkNative["addListener"]>(),
+    };
+    return { native, inUse: () => inUse };
+  }
+  const join = { _tag: "Join", text, allow: true } as const;
+
+  it("pairs over the app's own link and saves the computer without the secret", async () => {
+    const run = actions();
+    const link = own();
+    const confirmKnown = async () => true;
+    expect(await connectDevice(join, null, run, confirmKnown, link)).toEqual({
+      _tag: "Connected",
+      environmentId: desk,
+      name: "Desk",
+    });
+    expect(link.native.pair.mock.calls[0]![0]).toBe("quotient-link:abc");
+    expect(run.join).not.toHaveBeenCalled();
+    expect(run.register).toHaveBeenCalledExactlyOnceWith({
+      host: "http://127.0.0.1:41234/device-link/s3cret/",
+      pairingCode: "TOKEN",
+      link: address,
+      savedHttpBaseUrl: "http://127.0.0.1:41234/device-link/",
+      confirmKnown,
+    });
+    expect(link.native.forget).not.toHaveBeenCalled();
+  });
+
+  it("prefers this client's server", async () => {
+    const run = actions();
+    const link = own();
+    await connectDevice(join, primary, run, undefined, link);
+    expect(run.join).toHaveBeenCalledOnce();
+    expect(link.native.pair).not.toHaveBeenCalled();
+  });
+
+  it("passes the link's reason on and saves nothing", async () => {
+    const run = actions();
+    const link = own();
+    link.native.pair.mockRejectedValue(Object.assign(new Error(), { code: "ERR_LINK_RELAY" }));
+    expect(await connectDevice(join, null, run, undefined, link)).toEqual({
+      _tag: "LinkFailed",
+      code: "ERR_LINK_RELAY",
+    });
+    expect(run.register).not.toHaveBeenCalled();
+  });
+
+  it("forgets the link when the computer could not be saved, unless one uses it", async () => {
+    const failure = AsyncResult.failure<never, unknown>(Cause.fail(new Error("Pairing cancelled.")));
+    for (const inUse of [false, true]) {
+      const run = actions();
+      run.register.mockResolvedValue(failure);
+      const link = own(inUse);
+      expect(await connectDevice(join, null, run, async () => false, link)).toEqual({
+        _tag: "PairingFailed",
+        result: failure,
+      });
+      expect(link.native.forget).toHaveBeenCalledTimes(inUse ? 0 : 1);
+    }
+  });
+
+  it("refuses a damaged text and a path outside the link", async () => {
+    const run = actions();
+    const link = own();
+    expect(
+      await connectDevice({ ...join, text: `${text.slice(0, -6)}!!` }, null, run, undefined, link),
+    ).toEqual({ _tag: "Invalid", problem: "damaged" });
+    expect(link.native.pair).not.toHaveBeenCalled();
+    link.native.pair.mockResolvedValue({ address, name: "Desk", port: 1, path: "/api/" });
+    expect(await connectDevice(join, null, run, undefined, link)).toEqual({ _tag: "BadAddress" });
+    expect(link.native.forget).toHaveBeenCalledExactlyOnceWith(address);
   });
 });

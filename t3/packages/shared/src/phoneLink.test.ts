@@ -13,6 +13,14 @@ describe("device pairing text", () => {
     expect(parseDevicePairing(`  ${text}\n`)).toEqual(pairing);
   });
 
+  it("accepts a text that a terminal broke over several lines", () => {
+    const text = formatDevicePairing(pairing);
+    const broken = text.replace(/.{30}/g, "$&\r\n  ");
+    expect(broken).toContain("\n");
+    expect(isDevicePairingText(broken)).toBe(true);
+    expect(parseDevicePairing(broken)).toEqual(pairing);
+  });
+
   it("rejects malformed input", () => {
     const rejected = [
       "",

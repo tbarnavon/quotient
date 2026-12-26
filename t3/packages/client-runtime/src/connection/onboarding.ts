@@ -69,7 +69,7 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
-  /** Saved with the profile when the address is the phone's encrypted link (`BearerConnectionProfile.link`). */
+  /** Saved with the profile when the address is an encrypted link (`BearerConnectionProfile.link`). */
   readonly link?: string;
   /**
    * Asked when the computer is saved already but not through this link. True adds the link as

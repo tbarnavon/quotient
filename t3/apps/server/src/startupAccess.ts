@@ -243,8 +243,17 @@ export const buildPairingUrl = (connectionString: string, token: string): string
   return url.toString();
 };
 
-export const renderTerminalQrCode = (value: string, margin = 2): string => {
-  const qrCode = QrCode.encodeText(value, QrCode.Ecc.MEDIUM);
+/** Black on white whatever the terminal's theme: many cameras cannot read a light-on-dark code. */
+const QR_PAPER = "\u001b[38;5;16;48;5;231m";
+const QR_PAPER_END = "\u001b[0m";
+
+export const renderTerminalQrCode = (
+  value: string,
+  margin = 2,
+  /** For a long text on a screen: fewer, larger modules, on their own white background. */
+  screen = false,
+): string => {
+  const qrCode = QrCode.encodeText(value, screen ? QrCode.Ecc.LOW : QrCode.Ecc.MEDIUM);
   const rows: Array<string> = [];
   const isDark = (x: number, y: number): boolean =>
     x >= 0 && x < qrCode.size && y >= 0 && y < qrCode.size && qrCode.getModule(x, y);
@@ -259,7 +268,7 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
       row += topDark ? (bottomDark ? "█" : "▀") : bottomDark ? "▄" : " ";
     }
 
-    rows.push(row);
+    rows.push(screen ? `${QR_PAPER}${row}${QR_PAPER_END}` : row);
   }
 
   return rows.join("\n");

@@ -46,7 +46,15 @@ A linked phone reaches the server through an encrypted relay, so it needs no add
   docker compose exec client node dist/src/cli.js link-phone
   ```
 
-In the phone app, open **Add Environment** and scan the QR code, or paste the text under it. The terminal command waits until the phone has linked, then prints its name. The invitation works once, for 10 minutes; press Ctrl+C to cancel it. Anyone who has the code or text gets access, so do not share it or save it in logs. The QR code needs a terminal about 100 columns wide.
+In the phone app, open **Add Environment** and scan the QR code. If the code is on that same phone, copy it instead (**Copy link** in Settings, or the text under the terminal's code) and tap **Paste link**. The terminal command waits until the phone has linked, then prints its name. The invitation works once, for 10 minutes; press Ctrl+C to cancel it. Anyone who has the code or text gets access, so do not share it or save it in logs. The QR code needs a terminal about 100 columns wide.
+
+## Add a computer to the desktop app
+
+On the other computer, open **Settings → Sharing & access → Devices**, choose **Add a device** and copy the link. In the desktop app, open **Settings → Environments → Add Environment → Paste link**, paste it and choose **Connect**. The link is a password: it works once, for 10 minutes.
+
+This also works while the local environment is off. The other computer then lists this one by name as a device that only opens it, and the app reconnects by itself after a restart, after sleep and when the network returns. It needs the system's secure storage (the keychain, or a keyring such as GNOME Keyring or KWallet on Linux).
+
+With the local environment on, the link goes through it, and you can also let the other computer use this one. A computer added that way is reachable only while the local environment is on. One added while it was off works either way. Removing a computer here does not remove this one from its list; do that there under **Devices**.
 
 ## Pair over a LAN or private network
 

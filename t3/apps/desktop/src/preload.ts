@@ -205,6 +205,17 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
       sshTunnelClaim === undefined ? catalog : { catalog, sshTunnelClaim },
     ),
+  deviceLink: {
+    pair: (link) => ipcRenderer.invoke(IpcChannels.DEVICE_LINK_PAIR_CHANNEL, link),
+    open: (address) => ipcRenderer.invoke(IpcChannels.DEVICE_LINK_OPEN_CHANNEL, address),
+    forget: (address) => ipcRenderer.invoke(IpcChannels.DEVICE_LINK_FORGET_CHANNEL, address),
+    list: () => ipcRenderer.invoke(IpcChannels.DEVICE_LINK_LIST_CHANNEL),
+    onChange: (listener) => {
+      const handler = () => listener();
+      ipcRenderer.on(IpcChannels.DEVICE_LINK_CHANGE_CHANNEL, handler);
+      return () => ipcRenderer.removeListener(IpcChannels.DEVICE_LINK_CHANGE_CHANNEL, handler);
+    },
+  },
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
   ensureSshEnvironment: async (target, options) =>

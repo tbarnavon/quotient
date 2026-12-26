@@ -76,6 +76,14 @@ The QR code of [Devices](02-architecture.md) holds a link invitation and a one-t
 | A lost or shared phone reaches more than its own computer | Accepted risk, by design. Disallow or remove it on its computer: its sessions end, and with them every path it had |
 | A path secret leaks, for example from a client's memory | It works only for that client's session, ends with it, never over another computer's tunnel, and the other computer still needs its own token |
 
+**The desktop app without a server.** While the local environment is off, the desktop app pairs by itself and opens other computers through a port on `127.0.0.1`. Its link identity and pairings are in `device-link.json`, encrypted with the system's secure storage; without that, including Linux's unprotected `basic_text` fallback, pairing fails and nothing is written. The pasted link goes to the main process only, from the app's own window, and is not logged, stored or repeated in an error.
+
+| Risk | Mitigation |
+|---|---|
+| A web page or another program uses the loopback port | Each paired computer is served only at `/device-link/<secret>/`, with a random 256-bit secret made anew each time the app starts. The `Host` must be `127.0.0.1` with this port, which stops DNS rebinding, and an `Origin` must be the app's own. The other computer still asks for its token. **What remains:** any local program or page can see that the port is open and get refusals from it, and one that can read the app's memory can read the secret |
+| The other computer opens something here | Streams it opens are refused: only the app dials |
+| The other computer's pages act as the app | Its responses are filtered and sandboxed as on a server's `/device-link/<secret>/` |
+
 Device pairing is off when the server runs without sign-in or a policy refuses remote clients.
 
 ## Links between environments

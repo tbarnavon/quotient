@@ -70,7 +70,7 @@ export interface LinkedEndpoint {
 }
 
 /**
- * Turns a saved address reached through the phone's encrypted link into the address to use
+ * Turns a saved address reached through this app's own encrypted link into the address to use
  * now: the link's loopback port can change between launches. The default keeps the saved one,
  * which is right for clients that have no link.
  */

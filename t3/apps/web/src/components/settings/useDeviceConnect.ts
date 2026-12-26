@@ -1,3 +1,4 @@
+import { linkInUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -5,12 +6,15 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useGT, useMessages } from "gt-react";
 
+import { environmentCatalog } from "../../connection/catalog";
+import { desktopLink } from "../../connection/desktopLink";
 import {
   connectDevice,
   type DeviceConnectOutcome,
   type DeviceConnectRequest,
 } from "../../connection/devicePairing";
 import { connectPairing } from "../../connection/onboarding";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceLinkEnvironment, readPrimaryServer } from "../../state/deviceLink";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -22,8 +26,25 @@ export function useDeviceConnect() {
   return (
     request: DeviceConnectRequest,
     confirmKnown?: (environment: { readonly label: string }) => Promise<boolean>,
-  ): Promise<DeviceConnectOutcome> =>
-    connectDevice(request, readPrimaryServer(), { join, open, register }, confirmKnown);
+  ): Promise<DeviceConnectOutcome> => {
+    const native = desktopLink();
+    return connectDevice(
+      request,
+      readPrimaryServer(),
+      { join, open, register },
+      confirmKnown,
+      native === null
+        ? null
+        : {
+            native,
+            inUse: (address) =>
+              linkInUse(
+                address,
+                appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.values(),
+              ),
+          },
+    );
+  };
 }
 
 /** What to tell the user about an outcome that was not a success, or null for none. */
@@ -48,6 +69,23 @@ export function useDeviceConnectProblem() {
         return gt`This only works in the Quotient desktop app, or in Quotient opened from a computer of your own.`;
       case "BadAddress":
         return gt`The other computer could not be reached. Update Quotient on both computers and try again.`;
+      case "LinkFailed":
+        switch (outcome.code) {
+          case "ERR_LINK_INVALID":
+            return gt`This link is incomplete or was changed. Copy it again on the other computer.`;
+          case "ERR_LINK_REFUSED":
+            return gt`The other computer turned this link down. The link may have expired or been used already, or that computer is offline. Create a new link there and try again.`;
+          case "ERR_LINK_TIMEOUT":
+            return gt`The other computer did not answer in time. Check that it is on and online, then create a new link there and try again.`;
+          case "ERR_LINK_RELAY":
+            return gt`The relay cannot be reached. Check this computer's internet connection and try again.`;
+          case "ERR_LINK_STORAGE":
+            return gt`The pairing could not be saved in this computer's secure storage. Unlock or set up the system keychain, then try again.`;
+          case "ERR_LINK_UNKNOWN":
+          case null:
+            return gt`Could not connect. Try again.`;
+        }
+        return null;
       case "PairingFailed":
         if (isAtomCommandInterrupted(outcome.result)) return null;
         return (

@@ -8746,6 +8746,11 @@
   ],
   "536d19946cd9f550": "Os títulos atuais já combinam com estas threads.",
   "086b6cef06dbbd41": "Esses títulos já combinam com as threads.",
+  "dc71c521693e4da4": "Este computador só pode ser acessado pelo app de desktop do Quotient que o adicionou.",
+  "69ef1ac29cf59969": "Este app não está mais pareado com o outro computador. Remova-o aqui e cole um novo link.",
+  "3429869f4aa61a81": "O outro computador não respondeu pelo relay. Ele pode estar desligado, suspenso ou offline.",
+  "fb21133fefa41cef": "Não foi possível ler os pareamentos salvos no armazenamento seguro deste computador. Desbloqueie as chaves do sistema e tente novamente.",
+  "cf67266927bc54a7": "Não foi possível acessar o relay. Verifique a conexão deste computador com a internet.",
   "5bbacca51fb6de81": ["Não foi possível preparar o ambiente SSH: ", ["message"]],
   "7961921fa0027283": "O ambiente SSH não emitiu uma credencial de pareamento.",
   "5f186df546f1f73c": [
@@ -21552,6 +21557,10 @@
   "fa7492ef31fb29a0": "Isto não é um link de pareamento. No outro computador, abra Configurações → Compartilhamento e acesso → Dispositivos, escolha Adicionar um dispositivo e copie o link.",
   "57aaafac675742e6": "Isto só funciona no app de desktop do Quotient ou no Quotient aberto a partir de um computador seu.",
   "e41377bd0bd07672": "Não foi possível acessar o outro computador. Atualize o Quotient nos dois computadores e tente novamente.",
+  "7f2f508bb21757c3": "O outro computador recusou este link. O link pode ter expirado ou já ter sido usado, ou aquele computador está offline. Crie um novo link nele e tente novamente.",
+  "2fce1136bf968395": "O outro computador não respondeu a tempo. Verifique se ele está ligado e online, crie um novo link nele e tente novamente.",
+  "b523d46cb7981223": "Não foi possível acessar o relay. Verifique a conexão deste computador com a internet e tente novamente.",
+  "80769f34adcdf6f4": "Não foi possível salvar o pareamento no armazenamento seguro deste computador. Desbloqueie ou configure as chaves do sistema e tente novamente.",
   "58b778f86e127213": "Não foi possível conectar. Tente novamente.",
   "2f13d884edf6c334": [
     ["name"],

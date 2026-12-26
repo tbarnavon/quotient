@@ -166,3 +166,9 @@ export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-fronten
 export const CHOOSE_CUSTOM_FRONTEND_CHANNEL = "desktop:choose-custom-frontend";
 
 export const GET_LOCAL_ENVIRONMENT_STATUS_CHANNEL = "desktop:get-local-environment-status";
+
+export const DEVICE_LINK_PAIR_CHANNEL = "desktop:device-link-pair";
+export const DEVICE_LINK_OPEN_CHANNEL = "desktop:device-link-open";
+export const DEVICE_LINK_FORGET_CHANNEL = "desktop:device-link-forget";
+export const DEVICE_LINK_LIST_CHANNEL = "desktop:device-link-list";
+export const DEVICE_LINK_CHANGE_CHANNEL = "desktop:device-link-change";

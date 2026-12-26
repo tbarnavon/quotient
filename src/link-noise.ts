@@ -42,31 +42,47 @@ function nonce(n: bigint): Buffer {
   return bytes;
 }
 
+/** ChaCha20-Poly1305, with the tag behind the ciphertext. */
+export interface Aead {
+  seal(key: Buffer, nonce: Buffer, plaintext: Buffer, ad: Buffer): Buffer;
+  /** Undefined when the message does not open. */
+  open(key: Buffer, nonce: Buffer, ciphertext: Buffer, ad: Buffer): Buffer | undefined;
+}
+
+const nodeAead: Aead = {
+  seal(key, iv, plaintext, ad) {
+    const cipher = createCipheriv('chacha20-poly1305', key, iv, { authTagLength: TAG });
+    cipher.setAAD(ad, { plaintextLength: plaintext.length });
+    return Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+  },
+  open(key, iv, ciphertext, ad) {
+    const decipher = createDecipheriv('chacha20-poly1305', key, iv, { authTagLength: TAG });
+    decipher.setAAD(ad, { plaintextLength: ciphertext.length - TAG });
+    decipher.setAuthTag(ciphertext.subarray(ciphertext.length - TAG));
+    try { return Buffer.concat([decipher.update(ciphertext.subarray(0, ciphertext.length - TAG)), decipher.final()]); }
+    catch { return undefined; }
+  },
+};
+
 /** One direction of a channel. The counter only moves forward, and only for a message that was really sealed or opened. */
 export class CipherState {
   #n = 0n;
   private readonly key: Buffer;
-  constructor(key: Buffer) { this.key = key; }
+  private readonly aead: Aead;
+  constructor(key: Buffer, aead: Aead = nodeAead) { this.key = key; this.aead = aead; }
   get count(): bigint { return this.#n; }
 
   encrypt(plaintext: Buffer, ad: Buffer = EMPTY): Buffer {
     if (this.#n >= MAX_NONCE) throw new Error('Nonces are used up');
-    const cipher = createCipheriv('chacha20-poly1305', this.key, nonce(this.#n++), { authTagLength: TAG });
-    cipher.setAAD(ad, { plaintextLength: plaintext.length });
-    return Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+    return this.aead.seal(this.key, nonce(this.#n++), plaintext, ad);
   }
 
   /** Undefined when this key and counter do not open the message. */
   decrypt(ciphertext: Buffer, ad: Buffer = EMPTY): Buffer | undefined {
     if (this.#n >= MAX_NONCE || ciphertext.length < TAG) return undefined;
-    const decipher = createDecipheriv('chacha20-poly1305', this.key, nonce(this.#n), { authTagLength: TAG });
-    decipher.setAAD(ad, { plaintextLength: ciphertext.length - TAG });
-    decipher.setAuthTag(ciphertext.subarray(ciphertext.length - TAG));
-    try {
-      const plaintext = Buffer.concat([decipher.update(ciphertext.subarray(0, ciphertext.length - TAG)), decipher.final()]);
-      this.#n++;
-      return plaintext;
-    } catch { return undefined; }
+    const plaintext = this.aead.open(this.key, nonce(this.#n), ciphertext, ad);
+    if (plaintext) this.#n++;
+    return plaintext;
   }
 }
 
@@ -82,6 +98,8 @@ export interface HandshakeOptions {
   psk?: Buffer;
   /** Only test vectors choose the ephemeral key. */
   e?: KeyPair;
+  /** Replaces Node's own cipher, which Electron is built without. */
+  aead?: Aead | undefined;
 }
 
 /** IK: `<- s`, then `-> e, es, s, ss` and `<- e, ee, se` (and `psk`). */
@@ -95,12 +113,14 @@ export class Handshake {
   private readonly s: KeyPair;
   private readonly psk?: Buffer | undefined;
   private readonly fixed?: KeyPair | undefined;
+  private readonly aead?: Aead | undefined;
 
   constructor(options: HandshakeOptions) {
     this.initiator = options.initiator;
     this.s = options.s;
     this.psk = options.psk;
     this.fixed = options.e;
+    this.aead = options.aead;
     this.#rs = options.initiator ? options.rs : undefined;
     if (options.initiator && options.rs?.length !== DH) throw new Error('The initiator needs the responder’s static key');
     if (options.psk && options.psk.length !== 32) throw new Error('A pre-shared key has 32 bytes');
@@ -117,11 +137,11 @@ export class Handshake {
   private mixHash(state: Symmetric, data: Buffer): void { state.h = sha256(state.h, data); }
   private mixKey(state: Symmetric, material: Buffer): void {
     const [ck, key] = hkdf(state.ck, material, 2);
-    state.ck = ck!; state.cipher = new CipherState(key!);
+    state.ck = ck!; state.cipher = new CipherState(key!, this.aead);
   }
   private mixKeyAndHash(state: Symmetric, material: Buffer): void {
     const [ck, hash, key] = hkdf(state.ck, material, 3);
-    state.ck = ck!; this.mixHash(state, hash!); state.cipher = new CipherState(key!);
+    state.ck = ck!; this.mixHash(state, hash!); state.cipher = new CipherState(key!, this.aead);
   }
   private seal(state: Symmetric, plaintext: Buffer): Buffer {
     const out = state.cipher ? state.cipher.encrypt(plaintext, state.h) : plaintext;
@@ -189,7 +209,7 @@ export class Handshake {
     if (this.#step !== 2) throw new Error('The handshake is not finished, or was already split');
     // A second split would start the same keys at nonce zero again.
     this.#step++;
-    const [one, two] = hkdf(this.#state.ck, EMPTY, 2).map(key => new CipherState(key)) as [CipherState, CipherState];
+    const [one, two] = hkdf(this.#state.ck, EMPTY, 2).map(key => new CipherState(key, this.aead)) as [CipherState, CipherState];
     return this.initiator ? { send: one, receive: two } : { send: two, receive: one };
   }
 }

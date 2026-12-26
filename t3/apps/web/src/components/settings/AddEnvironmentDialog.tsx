@@ -115,8 +115,11 @@ export function AddEnvironmentDialog({
   const connectDevice = useDeviceConnect();
   const deviceConnectProblem = useDeviceConnectProblem();
   const hasPrimaryServer = useAtomValue(primaryEnvironmentIdAtom) !== null;
-  // Pasting a link adds a new computer, so it comes first unless a known machine is targeted.
-  const defaultMode: ConnectionMode = routeTarget || prefill ? "remote" : "link";
+  // The desktop app pairs by itself while it has no server.
+  const canPasteLink = hasPrimaryServer || desktopBridge?.deviceLink !== undefined;
+  // Pasting a link adds a new computer, so it comes first unless a known machine is targeted or
+  // links cannot be pasted here.
+  const defaultMode: ConnectionMode = routeTarget || prefill || !canPasteLink ? "remote" : "link";
   const savedDesktopSshEnvironmentKeys = (() => {
     const keys = new Set<string>();
     for (const environment of savedEnvironments) {
@@ -134,7 +137,9 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const [savedBackendMode, setSavedBackendMode] = useState<ConnectionMode>(defaultMode);
+  /** Null until the user picks one: the server here may only become known after this mounts. */
+  const [chosenMode, setChosenMode] = useState<ConnectionMode | null>(null);
+  const savedBackendMode = chosenMode ?? defaultMode;
   /** Another computer's pairing text. A password: it lives only here while the dialog is open. */
   const [pastedLink, setPastedLink] = useState("");
   const [allowBack, setAllowBack] = useState(true);
@@ -179,7 +184,7 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
-      setSavedBackendMode(defaultMode);
+      setChosenMode(null);
       setPastedLink("");
       setAllowBack(true);
       setSavedBackendHost(prefill?.host ?? "");
@@ -456,7 +461,7 @@ export function AddEnvironmentDialog({
         disabled={isAddingSavedBackend}
         onClick={() => {
           if (!selected) onErrorChange(null);
-          setSavedBackendMode(input.mode);
+          setChosenMode(input.mode);
         }}
       >
         {input.icon ? (
@@ -584,7 +589,7 @@ export function AddEnvironmentDialog({
   );
   const renderLinkModeBody = () => (
     <div className="space-y-4">
-      {hasPrimaryServer ? null : (
+      {canPasteLink ? null : (
         <Alert variant="info">
           <AlertDescription>
             <T>
@@ -606,7 +611,7 @@ export function AddEnvironmentDialog({
             onErrorChange(null);
           }}
           placeholder="quotient-device:…"
-          disabled={isAddingSavedBackend || !hasPrimaryServer}
+          disabled={isAddingSavedBackend || !canPasteLink}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"
@@ -619,25 +624,28 @@ export function AddEnvironmentDialog({
           </T>
         </span>
       </label>
-      <label className="flex items-start gap-3 rounded-md border border-border/60 p-3">
-        <Switch
-          checked={allowBack}
-          onCheckedChange={setAllowBack}
-          disabled={isAddingSavedBackend || !hasPrimaryServer}
-          className="mt-0.5"
-        />
-        <span className="min-w-0">
-          <span className="block text-sm font-medium text-foreground">
-            <T>Let that computer use this one too</T>
+      {/* Without a server here there is nothing the other computer could use. */}
+      {hasPrimaryServer ? (
+        <label className="flex items-start gap-3 rounded-md border border-border/60 p-3">
+          <Switch
+            checked={allowBack}
+            onCheckedChange={setAllowBack}
+            disabled={isAddingSavedBackend}
+            className="mt-0.5"
+          />
+          <span className="min-w-0">
+            <span className="block text-sm font-medium text-foreground">
+              <T>Let that computer use this one too</T>
+            </span>
+            <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+              <T>
+                It can open this computer's projects and chats and send it work. Only for your own
+                devices.
+              </T>
+            </span>
           </span>
-          <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
-            <T>
-              It can open this computer's projects and chats and send it work. Only for your own
-              devices.
-            </T>
-          </span>
-        </span>
-      </label>
+        </label>
+      ) : null}
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {error}
@@ -646,7 +654,7 @@ export function AddEnvironmentDialog({
       <Button
         variant="outline"
         className="w-full"
-        disabled={isAddingSavedBackend || !hasPrimaryServer}
+        disabled={isAddingSavedBackend || !canPasteLink}
         onClick={() => void handlePasteLink()}
       >
         <PlusIcon className="size-3.5" />

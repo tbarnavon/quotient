@@ -12,7 +12,7 @@ import {
   browserApiCorsAllowedHeaders,
   browserApiCorsAllowedMethods,
   browserApiCorsExposedHeaders,
-} from "../httpCors.ts";
+} from "../browserApiCors.ts";
 
 const MAX_HEADER = 16 * 1024;
 

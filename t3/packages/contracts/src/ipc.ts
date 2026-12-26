@@ -1126,7 +1126,66 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopDeviceLinkErrorCodeSchema = Schema.Literals([
+  "ERR_LINK_INVALID",
+  "ERR_LINK_REFUSED",
+  "ERR_LINK_TIMEOUT",
+  "ERR_LINK_RELAY",
+  "ERR_LINK_UNKNOWN",
+  "ERR_LINK_STORAGE",
+]);
+export type DesktopDeviceLinkErrorCode = typeof DesktopDeviceLinkErrorCodeSchema.Type;
+
+/** A paired computer on this one's loopback interface. The path holds a secret of this run. */
+export const DesktopDeviceLinkEndpointSchema = Schema.Struct({
+  port: Schema.Int,
+  path: Schema.String,
+});
+export type DesktopDeviceLinkEndpoint = typeof DesktopDeviceLinkEndpointSchema.Type;
+
+export const DesktopDeviceLinkPairedSchema = Schema.Struct({
+  ...DesktopDeviceLinkEndpointSchema.fields,
+  address: Schema.String,
+  name: Schema.String,
+});
+export type DesktopDeviceLinkPaired = typeof DesktopDeviceLinkPairedSchema.Type;
+
+export const DesktopDeviceLinkPeerSchema = Schema.Struct({
+  address: Schema.String,
+  name: Schema.String,
+  port: Schema.NullOr(Schema.Int),
+  online: Schema.Boolean,
+  /** Whether the encrypted channel is up. */
+  open: Schema.Boolean,
+});
+export type DesktopDeviceLinkPeer = typeof DesktopDeviceLinkPeerSchema.Type;
+
+export const desktopDeviceLinkResultSchema = <S extends Schema.Top>(value: S) =>
+  Schema.Union([
+    Schema.Struct({ ok: Schema.Literal(true), value }),
+    Schema.Struct({
+      ok: Schema.Literal(false),
+      code: Schema.NullOr(DesktopDeviceLinkErrorCodeSchema),
+    }),
+  ]);
+export type DesktopDeviceLinkResult<A> =
+  | { readonly ok: true; readonly value: A }
+  /** Null for a failure without a code of its own. */
+  | { readonly ok: false; readonly code: DesktopDeviceLinkErrorCode | null };
+
+/** Opens other computers through the encrypted relay without a server on this one. */
+export interface DesktopDeviceLinkBridge {
+  /** Accepts an invitation (`quotient-link:…`). It is a password. */
+  pair: (link: string) => Promise<DesktopDeviceLinkResult<DesktopDeviceLinkPaired>>;
+  open: (address: string) => Promise<DesktopDeviceLinkResult<DesktopDeviceLinkEndpoint>>;
+  forget: (address: string) => Promise<DesktopDeviceLinkResult<null>>;
+  list: () => Promise<DesktopDeviceLinkResult<readonly DesktopDeviceLinkPeer[]>>;
+  onChange: (listener: () => void) => () => void;
+}
+
 export interface DesktopBridge {
+  /** Absent in desktop builds older than the link. */
+  deviceLink?: DesktopDeviceLinkBridge;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;

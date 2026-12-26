@@ -19,9 +19,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { DEVICE_LINK_CLIENT_ADDRESS, deriveAuthClientMetadata } from "../auth/utils.ts";
 import type { CoreEnvironments } from "./corePairing.ts";
 import { DeviceLinkHost, type DeviceLinkHostOptions } from "./host.ts";
-import { Link, type LinkTiming } from "./link.ts";
-import { frame, FRAME } from "./streams.ts";
-import { TestRelay } from "./testRelay.ts";
+import { Link, type LinkTiming } from "@t3tools/shared/deviceLink/link";
+import { frame, FRAME } from "@t3tools/shared/deviceLink/streams";
+import { TestRelay } from "@t3tools/shared/testing/linkRelay";
 import { registerTunnelSocket, requestDevice } from "./tunnelSockets.ts";
 
 const quick: Partial<LinkTiming> = {

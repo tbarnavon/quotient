@@ -28,6 +28,7 @@ import {
   isPairedOverConnect,
   isRelayLearnedRoute,
   pendingRouteOrder,
+  routeEntry,
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
@@ -41,8 +42,10 @@ import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
+import { desktopLink, forgetRemovedLinks } from "~/connection/desktopLink";
 import { pairRouteDirectly } from "~/connection/onboarding";
 import { cn } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -115,10 +118,14 @@ ${{ address }}`,
       { variant: "destructive" },
     );
     if (confirmed !== true) return;
-    await removeRoute({
-      environmentId: environment.environmentId,
-      routeId: connectionRouteId(route.target),
-    });
+    const routeId = connectionRouteId(route.target);
+    const result = await removeRoute({ environmentId: environment.environmentId, routeId });
+    if (result._tag === "Failure") return;
+    await forgetRemovedLinks(
+      desktopLink(),
+      { entry: routeEntry(environment.entry, route), routeId },
+      appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.values(),
+    );
   };
 
   const handleDragEnd = (event: DragEndEvent) => {

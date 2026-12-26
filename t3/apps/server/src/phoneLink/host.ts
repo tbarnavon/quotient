@@ -47,9 +47,9 @@ import {
   type PairedEnvironment,
   relayUrl,
   storedEnvironments,
-} from "./link.ts";
-import { proxyRequest, proxyUpgrade } from "./proxy.ts";
-import { PeerStreams } from "./streams.ts";
+} from "@t3tools/shared/deviceLink/link";
+import { proxyRequest, proxyUpgrade } from "@t3tools/shared/deviceLink/proxy";
+import { PeerStreams } from "@t3tools/shared/deviceLink/streams";
 import { isTunnelPeer, registerTunnelSocket, requestDevice, requestSocket } from "./tunnelSockets.ts";
 
 const MAX_NAME = 80;

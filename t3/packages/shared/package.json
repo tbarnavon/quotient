@@ -264,6 +264,34 @@
       "types": "./src/phoneLink.ts",
       "import": "./src/phoneLink.ts"
     },
+    "./browserApiCors": {
+      "types": "./src/browserApiCors.ts",
+      "import": "./src/browserApiCors.ts"
+    },
+    "./deviceLink/link": {
+      "types": "./src/deviceLink/link.ts",
+      "import": "./src/deviceLink/link.ts"
+    },
+    "./deviceLink/link-noise": {
+      "types": "./src/deviceLink/link-noise.ts",
+      "import": "./src/deviceLink/link-noise.ts"
+    },
+    "./deviceLink/streams": {
+      "types": "./src/deviceLink/streams.ts",
+      "import": "./src/deviceLink/streams.ts"
+    },
+    "./deviceLink/proxy": {
+      "types": "./src/deviceLink/proxy.ts",
+      "import": "./src/deviceLink/proxy.ts"
+    },
+    "./deviceLink/client": {
+      "types": "./src/deviceLink/client.ts",
+      "import": "./src/deviceLink/client.ts"
+    },
+    "./testing/linkRelay": {
+      "types": "./src/testing/linkRelay.ts",
+      "import": "./src/testing/linkRelay.ts"
+    },
     "./remote": {
       "types": "./src/remote.ts",
       "import": "./src/remote.ts"
@@ -806,7 +834,8 @@
     "remark-rehype": "catalog:",
     "unicode-segmenter": "0.17.3",
     "unified": "catalog:",
-    "yaml": "catalog:"
+    "yaml": "catalog:",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",

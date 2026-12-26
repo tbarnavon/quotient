@@ -13,6 +13,7 @@ import {
   type ConnectionAttemptError,
   ConnectionTransientError,
   Connectivity,
+  makeLinkedEndpoints,
   mapRemoteEnvironmentError,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
@@ -56,6 +57,7 @@ import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { desktopLink, LINKED_ENDPOINT_TEXTS } from "./desktopLink";
 import {
   desktopLocalConnectionId,
   readDesktopBootstrapsResult,
@@ -519,6 +521,10 @@ const layerCapabilities = Layer.effectContext(
       Context.add(ClientCapabilities.RelayDeviceIdentity, identity),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
+      Context.add(
+        ClientCapabilities.LinkedEndpoints,
+        makeLinkedEndpoints(desktopLink(), LINKED_ENDPOINT_TEXTS),
+      ),
     );
   }),
 );

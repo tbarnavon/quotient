@@ -25,8 +25,10 @@ import { ChevronRightIcon, LaptopIcon, PlusIcon, SmartphoneIcon } from "lucide-r
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { desktopLink, forgetRemovedLinks } from "../../connection/desktopLink";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceLinkEnvironment } from "../../state/deviceLink";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { useEnvironmentQuery } from "../../state/query";
@@ -409,10 +411,17 @@ function DeviceRow(props: {
             profile?._tag === "BearerConnectionProfile" &&
             profile.link === device.address
           ) {
-            await removeRoute({
+            const routeId = route.target.connectionId;
+            const removed = await removeRoute({
               environmentId: saved.target.environmentId,
-              routeId: route.target.connectionId,
+              routeId,
             });
+            if (removed._tag !== "Success") continue;
+            await forgetRemovedLinks(
+              desktopLink(),
+              { entry: route, routeId },
+              appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.values(),
+            );
           }
         }
       }

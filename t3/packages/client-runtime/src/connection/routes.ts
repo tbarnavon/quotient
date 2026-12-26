@@ -48,7 +48,7 @@ export function connectionRouteId(target: ConnectionTarget): string {
   }
 }
 
-/** The id of a phone's encrypted link: stable, since its loopback port is not. */
+/** The id of this app's own encrypted link: stable, since its loopback port is not. */
 export function linkedConnectionId(environmentId: EnvironmentId, link: string): string {
   return `bearer:${environmentId}:link:${link}`;
 }

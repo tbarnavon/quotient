@@ -49,6 +49,7 @@ vi.mock(import("~/state/server"), async (original) => ({
 }));
 
 import { EnvironmentId } from "@t3tools/contracts";
+import { formatDevicePairing } from "@t3tools/shared/phoneLink";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
@@ -70,10 +71,10 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
   );
 }
 
-function setup() {
+function setup(bridge: object = {}) {
   mocks.connectSshEnvironment.mockClear();
   mocks.connectPairing.mockClear();
-  return stubGlobal("desktopBridge", {});
+  return stubGlobal("desktopBridge", bridge);
 }
 
 const linkCard = () => page.getByRole("button", { name: /Paste link/ });
@@ -89,10 +90,11 @@ async function openDialogOnSsh() {
 async function expectDefaultModeAfterReopen() {
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  await expect.element(linkCard()).toHaveAttribute("aria-pressed", "true");
-  await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "false");
+  // This app has neither a server nor a link of its own, so a link could not be pasted.
+  await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
+  await expect.element(linkCard()).toHaveAttribute("aria-pressed", "false");
   await expect.element(sshCard()).toHaveAttribute("aria-pressed", "false");
-  await expect.element(page.getByPlaceholder("quotient-device:…")).toBeInTheDocument();
+  await expect.element(page.getByPlaceholder("PAIRCODE")).toBeInTheDocument();
 }
 
 describe("AddEnvironmentDialog", () => {
@@ -131,7 +133,7 @@ describe("AddEnvironmentDialog", () => {
     });
   });
 
-  it("reopens on Paste link after adding an SSH environment", async () => {
+  it("reopens on Address and code after adding an SSH environment", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
 
@@ -143,5 +145,32 @@ describe("AddEnvironmentDialog", () => {
     expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce();
 
     await expectDefaultModeAfterReopen();
+  });
+
+  it("opens on Paste link in a desktop app without a server, and pairs by itself", async () => {
+    const address = "A".repeat(43);
+    const pair = vi.fn(async () => ({
+      ok: true,
+      value: { address, name: "Desk", port: 41234, path: "/device-link/s3cret/" },
+    }));
+    using _bridge = setup({ deviceLink: { pair } });
+    await using _screen = await render(<Owner />);
+
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await expect.element(linkCard()).toHaveAttribute("aria-pressed", "true");
+    await expect.element(page.getByRole("switch")).not.toBeInTheDocument();
+    await userEvent.fill(
+      page.getByPlaceholder("quotient-device:…"),
+      formatDevicePairing({ link: "quotient-link:abc", token: "TOKEN" }),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Connect", exact: true }));
+
+    await vi.waitFor(() => expect(mocks.connectPairing).toHaveBeenCalledOnce());
+    expect(pair).toHaveBeenCalledExactlyOnceWith("quotient-link:abc");
+    expect(mocks.connectPairing.mock.calls[0]![0]).toMatchObject({
+      link: address,
+      savedHttpBaseUrl: "http://127.0.0.1:41234/device-link/",
+    });
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
 });

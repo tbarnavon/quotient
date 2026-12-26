@@ -23,8 +23,9 @@ export function isDevicePairingText(text: string): boolean {
   return text.trim().startsWith(PREFIX);
 }
 
+/** Copied from a terminal, the text may be broken over several lines. */
 export function parseDevicePairing(text: string): DevicePairing | null {
-  const trimmed = text.trim();
+  const trimmed = text.replace(/\s+/g, "");
   if (trimmed.length > MAX_LENGTH || !trimmed.startsWith(PREFIX)) return null;
   const encoded = trimmed.slice(PREFIX.length);
   if (!/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
