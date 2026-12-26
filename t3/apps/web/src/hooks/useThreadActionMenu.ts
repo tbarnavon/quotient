@@ -55,7 +55,7 @@ import {
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
-import { configuredHostedAppUrl } from "../hostedPairing";
+import { ownHostedAppUrl } from "../hostedPairing";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
@@ -384,7 +384,7 @@ export function useThreadActionMenu(input: {
           return;
         case "copy-thread":
           void copyThreadReference(
-            threadChipCopyTarget(threadRef, thread.title, configuredHostedAppUrl(), m),
+            threadChipCopyTarget(threadRef, thread.title, ownHostedAppUrl(), m),
           );
           return;
         case "copy-thread-id":

@@ -114,6 +114,13 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
                 );
               }),
             )
+            .handle("deviceLinkStatus", () => unexpectedEndpoint("auth.deviceLinkStatus"))
+            .handle("createDeviceInvitation", () =>
+              unexpectedEndpoint("auth.createDeviceInvitation"),
+            )
+            .handle("cancelDeviceInvitation", () =>
+              unexpectedEndpoint("auth.cancelDeviceInvitation"),
+            )
             .handle("revokePairingLink", () => unexpectedEndpoint("auth.revokePairingLink"))
             .handle("revokeClient", () => unexpectedEndpoint("auth.revokeClient"))
             .handle("revokeOtherClients", () => unexpectedEndpoint("auth.revokeOtherClients"))

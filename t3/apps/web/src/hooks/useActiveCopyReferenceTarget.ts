@@ -11,7 +11,7 @@ import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { type M, mSource, useMessages } from "gt-react";
 import { useContext } from "react";
 
-import { configuredHostedAppUrl } from "../hostedPairing";
+import { ownHostedAppUrl } from "../hostedPairing";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -164,7 +164,7 @@ function readActiveCopyReferenceTarget(
       sideThreadTitle,
       panelEnvironmentId,
       thread,
-      hostedAppUrl: configuredHostedAppUrl(),
+      hostedAppUrl: ownHostedAppUrl(),
     },
     resolve,
   );
@@ -262,7 +262,7 @@ export function useActiveCopyReferenceTarget(
       sideThreadTitle: sideThreadShell?.title ?? null,
       panelEnvironmentId,
       thread,
-      hostedAppUrl: configuredHostedAppUrl(),
+      hostedAppUrl: ownHostedAppUrl(),
     },
     messages,
   );

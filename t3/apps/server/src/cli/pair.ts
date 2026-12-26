@@ -269,7 +269,7 @@ interface DiscoveredPairTarget {
   readonly descriptor: ExecutionEnvironmentDescriptor;
 }
 
-const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
+export const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
 ) {
   const bases: Array<string> = [];
@@ -332,7 +332,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
 });
 
 /** Use the discovered state directory, independent of ambient config variables. */
-const makePairServerConfig = Effect.fn(function* (input: {
+export const makePairServerConfig = Effect.fn(function* (input: {
   readonly target: DiscoveredPairTarget;
   readonly logLevel: ServerConfig.ServerConfig["Service"]["logLevel"];
 }) {
@@ -478,6 +478,37 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
   },
 );
 
+/** The database of the server the config describes, to sign this command in to it. */
+export const layerPairAuth = (config: ServerConfig.ServerConfig["Service"]) =>
+  EnvironmentAuth.layerRuntime.pipe(
+    Layer.provide(ServerConfig.layer(config)),
+    Layer.provide(Layer.succeed(References.MinimumLogLevel, config.logLevel)),
+  );
+
+/**
+ * Each protocol keeps auth in its own database, so a credential made here for another protocol's
+ * server would never be accepted by it. Refuse before any local layer opens (and migrates) that
+ * database.
+ */
+export const requireSameProtocol = Effect.fn(function* (
+  target: DiscoveredPairTarget,
+  explicitBaseDir: string | undefined,
+  command: string,
+) {
+  const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
+  if (serverProtocolVersion === ORCHESTRATION_PROTOCOL_VERSION) return;
+  const platform = yield* HostProcess.Platform;
+  const baseDirArgs =
+    explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
+      ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
+      : "";
+  return yield* new IncompatibleServerProtocolError({
+    serverVersion: target.descriptor.serverVersion,
+    serverProtocolVersion,
+    pairCommand: `npx t3@${target.descriptor.serverVersion} ${command}${baseDirArgs}`,
+  });
+});
+
 const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
   readonly config: ServerConfig.ServerConfig["Service"];
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
@@ -492,14 +523,7 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
       label: Option.getOrElse(input.label, () => "t3 pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
-  }).pipe(
-    Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(input.config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, input.config.logLevel)),
-      ),
-    ),
-  );
+  }).pipe(Effect.provide(layerPairAuth(input.config)));
 });
 
 const ttlFlag = Flag.String("ttl").pipe(
@@ -546,22 +570,7 @@ export const pairCommand = Command.make("pair", {
 
       const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
       const target = yield* discoverPairTarget(explicitBaseDir);
-      // Each protocol keeps auth in its own database, so a token minted here
-      // for another protocol's server would never be accepted by it. Refuse
-      // before any local layer opens (and migrates) that database.
-      const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
-      if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
-        const platform = yield* HostProcess.Platform;
-        const baseDirArgs =
-          explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
-            ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
-            : "";
-        return yield* new IncompatibleServerProtocolError({
-          serverVersion: target.descriptor.serverVersion,
-          serverProtocolVersion,
-          pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
-        });
-      }
+      yield* requireSameProtocol(target, explicitBaseDir, "pair");
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;

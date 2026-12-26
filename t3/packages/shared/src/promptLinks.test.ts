@@ -111,9 +111,13 @@ describe("thread links", () => {
 });
 
 describe("link round trips", () => {
-  it("builds a link that parses back to the same prompt", () => {
+  it.each([
+    [undefined, "quotient://new?prompt=1%20%2B%201%20%26%20why%3F&"],
+    ["https://quotient.example", "https://quotient.example/new?prompt=1+%2B+1+%26+why%3F&"],
+  ])("builds a link that parses back to the same prompt (web app: %s)", (origin, start) => {
     const link = buildNewThreadLink({
-      prompt: "Swear count & rating?",
+      ...(origin ? { origin } : {}),
+      prompt: "1 + 1 & why?",
       repository: {
         host: "bitbucket.org",
         path: "pingdotgg/t3code",
@@ -122,15 +126,15 @@ describe("link round trips", () => {
       provider: "claudeAgent",
       model: "opus",
     });
-    const path = promptLinkAppPath(link);
-    expect(path).toBe(new URL(link).pathname + new URL(link).search);
+    expect(link.startsWith(start)).toBe(true);
+    expect(promptLinkAppPath(link, origin)).toBe(`/new${new URL(link).search}`);
     expect(new URL(link).searchParams.get("repo")).toBe("https://bitbucket.org/pingdotgg/t3code");
     const parsed = parseNewThreadLink(new URL(link).search, {
       ...noSourceControl,
       repository: (url) => ({ host: "bitbucket.org", path: "pingdotgg/t3code", url }),
     });
     expect(parsed.ok && parsed.value.kind === "new" && parsed.value.prompt.text).toBe(
-      "Swear count & rating?",
+      "1 + 1 & why?",
     );
   });
 
@@ -142,13 +146,13 @@ describe("link round trips", () => {
     const path = promptLinkAppPath(link);
     expect(path).toBe("/env-1/mcp%3A1");
     const deepLink = promptLinkDeepLink(path!);
-    expect(deepLink).toBe("t3code://threads/env-1/mcp%3A1");
+    expect(deepLink).toBe("quotient://threads/env-1/mcp%3A1");
     expect(promptLinkAppPath(deepLink)).toBe(path);
   });
 
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
-    expect(promptLinkAppPath("t3code://new?prompt=hi")).toBe("/new?prompt=hi");
-    expect(promptLinkAppPath("t3code-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
+    expect(promptLinkAppPath("quotient://new?prompt=hi")).toBe("/new?prompt=hi");
+    expect(promptLinkAppPath("quotient-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
     expect(promptLinkAppPath("https://app.t3.codes/env-1/thread-1?prompt=go")).toBe(
       "/env-1/thread-1?prompt=go",
     );
@@ -163,7 +167,7 @@ describe("link round trips", () => {
     expect(promptLinkAppPath("https://app.t3.codes/threads/env-1")).toBeNull();
     expect(promptLinkAppPath("https://app.t3.codes/settings/general")).toBeNull();
     expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
-    expect(promptLinkAppPath("t3code://app/index.html")).toBeNull();
+    expect(promptLinkAppPath("quotient://app/index.html")).toBeNull();
   });
 
   it("maps links in browsers without URL.canParse, such as Safari before 17", () => {

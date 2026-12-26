@@ -14,7 +14,7 @@ test(
     await screen.getByText("Terminal work", { exact: false }).first().waitFor({ timeout: 120_000 });
 
     const openSettings = async (page: string) => {
-      await device.openLink(`t3code-dev://settings/${page}`, { app: "dev.quotient.app.dev" });
+      await device.openLink(`quotient-development://settings/${page}`, { app: "dev.quotient.app.dev" });
       await device.alert("accept").catch(() => {});
     };
     await openSettings("language");

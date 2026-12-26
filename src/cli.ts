@@ -17,7 +17,7 @@ import { RemoteEnvironments } from './remote.js';
 import { post, postTool } from './http.js';
 import { startGateway } from './gateway.js';
 import { AcpBridge, acpScope } from './acp.js';
-import { configureFork, launchFork, localCredential, readBridgeConnection } from './t3.js';
+import { configureFork, launchFork, linkPhone, localCredential, readBridgeConnection } from './t3.js';
 import { UsageLookup } from './usage-lookup.js';
 import { claudeLogins } from './claude-login.js';
 import { LinuxSessions } from './sessions.js';
@@ -50,6 +50,8 @@ npm start -- <command> [options]
   t3-setup                Configure the isolated T3-derived client
   t3 [--dev]              Run the configured fork
                           Use --fork-home PATH to persist isolated client state
+  link-phone              Show a QR code that links the phone app to the running fork
+                          (--fork-home PATH, default /fork-state)
   local-credential        Print a one-time owner pairing credential of the running fork as JSON
                           (--fork-home PATH, default /fork-state)
   backup [now|health]     Back up the server's state on a schedule, once, or report whether that works
@@ -97,6 +99,10 @@ async function main(): Promise<void> {
     await decryptBackup(file, output, await askRecoveryCode());
     console.log(`Opened and checked: ${output}. Restore it with: restore ${output} --yes`);
     return;
+  }
+  if (command === 'link-phone') {
+    // Before the configuration: it asks the running server, and must not write the fork state.
+    process.exitCode = await linkPhone(values['fork-home'] ?? '/fork-state'); return;
   }
   if (command === 'local-credential') {
     // Before the configuration: it needs only the running server's state, and stdout is the credential alone.

@@ -38,7 +38,7 @@ describe("togglePairingScopeSelection", () => {
 
 describe("resolveCurrentOriginPairingUrl", () => {
   it.each([
-    ["t3code://app/settings/connections", null],
+    ["quotient://app/settings/connections", null],
     ["http://127.0.0.1:3774/settings", null],
     ["http://t3.localhost:3773/settings/connections", null],
     ["http://t3.localhost.:3773/settings", null],

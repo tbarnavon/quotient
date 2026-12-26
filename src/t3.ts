@@ -132,6 +132,22 @@ export async function localCredential(home: string, run: PairRunner = runPair, a
     await delay(wait);
   }
 }
+/**
+ * The fork's own `link-phone` for the server running on `home`, on this terminal: the invitation it
+ * prints is a password, so this process never reads it. Only the running server changes anything.
+ * Returns the command's exit code.
+ */
+export async function linkPhone(home: string, entry = join(projectRoot, 't3/apps/server/dist/bin.mjs')): Promise<number> {
+  if (!existsSync(entry)) throw new Error('Build the fork first with npm run fork:build');
+  const child = spawn(forkExecutable(), [entry, 'link-phone', '--base-dir', resolve(home)], { env: forkEnvironment(resolve(home)), stdio: 'inherit' });
+  // Passed on, so the command cancels its invitation before this process ends.
+  const forward = (signal: NodeJS.Signals) => { child.kill(signal === 'SIGHUP' ? 'SIGTERM' : signal); };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+  for (const signal of signals) process.on(signal, forward);
+  try {
+    return await new Promise<number>((resolve, reject) => { child.once('error', reject); child.once('exit', code => resolve(code ?? 1)); });
+  } finally { for (const signal of signals) process.off(signal, forward); }
+}
 export async function launchFork(home: string, args: string[], development: boolean, workspace: string): Promise<void> {
   const executable = forkExecutable();
   const entry = join(projectRoot, 't3', development ? 'scripts/dev-runner.ts' : 'apps/server/dist/bin.mjs');

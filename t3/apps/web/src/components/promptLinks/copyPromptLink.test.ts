@@ -27,7 +27,7 @@ describe("composerPromptLink", () => {
       withContext: false,
     });
 
-    expect(link).not.toBeNull();
+    expect(link).toMatch(/^quotient:\/\/new\?prompt=/);
     const parsed = parseNewThreadLink(new URL(link!).search);
     expect(parsed).toMatchObject({
       ok: true,

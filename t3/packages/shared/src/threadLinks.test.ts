@@ -301,7 +301,7 @@ describe("hosted thread links", () => {
   it("escapes every id character a sentence or path could claim, and reads it back", () => {
     const thread = ref("env.1", "thread:delegated/mcp%3A1.");
     const link = hostedThreadLink(thread);
-    expect(link).toBe("https://app.t3.codes/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
+    expect(link).toBe("quotient://threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
     expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
     expect(hostedThreadLink(thread, "https://preview.t3.codes/")).toMatch(
       /^https:\/\/preview\.t3\.codes\/threads\//,
@@ -309,7 +309,7 @@ describe("hosted thread links", () => {
 
     const literal = ref("local", "task%3A1");
     const literalUrl = hostedThreadLink(literal);
-    expect(literalUrl).toBe("https://app.t3.codes/threads/local/task%253A1");
+    expect(literalUrl).toBe("quotient://threads/local/task%253A1");
     expect(threadLinkCandidates(parseThreadLinkHref(literalUrl)!, local)).toEqual([literal]);
     expect(threadLinkRefs(literalUrl, local)).toEqual([literal]);
     expect(relabelThreadLinks(literalUrl, local, titlesIn({ local: { "task:1": "Other" } }))).toBe(
@@ -324,45 +324,45 @@ describe("hosted thread links", () => {
     ).toBe("[Literal](t3-thread://v2/local/task%3A1)");
   });
 
-  it("reads only a bare thread path on the hosted app", () => {
-    expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1/thread-1")).toEqual({
+  it.each(["quotient://threads", "https://app.t3.codes/threads"])("reads only a bare thread path on %s", (base) => {
+    expect(parseThreadLinkHref(`${base}/env-1/thread-1`)).toEqual({
       ...ref("env-1", "thread-1"),
       hosted: true,
     });
-    expect(parseThreadLinkHref("https://app.t3.codes/threads/env.1/task.foo")).toEqual({
+    expect(parseThreadLinkHref(`${base}/env.1/task.foo`)).toEqual({
       ...ref("env.1", "task.foo"),
       hosted: true,
     });
-    expect(parseThreadLinkHref("https://app.t3.codes/threads/local/task.")).toBeNull();
-    expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1/thread-1?prompt=go")).toBeNull();
-    expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1/thread-1/extra")).toBeNull();
-    expect(parseThreadLinkHref("https://app.t3.codes/threads/env-1")).toBeNull();
+    expect(parseThreadLinkHref(`${base}/local/task.`)).toBeNull();
+    expect(parseThreadLinkHref(`${base}/env-1/thread-1?prompt=go`)).toBeNull();
+    expect(parseThreadLinkHref(`${base}/env-1/thread-1/extra`)).toBeNull();
+    expect(parseThreadLinkHref(`${base}/env-1`)).toBeNull();
     expect(parseThreadLinkHref("https://app.t3.codes/env-1/thread-1")).toBeNull();
     expect(parseThreadLinkHref("https://evil.test/threads/env-1/thread-1")).toBeNull();
   });
 
-  it("titles hosted links in every Markdown form and writes them as v2 links", () => {
+  it.each(["quotient://threads", "https://app.t3.codes/threads"])("titles %s links in every Markdown form and writes them as v2 links", (base) => {
     const title = titlesIn({ there: { t1: "There" }, local: { "task.foo": "Dotted" } });
     expect(
       relabelThreadLinks(
         [
-          "See https://app.t3.codes/threads/there/t1.",
-          "See https://app.t3.codes/threads/local/task.foo.",
-          "Did you check https://app.t3.codes/threads/there/t1?",
-          "(https://app.t3.codes/threads/there/t1?)",
-          "https://app.t3.codes/threads/there/t1?.x",
-          "[old](https://app.t3.codes/threads/there/t1)",
-          "<https://app.t3.codes/threads/there/t1>",
-          "`https://app.t3.codes/threads/there/t1`",
-          "https://app.t3.codes/threads/there/t1?prompt=go",
-          "https://app.t3.codes/threads/local/task.foo?prompt=go",
-          "https://app.t3.codes/threads/local/task.foo/extra",
-          "https://app.t3.codes/threads/local/mcp:launch:1234",
-          "https://app.t3.codes/threads/there/t1+extra https://app.t3.codes/threads/there/t1&a=1",
-          "https://app.t3.codes/threads/there/t1;v=2 https://app.t3.codes/threads/there/t1!v2",
-          "[https://app.t3.codes/threads/there/t1] https://app.t3.codes/threads/there/t1。",
-          'https://app.t3.codes/threads/there/t1&amp; https://app.t3.codes/threads/there/t1<a title="https://app.t3.codes/threads/there/t1">x</a>',
-          "“https://app.t3.codes/threads/there/t1” https://app.t3.codes/threads/there/t1’s https://app.t3.codes/threads/there/t1… https://app.t3.codes/threads/there/t1🎉",
+          `See ${base}/there/t1.`,
+          `See ${base}/local/task.foo.`,
+          `Did you check ${base}/there/t1?`,
+          `(${base}/there/t1?)`,
+          `${base}/there/t1?.x`,
+          `[old](${base}/there/t1)`,
+          `<${base}/there/t1>`,
+          `\`${base}/there/t1\``,
+          `${base}/there/t1?prompt=go`,
+          `${base}/local/task.foo?prompt=go`,
+          `${base}/local/task.foo/extra`,
+          `${base}/local/mcp:launch:1234`,
+          `${base}/there/t1+extra ${base}/there/t1&a=1`,
+          `${base}/there/t1;v=2 ${base}/there/t1!v2`,
+          `[${base}/there/t1] ${base}/there/t1。`,
+          `${base}/there/t1&amp; ${base}/there/t1<a title="${base}/there/t1">x</a>`,
+          `“${base}/there/t1” ${base}/there/t1’s ${base}/there/t1… ${base}/there/t1🎉`,
         ].join("\n"),
         local,
         title,
@@ -373,34 +373,34 @@ describe("hosted thread links", () => {
         "See [Dotted](t3-thread://v2/local/task.foo).",
         "Did you check [There](t3-thread://v2/there/t1)?",
         "([There](t3-thread://v2/there/t1)?)",
-        "https://app.t3.codes/threads/there/t1?.x",
+        `${base}/there/t1?.x`,
         "[There](t3-thread://v2/there/t1)",
         "[There](t3-thread://v2/there/t1)",
-        "`https://app.t3.codes/threads/there/t1`",
-        "https://app.t3.codes/threads/there/t1?prompt=go",
-        "https://app.t3.codes/threads/local/task.foo?prompt=go",
-        "https://app.t3.codes/threads/local/task.foo/extra",
-        "https://app.t3.codes/threads/local/mcp:launch:1234",
-        "https://app.t3.codes/threads/there/t1+extra https://app.t3.codes/threads/there/t1&a=1",
-        "https://app.t3.codes/threads/there/t1;v=2 https://app.t3.codes/threads/there/t1!v2",
+        `\`${base}/there/t1\``,
+        `${base}/there/t1?prompt=go`,
+        `${base}/local/task.foo?prompt=go`,
+        `${base}/local/task.foo/extra`,
+        `${base}/local/mcp:launch:1234`,
+        `${base}/there/t1+extra ${base}/there/t1&a=1`,
+        `${base}/there/t1;v=2 ${base}/there/t1!v2`,
         "[[There](t3-thread://v2/there/t1)] [There](t3-thread://v2/there/t1)。",
-        '[There](t3-thread://v2/there/t1)&amp; [There](t3-thread://v2/there/t1)<a title="https://app.t3.codes/threads/there/t1">x</a>',
+        `[There](t3-thread://v2/there/t1)&amp; [There](t3-thread://v2/there/t1)<a title="${base}/there/t1">x</a>`,
         "“[There](t3-thread://v2/there/t1)” [There](t3-thread://v2/there/t1)’s [There](t3-thread://v2/there/t1)… [There](t3-thread://v2/there/t1)🎉",
       ].join("\n"),
     );
     expect(
-      relabelThreadLinks("https://app.t3.codes/threads/there/t1", local, () => undefined),
+      relabelThreadLinks(`${base}/there/t1`, local, () => undefined),
     ).toBe("Thread on another machine");
-    expect(threadLinkRefs("Open https://app.t3.codes/threads/there/t%3A1", local)).toEqual([
+    expect(threadLinkRefs(`Open ${base}/there/t%3A1`, local)).toEqual([
       ref("there", "t:1"),
     ]);
-    expect(threadLinkRefs("https://app.t3.codes/threads/local/task.foo", local)).toEqual([
+    expect(threadLinkRefs(`${base}/local/task.foo`, local)).toEqual([
       ref("local", "task.foo"),
     ]);
-    expect(threadLinkRefs("|a|\n|-|\n|https://app.t3.codes/threads/local/t1|", local)).toEqual([
+    expect(threadLinkRefs(`|a|\n|-|\n|${base}/local/t1|`, local)).toEqual([
       ref("local", "t1"),
     ]);
-    expect(threadLinkRefs("https://app.t3.codes/threads/local/task.foo?prompt=go", local)).toEqual(
+    expect(threadLinkRefs(`${base}/local/task.foo?prompt=go`, local)).toEqual(
       [],
     );
   });

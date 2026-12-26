@@ -55,8 +55,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
-  /** An outside client's thread links go through this hosted app, as Copy thread's do. */
-  readonly hostedAppUrl?: string | undefined;
+  /** An outside client's thread links go through this web app, or open the app when null, as Copy thread's do. */
+  readonly hostedAppUrl?: string | null | undefined;
 }
 
 /**
@@ -188,7 +188,7 @@ export interface McpInvocationScope {
 
 /**
  * Quotient renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so
- * they get the hosted link Copy thread copies, which opens the thread in either app or a browser.
+ * they get the link Copy thread copies, which opens the thread in the app.
  * A known `title` labels the chip for clients that cannot load this environment's threads.
  */
 export const threadLinkFor = (

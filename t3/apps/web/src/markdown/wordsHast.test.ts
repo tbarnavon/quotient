@@ -81,6 +81,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<pre><code class="language-ts" data-code-meta="title=&#x22;a.ts&#x22;">const a = 1;\n</code></pre>',
   ],
   [
+    "See quotient://threads/env-1/t%3A1 or [it](quotient://threads/env-1/t2), not `quotient://threads/env-1/t3`",
+    '<p dir="ltr">See <a href="quotient://threads/env-1/t%3A1">quotient://threads/env-1/t%3A1</a> or <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="quotient://threads/env-1/t2">it</a>,</span> not <code data-inline-code="" dir="ltr">quotient://threads/env-1/t3</code></p>',
+  ],
+  [
     "Cost ~5 and ~~gone~~ in an answer.",
     '<p dir="ltr">Cost ~5 and <del>gone</del> in an answer.</p>',
   ],

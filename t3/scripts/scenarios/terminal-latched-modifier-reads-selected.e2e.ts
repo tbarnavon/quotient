@@ -16,7 +16,7 @@ test(
     const environment = await runPromise(
       environmentId(`http://${MOBILE.host}:${MOBILE.serverPort}`),
     );
-    await device.openLink(`t3code-dev://threads/${environment}/${threadId}/terminal`, {
+    await device.openLink(`quotient-development://threads/${environment}/${threadId}/terminal`, {
       app: "dev.quotient.app.dev",
     });
     await device.alert("accept").catch(() => {});

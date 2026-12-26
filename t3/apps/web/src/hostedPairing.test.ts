@@ -27,6 +27,7 @@ describe("hostedPairing", () => {
 
     const url = new URL(
       buildHostedPairingUrl({
+        appUrl: "https://preview.t3.codes",
         host: "https://backend.example.com:3773",
         token: "pairing-token",
         label: "Workstation",

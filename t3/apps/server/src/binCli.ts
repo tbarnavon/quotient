@@ -23,6 +23,7 @@ import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
+import type { linkPhoneCommand } from "./cli/linkPhone.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
@@ -118,6 +119,7 @@ type LoadedCliSubcommand =
   | typeof serveCommand
   | typeof appCommand
   | typeof pairCommand
+  | typeof linkPhoneCommand
   | typeof authCommand
   | typeof environmentCommand
   | typeof mcpCommand
@@ -194,6 +196,11 @@ function makeSubcommandEntries(
       name: "pair",
       description: "Mint a pairing token for a running Quotient server and print it as a QR code.",
       load: () => import("./cli/pair.ts").then((m) => m.pairCommand),
+    },
+    {
+      name: "link-phone",
+      description: "Link a phone to a running Quotient server with a QR code.",
+      load: () => import("./cli/linkPhone.ts").then((m) => m.linkPhoneCommand),
     },
     {
       name: "auth",

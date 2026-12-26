@@ -59,6 +59,8 @@ export class DeviceLinks extends Context.Service<
   {
     /** As this client may see it: one that came through another computer sees no computers. */
     readonly changes: (caller: DeviceCaller) => Stream.Stream<DeviceLinkStatus>;
+    /** What `changes` would say now. */
+    readonly status: (caller: DeviceCaller) => Effect.Effect<DeviceLinkStatus>;
     /** The pairing code gets the standard scopes the caller itself holds. */
     readonly createInvitation: (
       callerScopes: ReadonlyArray<AuthEnvironmentScope>,
@@ -202,6 +204,7 @@ export const make = Effect.gen(function* () {
   const promise = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: failure });
 
   return DeviceLinks.of({
+    status: (caller) => Effect.sync(() => host.statusFor(caller)),
     changes: (caller) =>
       Stream.callback<DeviceLinkStatus>((queue) =>
       Effect.acquireRelease(

@@ -34,11 +34,26 @@ By default, any device signed into your T3 Connect account can connect. Turn on 
 
 Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
 
+## Link a phone
+
+A linked phone reaches the server through an encrypted relay, so it needs no address, open port or VPN. The server needs a relay address: set it under **Settings → Sharing & access → Devices**, or with `QUOTIENT_LINK_RELAY_URL`.
+
+- **Web or desktop**: Open **Settings → Sharing & access → Devices** and choose **Add a device**.
+- **Terminal**: Run `t3 link-phone` on the server's machine (add `--base-dir` if the server uses its own).
+- **Docker**: Run this in the folder with `compose.yaml`:
+
+  ```sh
+  docker compose exec client node dist/src/cli.js link-phone
+  ```
+
+In the phone app, open **Add Environment** and scan the QR code, or paste the text under it. The terminal command waits until the phone has linked, then prints its name. The invitation works once, for 10 minutes; press Ctrl+C to cancel it. Anyone who has the code or text gets access, so do not share it or save it in logs. The QR code needs a terminal about 100 columns wide.
+
 ## Pair over a LAN or private network
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
-- **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app).
+- **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`quotient://pair` opens directly in the desktop app).
 - **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **Pairing links**: A link made in Settings for an HTTPS address opens the server's own `/pair` page, not `app.t3.codes`. Only a build that sets its own web app address (`VITE_HOSTED_APP_URL`) sends it there.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways

@@ -10,8 +10,13 @@ export interface HostedPairingRequest {
 
 export type HostedAppChannel = "latest" | "nightly";
 
+/** The web app this build was set up with, or null: the default one is not run by Quotient. */
+export function ownHostedAppUrl(): string | null {
+  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || null;
+}
+
 export function configuredHostedAppUrl(): string {
-  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+  return ownHostedAppUrl() ?? DEFAULT_HOSTED_APP_URL;
 }
 
 function configuredBackendUrl(): string {
@@ -72,8 +77,10 @@ export function buildHostedPairingUrl(input: {
   readonly host: string;
   readonly token: string;
   readonly label?: string | null;
+  /** The web app that opens it. It can read the token, so only ever one this build was set up with. */
+  readonly appUrl: string;
 }): string {
-  const url = new URL("/pair", configuredHostedAppUrl());
+  const url = new URL("/pair", input.appUrl);
   url.searchParams.set("host", input.host);
 
   const label = input.label?.trim();

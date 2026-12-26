@@ -17,6 +17,7 @@ import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import { bareAppThreadLinks } from "@t3tools/shared/threadLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -841,8 +842,25 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
-/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
+/** Links in text: copied thread links, absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
 function linkText(value: string, walk: Walk): ElementContent[] | null {
+  const threads = bareAppThreadLinks(value);
+  if (threads.length > 0) {
+    const linked: ElementContent[] = [];
+    let start = 0;
+    const pushText = (end: number) => {
+      if (end <= start) return;
+      const text = value.slice(start, end);
+      linked.push(...(linkText(text, walk) ?? [{ type: "text", value: text } as Text]));
+    };
+    for (const { index, href } of threads) {
+      pushText(index);
+      linked.push(link(href, href));
+      start = index + href.length;
+    }
+    pushText(value.length);
+    return linked;
+  }
   let parts: ElementContent[] = [];
   let offset = 0;
   for (const { index, path } of absoluteFilePathMatches(value)) {

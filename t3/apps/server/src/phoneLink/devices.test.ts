@@ -419,7 +419,7 @@ describe("two computers", () => {
     const preflight = await fetch(`http://127.0.0.1:${b.port}${toA}api/thing`, {
       method: "OPTIONS",
       headers: {
-        origin: "t3code://app",
+        origin: "quotient://app",
         "access-control-request-method": "POST",
         "access-control-request-headers": "authorization",
       },

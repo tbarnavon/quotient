@@ -2,6 +2,7 @@ import {
   authScopeRequiredResponse,
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
   AuthGrantScope,
   EnvironmentAuthInvalidError,
@@ -9,6 +10,7 @@ import {
   type EnvironmentAuthInvalidReason,
   EnvironmentConnectApprovalPendingError,
   EnvironmentHttpApi,
+  EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentInternalError,
   type EnvironmentInternalErrorReason,
@@ -42,6 +44,7 @@ import * as SessionStore from "./SessionStore.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
+import * as DeviceLinks from "../phoneLink/DeviceLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { recordTunnelSession, requestDevice } from "../phoneLink/tunnelSockets.ts";
 
@@ -297,6 +300,16 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const deviceLinks = yield* Effect.serviceOption(DeviceLinks.DeviceLinks);
+    const requireDeviceLinks = Effect.suspend(() =>
+      Option.isSome(deviceLinks)
+        ? Effect.succeed(deviceLinks.value)
+        : Effect.fail(
+            new EnvironmentHttpConflictError({
+              message: "Pairing a device is not available on this server.",
+            }),
+          ),
+    );
     // A session issued over a paired device's tunnel is remembered for that device, so taking
     // the device's permission away signs it out.
     const rememberDeviceSession = (request: HttpServerRequest.HttpServerRequest, token: string) =>
@@ -560,6 +573,48 @@ export const layer = HttpApiBuilder.group(
           Effect.catchTags({
             ManagedPolicyRefusedError: (error) =>
               Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
+          }),
+        ),
+      )
+      .handle(
+        "deviceLinkStatus",
+        Effect.fn("environment.auth.deviceLinkStatus")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          const links = yield* requireDeviceLinks;
+          return yield* links.status({ ...session, scopes: [...session.scopes] });
+        }),
+      )
+      .handle(
+        "createDeviceInvitation",
+        Effect.fn("environment.auth.createDeviceInvitation")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
+            const links = yield* requireDeviceLinks;
+            // The invitation's text is a password.
+            yield* appendCredentialResponseHeaders;
+            return yield* links.createInvitation([...session.scopes]);
+          },
+          Effect.catchTags({
+            DeviceLinkError: (error) =>
+              Effect.fail(new EnvironmentHttpConflictError({ message: error.detail })),
+          }),
+        ),
+      )
+      .handle(
+        "cancelDeviceInvitation",
+        Effect.fn("environment.auth.cancelDeviceInvitation")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            yield* requireEnvironmentScope(AuthAccessWriteScope);
+            const links = yield* requireDeviceLinks;
+            yield* links.cancelInvitation(args.payload.id);
+            return {};
+          },
+          Effect.catchTags({
+            DeviceLinkError: (error) =>
+              Effect.fail(new EnvironmentHttpConflictError({ message: error.detail })),
           }),
         ),
       )

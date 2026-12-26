@@ -17,8 +17,8 @@ const APP_DISPLAY_NAME = isDevelopment ? "Quotient (Dev)" : "Quotient (Beta)";
 const APP_BUNDLE_ID = isDevelopment
   ? `dev.quotient.app.dev.${devBundleIdSuffix || "local"}`
   : "dev.quotient.app";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
-const LAUNCHER_VERSION = 22;
+const APP_PROTOCOL_SCHEMES = isDevelopment ? ["quotient-dev"] : ["quotient"];
+const LAUNCHER_VERSION = 23;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

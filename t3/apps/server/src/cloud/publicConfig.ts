@@ -102,6 +102,14 @@ export const hostedAppUrlConfig = makePublicValueConfig(
   DEFAULT_HOSTED_APP_URL,
 ).pipe(Config.mapEffect(validateHostedAppUrl));
 
+/** The web app set up for this server, or null: the default one is not run by Quotient. */
+export const ownHostedAppUrlConfig = Config.String("T3CODE_HOSTED_APP_URL").pipe(
+  Config.withDefault(""),
+  Config.mapEffect((value) =>
+    value.trim() ? validateHostedAppUrl(value.trim()) : Effect.succeed(null),
+  ),
+);
+
 const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
 
 /**

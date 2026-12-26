@@ -79,7 +79,7 @@ describe("classifyPairingText", () => {
     });
     expect(
       classifyPairingText(
-        `t3code://pair?pairingUrl=${encodeURIComponent("https://desk.example/pair#token=abc")}`,
+        `quotient://pair?pairingUrl=${encodeURIComponent("https://desk.example/pair#token=abc")}`,
       ),
     ).toEqual({ kind: "pairing-url", pairingUrl: "https://desk.example/pair#token=abc" });
   });

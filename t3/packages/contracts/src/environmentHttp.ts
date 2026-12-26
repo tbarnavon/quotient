@@ -12,6 +12,7 @@ import {
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
 import { BrowserLinkTarget } from "./settings.ts";
+import { DeviceLinkInvitation, DeviceLinkStatus } from "./deviceLink.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -441,6 +442,12 @@ const EnvironmentPairingCredentialErrors = [
   EnvironmentHttpForbiddenError,
   ...EnvironmentScopedOperationErrors,
 ] as const;
+// A conflict says why the server cannot pair a device now.
+const EnvironmentDeviceLinkErrors = [
+  EnvironmentHttpConflictError,
+  EnvironmentScopeRequiredError,
+  EnvironmentInternalError,
+] as const;
 const EnvironmentSessionRevokeErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentOperationForbiddenError,
@@ -670,6 +677,29 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       payload: AuthCreatePairingCredentialInput,
       success: AuthPairingCredentialResult,
       error: EnvironmentPairingCredentialErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  // Pairing a phone without a WebSocket, for `t3 link-phone`.
+  .add(
+    HttpApiEndpoint.get("deviceLinkStatus", "/api/auth/device-link", {
+      headers: OptionalBearerHeaders,
+      success: DeviceLinkStatus,
+      error: EnvironmentDeviceLinkErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("createDeviceInvitation", "/api/auth/device-link/invitations", {
+      headers: OptionalBearerHeaders,
+      success: DeviceLinkInvitation,
+      error: EnvironmentDeviceLinkErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("cancelDeviceInvitation", "/api/auth/device-link/invitations/cancel", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({ id: Schema.String }),
+      success: Schema.Struct({}),
+      error: EnvironmentDeviceLinkErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

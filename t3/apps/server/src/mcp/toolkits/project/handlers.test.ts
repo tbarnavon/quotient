@@ -53,7 +53,7 @@ const clientLaunchHarness = (input: {
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
-  readonly hostedAppUrl?: string;
+  readonly hostedAppUrl?: string | null;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
@@ -305,7 +305,7 @@ it.effect(
           readonly runtimeMode?: RuntimeMode;
           readonly targeted?: false;
           readonly overrideModel?: ModelSelection;
-          readonly hostedAppUrl?: string;
+          readonly hostedAppUrl?: string | null;
           readonly refusedByCeiling?: true;
         },
       ) {
@@ -383,6 +383,14 @@ it.effect(
       expect(aboveCeiling.launched[0]?.runtimeMode).toBe("auto-accept-edits");
       expect(aboveCeiling.result).toMatchObject({
         link: `https://t3.example.com/threads/environment/${encodeURIComponent(aboveCeiling.launched[0]?.threadId ?? "")}`,
+      });
+
+      const withoutWebApp = yield* launchWith("full-access", "full-access", {
+        title: "Fix",
+        hostedAppUrl: null,
+      });
+      expect(withoutWebApp.result).toMatchObject({
+        link: `quotient://threads/environment/${encodeURIComponent(withoutWebApp.launched[0]?.threadId ?? "")}`,
       });
 
       const requested = yield* launchWith("full-access", "approval-required", {
