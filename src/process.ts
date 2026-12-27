@@ -6,6 +6,9 @@ export function killGroup(pid: number | undefined, signal: NodeJS.Signals): void
   if (!pid) return;
   try { process.kill(process.platform === 'win32' ? pid : -pid, signal); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') throw e; }
 }
+/** An image or PDF the model reads comes back in one line, as base64. */
+const maxLine = 32 * 1024 * 1024;
+const tooLong = 'Provider event exceeded 32 MiB. A file or image the model opened was probably too large.';
 export async function* lines(command: string, args: string[], options: SpawnOptions & { signal: AbortSignal }, input?: string | ((send: (line: string) => void) => void)): AsyncGenerator<string> {
   options.signal.throwIfAborted();
   const { signal, ...spawnOptions } = options;
@@ -32,14 +35,15 @@ export async function* lines(command: string, args: string[], options: SpawnOpti
     for await (const chunk of child.stdout!) {
       bytes += Buffer.byteLength(chunk);
       if (bytes > 256 * 1024 * 1024) throw new Error('Provider output exceeded 256 MiB');
-      buffer += chunk;
-      let index: number;
-      while ((index = buffer.indexOf('\n')) !== -1) {
-        const line = buffer.slice(0, index); buffer = buffer.slice(index + 1);
-        if (line.length > 1024 * 1024) throw new Error('Provider event exceeded 1 MiB');
+      // Only the new chunk is searched: searching a long line again for every chunk would take seconds.
+      const parts: string[] = chunk.split('\n'), rest = parts.pop()!;
+      for (const part of parts) {
+        const line = buffer + part; buffer = '';
+        if (line.length > maxLine) throw new Error(tooLong);
         if (line.trim()) yield line;
       }
-      if (buffer.length > 1024 * 1024) throw new Error('Provider event exceeded 1 MiB');
+      buffer += rest;
+      if (buffer.length > maxLine) throw new Error(tooLong);
     }
     if (buffer.trim()) yield buffer;
     const result = await exit;

@@ -437,6 +437,14 @@ test('real subprocess adapter accounts assistant usage once, reconciles result, 
   assert.equal(failed.at(-1)?.type, 'error');
 });
 
+test('a large image result is read whole; an endless line is refused with a reason', async () => {
+  const read = async (script: string) => { const result: string[] = []; for await (const line of lines(process.execPath, ['-e', script], { signal: AbortSignal.timeout(30_000) })) result.push(line); return result; };
+  const event = (size: string) => `JSON.stringify({type:'user',message:{content:[{type:'tool_result',tool_use_id:'a',content:[{type:'image',source:{type:'base64',data:'x'.repeat(${size})}}]}]}})`;
+  const [before, image, after, last, ...more] = await read(`process.stdout.write('{"n":1}\\n\\n'+${event('8*1024*1024')}+'\\n{"n":2}\\n{"n":3}')`);
+  assert.deepEqual([before, after, last, more], ['{"n":1}', '{"n":2}', '{"n":3}', []]);
+  assert.equal(JSON.parse(image).message.content[0].content[0].source.data.length, 8 * 1024 * 1024);
+  await assert.rejects(read(`process.stdout.write('x'.repeat(33*1024*1024))`), /exceeded 32 MiB.*image/);
+});
 test('subprocess launch failures and cancellation are bounded', async () => {
   await assert.rejects(async () => { for await (const _ of lines('quotient-command-does-not-exist', [], { signal: AbortSignal.timeout(1000) })) {} }, /ENOENT/);
   await assert.rejects(async () => { for await (const _ of lines(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { signal: AbortSignal.timeout(100) })) {} }, /aborted|timeout/i);
