@@ -246,13 +246,25 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         engine.approve(approvals[1], approvals[2], decision.allowed);
         return json(res, 200, { recorded: true });
       }
-      const match = /^\/chats\/([a-f0-9-]{36})\/(turns|steer|stop|events|close|runs)$/.exec(req.url ?? '');
+      const match = /^\/chats\/([a-f0-9-]{36})\/(turns|steer|stop|compact|events|close|runs)$/.exec(req.url ?? '');
       if (match && req.method === 'GET' && ['events', 'runs'].includes(match[2])) {
         if (!engine.store.chat(match[1])) throw new HttpError(404, 'Unknown chat');
         return json(res, 200, match[2] === 'runs' ? engine.store.orchestratorRuns(match[1]) : engine.store.history(match[1]));
       }
       if (match && req.method === 'POST' && match[2] === 'close') { await engine.closeChatRuntime(match[1]); return json(res, 200, { closed: true }); }
       if (match && req.method === 'POST' && match[2] === 'stop') { engine.stop(match[1]); return json(res, 200, { stopping: true }); }
+      if (match && req.method === 'POST' && match[2] === 'compact') {
+        if (!engine.store.chat(match[1])) throw new HttpError(404, 'Unknown chat');
+        const controller = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) controller.abort(new Error('the request was cancelled')); });
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        // Sent at once and repeated: a compaction can outlast a client's wait. JSON allows the blank lines.
+        res.flushHeaders();
+        const heartbeat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write('\n'); }, 60_000);
+        res.on('close', () => clearInterval(heartbeat));
+        const reason = await engine.idleCompaction.compact(match[1], controller.signal);
+        return res.end(JSON.stringify(reason ? { compacted: false, reason } : { compacted: true }));
+      }
       if (match && req.method === 'POST' && match[2] === 'steer') {
         const data = z.object({ prompt: z.string().min(1).max(65536), ...attachedImages }).strict().parse(await body(req, imageLimits.total + 1024 * 1024));
         engine.steer(match[1], data.prompt, { images: data.images, omitted: data.omitted_images });

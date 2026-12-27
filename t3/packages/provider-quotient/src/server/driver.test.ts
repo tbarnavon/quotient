@@ -21,6 +21,7 @@ import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
+import * as AcpErrors from "effect-acp/errors";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -343,6 +344,7 @@ it.effect("adds a standalone adapter through the core and lists only its models"
       auth: { status: "unauthenticated", canLogout: false },
       setup: { canAuthenticate: true },
       models: [{ slug: "app-native-model", name: "Efficient", isDefault: true }],
+      slashCommands: [],
     });
     expect((yield* instance.snapshot.getSnapshot).models).toHaveLength(1);
     const auth = instance.auth!;
@@ -513,6 +515,7 @@ it.effect("offers orchestration settings only on the Orchestrator picker entry",
     });
     expect(models).toHaveLength(1);
     expect(yield* instance.snapshot.getSnapshot).toMatchObject({
+      slashCommands: [{ name: "compact" }],
       orchestratorModel: model.id,
       textGenerationModels: [{ slug: model.id }, { slug: "another-model" }],
     });
@@ -980,12 +983,16 @@ it("reads a worker card and leaves ordinary tools alone", () => {
   expect(extractQuotientWorker({ toolCallId: "tool-2", data: {} })).toBeUndefined();
 });
 
-const fixtureDriver = (onPrompt?: FakeAcpRuntimeOptions["onPrompt"]) =>
+const fixtureDriver = (
+  onPrompt?: FakeAcpRuntimeOptions["onPrompt"],
+  onRequest?: FakeAcpRuntimeOptions["onRequest"],
+) =>
   makeAcpContractDriver({
     driver: ProviderDriverKind.make("quotient"),
     defaultModel: "fixture-model",
     runtimeDefaults: {
       ...(onPrompt ? { onPrompt } : {}),
+      ...(onRequest ? { onRequest } : {}),
       configOptions: [
         {
           id: "model",
@@ -1103,6 +1110,63 @@ it.effect("resumes a stopped turn without a message from the user", () =>
     expect(JSON.stringify(prompts)).toContain("Continue where you left off.");
     expect(JSON.stringify(prompts)).not.toContain("First request");
     expect(harness.session.providerSession.capabilities.turns.supportsNativeResume).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("compacts an Orchestrator thread through the core without sending a prompt", () =>
+  Effect.gen(function* () {
+    const prompts: Array<unknown> = [];
+    const requests: Array<string> = [];
+    let refusal: string | undefined;
+    const driver = fixtureDriver(
+      (prompt) =>
+        Effect.sync(() => {
+          prompts.push(prompt);
+          return { stopReason: "end_turn" as const };
+        }),
+      (method) => {
+        requests.push(method);
+        return refusal === undefined
+          ? Effect.succeed({})
+          : Effect.fail(
+              new AcpErrors.AcpRequestError({
+                code: -32603,
+                errorMessage: refusal,
+                data: { quotient: { status: "failed" } },
+              }),
+            );
+      },
+    );
+    const { adapter } = yield* driver.basicTurn({ cwd: process.cwd(), model: driver.defaultModel });
+    const harness = yield* AdapterHarness.open(adapter, { model: driver.defaultModel });
+    const thread = yield* harness.ensureThread();
+    yield* thread.turn("First request");
+    prompts.length = 0;
+
+    const compaction = yield* thread.compact();
+    const done = yield* harness.awaitEventOf(
+      "turn.terminal",
+      (event) => event.runOrdinal === compaction.input.runOrdinal,
+    );
+    expect(done.status).toBe("completed");
+    const item = yield* harness.awaitEventOf(
+      "turn_item.updated",
+      (event) => event.turnItem.type === "compaction",
+    );
+    expect(item.turnItem.status).toBe("completed");
+
+    refusal = "Nothing to compact: nothing was added since the last compaction.";
+    const refused = yield* thread.compact();
+    const failed = yield* harness.awaitEventOf(
+      "turn.terminal",
+      (event) => event.runOrdinal === refused.input.runOrdinal,
+    );
+    expect(failed).toMatchObject({ status: "failed", failure: { message: refusal } });
+    expect(requests).toEqual(["_quotient/compact", "_quotient/compact"]);
+    expect(prompts).toEqual([]);
+    expect(makeQuotientFlavor(ProviderDriverKind.make("quotientClaude")).compactSession).toBe(
+      undefined,
+    );
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 

@@ -81,6 +81,12 @@ The largest avoidable cost found: resuming after an hour rewrites about 247k tok
 
 **Other triggers:** a smaller automatic window ([settings](cli-settings.md#claude-code)), or compactly's method, where a small model decides that a new task has started. The second needs an extra model call.
 
+### On request
+
+`/compact` in an Orchestrator thread runs the same forked compaction, with the same summary check, switch and usage record. The idle settings, waiting time, cache age, size, savings and quota thresholds do not apply; a subscription at its limit still does. It waits for no turn: a running turn refuses it, and a new message or Stop ends it. When it fails, the original session stays. It never turns idle compaction off.
+
+Only Claude sessions can be compacted. The core has no compaction for Codex, Qoder or Kimi, so those chats are told why. A chat needs one finished turn first.
+
 ## Codex
 
 - `codex exec` has [no compact command](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/exec/src/cli.rs).

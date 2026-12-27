@@ -60,6 +60,7 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as AcpErrors from "effect-acp/errors";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
@@ -462,6 +463,16 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
           })
           .pipe(Effect.as(undefined)),
     },
+    // Only the core's Orchestrator chats can be compacted; it says why when one cannot.
+    ...(driver === DRIVER
+      ? {
+          compactSession: {
+            supported: () => true,
+            compact: (runtime, sessionId) =>
+              runtime.request("_quotient/compact", { sessionId }).pipe(Effect.asVoid),
+          },
+        }
+      : {}),
     resumePrompt: RESUME_PROMPT,
     promptMeta: ({ message, inlineContextLength, restartContinuationOfRunId }) => {
       const resume =
@@ -792,7 +803,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           : null,
         supportsTextGeneration: false,
       })),
-      slashCommands: [],
+      slashCommands: native ? [] : [COMPACT_SLASH_COMMAND],
       skills: [],
       ...(data
         ? {

@@ -636,6 +636,39 @@ test('cancellation is concurrent with prompt dispatch and settles tools and the 
   await prompt; assert.equal(messages.find(m => m.id === 3).result.stopReason, 'cancelled');
 });
 
+test('a compaction request reaches the core as a compaction, not a prompt, and session/cancel stops it', async t => {
+  const f = await fixture(t, 'orchestrator'), requests: RunRequest[] = [], run = f.provider.run.bind(f.provider);
+  let hang = false, started!: () => void;
+  f.provider.version = async () => '2.1.354';
+  f.provider.run = async function* (r) {
+    requests.push(r);
+    if (!r.compact) { yield* run(r); return; }
+    yield { type: 'session', id: 'compacted-session' };
+    if (hang) { started(); await new Promise<void>(resolve => r.signal.addEventListener('abort', () => resolve(), { once: true })); r.signal.throwIfAborted(); }
+    yield { type: 'compacted' };
+    yield { type: 'summary', text: 'The user asked to refactor the parser module. '.repeat(12) };
+    yield { type: 'done' };
+  };
+  const compact = () => f.call('_quotient/compact', { sessionId: f.id });
+  const prompt = () => f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'please refactor the parser module' }] });
+  const empty = await compact();
+  assert.match(empty.error.message, /no conversation/); assert.deepEqual(empty.error.data, { quotient: { status: 'failed' } });
+  await prompt();
+  const done = await compact();
+  assert.deepEqual(done.result, {}, JSON.stringify(done));
+  assert.deepEqual(requests.map(r => Boolean(r.compact)), [false, true]);
+  assert.equal(f.store.chat(f.id)!.session_id, 'compacted-session');
+  assert.equal(f.store.transcript(f.id).length, 1);
+  await prompt();
+  hang = true;
+  const running = new Promise<void>(resolve => { started = resolve; });
+  const stopped = compact();
+  await running;
+  assert.equal((await prompt()).error.code, -32602);
+  await f.bridge.dispatch({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: f.id } });
+  assert.match((await stopped).error.message, /it was stopped/);
+});
+
 test('ACP forwards genuine permission requests and preserves approval or denial', async t => {
   const f = await fixture(t);
   const turn = f.engine.turn.bind(f.engine);

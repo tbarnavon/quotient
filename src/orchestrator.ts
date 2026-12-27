@@ -296,7 +296,11 @@ export class Orchestrator {
     this.models.checkOrchestratorMode(chat.model, mode);
     this.store.setOrchestratorMode(chatId, mode);
   }
-  stop(chatId: string): void { const turn = this.turns.get(chatId); if (!turn) throw new HttpError(404, 'No active turn'); turn.controller.abort(new Error('Turn stopped')); }
+  stop(chatId: string): void {
+    const turn = this.turns.get(chatId);
+    if (turn) turn.controller.abort(new Error('Turn stopped'));
+    else if (!this.idleCompaction.stop(chatId)) throw new HttpError(404, 'No active turn');
+  }
   async close(): Promise<void> {
     this.closing = true;
     this.research.stopTimer();

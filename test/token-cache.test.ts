@@ -335,6 +335,107 @@ test('a waiting compaction is timed again after a restart, and skipped once the 
   assert.match(s.record().reason!, /expired/);
 });
 
+const compactionRows = (s: ReturnType<typeof setup>) => s.store.db.prepare("SELECT v.status,v.session_id,c.cache_read_tokens,c.estimated FROM conversations v JOIN calls c ON c.conversation_id=v.id WHERE v.role='compaction' ORDER BY v.rowid").all().map(row => ({ ...row }));
+const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+
+test('a requested compaction ignores the idle settings, the savings and the cache, and records its usage', async t => {
+  const s = setup(t, () => 'cold');
+  Object.assign(s.config.compaction, { idle: false, idle_tokens: 200_000 });
+  await s.turn();
+  s.store.saveIdleRecord(s.chat, { ...s.record(), endedAt: Date.now() - 2 * 3_600_000 });
+  s.store.disableIdleCompaction(s.version);
+  s.store.quota({ subscription: 'claude', window: 'seven_day', percent: 91, resetsAt: Date.now() + 3_600_000, limited: false, source: 'cli' });
+  assert.equal(await s.engine.idleCompaction.compact(s.chat), undefined);
+  assert.equal(s.session(), 'forked-session');
+  assert.equal(s.calls[1]!.compact, true); assert.equal(s.calls[1]!.sessionId, 'main-session');
+  assert.deepEqual(compactionRows(s), [{ status: 'ok', session_id: 'forked-session', cache_read_tokens: 1000, estimated: 0 }]);
+  assert.equal(s.store.transcript(s.chat).length, 1);
+  assert.match(await s.engine.idleCompaction.compact(s.chat) ?? '', /nothing was added since the last compaction/);
+  assert.equal(s.calls.length, 2);
+  await s.turn('go on');
+  assert.equal(s.calls[2]!.sessionId, 'forked-session');
+  assert.match(s.calls[2]!.prompt, /compacted at the user’s request[\s\S]*refactor the parser module/);
+});
+
+test('a requested compaction that fails keeps the original session and leaves idle compaction on', async t => {
+  for (const [kind, reason] of [['no boundary', /did not compact/], ['bad summary', /mentions nothing/], ['error', /compaction broke/], ['hang', /timed out/]] as const) {
+    const s = setup(t, () => kind);
+    s.engine.idleCompaction.timeoutMs = 200;
+    await s.turn();
+    const alive = setTimeout(() => {}, 5000);
+    const result = await s.engine.idleCompaction.compact(s.chat);
+    clearTimeout(alive);
+    assert.match(result!, reason); assert.match(result!, /^Compaction failed: .*[^.]\. The conversation is unchanged\.$/);
+    assert.equal(s.session(), 'main-session', kind);
+    assert.equal(s.store.idleCompactionDisabled(), undefined, kind);
+  }
+});
+
+test('an empty, busy, limited or unsupported chat is refused without a call', async t => {
+  const s = setup(t);
+  const compact = () => s.engine.idleCompaction.compact(s.chat);
+  assert.match((await compact())!, /no conversation/);
+  let during: string | undefined;
+  const turn = s.turn();
+  during = await compact();
+  await turn;
+  assert.match(during!, /Wait for the current turn/);
+  s.store.quota({ subscription: 'claude', window: 'seven_day', percent: 100, resetsAt: Date.now() + 3_600_000, limited: true, source: 'cli' });
+  assert.match((await compact())!, /at its limit/);
+  s.store.session(s.chat, 'codex-thread', 'codex/default');
+  assert.match((await compact())!, /only when the Orchestrator runs on Claude; this chat runs on Codex/);
+  assert.equal(s.calls.length, 1); assert.equal(s.session(), 'codex-thread');
+});
+
+test('stop or a new message ends a requested compaction and keeps the original session', async t => {
+  const s = setup(t, () => 'hang');
+  await s.turn();
+  let started!: () => void;
+  const running = () => new Promise<void>(resolve => { started = resolve; });
+  s.during = async () => { started(); };
+  let begun = running();
+  const stopped = s.engine.idleCompaction.compact(s.chat);
+  await begun;
+  assert.match((await s.engine.idleCompaction.compact(s.chat))!, /already being compacted/);
+  s.engine.stop(s.chat);
+  assert.match((await stopped)!, /it was stopped/);
+  assert.throws(() => s.engine.stop(s.chat), /No active turn/);
+  begun = running();
+  const interrupted = s.engine.idleCompaction.compact(s.chat);
+  await begun;
+  await s.turn('go on');
+  assert.match((await interrupted)!, /a new message arrived/);
+  assert.equal(s.calls.at(-1)!.sessionId, 'main-session'); assert.equal(s.session(), 'main-session');
+});
+
+test('a request takes over a running idle compaction', async t => {
+  let kind: Compaction = 'hang';
+  const s = setup(t, () => kind);
+  await s.turn();
+  let started!: () => void;
+  const running = new Promise<void>(resolve => { started = resolve; });
+  s.during = async () => { started(); };
+  const idle = s.compact();
+  await running;
+  s.during = undefined; kind = 'ok';
+  assert.equal(await s.engine.idleCompaction.compact(s.chat), undefined);
+  await idle;
+  assert.ok(s.calls[1]!.signal.aborted);
+  assert.equal(s.session(), 'forked-session');
+});
+
+test('a request after a turn that did not finish compacts without counting that turn again', async t => {
+  const s = setup(t);
+  await s.turn();
+  await tick();
+  // As a failed turn leaves it: a later message, and the record of the turn before.
+  s.store.prompt(s.chat, 'another', 'general');
+  assert.equal(await s.engine.idleCompaction.compact(s.chat), undefined);
+  assert.equal(s.session(), 'forked-session');
+  assert.equal(compactionRows(s)[0]!.estimated, 1);
+  assert.match(s.store.idleRecord(s.chat)!.note!, /last request was: another/);
+});
+
 test('a summary must be a real one about this chat', () => {
   const asked = ['please refactor the parser module'];
   assert.equal(summaryProblem(summary, asked, []), undefined);

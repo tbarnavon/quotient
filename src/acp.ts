@@ -304,6 +304,18 @@ export class AcpBridge {
       }
       return {};
     }
+    if (method === '_quotient/compact') {
+      const { sessionId } = sessionParams.parse(params); this.session(sessionId);
+      if (this.turns.has(sessionId)) throw new RpcError(-32602, 'Wait for the current turn to finish before compacting.');
+      // Held like a turn, so session/cancel stops it and settings stay as they are.
+      const controller = new AbortController(); this.turns.set(sessionId, controller);
+      try {
+        const result = await this.request<{ compacted: boolean; reason?: string }>(`/chats/${sessionId}/compact`, 'POST', {}, AbortSignal.any([controller.signal, AbortSignal.timeout(6 * 60_000)]));
+        // The data shape of a failed turn, so T3 shows the reason as it is.
+        if (!result.compacted) throw new RpcError(-32603, result.reason ?? 'Compaction failed.', { quotient: { status: 'failed' } });
+        return {};
+      } finally { this.turns.delete(sessionId); }
+    }
     if (method === '_quotient/steer') {
       const { sessionId } = sessionParams.parse(params); this.session(sessionId);
       const { text, images, omitted, files } = promptParts(z.object({ prompt: promptBlocks }).parse(params).prompt);
