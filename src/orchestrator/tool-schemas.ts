@@ -30,6 +30,7 @@ export const toolSchemas = {
   start_worker: z.object({ model: z.string(), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code'), effort: z.enum(efforts).optional().describe('Reasoning effort, for every call of this worker: low for mechanical, easily checked work; medium for ordinary scoped work; high or unset for hard, risky or ambiguous work. Unset uses the CLI default'), keep_account: z.boolean().optional().describe('Only when the user asked for the account of this model ID; otherwise Quotient picks the account of the same model with the most room'),
     short: z.boolean().optional().describe('Only for a task expected to finish quickly, with no command that runs over five minutes: it then uses a cheaper five-minute prompt cache. Default false'),
   }).strict(),
+  resume_worker: z.object({ id: z.uuid(), instruction: z.string().min(1).max(16000).optional() }).strict(),
   list_environments: z.object({}).strict(),
   start_remote_worker: z.object({ environment: z.string().min(1).max(200), project: z.string().min(1).max(4096).nullable(), model: z.string().min(1).max(200), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code'), effort: z.enum(efforts).optional().describe('Reasoning effort, for every call of this worker: low for mechanical, easily checked work; medium for ordinary scoped work; high or unset for hard, risky or ambiguous work. Unset uses the CLI default') }).strict(),
   pause_for_quota: z.object({ model: z.string(), reason: z.string().trim().min(1).max(500) }).strict(),
@@ -54,14 +55,14 @@ export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_gui
 export const workerTools = ['exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'wait_github_run', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
 export const directTools = ['show_ui', 'remember', 'exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
 /** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image, network access or memory. */
-const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'remember', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'install_packages', 'request_network'].includes(name));
+const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'resume_worker', 'remember', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'install_packages', 'request_network'].includes(name));
 /** Work the orchestrator may only start once it has written its task list for the turn. */
-export const listedWork = ['start_worker', 'start_remote_worker', 'exec', 'install_packages', 'github', 'github_git', 'set_github_secret', 'publish_artifact', 'generate_image'];
+export const listedWork = ['start_worker', 'resume_worker', 'start_remote_worker', 'exec', 'install_packages', 'github', 'github_git', 'set_github_secret', 'publish_artifact', 'generate_image'];
 /** Work from another environment stays in its sandbox and workspace: nothing that reaches further or asks the user. */
 export const remoteTools = ['exec', 'read_output', 'report_progress', 'escalate'];
 /** Only offered while there is an environment to reach, so nobody else pays for them in their prompts. */
 export const environmentTools = ['list_environments', 'start_remote_worker'];
-export const orchestratorTools = [...directTools, 'update_tasks', 'start_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
+export const orchestratorTools = [...directTools, 'update_tasks', 'start_worker', 'resume_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
 export const ownWorkTools = ['exec', 'install_packages', 'github', 'github_git', 'set_github_secret', 'publish_artifact'];
 /** The tools a model call may use. */
 export function allowedTools(ctx: Context, available: { images(): boolean; environments(turn: Turn): boolean }): string[] {

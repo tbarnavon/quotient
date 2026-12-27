@@ -4,6 +4,8 @@ import type { ProviderEvent, Usage } from './types.js';
 /** What the chat's provider session had cached after its last call. Hashes only, never prompt text. */
 export type CacheState = {
   session: string; model: string; instructions: string; tools: string; at: number;
+  /** When a turn last called, where a compaction has moved `at` since. */
+  turnAt?: number;
   /** Tokens in the context: exact where requests are reported one by one, else a lower bound. */
   context: number;
   /** Codex's running totals for the thread, which one turn's usage is the difference of. */
@@ -13,7 +15,7 @@ export type CacheState = {
 // A false alarm is worse than a missed loss, so a loss must be large both ways.
 const minimumLoss = 20_000;
 /** Claude Code asks for the one-hour cache on subscriptions; the other CLIs give no lifetime to rely on. */
-const claudeCacheMs = 60 * 60_000;
+export const claudeCacheMs = 60 * 60_000;
 
 export const cacheHash = (text: string): string => createHash('sha256').update(text).digest('hex');
 

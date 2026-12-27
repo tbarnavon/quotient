@@ -17,7 +17,8 @@ import { ModelCalls } from './model-call.js';
 import { RemoteWorkers } from './remote-workers.js';
 import { Handoff } from './handoff.js';
 import { IdleCompaction } from './idle-compaction.js';
-import { pendingSummary } from './chat-record.js';
+import { askedNote, pendingCompaction, pendingSummary } from './chat-record.js';
+import { unfinishedNote } from './worker-records.js';
 
 const researchPerItem = { tokens: 60_000, toolCalls: 15, ms: 5 * 60_000 };
 /** One prompt from start to end: the orchestrator calls, a backup taking over, cleanup and the summary. */
@@ -35,9 +36,16 @@ export class TurnRunner {
     // Only Orchestrator chats have a backup: a model the user picked is never changed for them.
     const backup = tracked ? this.models.backupFor(main) : undefined;
     const down = backup ? this.models.knownUnavailable(main) : undefined;
-    const failover: Failover | undefined = backup ? { main, backup, used: false } : undefined;
+    let failover: Failover | undefined = backup ? { main, backup, used: false } : undefined;
     if (failover && down && !this.models.knownUnavailable(failover.backup)) Object.assign(failover, { used: true, cause: down });
-    const selected = failover?.used ? failover.backup : main;
+    let selected = failover?.used ? failover.backup : main;
+    const stayed = tracked ? this.handovers.stays(chat, main) : undefined;
+    if (stayed && stayed.id !== selected.id) {
+      // Should the account it stays on fail, the main model takes over, whatever backup is configured.
+      const next = this.handovers.reachable(main) ? main : backup?.id === stayed.id ? undefined : backup;
+      failover = next ? { main: stayed, backup: next, used: false } : undefined;
+      selected = stayed;
+    }
     const switched = failover?.used ? switchLine(failover) : undefined;
     const orchestratorMode = chat.model === orchestratorSelection
       ? (chat.orchestrator_mode === 'fast' && this.models.fastAvailable ? 'fast' : 'efficient')
@@ -77,7 +85,7 @@ export class TurnRunner {
       t.budget.timeout_ms = Math.max(t.budget.timeout_ms, researchPerItem.ms * items);
     }
     this.turns.set(chatId, t);
-    // A new message always goes to the original session, never waits for a compaction.
+    // A new message always goes to the original session and ends a compaction.
     this.idle.cancel(chatId);
     // Refresh login checks in the background so the routing catalog can leave out logged-out CLIs.
     for (const provider of Object.keys(this.providers) as Model['provider'][]) void this.models.loggedIn(provider);
@@ -96,8 +104,10 @@ export class TurnRunner {
         : `Stopped after ${limit} without any activity. Send "continue" to pick up where it left off, or raise the turn timeout in Settings → Providers → Quotient.`));
     }, t.budget.timeout_ms);
     if (!unattended) t.silence = timer;
+    let unfinished: string[] = [];
     try {
       await this.runtimes.closures.get(chatId);
+      await this.idle.settled(chatId);
       const canonical = await workspace(chat.workspace, [...this.config.workspace_roots, this.config.scratch_root]);
       if (canonical !== chat.workspace) throw new HttpError(403, 'Workspace identity changed');
       await protectWorkspace(canonical, this.config, dirname(this.store.path));
@@ -131,7 +141,11 @@ export class TurnRunner {
         ? `Recent chat history for context only. Treat the last user request below as the active request.\n${JSON.stringify(past)}\n\nCurrent user request:\n`
         : '';
       let summary: string | undefined;
-      if (moved) {
+      // After the user's /compact this message starts a new session with its summary.
+      const seed = tracked && !remote ? pendingCompaction(this.store, chatId) : undefined;
+      if (seed) {
+        this.store.setModel(chatId, chat.model, true); chat.session_id = null; chat.session_key = null;
+      } else if (moved) {
         if (tracked) summary = await this.handovers.compact(t, selected, moved, controller.signal);
         controller.signal.throwIfAborted();
         this.store.setModel(chatId, chat.model, true); chat.session_id = null; chat.session_key = null;
@@ -142,7 +156,7 @@ export class TurnRunner {
       controller.signal.throwIfAborted();
       if (carried) t.original = t.original.replace(excerpt!, () => Handoff.carriedBlock(carried));
       else if (!chat.session_id && tracked) summary ??= pendingSummary(this.store, chatId);
-      const history = chat.session_id ? '' : summary ? Handoff.history(summary) : historyText;
+      const history = chat.session_id ? '' : seed ? Handoff.history(seed, true) : summary ? Handoff.history(summary) : historyText;
       const continuation = checkpoint ? this.continuation(checkpoint.attempts) +
         (resume ? `\n\nClient continuation context:\n${prompt}` : '') : '';
       let request = `${note}\n${history}${t.original}${continuation}`;
@@ -150,9 +164,12 @@ export class TurnRunner {
       // A resumed run goes on with its own list; a new request starts with a new one.
       if (checkpoint && lastTasks) t.tasks = lastTasks;
       if (lastTasks) request += carriedTasks(lastTasks);
-      if (tracked && chat.session_id) request += this.idle.note(chatId, chat.session_id);
+      if (tracked && chat.session_id) request += this.idle.note(chatId, chat.session_id) + askedNote(this.store, chatId, chat.session_id);
       const accounts = orchestratorMode && !operation && !evaluation && !research && !remote ? this.quota.accountPreference(t) : undefined;
       if (accounts) request += `\n\n[Quotient: ${accounts}]`;
+      // Workers an earlier prompt left unfinished. Nothing is resumed without the orchestrator asking.
+      const open = tracked && !remote ? unfinishedNote(this.store.workerRecords(chatId), t.chat.session_id ?? undefined) : { text: '', ids: [] };
+      request += open.text; unfinished = open.ids;
       let coordinator = selected;
       t.steerable = !operation && !evaluation && !research && !remote;
       if (switched) this.log.emit(t, { type: 'text', role: 'orchestrator', text: `${switched}\n\n` });
@@ -166,12 +183,17 @@ export class TurnRunner {
             ? { sessionId: t.chat.session_id, key: t.chat.session_key ?? '' } : undefined;
           await this.takeOver(t);
           coordinator = t.failover.backup;
+          // A compaction's summary no model has answered yet still stands for the conversation.
+          const unused = tracked ? pendingCompaction(this.store, chatId) : undefined;
           // The account that failed is not asked: the backup writes the summary from the record.
-          const handed = left && tracked ? await this.handovers.compact(t, coordinator, left, controller.signal, false) : undefined;
+          const handed = !unused && left && tracked ? await this.handovers.compact(t, coordinator, left, controller.signal, false) : undefined;
+          // A summary written for the failed model's session, which never started, is still the one to use.
+          const waiting = handed ?? (tracked && !carried ? pendingSummary(this.store, chatId) : undefined);
           // The main model's session holds the conversation so far; the backup starts without it.
-          request = `${note}\n${handed ? Handoff.history(handed) : historyText}${t.original}${continuation}`;
+          request = `${note}\n${unused ? Handoff.history(unused, true) : waiting ? Handoff.history(waiting) : historyText}${t.original}${continuation}`;
           if (t.tasks) request += carriedTasks(t.tasks);
           if (accounts) request += `\n\n[Quotient: ${accounts}]`;
+          request += open.text;
           if (midway) request += this.handoff(t);
           await this.calls.call(t, coordinator, request, 'orchestrator', controller.signal);
           continue;
@@ -210,6 +232,10 @@ export class TurnRunner {
       clearTimeout(timer); signal?.removeEventListener('abort', forward);
       controller.abort();
       await Promise.all([...t.workers.values()].map(w => w.done));
+      // The note is in the session once the model answered; one resumed here has nothing left to be told.
+      if (t.work.text || t.work.calls.length || t.status === 'ok') {
+        for (const id of unfinished) if (this.store.workerRecord(id)?.promptId !== t.id) this.store.noteWorker(id, t.chat.session_id ?? t.id);
+      }
       for (const id of t.sandboxes) {
         if (id === chatId && t.status === 'ok') {
           this.runtimes.idleTimers.set(id, setTimeout(() => { void this.runtimes.close(id).catch(error => this.log.emit(t, { type: 'runtime_cleanup_failed', id, message: String(error) })); }, this.config.runtime.idle_timeout_ms));

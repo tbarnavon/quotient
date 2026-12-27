@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { lines } from './process.js';
 import type { SessionRuntime } from './sessions.js';
-import { emptyUsage, totalUsage, type Provider, type ProviderEvent, type RunRequest } from './types.js';
+import { emptyUsage, totalUsage, type Provider, type ProviderEvent, type RunRequest, type SessionRef } from './types.js';
 import { assistantBlock, claudeEvents, parseUsage, userMessage, processFailure } from './providers.js';
 import { savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
@@ -26,6 +26,7 @@ export class QoderProvider implements Provider {
   readonly capabilities = { canOrchestrate: true, nativeFiles: false, nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true };
   constructor(private entry: string, private sessions: SessionRuntime | undefined, private home: (account?: string) => string) {}
   async auth(account?: string) { return await savedLogin(this.home, account, '.qoder/.auth/user', 'Qoder'); }
+  async hasSession(session: SessionRef): Promise<boolean> { return await this.sessions?.hasSession?.('qoder', session) ?? true; }
 
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
     if (!this.sessions) { yield { type: 'error', message: 'Isolated Qoder session runtime unavailable', unavailable: 'launch' }; return; }

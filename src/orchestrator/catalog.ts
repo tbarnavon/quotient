@@ -143,7 +143,10 @@ export class ModelCatalog {
     const model = this.model(id);
     if (!this.providers[model.provider].capabilities.canOrchestrate) throw new HttpError(400, 'This model cannot run the Orchestrator');
     if (model.id === this.backupOrchestratorModel) throw new HttpError(400, 'This model is the backup orchestrator; choose another model or change the backup first');
+    const changed = model.id !== this.orchestratorModel;
     this.store.setOrchestratorModel(id);
+    // A chat that stayed on another account returns to the choice at its next message.
+    if (changed) this.store.orchestratorModelChanged(Date.now());
   }
   /** Null means none: unset, gone from the catalog, or the same as the main model. */
   get backupOrchestratorModel(): string | null {
@@ -175,8 +178,11 @@ export class ModelCatalog {
   /** With no backup chosen, the same model on another signed-in account takes over; one that can run now comes first. */
   otherAccount(main: Model): Model | undefined {
     const candidates = this.config.models.filter(model => model.provider === main.provider && model.model === main.model && model.account !== main.account &&
-      !this.rejectedLogins.has(subscriptionOf(model)) && this.loginStatus.get(subscriptionOf(model))?.loggedIn !== false);
+      !this.knownSignedOut(model));
     return candidates.find(model => !this.knownUnavailable(model)) ?? candidates[0];
+  }
+  knownSignedOut(model: Model): boolean {
+    return this.rejectedLogins.has(subscriptionOf(model)) || this.loginStatus.get(subscriptionOf(model))?.loggedIn === false;
   }
   /** What already shows that a model cannot run now: a quota reset still ahead, or a login refused moments ago. */
   knownUnavailable(model: Model): Lost | undefined {

@@ -9,7 +9,7 @@ import { HttpError } from './http.js';
 import { clearGeneratedImages, readGeneratedImage } from './images.js';
 import { providerLimit } from './provider-limits.js';
 import { ownToolName } from './worker-view.js';
-import { emptyUsage, type ExecOutput, type Provider, type ProviderEvent, type RunRequest, type Usage, type Quota } from './types.js';
+import { emptyUsage, type ExecOutput, type Provider, type ProviderEvent, type RunRequest, type SessionRef, type Usage, type Quota } from './types.js';
 
 type Json = Record<string, any>;
 const tokens = (n: unknown): number => typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
@@ -195,6 +195,7 @@ export function processFailure(error: unknown, started: boolean): { unavailable?
 export class CliProvider implements Provider {
   get capabilities() { return { canOrchestrate: true, nativeFiles: this.name === 'claude', nativeSubagents: false, compact: false, image: true, audio: false, embeddedContext: false, webSearch: true, generatesImages: this.name === 'codex' }; }
   constructor(readonly name: 'claude' | 'codex', private command: string = name, private sessions?: SessionRuntime, private accounts: Config['accounts'] = [], private defaultHome?: string) {}
+  async hasSession(session: SessionRef): Promise<boolean> { return await this.sessions?.hasSession?.(this.name, session) ?? true; }
   async auth(accountId?: string): Promise<{ loggedIn: boolean; detail: string; account?: string; plan?: string }> {
     const account = accountId ? this.accounts.find(a => a.id === accountId && a.provider === this.name) : undefined;
     if (accountId && !account) return { loggedIn: false, detail: 'Unknown provider account' };

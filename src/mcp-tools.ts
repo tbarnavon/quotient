@@ -31,6 +31,7 @@ const descriptions: Record<string, string> = {
   ask_worker: 'Queue a question for the next worker turn boundary. Images the user attached since the worker last got some go with it (images_sent, or images_not_sent with the reason). The reply consumes the shared prompt budget; wait_worker for completion.',
   redirect_worker: 'Queue revised instructions for the next worker turn boundary without interrupting an in-flight tool. Images the user attached since the worker last got some go with them, so use it (or ask_worker) to pass on new images. The original user prompt is preserved.',
   wait_worker: 'Wait for the worker. Returns as soon as any running worker finishes or escalates, or the user sends a message; otherwise returns a short snapshot when a worker goes quiet or the wait gets long, and you call it again. This is the cheapest way to wait.',
+  resume_worker: 'Continue a worker that was cut off (user stop, interruption, restart, crash, quota or timeout), in its own session with its model, account and title; give an instruction only for what it should now know or do differently. Counts as a delegation. Then follow it like a new worker.',
   stop_worker: 'Cancel the worker; workspace changes remain.',
   report_progress: 'Record the current milestone, completed work and next step.',
   escalate: 'Stop and report a blocker, missing decision or underestimated scope.',

@@ -369,6 +369,8 @@ export class PromptingGuides {
     this.db.prepare(`DELETE FROM delegation_briefs WHERE created_at<? OR worker_id NOT IN (SELECT worker_id FROM delegation_briefs ORDER BY created_at DESC LIMIT ?)`)
       .run(brief.created_at - promptingLimits.briefDays * 86_400_000, promptingLimits.briefsKept);
   }
+  /** What an earlier prompt's run of this worker spent. */
+  briefTokens(workerId: string): number { return Number(this.db.prepare('SELECT tokens FROM delegation_briefs WHERE worker_id=?').get(workerId)?.tokens ?? 0); }
   finishBrief(workerId: string, status: string, failures: number, tokens: number): void {
     this.db.prepare('UPDATE delegation_briefs SET outcome=?,failures=?,tokens=?,finished_at=? WHERE worker_id=?').run(status, failures, tokens, Date.now(), workerId);
   }

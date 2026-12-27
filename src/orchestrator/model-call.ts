@@ -116,13 +116,15 @@ export class ModelCalls {
           if (!worker && current && event.type === 'done') t.resumable = { session: current, modelId: model.id, sessionKey: `${model.provider}/${model.account ?? 'default'}`, instructions: plan.system, fresh: plan.fresh && held.fresh, tools: toolNames, effort: request.effort, totals: event.totals };
         }
         if (!worker) this.recordWork(t.work, event);
+        if (worker?.saved && !worker.saved.held && (event.type === 'text' || event.type === 'tool' || (event.type === 'usage' && totalUsage(event.usage) > 0))) { worker.saved.held = true; this.log.record(worker); }
         if (event.type === 'session') {
           session = event.id;
           if (role === 'orchestrator') {
             t.chat.session_id = session; t.chat.session_key = `${model.provider}/${model.account ?? 'default'}`;
             this.store.session(t.chat.id, session, t.chat.session_key);
           }
-          else if (worker) worker.sessionId = session;
+          // Saved at once: a stop or a crash must leave the worker resumable.
+          else if (worker) { worker.sessionId = session; this.log.record(worker); }
         }
         if (event.type === 'text') {
           output += event.text; message += event.text;

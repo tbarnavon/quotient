@@ -37,7 +37,7 @@ const promptBlocks = z.array(z.discriminatedUnion('type', [
 ])).min(1);
 type AttachedFile = { path: string; name: string };
 /** A worker as T3 shows it: a card in the chat, and its text and tools in a session of their own named by `card`. */
-type WorkerView = { sequence: number; action: string; instruction?: string | undefined; card: string; title: string; model: string; prompt: string; tokens: number; steps: number; current: string; text: string; message: number; round: number; done: boolean; sentAt: number; timer?: NodeJS.Timeout | undefined };
+type WorkerView = { sequence: number; action: string; instruction?: string | undefined; card: string; first: string; title: string; model: string; prompt: string; tokens: number; steps: number; current: string; text: string; message: number; round: number; done: boolean; sentAt: number; timer?: NodeJS.Timeout | undefined };
 const workerCardMs = 1500;
 /** A prompt's text, its attached files and the images that fit the limits; `omitted` counts the other images. */
 function promptParts(blocks: z.infer<typeof promptBlocks>): { text: string; images: PromptImage[]; omitted: number; files: AttachedFile[] } {
@@ -431,7 +431,7 @@ export class AcpBridge {
           if (e.type === 'worker_message_delivered' && view.done) {
             view.sequence = 0; view.action = e.kind === 'question' ? 'question' : 'redirect';
             // A client ignores further updates of a finished card, so follow-up work gets a new one.
-            view.round++; view.card = `${String(e.workerId)}:${view.round}`; view.prompt = String(e.text ?? ''); view.current = ''; view.text = ''; view.message = 0;
+            view.round++; view.card = `${view.first}:${view.round}`; view.prompt = String(e.text ?? ''); view.current = ''; view.text = ''; view.message = 0;
             if (view.round === 2) view.title += ' · follow-up';
             card(view, 'running', { initial: true });
           }
@@ -455,7 +455,9 @@ export class AcpBridge {
         }
         if (e.type === 'worker_started' && this.workerSessions) {
           const worker = String(e.id), { task, context } = (e.brief ?? {}) as { task?: unknown; context?: unknown };
-          const started: WorkerView = { sequence: 0, action: 'started', card: worker, title: workerTitle(e.title, task), model: String(e.model_name ?? e.model),
+          // A resumed worker gets a new card: a client ignores further updates of the finished one.
+          const first = e.resumed ? `${worker}:resumed-${Number(e.resumed)}` : worker;
+          const started: WorkerView = { sequence: 0, action: 'started', card: first, first, title: `${workerTitle(e.title, task)}${e.resumed ? ' · resumed' : ''}`, model: String(e.model_name ?? e.model),
             prompt: `${String(task ?? '')}${context ? `\n\nContext\n${String(context)}` : ''}`, tokens: 0, steps: 0, current: '', text: '', message: 0, round: 1, done: false, sentAt: 0 };
           views.set(worker, started); card(started, 'running', { initial: true });
         } else if (e.type === 'worker_started') {
@@ -475,7 +477,7 @@ export class AcpBridge {
           const calls = tools.get(scope) ?? []; tools.set(scope, calls);
           // Waiting gets no row: the worker's own rows show progress. Nor do a started worker that has a card and the recording of the task.
           // All stay listed so results still match; the last two get a row if they fail.
-          const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|start_remote|ask|redirect|stop)_worker$/.test(String(e.name)));
+          const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|start_remote|resume|ask|redirect|stop)_worker$/.test(String(e.name)));
           const tool = quiet || /(?:^|__)(?:wait_worker|get_worker_status)$/.test(String(e.name)) ? undefined : randomUUID();
           const named = toolTitle(String(e.name), e.input), title = e.role === 'worker' && !view ? `Worker: ${named}` : named, session = view?.card ?? id;
           calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(quiet ? { hidden: { title, input: e.input } } : {}) });

@@ -383,7 +383,7 @@ test('an empty, busy, limited or unsupported chat is refused without a call', as
   s.store.quota({ subscription: 'claude', window: 'seven_day', percent: 100, resetsAt: Date.now() + 3_600_000, limited: true, source: 'cli' });
   assert.match((await compact())!, /at its limit/);
   s.store.session(s.chat, 'codex-thread', 'codex/default');
-  assert.match((await compact())!, /only when the Orchestrator runs on Claude; this chat runs on Codex/);
+  assert.match((await compact())!, /Send a message and let it finish/);
   assert.equal(s.calls.length, 1); assert.equal(s.session(), 'codex-thread');
 });
 

@@ -4,7 +4,7 @@ import { kimiSessionConfig, savedLogin } from './node-provider-sessions.js';
 import { providerLimit } from './provider-limits.js';
 import { isExecTool, toolResult, processFailure } from './providers.js';
 import type { SessionLaunch, SessionRuntime } from './sessions.js';
-import type { Provider, ProviderEvent, RunRequest } from './types.js';
+import type { Provider, ProviderEvent, RunRequest, SessionRef } from './types.js';
 
 const sessionIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/);
 const rpcMessage = z.object({
@@ -33,6 +33,7 @@ export class KimiProvider implements Provider {
   constructor(private entry: string, private sessions: SessionRuntime | undefined, private home: (account?: string) => string,
     private quotaReset?: (launch: SessionLaunch, signal: AbortSignal) => Promise<number | undefined>) {}
   async auth(account?: string) { return await savedLogin(this.home, account, async home => (await kimiSessionConfig(home)).credential, 'Kimi'); }
+  async hasSession(session: SessionRef): Promise<boolean> { return await this.sessions?.hasSession?.('kimi', session) ?? true; }
 
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
     if (!this.sessions) { yield { type: 'error', message: 'Isolated Kimi session runtime unavailable', unavailable: 'launch' }; return; }

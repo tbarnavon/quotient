@@ -67,6 +67,7 @@ export class ToolDispatcher {
       if (ctx.worker) {
         this.deps.workers.progress(ctx.turn, ctx.worker, r.name);
         if (!r.failed && r.path && ['Write', 'Edit', 'NotebookEdit'].includes(r.name)) ctx.worker.snapshot.changedFiles = [...new Set([...ctx.worker.snapshot.changedFiles, r.path])].slice(-100);
+        this.deps.log.record(ctx.worker);
       }
       const key = `native:${r.name}:${r.path ?? '.'}`;
       const count = r.failed ? (ctx.failures.get(key) ?? 0) + 1 : 0;
@@ -141,7 +142,7 @@ export class ToolDispatcher {
     yieldToSteer(ctx);
     if (listedWork.includes(name)) this.requireTasks(ctx, name);
     let settle!: () => void;
-    if (ctx.role === 'orchestrator' && t.active.size && !['read_output', 'wait_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'stop_worker', 'update_tasks', 'list_environments', ...(t.maxWorkers > 1 ? ['start_worker', 'start_remote_worker', 'get_usage'] : [])].includes(name)) throw new HttpError(409, 'Wait for the current worker before doing other work');
+    if (ctx.role === 'orchestrator' && t.active.size && !['read_output', 'wait_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'stop_worker', 'update_tasks', 'list_environments', ...(t.maxWorkers > 1 ? ['start_worker', 'resume_worker', 'start_remote_worker', 'get_usage'] : [])].includes(name)) throw new HttpError(409, 'Wait for the current worker before doing other work');
     ctx.busy = true;
     ctx.settled = new Promise<void>(resolve => { settle = resolve; });
     try {

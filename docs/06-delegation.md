@@ -59,12 +59,23 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 - `redirect_worker(id, instruction)`: new instruction delivered at the next turn boundary.
 - **Images added later.** When the user attaches images after a worker started (a message sent while it runs), the next `ask_worker` or `redirect_worker` carries the new ones, and only those: the worker keeps what it already has. One worker session takes at most 20 images and 20 million base64 characters (about 15 MB) in all. The result says how many went (`images_sent`) or why some stayed (`images_not_sent`): the limit, an unsupported file, a model without vision, or a paired computer on an older version. On a paired computer the images go ahead of the message in pieces, and the user is asked, with their number, before images first go to that computer in the chat; refusing sends the text alone.
 - `stop_worker(id)`: stop it; files stay as they are and the snapshot is kept for the report.
+- `resume_worker(id, instruction?)`: continue a worker that was cut off (below).
 
 **What the user sees.** In T3 the chat records each worker launch, question, redirect, stop request and outcome. Each line shows the task, model, action, status and measured tokens (— until reported). The latest line updates while the worker runs. Earlier lines keep their recorded values. Open a line to read the brief, messages, tools and report in the worker’s own thread. Waiting and polling add no lines. The bridge does this only for a client that announces `quotient/workerSessions` in its ACP capabilities; others get the worker's rows in the main chat. A question to a finished worker opens a follow-up card. Codex reports tokens only at the end of a call and Qoder reports none, so their token counts can remain unknown.
 
 **Automatic alerts** (pushed like usage notes): no progress for N minutes, the same command failing repeatedly, or the worker's tokens passing its share of the budget. The orchestrator hears about a stuck worker without having to ask.
 
 A worker that could not use its tools ends as `provider_broken` ([05-routing.md](05-routing.md#broken-providers)).
+
+## Resuming a cut-off worker
+
+A worker outlives the prompt that started it. When it was cut off (the user stopped, the server restarted or crashed, quota, timeout, a provider error), the next prompt of that chat tells the orchestrator once: id, title, model, status, last progress and changed files. `resume_worker` continues the worker's own provider session, with the same model, account, title and effort, as a worker of the current prompt. Its first message says that it was cut off and must inspect the workspace before repeating anything, then gives the orchestrator's instruction and what the user has sent since. Nothing is resumed automatically.
+
+- A resume counts as a delegation and obeys the worker cap, budgets, quota blocks, blocked models and the current permission mode. Earlier approvals do not carry over.
+- Refused: a worker of another chat or workspace, one still running, one that finished or escalated, a broken provider, no saved session or missing session files, a model or account that is gone, logged out or at its limit, and remote workers (the other computer cannot continue a cancelled task). The refusal carries the brief and last progress for a new worker.
+- A worker stopped with `stop_worker` can be resumed but is not listed.
+- Claude, Codex and Kimi were checked to resume a session after the CLI was killed mid tool call. Qoder uses its `--resume` and has not been checked that way.
+- Records are kept for 30 days.
 
 ## Review policy
 

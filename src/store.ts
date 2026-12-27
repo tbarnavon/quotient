@@ -12,6 +12,7 @@ import type { Model } from './config.js';
 import type { CacheState } from './cache-notice.js';
 import type { HeldInstructions } from './instruction-notes.js';
 import type { IdleRecord } from './orchestrator/idle-compaction.js';
+import type { SavedWorker } from './orchestrator/worker-records.js';
 
 export type RuntimeMode = 'supervised' | 'auto-edits' | 'full-access';
 export type Chat = { id: string; workspace: string; model: string; session_id: string | null; created_at: number; runtime_mode: RuntimeMode | null; workspace_kind: 'project' | 'scratch'; session_key: string | null; orchestrator_mode: OrchestratorMode };
@@ -155,7 +156,11 @@ export class Store {
     // A row whose output is NULL was evicted; it stays so that its id can say so.
     this.db.exec(`CREATE TABLE IF NOT EXISTS tool_outputs(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,ts INTEGER NOT NULL,bytes INTEGER NOT NULL,output BLOB);
       CREATE INDEX IF NOT EXISTS tool_outputs_chat ON tool_outputs(chat_id);
-      CREATE TABLE IF NOT EXISTS tool_results(id INTEGER PRIMARY KEY,ts INTEGER NOT NULL,tool TEXT NOT NULL,role TEXT NOT NULL,conversation_id TEXT NOT NULL,raw_chars INTEGER NOT NULL,returned_chars INTEGER NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS tool_results(id INTEGER PRIMARY KEY,ts INTEGER NOT NULL,tool TEXT NOT NULL,role TEXT NOT NULL,conversation_id TEXT NOT NULL,raw_chars INTEGER NOT NULL,returned_chars INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS workers(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,ts INTEGER NOT NULL,payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS workers_chat ON workers(chat_id);`);
+    // The CLIs drop their session files after about as long, so an older worker could not be resumed.
+    this.db.prepare('DELETE FROM workers WHERE ts<?').run(Date.now() - 30 * 24 * 60 * 60_000);
     this.db.exec('BEGIN');
     try {
       for (const row of this.db.prepare("SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id WHERE p.status='running'").all()) {
@@ -227,6 +232,12 @@ export class Store {
   setOrchestratorMode(chat: string, mode: OrchestratorMode): void { this.db.prepare('UPDATE chats SET orchestrator_mode=? WHERE id=?').run(mode, chat); }
   orchestratorModel(): string | undefined { return this.db.prepare("SELECT value FROM server_preferences WHERE key='orchestrator_model'").get()?.value as string | undefined; }
   setOrchestratorModel(model: string): void { this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('orchestrator_model',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(model); }
+  /** When the user last chose another orchestrator model. */
+  orchestratorModelChangedAt(): number | undefined {
+    const value = this.db.prepare("SELECT value FROM server_preferences WHERE key='orchestrator_model_changed_at'").get()?.value;
+    return value === undefined ? undefined : Number(value);
+  }
+  orchestratorModelChanged(at: number): void { this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('orchestrator_model_changed_at',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(at)); }
   /** An empty string is a saved "None"; undefined leaves the configured value. */
   backupOrchestratorModel(): string | undefined { return this.db.prepare("SELECT value FROM server_preferences WHERE key='backup_orchestrator_model'").get()?.value as string | undefined; }
   setBackupOrchestratorModel(model: string): void { this.db.prepare("INSERT INTO server_preferences(key,value) VALUES('backup_orchestrator_model',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(model); }
@@ -326,6 +337,24 @@ export class Store {
     if (uid > 265535) throw new Error('Session identity range exhausted');
     return uid;
   }
+  saveWorkerRecord(worker: SavedWorker): void {
+    this.db.prepare('INSERT INTO workers(id,chat_id,ts,payload) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts,payload=excluded.payload')
+      .run(worker.id, worker.chatId, Date.now(), JSON.stringify(worker));
+  }
+  workerRecord(id: string): SavedWorker | undefined {
+    const row = this.db.prepare('SELECT payload FROM workers WHERE id=?').get(id);
+    return row ? JSON.parse(String(row.payload)) : undefined;
+  }
+  /** The most recently active first. */
+  workerRecords(chat: string): SavedWorker[] {
+    return this.db.prepare('SELECT payload FROM workers WHERE chat_id=? ORDER BY ts DESC,rowid DESC').all(chat).map(row => JSON.parse(String(row.payload)));
+  }
+  /** Marking a worker as noted is not activity, so its place in that order stays. */
+  noteWorker(id: string, session: string): void { this.db.prepare("UPDATE workers SET payload=json_set(payload,'$.noted',?) WHERE id=?").run(session, id); }
+  promptText(id: string): string { return String(this.db.prepare('SELECT original_text FROM prompts WHERE id=?').get(id)?.original_text ?? ''); }
+  promptsAfter(chat: string, id: string): string[] {
+    return this.db.prepare('SELECT original_text FROM prompts WHERE chat_id=? AND rowid>(SELECT rowid FROM prompts WHERE id=?) ORDER BY rowid').all(chat, id).map(row => String(row.original_text));
+  }
   finishPrompt(id: string, status: string): void { this.db.prepare('UPDATE prompts SET status=? WHERE id=?').run(status, id); }
   saveOrchestratorRun(run: OrchestratorRun): void {
     this.db.prepare(`INSERT INTO orchestrator_runs(prompt_id,root_id,payload) VALUES(?,?,?)
@@ -404,10 +433,10 @@ export class Store {
   }
   lastPromptAt(chat: string): number { return Number(this.db.prepare('SELECT MAX(ts) AS ts FROM prompts WHERE chat_id=?').get(chat)?.ts ?? 0); }
   /** The model that last ran the chat's session, an idle compaction included. */
-  lastCoordinator(chat: string, session: string): { provider: string; modelId: string | null } | undefined {
-    const row = this.db.prepare(`SELECT v.cli AS provider,v.model_id AS modelId FROM conversations v JOIN prompts p ON p.id=v.prompt_id
+  lastCoordinator(chat: string, session: string): { provider: string; modelId: string | null; taskType: string } | undefined {
+    const row = this.db.prepare(`SELECT v.cli AS provider,v.model_id AS modelId,v.task_type AS taskType FROM conversations v JOIN prompts p ON p.id=v.prompt_id
       WHERE p.chat_id=? AND v.role IN ('orchestrator','compaction') AND v.session_id=? ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1`).get(chat, session);
-    return row ? { provider: String(row.provider), modelId: row.modelId === null ? null : String(row.modelId) } : undefined;
+    return row ? { provider: String(row.provider), modelId: row.modelId === null ? null : String(row.modelId), taskType: String(row.taskType) } : undefined;
   }
   quota(q: Quota): void {
     this.db.prepare('INSERT INTO quota_snapshots(ts,subscription,window,percent_used,resets_at,limited,source) VALUES(?,?,?,?,?,?,?)').run(Date.now(), q.subscription, q.window, q.percent, q.resetsAt, Number(q.limited), q.source);

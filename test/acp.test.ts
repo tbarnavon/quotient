@@ -560,6 +560,32 @@ test('a client with worker sessions gets one card per worker and its activity in
   assert.equal(inSession(f.id).find(update => update.toolCallId === starts[0].toolCallId && update.status === 'failed').rawOutput, 'rate-limited');
 });
 
+test('a resumed worker gets a card of its own, apart from the finished one', async t => {
+  const f = await fixture(t), worker = '7b0e6f5e-0000-4000-8000-000000000002';
+  await f.call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } });
+  f.engine.turn = (async (...args: any[]) => {
+    const sink = args.find(arg => typeof arg === 'function') as (event: unknown) => void;
+    const start = { type: 'worker_started', id: worker, model: 'claude-sonnet', title: 'Port the arenas', brief: { task: 'Port them' } };
+    sink(start);
+    sink({ type: 'worker_done', id: worker, status: 'cancelled', error: 'Worker stopped' });
+    sink({ type: 'tool', role: 'orchestrator', conversationId: 'c', name: 'mcp__quotient__resume_worker', input: { id: worker }, call: 'again' });
+    sink({ ...start, resumed: 1 });
+    sink({ type: 'tool_result', role: 'orchestrator', conversationId: 'c', call: 'again', error: false });
+    sink({ type: 'text', role: 'worker', workerId: worker, text: 'Carrying on.' });
+    sink({ type: 'worker_done', id: worker, status: 'ok' });
+    sink({ type: 'done', status: 'ok' });
+  }) as any;
+  const from = f.messages.length;
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'go' }] });
+  assert.equal(response.result?.stopReason, 'end_turn', JSON.stringify(response));
+  const updates = f.messages.slice(from).filter(m => m.method === 'session/update').map(m => m.params);
+  const card = updates.filter(item => item.sessionId === f.id && item.update.toolCallId === `${worker}:resumed-1`).map(item => item.update);
+  assert.equal(card[0]._meta['quotient/worker'].title, 'Port the arenas · resumed');
+  assert.equal(card.at(-1).status, 'completed');
+  assert.equal(updates.find(item => item.sessionId === `${worker}:resumed-1`)?.update.content.text, 'Carrying on.');
+  assert.equal(updates.some(item => item.update.title?.startsWith('Resume worker')), false, 'the card stands for the call');
+});
+
 test('ACP forwards attached images to the model and counts the ones it cannot send', async t => {
   const f = await fixture(t), seen: unknown[] = [], turn = f.engine.turn.bind(f.engine);
   f.engine.turn = async (...args) => { seen.push(args[9]); return await turn(...args); };

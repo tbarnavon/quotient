@@ -36,6 +36,8 @@ From the [Claude Code docs](https://code.claude.com/docs/en/prompt-caching). The
 
 **Five-minute cache for workers.** Writes cost 1.25× instead of 2×. One pause over five minutes, such as a long build, rewrites the whole context and can cancel the gain. The orchestrator waits up to 50 minutes, so it must keep one hour.
 
+**Accounts.** A session and its cache belong to one account. An Orchestrator chat on another account of the main model stays there while the one-hour cache is warm ([details](../04-execution-model.md#moving-a-long-conversation-to-another-account)). A move from a chat that was ever summarised or compacted summarises it first, however small, so the summary is not lost. `/compact` and idle compaction use the session's account.
+
 ## Compacting idle chats
 
 The largest avoidable cost found: resuming after an hour rewrites about 247k tokens.
@@ -83,9 +85,17 @@ The largest avoidable cost found: resuming after an hour rewrites about 247k tok
 
 ### On request
 
-`/compact` in an Orchestrator thread runs the same forked compaction, with the same summary check, switch and usage record. The idle settings, waiting time, cache age, size, savings and quota thresholds do not apply; a subscription at its limit still does. It waits for no turn: a running turn refuses it, and a new message or Stop ends it. When it fails, the original session stays. It never turns idle compaction off.
+`/compact` works in Orchestrator threads on Claude, Codex, Qoder and Kimi. The idle settings, waiting time, cache age, size, savings and quota thresholds do not apply; a subscription at its limit and a missing login still do. It waits for no turn: a running turn refuses it, and a new message or Stop ends it. When it fails, the original session stays. It never turns idle compaction off. A second `/compact` with nothing new is refused.
 
-Only Claude sessions can be compacted. The core has no compaction for Codex, Qoder or Kimi, so those chats are told why. A chat needs one finished turn first.
+**Claude** runs the same forked compaction as above, with the same summary check, switch and usage record. A chat needs one finished turn first.
+
+**Codex, Qoder and Kimi** can neither compact nor fork a session here, so Quotient does it:
+
+1. It asks the chat's model, in its session, for a summary with one call whose tools are refused. If that call fails, a new session summarises the stored record, but only when the whole record fits (160k characters).
+2. The summary passes the same checks as Claude's.
+3. The next message starts a new session of the same model and account with the summary, the open tasks, the changed files and the last request. Until then the old session stays. The summary is saved, survives a restart and is sent again if that turn fails before the model answers.
+
+When an attempt fails or is cancelled, the question stays in the old session. The next message says that it was not part of the task. A new message waits until the summary call has stopped, because both use the same session. Usage is recorded with the role `compaction`.
 
 ## Codex
 

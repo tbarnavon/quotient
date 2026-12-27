@@ -1,4 +1,4 @@
-import { access, chmod, chown, copyFile, lstat, mkdir, open, realpath, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, chmod, chown, copyFile, lstat, mkdir, open, readdir, realpath, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Config } from './config.js';
@@ -8,11 +8,37 @@ import { createHash, randomUUID } from 'node:crypto';
 import { workspace, protectWorkspace } from './spawner.js';
 import type { ClaudeLogins } from './claude-login.js';
 import type { Store } from './store.js';
-import type { RunRequest } from './types.js';
+import type { RunRequest, SessionRef } from './types.js';
 import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
 
 export type SessionLaunch = { command: string; args: string[]; env: NodeJS.ProcessEnv; home: string; cwd?: string; model?: string; finish?: () => Promise<void> };
-export interface SessionRuntime { prepare(request: RunRequest, command: string, args: (request: RunRequest) => string[]): Promise<SessionLaunch> }
+export interface SessionRuntime {
+  prepare(request: RunRequest, command: string, args: (request: RunRequest) => string[]): Promise<SessionLaunch>;
+  hasSession?(provider: string, session: SessionRef): Promise<boolean>;
+}
+
+/** Where each CLI keeps a session in its home, and how the file or folder of one is named. */
+const sessionStores: Record<string, { dir: string; holds: (name: string, id: string) => boolean }> = {
+  claude: { dir: '.claude/projects', holds: (name, id) => name === `${id}.jsonl` },
+  codex: { dir: '.codex/sessions', holds: (name, id) => name.endsWith(`${id}.jsonl`) },
+  kimi: { dir: '.kimi-code/sessions', holds: (name, id) => name === id },
+  qoder: { dir: '.qoder', holds: (name, id) => name.includes(id) },
+};
+/** False only when the whole store was searched and the session is not in it. */
+export async function holdsSession(home: string, provider: string, sessionId: string): Promise<boolean> {
+  const store = sessionStores[provider];
+  if (!store) return true;
+  const search = async (dir: string, depth: number): Promise<boolean> => {
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+    if (entries.some(entry => store.holds(entry.name, sessionId))) return true;
+    // Links are not directories here, so nothing outside the home is read.
+    for (const entry of entries) if (depth && entry.isDirectory() && entry.name !== '.index-dirty' && await search(join(dir, entry.name), depth - 1)) return true;
+    return false;
+  };
+  return await search(join(home, store.dir), 6);
+}
 
 export function sessionEnv(home: string): NodeJS.ProcessEnv {
   return {
@@ -155,6 +181,10 @@ export class LinuxSessions implements SessionRuntime {
     if (!s.isFile() || s.uid !== 0 || (s.mode & 0o022) || (s.mode & 0o6000)) throw new Error('Session launcher must be root-owned, non-writable and not setuid/setgid');
     await access(this.config.sessions.launcher, constants.X_OK);
     await capture(this.config.sessions.launcher, ['--check']);
+  }
+  async hasSession(provider: string, session: SessionRef): Promise<boolean> {
+    const uid = this.store.sessionIdentity(session.identity, session.workspace, provider, session.account);
+    return await holdsSession(join(this.config.sessions.home_root, String(uid)), provider, session.sessionId);
   }
   async prepare(r: RunRequest, command: string, args: (request: RunRequest) => string[]): Promise<SessionLaunch> {
     await this.check();

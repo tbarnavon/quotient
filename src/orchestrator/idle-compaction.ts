@@ -4,12 +4,15 @@ import type { Config, Model } from '../config.js';
 import { cacheHash } from '../cache-notice.js';
 import { compactedInstructions } from '../instruction-notes.js';
 import { sessionIdentity } from '../sessions.js';
-import type { Store } from '../store.js';
+import type { Chat, Store } from '../store.js';
 import { openTasks } from '../task-list.js';
+import type { OrchestratorRun } from '../orchestrator-run.js';
 import { emptyUsage, orchestratorSelection, totalUsage, type Provider, type RunRequest, type Usage } from '../types.js';
 import { quotaApplies, subscriptionOf, type Host, type LastCall, type Turn } from './types.js';
 import type { ModelCatalog } from './catalog.js';
 import type { QuotaRouting } from './quota-room.js';
+import type { Handoff } from './handoff.js';
+import { ownWords, pendingCompaction, workState } from './chat-record.js';
 
 /** What the last turn of a chat left behind. `waiting` is the only state a compaction may start from. */
 export type IdleRecord = LastCall & {
@@ -51,15 +54,17 @@ export function summaryProblem(summary: string | undefined, requests: string[], 
 
 /**
  * Coming back to a large chat after the cache expired writes its whole context again. Shortly before that, this
- * compacts a fork of the session and moves the chat to it only when the summary holds up. The user can also ask for it.
+ * compacts a fork of the session and moves the chat to it only when the summary holds up. The user can also ask for it,
+ * then also for Codex, Qoder and Kimi: their model writes the summary, and the next message starts a new session with it.
  */
 export class IdleCompaction {
   timeoutMs = 5 * minute;
   private readonly timers = new Map<string, NodeJS.Timeout>();
-  private readonly running = new Map<string, { controller: AbortController; done: Promise<unknown>; manual?: true }>();
+  /** `shared` marks a run in the session itself, which the next turn must not use at the same time. */
+  private readonly running = new Map<string, { controller: AbortController; done: Promise<unknown>; manual?: true; shared?: true }>();
   private closed = false;
   constructor(private readonly config: Config, private readonly store: Store, private readonly providers: Record<string, Provider>,
-    private readonly models: ModelCatalog, private readonly quota: QuotaRouting, private readonly turns: ReadonlyMap<string, Turn>, private readonly host: Host) {
+    private readonly models: ModelCatalog, private readonly quota: QuotaRouting, private readonly turns: ReadonlyMap<string, Turn>, private readonly handovers: Handoff, private readonly host: Host) {
     // Timers do not survive a restart; the stored times do.
     for (const { chat, record } of store.idleRecords()) {
       if (record.state === 'running') store.saveIdleRecord(chat, { ...record, state: 'done', reason: 'interrupted by a restart' });
@@ -85,9 +90,15 @@ export class IdleCompaction {
     if (record && (record.state === 'waiting' || record.state === 'running')) this.store.saveIdleRecord(chatId, { ...record, state: 'turn' });
   }
 
+  /** Resolves once a cancelled run has left the session a turn is about to use. */
+  async settled(chatId: string): Promise<void> {
+    const run = this.running.get(chatId);
+    if (run?.shared) await run.done;
+  }
+
   /**
    * A compaction the user asked for, whatever the idle settings and savings say. Returns why nothing changed,
-   * or undefined once the chat is on the compacted session.
+   * or undefined once the chat is on the compacted session, or its next message will start one.
    */
   async compact(chatId: string, signal?: AbortSignal): Promise<string | undefined> {
     const refused = this.refusal(chatId);
@@ -96,18 +107,23 @@ export class IdleCompaction {
     const previous = this.running.get(chatId), controller = new AbortController();
     previous?.controller.abort(new Error('a compaction was requested'));
     const cancelled = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+    const shared = !this.forks(chatId);
     const done = (async () => {
       await previous?.done;
       // The attempt just stopped may have committed first.
       const late = this.refusal(chatId, true);
       if (late) return late;
-      const record = this.store.idleRecord(chatId)!;
-      this.store.saveIdleRecord(chatId, { ...record, state: 'running' });
-      const reason = await this.attempt(chatId, record, cancelled, true)
-        .catch(error => this.finish(chatId, record, error instanceof Error ? error.message : String(error), true));
+      let reason: string | undefined;
+      if (shared) reason = await this.summarise(chatId, cancelled).catch(error => error instanceof Error ? error.message : String(error));
+      else {
+        const record = this.store.idleRecord(chatId)!;
+        this.store.saveIdleRecord(chatId, { ...record, state: 'running' });
+        reason = await this.attempt(chatId, record, cancelled, true)
+          .catch(error => this.finish(chatId, record, error instanceof Error ? error.message : String(error), true));
+      }
       return reason && `Compaction failed: ${reason.replace(/\.+$/, '')}. The conversation is unchanged.`;
     })().finally(() => { if (this.running.get(chatId)?.controller === controller) this.running.delete(chatId); });
-    this.running.set(chatId, { controller, done, manual: true });
+    this.running.set(chatId, { controller, done, manual: true, ...(shared ? { shared } : {}) });
     return done;
   }
 
@@ -132,6 +148,11 @@ export class IdleCompaction {
     await Promise.all([...this.running.values()].map(run => run.done));
   }
 
+  /** Claude compacts a fork of the session. The other CLIs can neither compact nor fork one. */
+  private forks(chatId: string): boolean {
+    return (this.store.chat(chatId)?.session_key?.split('/')[0] ?? 'claude') === 'claude';
+  }
+
   private refusal(chatId: string, started = false): string | undefined {
     if (this.closed) return 'Quotient is shutting down.';
     if (this.turns.has(chatId)) return 'Wait for the current turn to finish before compacting.';
@@ -139,12 +160,14 @@ export class IdleCompaction {
     if (!started && active?.manual && !active.controller.signal.aborted) return 'This chat is already being compacted.';
     const chat = this.store.chat(chatId);
     if (chat?.model !== orchestratorSelection) return 'Only Orchestrator chats can be compacted here.';
+    const unchanged = 'Nothing to compact: nothing was added since the last compaction.', unfinished = 'Send a message and let it finish, then compact.';
+    if (pendingCompaction(this.store, chatId)) return unchanged;
     if (!chat.session_id) return 'Nothing to compact yet: this chat has no conversation.';
-    const provider = chat.session_key?.split('/')[0] ?? 'claude';
-    if (provider !== 'claude') return `Compaction works only when the Orchestrator runs on Claude; this chat runs on ${provider.charAt(0).toUpperCase()}${provider.slice(1)}.`;
+    // Only Claude turns leave an idle record. Elsewhere the calls say which model holds the session.
+    if (!this.forks(chatId)) return this.store.lastCoordinator(chatId, chat.session_id)?.modelId ? undefined : unfinished;
     const record = this.store.idleRecord(chatId);
-    if (record?.session !== chat.session_id || record.sessionKey !== chat.session_key) return 'Send a message and let it finish, then compact.';
-    if (record.note !== undefined && record.lastPromptAt === this.store.lastPromptAt(chatId)) return 'Nothing to compact: nothing was added since the last compaction.';
+    if (record?.session !== chat.session_id || record.sessionKey !== chat.session_key) return unfinished;
+    if (record.note !== undefined && record.lastPromptAt === this.store.lastPromptAt(chatId)) return unchanged;
     return undefined;
   }
 
@@ -192,13 +215,63 @@ export class IdleCompaction {
     try { model = this.models.model(record.modelId); } catch { return 'the model is gone'; }
     const provider = this.providers[model.provider];
     if (model.provider !== 'claude' || !provider?.version) return 'not a Claude chat';
-    const full = this.store.quotas().some(q => q.subscription === subscriptionOf(model) && quotaApplies(model, q.window) && (q.limited || (!manual && (q.percent ?? 0) > quotaPercent)));
-    if (full || (!manual && this.quota.blocking(model).length) || this.models.knownUnavailable(model)) return `the subscription is ${manual ? '' : 'near or '}at its limit`;
-    if (await this.models.loggedIn(model.provider, false, model.account) === false) return 'not logged in';
+    const unavailable = await this.unavailable(model, manual);
+    if (unavailable) return unavailable;
     const version = await provider.version();
     if (!version) return 'the CLI version is unknown';
     if (!manual && this.store.idleCompactionDisabled() === version) return `turned off for Claude Code ${version}`;
     return { model, provider, version };
+  }
+
+  /** Why the model's account cannot take a compaction now. */
+  private async unavailable(model: Model, manual: boolean): Promise<string | undefined> {
+    const full = this.store.quotas().some(q => q.subscription === subscriptionOf(model) && quotaApplies(model, q.window) && (q.limited || (!manual && (q.percent ?? 0) > quotaPercent)));
+    if (full || (!manual && this.quota.blocking(model).length) || this.models.knownUnavailable(model)) return `the subscription is ${manual ? '' : 'near or '}at its limit`;
+    return await this.models.loggedIn(model.provider, false, model.account) === false ? 'not logged in' : undefined;
+  }
+
+  /**
+   * A requested compaction without a fork. The session is asked for the summary and stays the chat's session; once
+   * the summary holds up, the next message starts a new one with it. Returns why nothing changed.
+   */
+  private async summarise(chatId: string, cancelled: AbortSignal): Promise<string | undefined> {
+    const chat = this.store.chat(chatId)!, session = chat.session_id!, prompted = this.store.lastPromptAt(chatId);
+    const prompts = this.store.transcript(chatId), last = prompts.at(-1)!;
+    const failed = (reason: string) => { this.store.event(last.id, { type: 'idle_compaction', accepted: false, reason, manual: true }); return reason; };
+    const stopped = () => (cancelled.reason as Error).message;
+    const ran = this.store.lastCoordinator(chatId, session)!;
+    let model: Model;
+    try { model = this.models.model(ran.modelId!); } catch { return failed('the model is gone'); }
+    if (`${model.provider}/${model.account ?? 'default'}` !== chat.session_key) return failed('the chat moved on');
+    const unavailable = await this.unavailable(model, true);
+    if (unavailable || cancelled.aborted) return failed(unavailable ?? stopped());
+    const signal = AbortSignal.any([cancelled, AbortSignal.timeout(this.timeoutMs)]);
+    // Saved first: whatever happens now, the session holds the question.
+    this.store.event(last.id, { type: 'compaction_asked', session });
+    const { summary, failure } = await this.handovers.summarise(this.detached(chat, last.id, ran.taskType), model, session, signal);
+    if (cancelled.aborted) return failed(stopped());
+    if (signal.aborted) return failed('timed out');
+    const problem = failure ?? summaryProblem(summary, prompts.slice(-3).map(prompt => prompt.original_text), this.files(chatId));
+    if (problem) return failed(problem);
+    // From here to the commit nothing is awaited, so no turn can begin in between.
+    const now = this.store.chat(chatId);
+    if (this.turns.has(chatId) || this.store.lastPromptAt(chatId) !== prompted || now?.session_id !== session || now.session_key !== chat.session_key || now.model !== orchestratorSelection) return failed('the chat moved on');
+    const state = workState(this.store, [chatId]);
+    const text = `${summary!.slice(0, 24_000)}${state ? `\n\n${state}` : ''}\n\nThe user’s last request before the compaction: ${ownWords(last.original_text).slice(-2000)}`;
+    this.store.event(last.id, { type: 'handoff_summary', text, compacted: true });
+    this.store.event(last.id, { type: 'idle_compaction', accepted: true, manual: true });
+    return undefined;
+  }
+
+  /** The turn a summary call runs in. It is no prompt of the user's, and what it records goes with the last one. */
+  private detached(chat: Chat, promptId: string, taskType: string): Turn {
+    const mode = chat.orchestrator_mode === 'fast' && this.models.fastAvailable ? 'fast' : 'efficient';
+    // A saved run only matters by being there: it lists the same tools as the session's turns, which keeps the cache.
+    return { chat, id: promptId, taskType: taskType as Turn['taskType'], orchestratorMode: mode, maxWorkers: this.models.maxWorkers(mode), run: { id: promptId } as OrchestratorRun,
+      budget: { ...this.config.budget }, controller: new AbortController(), sink: () => {}, status: 'ok', original: '', startedAt: Date.now(),
+      attached: { images: [], omitted: 0 }, steers: [], steerable: false, workers: new Map(), active: new Set(), sandboxes: new Set(), work: { text: '', calls: [] },
+      routeUsage: new Map(), quotaBlocks: new Map(), measuredUsage: emptyUsage(), estimatedUsage: { ...emptyUsage(), estimated: true }, reminded: { count: 0 },
+      tokens: 0, delegations: 0, tools: 0, notesProposed: 0, guidesProposed: 0, sinceTasks: 0, ownWork: 0, delegationsSeen: 0, delegationReminders: 0, peakWorkers: 0, retries: 0, quotaHolds: 0 };
   }
 
   private async attempt(chatId: string, record: IdleRecord, cancelled: AbortSignal, manual = false): Promise<string | undefined> {
@@ -263,13 +336,15 @@ export class IdleCompaction {
         const kept = behind ? { ...record, lastPromptAt: prompted, lastRequest: requests.at(-1)!.slice(-3000) } : record;
         this.store.saveIdleRecord(chatId, { ...kept, session: session!, state: 'done', reason: undefined, note: this.handover(chatId, kept, manual), totals });
         this.store.saveSessionInstructions(session!, compactedInstructions(record.instructions));
+        const before = this.store.cacheState(chatId);
         this.store.saveCacheState(chatId, { session: session!, model: model.model, instructions: cacheHash(record.instructions), tools: cacheHash(JSON.stringify(record.tools)),
-          at: Date.now(), context: Math.ceil((record.instructions.length + summary!.length) / 4) });
+          at: Date.now(), turnAt: before?.turnAt ?? before?.at ?? record.endedAt, context: Math.ceil((record.instructions.length + summary!.length) / 4) });
       });
     }
     this.store.finishConversation(id, accepted ? 'ok' : cancelled.aborted ? 'cancelled' : 'error', accepted ? session : undefined, { ...usage, estimated: !measured }, Date.now() - started, measured, credits);
     if (!accepted) return this.finish(chatId, record, reason ?? 'the chat moved on', manual);
-    this.store.event(record.promptId, { type: 'idle_compaction', accepted: true, context, ...(manual ? { manual } : {}) });
+    // The summary is kept for a later move to another account, which must not lose it.
+    this.store.event(record.promptId, { type: 'idle_compaction', accepted: true, context, summary: summary!.slice(0, 24_000), ...(manual ? { manual } : {}) });
     return undefined;
   }
 

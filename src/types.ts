@@ -70,6 +70,7 @@ export type RunRequest = {
   mcpUrl: string; mcpToken: string; role: 'orchestrator' | 'worker'; signal: AbortSignal;
 };
 export type ProviderCapabilities = { canOrchestrate: boolean; nativeFiles: boolean; nativeSubagents: boolean; compact: boolean; image: boolean; audio: boolean; embeddedContext: boolean; webSearch: boolean; generatesImages?: boolean };
+export type SessionRef = { identity: string; workspace: string; account?: string; sessionId: string };
 export interface Provider {
   readonly capabilities: ProviderCapabilities;
   listModels?(account?: string): Promise<Array<{ model: string; name: string; relative_cost?: number; creditMultiplier?: number }>>;
@@ -78,6 +79,8 @@ export interface Provider {
   version?(): Promise<string | undefined>;
   run(request: RunRequest): AsyncIterable<ProviderEvent>;
   auth(account?: string): Promise<{ loggedIn: boolean; detail: string; plan?: string; account?: string }>;
+  /** Whether the files of a session this provider reported are still there. Absent when it cannot tell. */
+  hasSession?(session: SessionRef): Promise<boolean>;
 }
 export type Event = { type: string; [key: string]: unknown };
 

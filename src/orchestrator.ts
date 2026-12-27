@@ -104,10 +104,10 @@ export class Orchestrator {
     this.images = new ImageGeneration(config, store, providers, this.cheatSheet, this.quota, this.approvals, budgets, this.workers, this.log, this);
     this.research = new ModelResearch(config, store, providers, this.models, this.quota, this.cheatSheet, this.prompting, this.turns, this);
     this.views = new KnowledgeViews(config, store, providers, this.models, this.quota, this.cheatSheet, this.prompting, this.research, this);
-    this.idleCompaction = new IdleCompaction(config, store, providers, this.models, this.quota, this.turns, this);
+    const handovers = new Handoff(store, providers, this.contexts, this.log, budgets, this.models, this.quota, this.calls, allowed, this.turns, this);
+    this.idleCompaction = new IdleCompaction(config, store, providers, this.models, this.quota, this.turns, handovers, this);
     this.runner = new TurnRunner(config, store, providers, sandbox, this.turns, this.notes, this.log, this.approvals, this.runtimes, this.models,
-      this.quota, this.calls, this.remotes,
-      new Handoff(store, providers, this.contexts, this.log, budgets, this.models, this.quota, this.calls, allowed, this.turns, this), this.idleCompaction, this);
+      this.quota, this.calls, this.remotes, handovers, this.idleCompaction, this);
     this.dispatcher = new ToolDispatcher({ config, store, providers, sandbox, host: this, log: this.log, approvals: this.approvals, budgets, runtimes: this.runtimes,
       models: this.models, quota: this.quota, workers: this.workers, images: this.images, remotes: this.remotes, cheatSheet: this.cheatSheet,
       prompting: this.prompting, memory: this.memory }, this.contexts, allowed);
@@ -287,7 +287,9 @@ export class Orchestrator {
     if (this.turns.has(chatId)) throw new HttpError(409, 'Cannot change model during a turn');
     const next = this.models.selectedModel(model);
     if (!this.providers[next.provider].capabilities.canOrchestrate) throw new HttpError(400, `Provider ${next.provider} cannot orchestrate with the enforced tool boundary`);
-    this.store.setModel(chatId, model, chat.session_key !== `${next.provider}/${next.account ?? 'default'}`);
+    // Choosing Orchestrator again keeps the session: the next message decides its account, and summarises before a move.
+    const again = model === orchestratorSelection && chat.model === orchestratorSelection;
+    this.store.setModel(chatId, model, !again && chat.session_key !== `${next.provider}/${next.account ?? 'default'}`);
   }
   setOrchestratorMode(chatId: string, mode: OrchestratorMode): void {
     const chat = this.store.chat(chatId);

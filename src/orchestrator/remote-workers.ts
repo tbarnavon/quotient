@@ -87,6 +87,7 @@ export class RemoteWorkers {
         ...(sent.length ? { images: sent.map(image => image.mimeType) } : {}), ...(offer.images && omitted ? { omitted } : {}) }, images: sent, sent: { pieces: 0 }, started: false, revision: 0, tokens: 0, messageImages: Boolean(offer.messageImages), vision: offered.vision !== false },
       given: { images: [...images], omitted } };
     t.workers.set(id, w);
+    this.log.remember(t, w, { title, task: args.task, context: args.context });
     this.workers.drive(t, w, model);
     this.log.emit(t, { type: 'worker_started', ...w.snapshot, model_name: label, title, brief: { task: args.task.slice(0, 16000), context: args.context.slice(0, 16000), ...(args.reason ? { reason: args.reason } : {}) } });
     return { ...w.snapshot, ...this.label(w), ...(unsent ? { images_not_sent: unsent } : {}) };
