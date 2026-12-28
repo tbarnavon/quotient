@@ -5928,6 +5928,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     sequence: moment.sequence,
                     model: moment.model,
                     tokens: moment.tokens,
+                    ...(moment.report === undefined ? {} : { report: moment.report }),
                   },
                 }
               : {}),

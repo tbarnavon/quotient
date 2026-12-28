@@ -1183,7 +1183,8 @@ it.effect("projects live worker updates and reloadable milestones into one child
           [0, "started", null],
           [0, "started", 12],
           [1, "question", 20],
-          [2, "failed", 31],
+          [2, "question", 25],
+          [3, "failed", 31],
         ] as const) {
           const failed = action === "failed";
           yield* controller.emitSessionUpdate({
@@ -1205,6 +1206,7 @@ it.effect("projects live worker updates and reloadable milestones into one child
                   tokens,
                   model: "fixture-model",
                   ...(sequence === 1 ? { instruction: "Which tests?" } : {}),
+                  ...(sequence === 2 ? { report: "Half done" } : {}),
                 },
                 ...(failed ? { result: "Failed checks" } : {}),
               },
@@ -1241,9 +1243,20 @@ it.effect("projects live worker updates and reloadable milestones into one child
     const items = harness.eventsOf("turn_item.updated").map((event) => event.turnItem);
     const latest = [...new Map(items.map((item) => [item.id, item])).values()];
     const rows = latest.flatMap((item) => (item.type === "subagent" ? [item] : []));
-    expect(rows.map((item) => item.workerMoment?.tokens)).toEqual([12, 20, 31]);
+    expect(rows.map((item) => item.workerMoment?.tokens)).toEqual([12, 20, 25, 31]);
+    expect(rows.map((item) => item.workerMoment?.report)).toEqual([
+      undefined,
+      undefined,
+      "Half done",
+      undefined,
+    ]);
     expect(new Set(rows.map((item) => item.childThreadId)).size).toBe(1);
-    expect(rows.map((item) => item.status)).toEqual(["completed", "completed", "failed"]);
+    expect(rows.map((item) => item.status)).toEqual([
+      "completed",
+      "completed",
+      "completed",
+      "failed",
+    ]);
     const stored = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
     const reload = Schema.decodeUnknownSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
     expect(rows.map((row) => reload(stored(row)))).toEqual(rows);
@@ -1260,7 +1273,7 @@ it.effect("projects live worker updates and reloadable milestones into one child
     expect(harness.assistantText(turn)).toBe("Parent only");
     expect(
       latest.filter((item) => item.threadId === turn.threadId).map((item) => item.type),
-    ).toEqual(["subagent", "subagent", "subagent", "assistant_message"]);
+    ).toEqual(["subagent", "subagent", "subagent", "subagent", "assistant_message"]);
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 

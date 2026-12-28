@@ -160,6 +160,11 @@ export function ThreadSubagentGroup(props: {
             {agent.workerMoment ? (
               <Text className="min-w-0 flex-1 text-xs tabular-nums text-foreground">
                 {workerMomentLabel(agent.workerMoment, agent.title ?? "", messages)}
+                {agent.workerMoment.report ? (
+                  <Text className="text-xs text-foreground-muted">
+                    {`\n${agent.workerMoment.report}`}
+                  </Text>
+                ) : null}
               </Text>
             ) : (
               <>

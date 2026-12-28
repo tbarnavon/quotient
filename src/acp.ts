@@ -37,8 +37,14 @@ const promptBlocks = z.array(z.discriminatedUnion('type', [
 ])).min(1);
 type AttachedFile = { path: string; name: string };
 /** A worker as T3 shows it: a card in the chat, and its text and tools in a session of their own named by `card`. */
-type WorkerView = { sequence: number; action: string; instruction?: string | undefined; card: string; first: string; title: string; model: string; prompt: string; tokens: number; steps: number; current: string; text: string; message: number; round: number; done: boolean; sentAt: number; timer?: NodeJS.Timeout | undefined };
+type WorkerView = { sequence: number; action: string; instruction?: string | undefined; report?: string | undefined; card: string; first: string; title: string; model: string; prompt: string; tokens: number; steps: number; current: string; text: string; message: number; round: number; done: boolean; sentAt: number; timer?: NodeJS.Timeout | undefined };
 const workerCardMs = 1500;
+/** A progress report as its chat row shows it; the row of the tool call in the worker's own thread has the full text. */
+function progressText(e: Event): string {
+  const part = (value: unknown) => { const text = String(value ?? '').trim(); return text.length > 600 ? `${text.slice(0, 600).trimEnd()}…` : text; };
+  const next = part(e.next);
+  return [part(e.step), part(e.done), next && `Next: ${next}`].filter(Boolean).join('\n');
+}
 /** A prompt's text, its attached files and the images that fit the limits; `omitted` counts the other images. */
 function promptParts(blocks: z.infer<typeof promptBlocks>): { text: string; images: PromptImage[]; omitted: number; files: AttachedFile[] } {
   const text = blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n');
@@ -360,7 +366,7 @@ export class AcpBridge {
       if (view.done) {
         view.sequence++;
         view.action = status === 'completed' ? 'finished' : status === 'cancelled' ? 'cancelled' : ['escalated', 'quota_hit'].includes(view.action) ? view.action : 'failed';
-        view.instruction = undefined;
+        view.instruction = undefined; view.report = undefined;
       }
       const stats = workerStats(view);
       this.update(id, {
@@ -369,7 +375,7 @@ export class AcpBridge {
         status: status === 'running' ? 'in_progress' : status === 'completed' ? 'completed' : 'failed',
         _meta: { 'quotient/worker': { title: view.title, model: view.model, status,
           moment: { sequence: view.sequence, action: view.action, tokens: view.tokens || null, model: view.model,
-            ...(view.instruction ? { instruction: view.instruction } : {}) },
+            ...(view.instruction ? { instruction: view.instruction } : {}), ...(view.report ? { report: view.report } : {}) },
           progress: view.current ? `${stats} · ${view.current}` : stats,
           ...(extra.initial ? { prompt: view.prompt } : {}), ...(extra.result === undefined ? {} : { result: extra.result }) } },
       });
@@ -425,7 +431,7 @@ export class AcpBridge {
             if (view.timer) card(view, 'running');
             view.sequence++;
             view.action = e.type === 'worker_stop_requested' ? 'stop' : e.kind === 'question' ? 'question' : 'redirect';
-            view.instruction = typeof e.text === 'string' ? e.text : undefined;
+            view.instruction = typeof e.text === 'string' ? e.text : undefined; view.report = undefined;
             card(view, 'running');
           }
           if (e.type === 'worker_message_delivered' && view.done) {
@@ -439,7 +445,12 @@ export class AcpBridge {
             view.text += e.text;
             this.update(view.card, { sessionUpdate: 'agent_message_chunk', messageId: `${view.card}:${view.message}`, content: { type: 'text', text: e.text } });
           }
-          if (e.type === 'progress') { view.current = String(e.step); refreshCard(view); }
+          if (e.type === 'progress' && !view.done) {
+            if (view.timer) card(view, 'running');
+            // Each report gets a row of its own. The action stays, as an app without `report` knows no other.
+            view.sequence++; view.instruction = undefined; view.report = progressText(e); view.current = String(e.step);
+            card(view, 'running');
+          }
           if (e.type === 'usage_total' && typeof e.worker_tokens === 'number') { view.tokens = e.worker_tokens; refreshCard(view); }
           if (e.type === 'tool') { view.steps++; view.current = toolTitle(String(e.name), e.input); view.message++; view.text = ''; refreshCard(view); }
           if (e.type === 'worker_done') {

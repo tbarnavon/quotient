@@ -30,8 +30,9 @@ const workerActions = {
 
 export function workerMomentLabel(moment: WorkerMoment, title: string, resolve: M) {
   const tokens = resolve(msg`${{ count: moment.tokens ?? "—" }} tokens`);
-  const action = resolve(workerActions[moment.action]);
-  const running = ["started", "question", "redirect", "stop"].includes(moment.action);
+  const action = resolve(moment.report ? msg`Progress` : workerActions[moment.action]);
+  const running =
+    !moment.report && ["started", "question", "redirect", "stop"].includes(moment.action);
   return [
     resolve(msg`Worker`),
     moment.model,

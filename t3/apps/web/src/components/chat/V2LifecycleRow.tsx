@@ -559,7 +559,17 @@ function SubagentTimelineLink(props: {
   if (props.workerMoment) {
     const label = workerMomentLabel(props.workerMoment, props.title, m);
     const content = (
-      <span className="whitespace-normal break-words text-xs tabular-nums">{label}</span>
+      <>
+        <span className="whitespace-normal break-words text-xs tabular-nums">{label}</span>
+        {props.workerMoment.report ? (
+          <span
+            className="block whitespace-pre-wrap break-words text-xs text-muted-foreground"
+            dir={textDirection(props.workerMoment.report)}
+          >
+            {props.workerMoment.report}
+          </span>
+        ) : null}
+      </>
     );
     return open ? (
       <button

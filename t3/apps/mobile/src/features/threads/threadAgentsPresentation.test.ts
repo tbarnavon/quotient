@@ -18,6 +18,9 @@ it("labels worker moments with their recorded status and token count", () => {
   expect(
     workerMomentLabel({ ...moment, action: "escalated", tokens: 42 }, "Run checks", mSource),
   ).toBe("Worker · fixture · Run checks · 42 tokens · Escalated");
+  expect(workerMomentLabel({ ...moment, report: "Testing" }, "Run checks", mSource)).toBe(
+    "Worker · fixture · Run checks · — tokens · Progress",
+  );
 });
 
 const base = {

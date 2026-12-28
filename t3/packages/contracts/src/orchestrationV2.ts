@@ -2447,6 +2447,8 @@ export const WorkerMoment = Schema.Struct({
   ]),
   tokens: Schema.NullOr(Schema.Number),
   model: Schema.String,
+  /** What the worker reported, on a row that shows a progress report. */
+  report: Schema.optionalKey(Schema.String),
 });
 export type WorkerMoment = typeof WorkerMoment.Type;
 

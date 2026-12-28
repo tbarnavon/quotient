@@ -48,7 +48,7 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 | Level | How | Cost to the worker |
 |---|---|---|
 | **1. Passive snapshot** (default) | `get_worker_status(id)`: the server builds it from the worker's event stream (current step, last tool calls, files changed, tokens used, elapsed time, time since last progress, repeated failures). | **None**: the worker is not touched. |
-| **2. Worker progress notes** | The worker calls a `report_progress(step, done, next)` MCP tool at milestones (asked for in every brief). Shown in the snapshot. | A few tokens per milestone. |
+| **2. Worker progress notes** | The worker calls a `report_progress(step, done, next)` MCP tool at milestones (asked for in every brief). Shown in the snapshot, and as a row of its own in the chat. | A few tokens per milestone. |
 | **3. Ask the worker** | `ask_worker(id, question)` sends a message into its session, answered at its next turn boundary. | Real tokens + interrupts its flow. **Rare use only.** |
 
 **Waiting with check-ins.** Since the orchestrator waits for its workers, it uses `wait_worker(id)`: it returns when a worker finishes or escalates, when the user sends a message, or when a worker has been quiet for 4 minutes, with a short status snapshot, so the orchestrator can keep waiting, redirect or stop. A Claude orchestrator is otherwise left alone for up to 50 minutes, inside its one-hour prompt cache; others look every 4 minutes, because their HTTP clients may drop a longer silent request. The server sets the length, because each check makes the orchestrator reread its conversation. Repeated `get_worker_status` calls on a running worker wait the same way.

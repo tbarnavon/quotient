@@ -560,6 +560,31 @@ test('a client with worker sessions gets one card per worker and its activity in
   assert.equal(inSession(f.id).find(update => update.toolCallId === starts[0].toolCallId && update.status === 'failed').rawOutput, 'rate-limited');
 });
 
+test('each progress report of a worker gets a row of its own in the chat', async t => {
+  const f = await fixture(t), worker = '7b0e6f5e-0000-4000-8000-000000000003';
+  await f.call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } });
+  f.engine.turn = (async (...args: any[]) => {
+    const sink = args.find(arg => typeof arg === 'function') as (event: unknown) => void;
+    sink({ type: 'worker_started', id: worker, model: 'claude-sonnet', title: 'Port the arenas', brief: { task: 'Port them' } });
+    sink({ type: 'progress', workerId: worker, step: 'Testing', done: 'Ported two', next: 'Port the third' });
+    sink({ type: 'tool', role: 'worker', workerId: worker, name: 'mcp__quotient__exec', input: { command: 'npm test' }, call: 'x' });
+    sink({ type: 'usage_total', tokens: 9, workerId: worker, worker_tokens: 5000 });
+    sink({ type: 'progress', workerId: worker, step: 'Third', done: 'x'.repeat(4000), next: '' });
+    sink({ type: 'worker_message_queued', workerId: worker, kind: 'redirect', text: 'Run checks' });
+    sink({ type: 'worker_done', id: worker, status: 'ok' });
+    sink({ type: 'done', status: 'ok' });
+  }) as any;
+  const from = f.messages.length;
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'go' }] });
+  assert.equal(response.result?.stopReason, 'end_turn', JSON.stringify(response));
+  const moments = f.messages.slice(from).filter(m => m.method === 'session/update' && m.params.sessionId === f.id)
+    .flatMap(m => m.params.update._meta?.['quotient/worker']?.moment ?? []);
+  const rows = [...new Map(moments.map(moment => [moment.sequence, moment])).values()];
+  assert.deepEqual(rows.map(row => [row.sequence, row.action, row.tokens, row.report]), [
+    [0, 'started', null, undefined], [1, 'started', 5000, 'Testing\nPorted two\nNext: Port the third'],
+    [2, 'started', 5000, `Third\n${'x'.repeat(600)}…`], [3, 'redirect', 5000, undefined], [4, 'finished', 5000, undefined]]);
+});
+
 test('a resumed worker gets a card of its own, apart from the finished one', async t => {
   const f = await fixture(t), worker = '7b0e6f5e-0000-4000-8000-000000000002';
   await f.call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } });
