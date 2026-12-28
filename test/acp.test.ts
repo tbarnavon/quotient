@@ -50,6 +50,11 @@ async function fixture(t: TestContext, scope?: 'orchestrator' | 'claude', qoder?
         const lost = r.prompt.includes('lost');
         yield { type: 'usage', scope: 'request', usage: { input: 0, output: 1, cacheRead: lost ? 0 : 30_000, cacheWrite: lost ? 30_000 : 0, estimated: false } };
       }
+      if (r.prompt.includes('odd tool')) {
+        yield { type: 'tool', name: 'mcp__quotient__report_bug', input: {}, call: 'bug' };
+        await engine.tool(r.mcpToken, 'report_bug', { summary: 'Output was empty', details: 'Expected text.', tool: 'exec' });
+        yield { type: 'tool_result', call: 'bug', error: false };
+      }
       if (r.prompt.includes('parallel tools')) {
         for (const call of ['mcp__quotient__wait_worker', 'slow', 'broken', 'unanswered']) yield { type: 'tool', name: call, input: {}, call };
         yield { type: 'tool_result', call: 'mcp__quotient__wait_worker', error: false };
@@ -836,6 +841,22 @@ test('free Qoder models stay routable when the credit pool is used up', async t 
   assert.equal(blocking('auto'), 1, 'an exceeded account blocks whatever its pools say');
   f.store.quota({ subscription: 'qoder', window: 'unknown', percent: null, resetsAt: null, limited: true, source: 'cli_error' });
   assert.equal(blocking('efficient'), 1);
+});
+
+test('a reported Quotient bug is a notice in the chat, also when it is loaded again, and no tool row', async t => {
+  const value = await fixture(t);
+  await value.call('initialize', { protocolVersion: 1, clientCapabilities: { session: { notices: {} } } });
+  const updates = () => value.messages.filter(m => m.method === 'session/update').map(m => m.params.update);
+  const notices = () => updates().filter(u => u.sessionUpdate === 'notice').map(u => u.title);
+  value.messages.length = 0;
+  assert.ok((await value.call('session/prompt', { sessionId: value.id, prompt: [{ type: 'text', text: 'odd tool' }] })).result);
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0], /reported a Quotient bug \(exec\): Output was empty$/);
+  assert.ok(!updates().some(u => u.sessionUpdate === 'tool_call' && /bug/i.test(u.title)));
+  const live = notices();
+  value.messages.length = 0;
+  await value.call('session/load', { sessionId: value.id, cwd: value.path, mcpServers: [] });
+  assert.deepEqual(notices(), live);
 });
 
 test('a lost prompt cache is a notice or a quoted line, is replayed once and never reaches the model', async t => {

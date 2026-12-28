@@ -42,6 +42,7 @@ export const toolSchemas = {
   wait_worker: z.object({ id: z.uuid() }),
   stop_worker: z.object({ id: z.uuid() }).strict(),
   report_progress: z.object({ step: z.string().max(2000), done: z.string().max(4000), next: z.string().max(4000) }).strict(),
+  report_bug: z.object({ summary: z.string().trim().min(1).max(200).describe('One sentence'), details: z.string().trim().min(1).max(4000).describe('What you called, what you expected, what happened (the exact error), and any workaround'), tool: z.string().trim().min(1).max(100).optional().describe('The Quotient tool or feature concerned') }).strict(),
   escalate: z.object({ status: z.enum(['blocked', 'needs_decision', 'scope_too_large']), report: z.string().min(1).max(16000) }).strict(),
   remember: z.object({ text: noteText.nullable(), id: z.string().max(100).optional() }).strict()
     .refine(note => note.text !== null || note.id !== undefined, 'Give a text, or the id of the note to delete'),
@@ -52,10 +53,10 @@ export const toolSchemas = {
 };
 export const researchOrchestratorTools = ['get_usage', 'start_worker', 'get_worker_status', 'wait_worker', 'stop_worker', 'propose_model_profile', 'propose_prompt_guide'];
 export const researchWorkerTools = ['propose_model_profile', 'propose_prompt_guide', 'report_progress', 'escalate'];
-export const workerTools = ['exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'wait_github_run', 'get_usage', 'publish_artifact', 'report_progress', 'escalate'];
-export const directTools = ['show_ui', 'remember', 'exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
+export const workerTools = ['exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'wait_github_run', 'get_usage', 'publish_artifact', 'report_progress', 'report_bug', 'escalate'];
+export const directTools = ['show_ui', 'remember', 'exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget', 'report_bug'];
 /** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image, network access or memory. */
-const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'resume_worker', 'remember', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'install_packages', 'request_network'].includes(name));
+const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'resume_worker', 'remember', 'report_bug','github', 'github_git', 'set_github_secret', 'wait_github_run', 'install_packages', 'request_network'].includes(name));
 /** Of no use without a GitHub sign-in. github_git stays: it can still clone and fetch a public repository. */
 export const githubTools = ['github', 'wait_github_run', 'set_github_secret'];
 /** Work the orchestrator may only start once it has written its task list for the turn. */

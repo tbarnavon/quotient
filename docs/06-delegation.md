@@ -86,6 +86,15 @@ A worker outlives the prompt that started it. When it was cut off (the user stop
 
 When a worker fails, escalates or surprises it, the orchestrator may record a short note about that model with `record_model_note` (global or for this project). Workers cannot. Notes wait for approval on the [model cheat sheet](14-model-cheat-sheet.md) before they reach any prompt.
 
+## Reporting a bug in Quotient
+
+Models often work around a tool that misbehaves without saying so. With `report_bug(summary, details, tool?)` the orchestrator, a directly used model or a worker reports a bug in Quotient itself: its tools, sandbox, workers or instructions, not the project they work on. The work goes on; nothing waits for the user.
+
+- The summary appears as a notice in the chat, with the model that sent it.
+- The full report is kept in the table `bug_reports` of `usage.db`, on this server only. Ask any chat "which Quotient bugs were reported?": the model reads them with `read_sql`.
+- At most 5 per prompt, workers included; the same summary for the same tool counts once per prompt.
+- Not offered to remote workers, model research and evaluations.
+
 ## Remote workers
 
 With two paired computers (Settings → Devices; see [Devices](10-security.md#devices-paired-over-the-relay)), the orchestrator of one can run a worker on the other, with that machine's files and model accounts. The conversation stays where it is, so its prompt cache is untouched; only the brief goes out, and progress and the final report come back.

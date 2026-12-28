@@ -254,7 +254,7 @@ export class AcpBridge {
         }
         if (event.type === 'text' && event.role === 'orchestrator') this.update(chat.id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: event.text } });
         if (event.type === 'orchestrator_summary') this.showOrchestratorSummary(chat.id, event);
-        if (event.type === 'cache_notice') this.showNotice(chat.id, String(event.text));
+        if (event.type === 'cache_notice' || event.type === 'bug_report') this.showNotice(chat.id, String(event.text));
       }
       for (const run of runs.values()) this.showOrchestratorRun(chat.id, run, true);
       return this.modelState(chat);
@@ -408,7 +408,7 @@ export class AcpBridge {
       let buffer = '', bytes = 0, terminal: string | undefined, diagnostic = '', resetAt: number | undefined;
       const event = (e: Event) => {
         if (e.type === 'orchestrator_summary') this.showOrchestratorSummary(id, e);
-        if (e.type === 'cache_notice') this.showNotice(id, String(e.text));
+        if (e.type === 'cache_notice' || e.type === 'bug_report') this.showNotice(id, String(e.text));
         if (e.type === 'orchestrator_run') {
           const run = e.activity as RunActivity;
           this.showOrchestratorRun(id, run, !runs.has(run.id)); runs.add(run.id);
@@ -488,7 +488,7 @@ export class AcpBridge {
           const calls = tools.get(scope) ?? []; tools.set(scope, calls);
           // Waiting gets no row: the worker's own rows show progress. Nor do a started worker that has a card and the recording of the task.
           // All stay listed so results still match; the last two get a row if they fail.
-          const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|start_remote|resume|ask|redirect|stop)_worker$/.test(String(e.name)));
+          const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks', 'report_bug'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|start_remote|resume|ask|redirect|stop)_worker$/.test(String(e.name)));
           const tool = quiet || /(?:^|__)(?:wait_worker|get_worker_status)$/.test(String(e.name)) ? undefined : randomUUID();
           const named = toolTitle(String(e.name), e.input), title = e.role === 'worker' && !view ? `Worker: ${named}` : named, session = view?.card ?? id;
           calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(quiet ? { hidden: { title, input: e.input } } : {}) });

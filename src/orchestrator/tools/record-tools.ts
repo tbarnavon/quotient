@@ -59,6 +59,16 @@ export function recordTools(deps: ToolDeps): Record<string, ToolHandler> {
       if (result.recorded) t.notesProposed++;
       return { ...result, status: result.recorded ? 'pending_review' : 'skipped' };
     },
+    report_bug: async (ctx, args) => {
+      const t = ctx.turn, model = ctx.model;
+      const status = deps.store.recordBug({ chat: t.chat.id, prompt: t.id, role: ctx.role, model: model.id, cliVersion: deps.models.cliVersionOf(model.provider),
+        tool: args.tool ?? null, summary: args.summary, details: args.details });
+      if (status !== 'recorded') return { recorded: false, reason: status === 'duplicate' ? 'Already reported in this prompt' : 'This prompt has reached its limit of bug reports' };
+      // On one line, as a client without notices gets it as a quoted line.
+      const text = `${ctx.role === 'worker' ? 'Worker ' : ''}${model.name ?? model.model} reported a Quotient bug${args.tool ? ` (${args.tool})` : ''}: ${args.summary}`.replace(/\s+/g, ' ');
+      deps.log.emit(t, { type: 'bug_report', role: ctx.role, text, ...(ctx.worker ? { workerId: ctx.worker.snapshot.id } : {}) });
+      return { recorded: true };
+    },
     propose_model_profile: async (ctx, args) => {
       const t = ctx.turn;
       const model = deps.models.model(args.model);

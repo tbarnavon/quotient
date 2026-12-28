@@ -35,6 +35,10 @@ export type EvaluationCostFactor = { factor: number; cases: number; basis?: 'mea
 /** Bytes of originals one chat may hold. Chats are not deleted, so this bounds each one. */
 export const outputsPerChat = 32 * 1024 * 1024;
 
+export type BugReport = { chat: string; prompt: string; role: string; model: string; cliVersion: string | null; tool: string | null; summary: string; details: string };
+/** A prompt's orchestrator and workers together. */
+export const bugsPerPrompt = 5;
+
 export class Store {
   readonly db: DatabaseSync;
   readonly path: string;
@@ -166,6 +170,9 @@ export class Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS session_tools(session TEXT PRIMARY KEY,withheld TEXT NOT NULL)');
     // Apart from evaluation_samples, which routing reads: a run with a feature switched is evidence about the feature only.
     this.db.exec('CREATE TABLE IF NOT EXISTS comparison_samples(chat_id TEXT PRIMARY KEY,run_id TEXT NOT NULL,ts INTEGER NOT NULL,feature TEXT NOT NULL,enabled INTEGER NOT NULL,case_id TEXT NOT NULL,payload TEXT NOT NULL)');
+    // What models reported about Quotient itself. Readable with read_sql, so it names no chat text beyond the report.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS bug_reports(id TEXT PRIMARY KEY,ts INTEGER NOT NULL,chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,prompt_id TEXT NOT NULL,
+      role TEXT NOT NULL,model TEXT NOT NULL,cli_version TEXT,tool TEXT,summary TEXT NOT NULL,details TEXT NOT NULL)`);
     // The CLIs drop their session files after about as long, so an older worker could not be resumed.
     this.db.prepare('DELETE FROM workers WHERE ts<?').run(Date.now() - 30 * 24 * 60 * 60_000);
     this.db.exec('BEGIN');
@@ -555,6 +562,15 @@ export class Store {
   /** What every model call starts with. `firstRequest` is measured, and only known for the first call of a session. Sizes only, never content. */
   recordStartCost(cli: string, role: string, conversation: string, instructionChars: number, toolChars: number, firstRequest?: number): void {
     this.db.prepare('INSERT INTO start_costs(ts,cli,role,conversation_id,instruction_chars,tool_chars,first_request_tokens) VALUES(?,?,?,?,?,?,?)').run(Date.now(), cli, role, conversation, instructionChars, toolChars, firstRequest ?? null);
+  }
+  /** Keeps a report about Quotient itself, unless this prompt already has the same one or as many as it may. */
+  recordBug(report: BugReport, limit = bugsPerPrompt): 'recorded' | 'duplicate' | 'limit' {
+    const known = this.db.prepare('SELECT tool,summary FROM bug_reports WHERE prompt_id=?').all(report.prompt);
+    if (known.some(row => row.tool === report.tool && String(row.summary).toLowerCase() === report.summary.toLowerCase())) return 'duplicate';
+    if (known.length >= limit) return 'limit';
+    this.db.prepare('INSERT INTO bug_reports(id,ts,chat_id,prompt_id,role,model,cli_version,tool,summary,details) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(randomUUID(), Date.now(), report.chat, report.prompt, report.role, report.model, report.cliVersion, report.tool, report.summary, report.details);
+    return 'recorded';
   }
   toolResultTotals(from = 0, to = Date.now()): { tool: string; calls: number; raw_chars: number; returned_chars: number }[] {
     return this.db.prepare(`SELECT tool,COUNT(*) AS calls,SUM(raw_chars) AS raw_chars,SUM(returned_chars) AS returned_chars
