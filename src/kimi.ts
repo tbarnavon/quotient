@@ -109,7 +109,7 @@ export class KimiProvider implements Provider {
           request(4, 'session/set_mode', { sessionId: id, modeId: 'default' });
         } else if (message.id === 4) {
           const images = acceptsImages ? r.images ?? [] : [];
-          const text = `${r.instructions}\n\n${r.prompt}${r.images?.length && !acceptsImages ? '\n\n[Quotient: this Kimi version does not accept images, so none were delivered. Say so instead of guessing their content.]' : ''}`;
+          const text = `${r.instructionsHeld ? '' : `${r.instructions}\n\n`}${r.prompt}${r.images?.length && !acceptsImages ? '\n\n[Quotient: this Kimi version does not accept images, so none were delivered. Say so instead of guessing their content.]' : ''}`;
           request(5, 'session/prompt', { sessionId: id, prompt: [{ type: 'text', text }, ...images.map(image => ({ type: 'image', ...image }))] });
         } else if (message.id === 5) {
           const { stopReason } = z.object({ stopReason: z.string() }).parse(message.result);

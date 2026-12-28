@@ -170,6 +170,8 @@ function setup(t: TestContext, compaction: () => Compaction = () => 'ok') {
 
 test('changed instructions reach a resumed session once, also after a restart, and compaction resets the baseline', async t => {
   const s = setup(t);
+  // Its question before each message has its own tests.
+  s.config.token_features.task_compaction = false;
   const events: Event[] = [];
   await s.turn();
   assert.equal(s.calls[0]!.freshPrompt, undefined);
@@ -190,6 +192,8 @@ test('changed instructions reach a resumed session once, also after a restart, a
 
 test('an unknown baseline or a large change rebuilds the prompt once and then keeps it', async t => {
   const s = setup(t);
+  // Its question before each message has its own tests.
+  s.config.token_features.task_compaction = false;
   await s.turn();
   s.store.db.exec('DELETE FROM session_instructions');
   await s.turn('go on');
@@ -235,6 +239,9 @@ test('an idle chat moves to the compacted fork, with tools refused, usage record
   assert.equal(compaction!.compact, true); assert.equal(compaction!.sessionId, 'main-session');
   for (const key of ['model', 'account', 'instructions', 'identity'] as const) assert.equal(compaction![key], first![key], key);
   assert.deepEqual(compaction!.toolNames, first!.toolNames);
+  // The fork keeps the tools its session was started with, so the next message reads the same cache.
+  assert.ok(s.store.withheldTools('main-session').length > 0);
+  assert.deepEqual(s.store.withheldTools('forked-session'), s.store.withheldTools('main-session'));
   assert.equal(s.refused.length, 2); assert.ok(s.refused.every(message => /Expired/.test(message)));
   const row = s.store.db.prepare("SELECT v.status,v.session_id,c.cache_read_tokens,c.estimated FROM conversations v JOIN calls c ON c.conversation_id=v.id WHERE v.role='compaction'").get()!;
   assert.deepEqual({ ...row }, { status: 'ok', session_id: 'forked-session', cache_read_tokens: 168_000, estimated: 0 });

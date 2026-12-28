@@ -9,17 +9,20 @@ import { Artifacts } from '../../artifacts.js';
 import { type Sandbox } from '../../spawner.js';
 import { yieldToSteer, type Context } from '../types.js';
 import { toolSchemas } from '../tool-schemas.js';
-import { readPage, shapeOutput } from '../../output.js';
+import { plainResult, readPage, shapeOutput } from '../../output.js';
 import { commandFilter, githubFilter } from '../../output-filters.js';
+import { tokenFeature } from '../../token-features.js';
 import { rawSizes, type ToolHandler, type ToolDeps } from './handler.js';
 
 /** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
 const orchestratorFailureLimit = 8;
 /** Originals belong to the chat, whichever of its agents ran the tool. */
 const keeper = (deps: ToolDeps, ctx: Context) => (original: string): string => deps.store.keepOutput(ctx.turn.chat.id, original);
+/** Command results that are sent as plain text, to be measured as such. */
+const plainResults = new WeakSet<object>();
 /** Remembers what the result would have been, so that the saving can be measured. */
-function measured<T extends object>(result: T, raw: unknown, extra = 0): T {
-  rawSizes.set(result, JSON.stringify(raw).length + extra);
+function measured<T extends object>(result: T, raw: object, extra = 0): T {
+  rawSizes.set(result, (plainResults.has(raw) ? plainResult(raw as Parameters<typeof plainResult>[0]) : JSON.stringify(raw)).length + extra);
   return result;
 }
 async function waitForRun(deps: ToolDeps, ctx: Context, args: z.output<typeof waitRunSchema>): Promise<RunReport> {
@@ -195,13 +198,16 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
     } finally { alive(); }
     deps.log.markEffect(ctx, undefined, result.exitCode !== 0 || result.timedOut || ctx.signal.aborted);
     if (result.timedOut) await deps.runtimes.discard(t, runtimeId);
-    const shaped = shapeOutput(result, keeper(deps, ctx), commandFilter(command));
+    const plain = tokenFeature(deps.config, t, 'plain_exec');
+    if (plain) plainResults.add(result);
+    const shaped = shapeOutput(result, keeper(deps, ctx), commandFilter(command), plain);
     // A silent exit 1 is how grep, diff and test answer "no".
     const answeredNo = result.exitCode === 1 && !result.timedOut && !result.stderr.trim();
     const failed = (result.exitCode !== 0 || result.timedOut) && !answeredNo;
+    let repeated = 0;
     if (failed) {
       const signature = `exec:${result.timedOut ? 'timeout' : result.stderr.replace(/(?:\/[\w.:-]+)+|\b\d+\b/g, '*').trim().slice(0, 500) || `exit:${result.exitCode}`}`;
-      const count = (ctx.failures.get(signature) ?? 0) + 1; ctx.failures.set(signature, count);
+      const count = (ctx.failures.get(signature) ?? 0) + 1; ctx.failures.set(signature, count); repeated = count;
       if (count > 1) t.retries++;
       if (ctx.worker) ctx.worker.snapshot.failures++;
       if (count >= 3 && !ctx.worker && count < orchestratorFailureLimit) {
@@ -214,6 +220,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       }
     } else for (const key of ctx.failures.keys()) if (key.startsWith('exec:')) ctx.failures.delete(key);
     if (ctx.worker) deps.workers.progress(t, ctx.worker, 'exec');
+    if (repeated === 2 && ctx.worker && tokenFeature(deps.config, t, 'failure_warning')) return measured({ ...shaped, notice: 'This is the second failure in a row with the same problem. The next identical one stops you. Try a clearly different approach, or call escalate with what you found.' }, result);
     return measured(shaped, result);
     },
   };

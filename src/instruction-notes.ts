@@ -54,3 +54,39 @@ export function planInstructions(saved: HeldInstructions | undefined, resumed: b
 
 /** After a compaction the session's prompt is the one the compacting run passed. */
 export const compactedInstructions = (system: string): HeldInstructions => ({ held: system, told: system, fresh: false });
+
+/** After this many messages Codex and Kimi get the full text again, whatever is known about their session. */
+export const maxHeldMessages = 10;
+/** For Kimi, which reports neither its compactions nor its context, so a lost text would go unnoticed. */
+export const blindHeldMessages = 3;
+const droppedShare = 0.6;
+const usualLimit = 200_000;
+
+/**
+ * What a Codex or Kimi session was given. These CLIs hold the instructions as an ordinary early message, which their
+ * own compaction may drop without saying so. Whenever that may have happened there is no record, and the next message
+ * brings the full text.
+ */
+export type SentInstructions = HeldInstructions & {
+  /** Messages since the full text, the one that brought it included. */
+  messages: number;
+  /** Roughly the tokens of one request in the last call, and the thread's running total after it, where the CLI says. */
+  context?: number | undefined; total?: number | undefined;
+};
+
+/** The note for a session that still holds its instructions; undefined when the full text has to go again. */
+export function heldNote(saved: SentInstructions | undefined, current: string, limit = maxHeldMessages): string | undefined {
+  if (!saved || saved.messages >= limit) return undefined;
+  return saved.told === current ? '' : instructionNote(saved.told, current);
+}
+
+/** What the session holds after a call that ended well; undefined when it may have lost the instructions on the way. */
+export function afterSending(saved: SentInstructions | undefined, current: string, call: { held: boolean; resumed: boolean; compacted: boolean; total?: number | undefined; requests: number; compactAt?: number }): SentInstructions | undefined {
+  if (call.compacted) return undefined;
+  const before = call.resumed ? saved?.total : 0, spent = call.total === undefined || before === undefined ? -1 : call.total - before;
+  const context = spent < 0 ? undefined : Math.floor(spent / call.requests);
+  // The average request says little about the last one: from half the limit on, a compaction may have come in between.
+  if (context !== undefined && context > (call.compactAt || usualLimit) / 2) return undefined;
+  if (saved?.context !== undefined && (context === undefined || context < saved.context * droppedShare)) return undefined;
+  return { held: call.held && saved ? saved.held : current, told: current, fresh: false, messages: call.held && saved ? saved.messages + 1 : 1, context, total: call.total };
+}

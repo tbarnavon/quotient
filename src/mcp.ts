@@ -11,9 +11,11 @@ export async function main(): Promise<void> {
     ? [...workerTools, ...researchWorkerTools]
     : [...orchestratorTools, ...researchOrchestratorTools, 'record_model_note', 'pause_for_quota', 'record_quota_decision'])];
   const requested = process.env.QUOTIENT_MCP_TOOLS;
-  const names = requested === undefined ? allowed : allowed.filter(name => requested.split(',').includes(name));
+  const wanted = requested?.split(',');
+  // Entries starting with "-" name withheld tools, for the descriptions.
+  const names = wanted === undefined ? allowed : [...allowed.filter(name => wanted.includes(name)), ...wanted.filter(name => name.startsWith('-'))];
   const server = makeToolServer(names, async (name, args) =>
-    await postTool(url, token, { name, arguments: args }));
+    await postTool(url, token, { name, arguments: args }), process.env.QUOTIENT_MCP_PLAIN_EXEC === '1');
   await server.connect(new StdioServerTransport());
 }
 await main();

@@ -65,9 +65,17 @@ export type RunRequest = {
   compact?: true;
   /** Claude only: rebuild the system prompt from `instructions` instead of reusing the session's recorded one. */
   freshPrompt?: true;
+  /** Claude only: report file reads and compactions, so that a repeated read can be shortened. */
+  repeatReads?: true;
+  /** Codex and Kimi only: the session was already given `instructions`, so the message goes without them. */
+  instructionsHeld?: true;
+  /** Claude only: a call that just answers, with no tools of the CLI or of Quotient. */
+  noTools?: true;
   /** Context size at which the CLI compacts by itself; 0 or absent leaves its default. */
   autoCompactTokens?: number;
   mcpUrl: string; mcpToken: string; role: 'orchestrator' | 'worker'; signal: AbortSignal;
+  /** Command results reach the model as plain text; only the stdio bridge needs telling. */
+  plainExec?: boolean;
 };
 export type ProviderCapabilities = { canOrchestrate: boolean; nativeFiles: boolean; nativeSubagents: boolean; compact: boolean; image: boolean; audio: boolean; embeddedContext: boolean; webSearch: boolean; generatesImages?: boolean };
 export type SessionRef = { identity: string; workspace: string; account?: string; sessionId: string };

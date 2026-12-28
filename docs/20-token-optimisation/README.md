@@ -4,7 +4,7 @@
 
 ---
 
-Status: researched and partly implemented, 2026-12-26. See [what was built](#what-was-built). The rest of this page describes the state before it.
+Status: researched 2026-12-26, partly implemented, last extended 2026-12-28. See [what was built](#what-was-built). The rest of this page describes the state before it.
 
 What exists on GitHub to save tokens in coding agents, what Quotient already does, and what could be added safely.
 
@@ -20,7 +20,7 @@ What exists on GitHub to save tokens in coding agents, what Quotient already doe
 
 ## What was built
 
-Tested with fake CLIs only. No saving has been measured, and nothing has run against a real model yet.
+Tested with fake CLIs. One real Claude compaction is on record: it read about 152k tokens from the cache and wrote under 2k. Nothing else has run against a real model, and no saving has been measured.
 
 | Change | List items | Notes |
 |---|---|---|
@@ -31,10 +31,34 @@ Tested with fake CLIs only. No saving has been measured, and nothing has run aga
 | Automatic compaction near 200k | 11 | Claude and Codex |
 | `effort` and `short` on `start_worker` | 14, 17 | Set by the orchestrator per worker. `short` uses the five-minute cache |
 | Fixed worker rules | 10 | About 100 tokens; required tests and checks stay required |
-| Cache prices per model, size of every tool result | 1, 2 | Table `tool_results`, readable with `read_sql`. Not built: the starting cost of prompt and tools. Rates still weigh the writes of `short` workers at 2× |
+| Cache prices per model, size of every tool result | 1, 2 | Table `tool_results`, readable with `read_sql`. Rates still weigh the writes of `short` workers at 2× |
 | Repeated text removed | 6, 7 | Short `get_usage`, one cheat sheet per model, final message only, request not sent again to workers |
 
 Settings, in the `compaction` section of the configuration: `auto_tokens` (200000, 0 for the CLI default), `idle` (true), `idle_minutes` (50), `idle_tokens` (150000).
+
+### Features with a switch
+
+Added 2026-12-28. Each has a switch in the `token_features` section of the configuration, on by default, so that it can be turned off or compared.
+
+| Switch | What it does | Limits |
+|---|---|---|
+| `repeat_reads` | Claude: a file read again in a session comes back as "unchanged" or as its differences | Forgotten after 55 minutes, a compaction, a failed call, a large drop in context or a restart; the next read is complete |
+| `parallel_reads` | Native reads and searches run at the same time. Writes and all other tools stay exclusive | A read waits up to half a second for an exclusive call |
+| `task_compaction` | A large Claude chat (from 100k tokens) with a warm cache and no open tasks is compacted when a small model says the message starts a new task | The question may add up to 20 seconds, the compaction more. Any doubt or failure leaves the chat as it is |
+| `instructions_once` | Codex and Kimi get their instructions once per session, then only changes | Sent again after 10 messages (Kimi: 3, because it reports neither compactions nor context), and whenever they may have been lost |
+| `task_tools` | GitHub, install and network tools that cannot work are left out. Decided once, when the session starts | Signing in to GitHub later only helps new sessions |
+| `plain_exec` | `exec` results are plain text instead of JSON | |
+| `failure_warning` | A warning after the second equal failure, before the third stops the worker or turn | |
+
+Without a switch: table `tool_results` now includes native file tools, and table `start_costs` holds the size of the instructions and the tool list, and the tokens of the first request, for each new session. Both are readable with `read_sql`.
+
+**Not verified with a real CLI:**
+
+- Whether Claude accepts the replaced `Read` result. A wrong shape is silently ignored, so the full text would stay.
+- Whether Claude runs the compaction hooks in `-p` mode.
+- How well the small model recognises a new task.
+
+To compare whole sessions with and without a feature, see [Evaluation](../11-evaluation.md#comparing-a-token-feature).
 
 **Check first on a real chat:** the event `idle_compaction` says whether a compaction was accepted, or why not. The role `compaction` in `conversations` shows its tokens.
 
@@ -70,7 +94,7 @@ Time since the chat's previous orchestrator run:
 
 ## What Quotient does today
 
-Read in the code on 2026-12-26.
+Read in the code on 2026-12-26, before the changes above.
 
 **Already good**
 - `wait_worker` and `wait_github_run` block instead of polling, for up to 50 minutes with Claude.
@@ -159,7 +183,7 @@ Read in the code on 2026-12-26.
 
 - Compare **whole sessions**: cost per finished task, turns, cache writes and cache reads. Not tokens per result.
 - Use rows in `calls` with `estimated=0`. One row is one CLI run, and `ts` is its **end** time.
-- Compare similar tasks with and without the change, one change at a time.
+- Compare similar tasks with and without the change, one change at a time. `--compare-feature` does this ([Evaluation](../11-evaluation.md#comparing-a-token-feature)).
 
 ## Limits of this research
 

@@ -1,10 +1,14 @@
 import { maxWorkBetweenLists } from '../../task-list.js';
+import { setTimeout as delay } from 'node:timers/promises';
 import { realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { HttpError } from '../../http.js';
-import { yieldToSteer, subscriptionOf, type Context } from '../types.js';
+import { readTextChars, type ReadResult } from '../../read-memory.js';
+import { yieldToSteer, subscriptionOf, type Context, type OpenRead } from '../types.js';
 import { toolSchemas, listedWork, ownWorkTools } from '../tool-schemas.js';
+import { isCommandResult, plainResult } from '../../output.js';
+import { tokenFeature } from '../../token-features.js';
 import { rawSizes, type ToolHandler, type ToolDeps } from './handler.js';
 import { workspaceTools } from './workspace-tools.js';
 import { workerToolHandlers } from './worker-tools.js';
@@ -12,11 +16,40 @@ import { recordTools } from './record-tools.js';
 
 /** These change the turn's own bookkeeping, so they cost no tool call. */
 const uncounted = new Set(['request_budget', 'update_tasks']);
+const nativeWrites = ['Write', 'Edit', 'NotebookEdit'], nativeReads = ['Read', 'Glob', 'Grep'];
+const oneAtATime = 'Only one tool call at a time is allowed';
+const size = z.number().int().nonnegative();
+/** What the hook adds to a finished call. The call is released even when something here is not as expected. */
+const resultFields = {
+  chars: size.optional().catch(undefined), session: z.string().min(1).max(256).optional().catch(undefined), range: z.string().max(200).optional().catch(undefined),
+  read: z.object({ start: size, lines: size, total: size, hash: z.string().length(64), text: z.string().max(readTextChars).optional() }).optional().catch(undefined),
+};
+const compactionSchema = z.object({ phase: z.literal('compact'), session: z.string().min(1).max(256) }).strict();
 /** Checks every tool call a model makes, then hands it to the tool's handler. */
 export class ToolDispatcher {
   private readonly handlers: Record<string, ToolHandler>;
   constructor(private readonly deps: ToolDeps, private readonly contexts: Map<string, Context>, private readonly allowed: (ctx: Context) => string[]) {
     this.handlers = { ...recordTools(deps), ...workspaceTools(deps), ...workerToolHandlers(deps) };
+  }
+  /** `read` is how long a read waits for a call that runs alone. After `lost`, a read that never reported its end is given up. */
+  readonly waits = { read: 500, lost: 60_000 };
+  /** Whether a call has to wait. The caller reserves its place in the same step in which this says no, before any await. */
+  private taken(ctx: Context, reading: boolean): boolean {
+    if (reading) return ctx.busy;
+    if (ctx.busy) throw new HttpError(409, oneAtATime);
+    return [...ctx.reads?.values() ?? []].some(read => Date.now() - read.at < this.waits.lost);
+  }
+  /**
+   * Claude runs reads together and every other call alone, so a conflict is rare and short: waiting settles a mixed
+   * batch in any order, and the limits keep a batch that waits for itself from hanging.
+   */
+  private async pause(token: string, ctx: Context, reading: boolean, since: number): Promise<void> {
+    if (Date.now() - since > (reading ? this.waits.read : this.waits.lost + 1000)) {
+      throw new HttpError(409, reading ? `${oneAtATime} beside a write or a command. Read again when it has finished` : 'A file read or search is still running. Call this again when it has finished');
+    }
+    await delay(10, undefined, { signal: ctx.signal }).catch(() => ctx.signal.throwIfAborted());
+    if (this.contexts.get(token) !== ctx) throw new HttpError(401, 'Expired tool capability');
+    if (ctx.turn.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');
   }
   requireTasks(ctx: Context, tool: string): void {
     const t = ctx.turn;
@@ -33,6 +66,11 @@ export class ToolDispatcher {
     if (ctx?.provider !== provider) throw new HttpError(401, 'Expired provider tool capability');
     ctx.toolUse.connected = true;
     return this.allowed(ctx);
+  }
+  /** Whether this caller's command results are sent as plain text. */
+  plainExec(token: string): boolean {
+    const ctx = this.contexts.get(token);
+    return ctx !== undefined && tokenFeature(this.deps.config, ctx.turn, 'plain_exec');
   }
   cancelContext(token: string): void {
     const ctx = this.contexts.get(token);
@@ -51,18 +89,24 @@ export class ToolDispatcher {
   async nativeTool(token: string, raw: unknown): Promise<unknown> {
     const ctx = this.contexts.get(token);
     if (!ctx) throw new HttpError(401, 'Expired tool capability');
+    const compaction = compactionSchema.safeParse(raw);
+    if (compaction.success) { this.deps.reads.forget(ctx.role, compaction.data.session); return { recorded: true }; }
     ctx.toolUse.reached++;
     if (ctx.summaryOnly) throw new HttpError(403, 'Tools are disabled while writing a handoff summary');
     if (!ctx.nativeFiles) throw new HttpError(403, 'Native file tools are unavailable for this provider');
     if (ctx.turn.operation) throw new HttpError(403, 'Native tools are disabled during auxiliary generation');
     if (ctx.turn.research) throw new HttpError(403, 'Native file tools are disabled during model research');
     if (ctx.role === 'orchestrator' && ctx.turn.evaluation?.mode === 'delegated') throw new HttpError(403, 'Native tools are disabled for full-delegation evaluation parents');
-    const r = z.object({ phase: z.enum(['before', 'after']), id: z.string().min(1).max(256), name: z.enum(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'NotebookEdit']), path: z.string().min(1).max(4096).optional(), failed: z.boolean().default(false) }).strict().parse(raw);
+    const r = z.object({ phase: z.enum(['before', 'after']), id: z.string().min(1).max(256), name: z.enum(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'NotebookEdit']), path: z.string().min(1).max(4096).optional(), failed: z.boolean().default(false), ...resultFields }).strict().parse(raw);
     if (r.phase === 'after') {
-      if (ctx.native !== r.id) throw new HttpError(409, 'Native tool reservation does not match');
-      if (ctx.nativeWrite) this.deps.log.markEffect(ctx, undefined, r.failed);
-      ctx.nativeWrite = undefined;
-      ctx.native = undefined; ctx.busy = false;
+      const read = ctx.reads?.get(r.id);
+      if (read) ctx.reads!.delete(r.id);
+      else {
+        if (ctx.native !== r.id) throw new HttpError(409, 'Native tool reservation does not match');
+        if (ctx.nativeWrite) this.deps.log.markEffect(ctx, undefined, r.failed);
+        ctx.nativeWrite = undefined;
+        ctx.native = undefined; ctx.busy = false;
+      }
       if (!r.failed) this.deps.models.clearBroken(subscriptionOf(ctx.model));
       if (ctx.worker) {
         this.deps.workers.progress(ctx.turn, ctx.worker, r.name);
@@ -70,25 +114,33 @@ export class ToolDispatcher {
         this.deps.log.record(ctx.worker);
       }
       const key = `native:${r.name}:${r.path ?? '.'}`;
-      const count = r.failed ? (ctx.failures.get(key) ?? 0) + 1 : 0;
-      if (count > 1) ctx.turn.retries++;
+      // Reads of one batch fail together: the model could not learn from the first before it made the others.
+      const earlier = ctx.failures.get(key) ?? 0, count = !r.failed ? 0 : read?.failed.has(key) ? earlier : earlier + 1;
+      if (r.failed) for (const open of ctx.reads?.values() ?? []) open.failed.add(key);
+      if (count > 1 && count > earlier) ctx.turn.retries++;
       if (count) ctx.failures.set(key, count); else ctx.failures.delete(key);
       if (ctx.worker && r.failed) ctx.worker.snapshot.failures++;
       if (count >= 3) {
         if (ctx.worker) { ctx.worker.snapshot.status = 'escalated:blocked'; ctx.worker.snapshot.summary = 'Same native file operation failed three times'; ctx.worker.controller.abort(new Error('Same native file operation failed three times')); }
         else { ctx.turn.status = 'error'; ctx.turn.controller.abort(new Error('Same native file operation failed three times')); }
       }
-      const note = this.deps.quota.delegationReminder(ctx);
-      return { recorded: true, ...(note ? { note } : {}) };
+      const warning = count === 2 && count > earlier && tokenFeature(this.deps.config, ctx.turn, 'failure_warning')
+        ? `This is the second time in a row that ${r.name} failed on ${r.path ?? 'the workspace'}. The next such failure stops ${ctx.worker ? 'you. Try a clearly different approach, or call escalate with what you found.' : 'this turn. Try a clearly different approach, or explain the blocker to the user.'}` : undefined;
+      const note = [warning, this.deps.quota.delegationReminder(ctx)].filter(Boolean).join('\n');
+      const content = this.repeated(ctx, r);
+      if (r.chars !== undefined) this.record(ctx, r.name, (content?.length ?? r.chars) + note.length, r.chars);
+      return { recorded: true, ...(note ? { note } : {}), ...(content === undefined ? {} : { content }) };
     }
     ctx.signal.throwIfAborted();
     if (ctx.turn.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');
-    if (ctx.busy) throw new HttpError(409, 'Only one tool call at a time is allowed');
+    const reading = nativeReads.includes(r.name) && tokenFeature(this.deps.config, ctx.turn, 'parallel_reads');
+    for (const since = Date.now(); this.taken(ctx, reading);) await this.pause(token, ctx, reading, since);
     yieldToSteer(ctx);
     if (ctx.role === 'orchestrator' && ctx.turn.active.size) throw new HttpError(409, 'Wait for the current worker before doing other work');
     if (['Write', 'Edit', 'NotebookEdit'].includes(r.name)) this.requireTasks(ctx, r.name);
     if (!r.path && ['Read', 'Write', 'Edit', 'NotebookEdit'].includes(r.name)) throw new HttpError(400, 'Native file path is required');
-    ctx.busy = true;
+    const read: OpenRead | undefined = reading ? { at: Infinity, failed: new Set() } : undefined;
+    if (read) (ctx.reads ??= new Map()).set(r.id, read); else ctx.busy = true;
     try {
       let candidate = resolve(ctx.turn.chat.workspace, r.path ?? '.');
       while (true) {
@@ -100,13 +152,19 @@ export class ToolDispatcher {
       if (/(?:^|\/)\.credentials\.json(?:$|\/)/.test(candidate) || (r.path && /(?:^|\/)\.credentials\.json(?:$|\/)/.test(r.path))) throw new HttpError(403, 'Credential files are unavailable to model tools');
       if (++ctx.turn.tools > ctx.turn.budget.max_tool_calls) await this.deps.budgets.check(ctx.turn, ctx.signal, 'max_tool_calls');
       if (ctx.turn.tokens >= ctx.turn.budget.max_tokens) await this.deps.budgets.check(ctx.turn, ctx.signal);
-      const writes = ['Write', 'Edit', 'NotebookEdit'].includes(r.name);
+      const writes = nativeWrites.includes(r.name);
       await this.deps.approvals.toolPermission(ctx, r.name, { path: r.path }, writes);
       if (writes) this.deps.log.markEffect(ctx, r.name);
-      ctx.nativeWrite = writes;
-      ctx.native = r.id;
+      if (read) read.at = Date.now();
+      else { ctx.nativeWrite = writes; ctx.native = r.id; }
       return { authorized: true };
-    } catch (error) { ctx.busy = false; throw error; }
+    } catch (error) { if (read) ctx.reads!.delete(r.id); else ctx.busy = false; throw error; }
+  }
+  /** The shorter text for a file the session already read. A failure here must not cost the model its result. */
+  private repeated(ctx: Context, r: { name: string; failed: boolean; path?: string | undefined; session?: string | undefined; range?: string | undefined; read?: ReadResult | undefined }): string | undefined {
+    if (r.name !== 'Read' || r.failed || !r.path || !r.session || r.range === undefined || !tokenFeature(this.deps.config, ctx.turn, 'repeat_reads')) return undefined;
+    try { return this.deps.reads.see(ctx.role, r.session, r.path, r.range, r.read); }
+    catch (error) { console.error(`Could not compare a file read: ${String(error)}`); return undefined; }
   }
   async tool(token: string, name: string, raw: unknown): Promise<unknown> {
     const ctx = this.contexts.get(token);
@@ -121,12 +179,14 @@ export class ToolDispatcher {
     if (ctx) this.deps.models.clearBroken(subscriptionOf(ctx.model));
     const note = ctx && ownWorkTools.includes(name) ? this.deps.quota.delegationReminder(ctx) : undefined;
     const returned = note ? { ...result as object, quotient_note: note } : result;
-    if (ctx) this.measure(ctx, name, JSON.stringify(returned)?.length ?? 0, result && typeof result === 'object' ? rawSizes.get(result) : undefined);
+    const sent = name === 'exec' && this.plainExec(token) && isCommandResult(returned) ? plainResult(returned) : JSON.stringify(returned);
+    if (ctx) this.measure(ctx, name, sent?.length ?? 0, result && typeof result === 'object' ? rawSizes.get(result) : undefined);
     return returned;
   }
   /** Sizes only. A failure to record them must not cost the call its result. */
-  private measure(ctx: Context, name: string, returned: number, raw = returned): void {
-    try { this.deps.store.recordToolResult(Object.hasOwn(toolSchemas, name) ? name : 'unknown', ctx.role, ctx.id, raw, returned); }
+  private measure(ctx: Context, name: string, returned: number, raw = returned): void { this.record(ctx, Object.hasOwn(toolSchemas, name) ? name : 'unknown', returned, raw); }
+  private record(ctx: Context, name: string, returned: number, raw: number): void {
+    try { this.deps.store.recordToolResult(name, ctx.role, ctx.id, raw, returned); }
     catch (error) { console.error(`Could not record a tool result size: ${String(error)}`); }
   }
   private async runTool(token: string, name: string, raw: unknown): Promise<unknown> {
@@ -134,8 +194,8 @@ export class ToolDispatcher {
     if (!ctx) throw new HttpError(401, 'Expired tool capability');
     if (ctx.turn.operation) throw new HttpError(403, 'Tools are disabled during auxiliary generation');
     if (ctx.summaryOnly) throw new HttpError(403, 'Tools are disabled while writing a handoff summary');
-    if (!this.allowed(ctx).includes(name)) throw new HttpError(403, 'Tool is unavailable for this role');
-    if (ctx.busy) throw new HttpError(409, 'Only one tool call at a time is allowed');
+    if (name.startsWith('-') || !this.allowed(ctx).includes(name)) throw new HttpError(403, 'Tool is unavailable for this role');
+    for (const since = Date.now(); this.taken(ctx, false);) await this.pause(token, ctx, false, since);
     ctx.signal.throwIfAborted();
     const t = ctx.turn;
     if (t.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');

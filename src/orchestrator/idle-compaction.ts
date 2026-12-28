@@ -1,13 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import type { Config, Model } from '../config.js';
-import { cacheHash } from '../cache-notice.js';
+import { cacheHash, claudeCacheMs } from '../cache-notice.js';
 import { compactedInstructions } from '../instruction-notes.js';
+import { toolListChars } from '../mcp-tools.js';
 import { sessionIdentity } from '../sessions.js';
 import type { Chat, Store } from '../store.js';
 import { openTasks } from '../task-list.js';
+import { tokenFeature } from '../token-features.js';
 import type { OrchestratorRun } from '../orchestrator-run.js';
-import { emptyUsage, orchestratorSelection, totalUsage, type Provider, type RunRequest, type Usage } from '../types.js';
+import { emptyUsage, orchestratorSelection, totalUsage, type Event, type Provider, type RunRequest, type Usage } from '../types.js';
 import { quotaApplies, subscriptionOf, type Host, type LastCall, type Turn } from './types.js';
 import type { ModelCatalog } from './catalog.js';
 import type { QuotaRouting } from './quota-room.js';
@@ -27,6 +29,10 @@ export type IdleRecord = LastCall & {
 const minute = 60_000;
 /** Later than this after the planned time, the one-hour cache is gone, so a compaction would cost more than it saves. */
 const lateMs = 8 * minute;
+/** A new task in a chat this large first compacts it. Below, reading it from the cache costs less than the summary. */
+const newTaskTokens = 100_000;
+/** The judge and the start of the compaction must still meet the cache. */
+const cacheMarginMs = 3 * minute;
 const noteBytes = 4096;
 const summaryLength = 400;
 const quotaPercent = 90;
@@ -59,6 +65,7 @@ export function summaryProblem(summary: string | undefined, requests: string[], 
  */
 export class IdleCompaction {
   timeoutMs = 5 * minute;
+  judgeMs = 20_000;
   private readonly timers = new Map<string, NodeJS.Timeout>();
   /** `shared` marks a run in the session itself, which the next turn must not use at the same time. */
   private readonly running = new Map<string, { controller: AbortController; done: Promise<unknown>; manual?: true; shared?: true }>();
@@ -81,6 +88,58 @@ export class IdleCompaction {
     this.store.saveIdleRecord(chat.id, record);
     this.arm(chat.id, record);
   }
+
+  /** The same for an evaluation that compares task compaction: its chats are never compacted while idle. */
+  remember(t: Turn): void {
+    const last = t.resumable;
+    if (this.closed || t.status !== 'ok' || !last || this.store.chat(t.chat.id)?.session_id !== last.session) return;
+    this.store.saveIdleRecord(t.chat.id, { ...last, state: 'done', promptId: t.id, taskType: t.taskType, endedAt: Date.now(), lastPromptAt: this.store.lastPromptAt(t.chat.id), lastRequest: t.original.slice(-3000) });
+  }
+
+  /**
+   * The last turn's record when a new task in this message would be worth a compaction. Only looks at what is already
+   * known, and has to run before `cancel`, which hides a compaction still going on.
+   */
+  largeSession(t: Turn): IdleRecord | undefined {
+    const { chat } = t;
+    if (!tokenFeature(this.config, t, 'task_compaction') || (t.evaluation && !t.evaluation.features?.task_compaction)) return undefined;
+    if (this.closed || chat.model !== orchestratorSelection || !chat.session_id || !this.forks(chat.id)) return undefined;
+    const record = this.store.idleRecord(chat.id), cached = this.store.cacheState(chat.id);
+    if (record?.session !== chat.session_id || record.sessionKey !== chat.session_key || cached?.session !== chat.session_id) return undefined;
+    if (cached.context < newTaskTokens || Date.now() - cached.at > claudeCacheMs - cacheMarginMs) return undefined;
+    if (openTasks(this.store.latestTasks(chat.id) ?? []).length) return undefined;
+    // A turn that did not finish well leaves no record of its own.
+    if (this.store.transcript(chat.id).filter(prompt => prompt.id !== t.id).at(-1)?.id !== record.promptId) return undefined;
+    // A path such as /etc/hosts is no command.
+    if (/^\s*\/[a-z][\w:-]*(?:\s|$)/i.test(ownWords(t.original)) || this.running.has(chat.id)) return undefined;
+    return record;
+  }
+
+  /**
+   * Asks a small model whether the message starts another task, and if so moves the chat to a compacted fork before the
+   * turn runs. Whatever goes wrong leaves the chat on its session; the caller sends the message only afterwards.
+   */
+  async beforeNewTask(t: Turn, record: IdleRecord): Promise<void> {
+    const chatId = t.chat.id, controller = new AbortController(), signal = AbortSignal.any([t.controller.signal, controller.signal]);
+    const done = (async () => {
+      const ready = await this.ready(chatId, record, false, t);
+      if (typeof ready === 'string' || signal.aborted) return;
+      const judge = this.config.models.filter(model => model.provider === 'claude' && this.handovers.reachable(model))
+        .sort((a, b) => a.relative_cost - b.relative_cost || Number(b.account === ready.model.account) - Number(a.account === ready.model.account))[0];
+      const said = ownWords(t.original), message = said.length > 4000 ? `${said.slice(0, 3000)}\n[…]\n${said.slice(-1000)}` : said;
+      if (!judge || !await this.handovers.startsNewTask(t, judge, { last_request: ownWords(record.lastRequest).slice(-2000),
+        end_of_last_answer: this.store.recentConversation(chatId).at(-1)?.assistant.slice(-1500) ?? '', new_message: message }, signal, this.judgeMs) || signal.aborted) return;
+      this.tell(t, { type: 'cache_notice', role: 'orchestrator', text: 'This looks like a new task, so Quotient compacts the earlier conversation first. The answer starts after that.' });
+      await this.attempt(chatId, record, signal, false, t);
+    })().catch(error => console.error(`Could not compact before a new task: ${error instanceof Error ? error.message : String(error)}`));
+    this.running.set(chatId, { controller, done });
+    await done;
+    if (this.running.get(chatId)?.controller === controller) this.running.delete(chatId);
+    // The store decides: it moved the chat in one step, or not at all.
+    t.chat.session_id = this.store.chat(chatId)!.session_id;
+  }
+
+  private tell(t: Turn, event: Event): void { t.silence?.refresh(); this.store.event(t.id, event); t.sink(event); }
 
   /** A turn begins: the original session is the one to use. */
   cancel(chatId: string): void {
@@ -195,18 +254,19 @@ export class IdleCompaction {
     return done;
   }
 
-  private finish(chatId: string, record: IdleRecord, reason: string, manual = false): string {
+  private finish(chatId: string, record: IdleRecord, reason: string, manual = false, task?: Turn): string {
     // A turn that started meanwhile owns the record now.
     if (this.store.idleRecord(chatId)?.state === 'running') this.store.saveIdleRecord(chatId, { ...record, state: 'done', reason });
-    this.store.event(record.promptId, { type: 'idle_compaction', accepted: false, reason, ...(manual ? { manual } : {}) });
+    this.store.event(task?.id ?? record.promptId, { type: 'idle_compaction', accepted: false, reason, ...(manual ? { manual } : {}), ...(task ? { newTask: true } : {}) });
     return reason;
   }
 
   /** The model to compact with, or why not now. */
-  private async ready(chatId: string, record: IdleRecord, manual: boolean): Promise<{ model: Model; provider: Provider; version: string } | string> {
+  private async ready(chatId: string, record: IdleRecord, manual: boolean, task?: Turn): Promise<{ model: Model; provider: Provider; version: string } | string> {
     const chat = this.store.chat(chatId);
     if (chat?.session_id !== record.session || chat.session_key !== record.sessionKey || chat.model !== orchestratorSelection) return 'the chat moved on';
-    if (!manual) {
+    // Before a new task, `largeSession` has checked the cache and the size.
+    if (!manual && !task) {
       if (Date.now() > record.endedAt + this.config.compaction.idle_minutes * minute + lateMs) return 'the cache has expired';
       const cached = this.store.cacheState(chatId);
       if (cached?.session !== record.session || cached.context <= this.config.compaction.idle_tokens) return 'the context is small';
@@ -274,16 +334,18 @@ export class IdleCompaction {
       tokens: 0, delegations: 0, tools: 0, notesProposed: 0, guidesProposed: 0, sinceTasks: 0, ownWork: 0, delegationsSeen: 0, delegationReminders: 0, peakWorkers: 0, retries: 0, quotaHolds: 0 };
   }
 
-  private async attempt(chatId: string, record: IdleRecord, cancelled: AbortSignal, manual = false): Promise<string | undefined> {
+  private async attempt(chatId: string, record: IdleRecord, cancelled: AbortSignal, manual = false, task?: Turn): Promise<string | undefined> {
     // A turn that failed or was stopped leaves the record behind the chat, which a request of the user accepts.
-    const prompted = manual ? this.store.lastPromptAt(chatId) : record.lastPromptAt, behind = prompted !== record.lastPromptAt;
-    const ready = await this.ready(chatId, record, manual);
-    if (typeof ready === 'string' || cancelled.aborted) return this.finish(chatId, record, typeof ready === 'string' ? ready : (cancelled.reason as Error).message, manual);
+    // Before a new task the last prompt is the waiting message, which no session has seen yet.
+    const prompted = manual || task ? this.store.lastPromptAt(chatId) : record.lastPromptAt, behind = !task && prompted !== record.lastPromptAt;
+    const ready = await this.ready(chatId, record, manual, task);
+    if (typeof ready === 'string' || cancelled.aborted) return this.finish(chatId, record, typeof ready === 'string' ? ready : (cancelled.reason as Error).message, manual, task);
     const { model, provider, version } = ready, chat = this.store.chat(chatId)!;
     const cached = this.store.cacheState(chatId), context = cached?.session === record.session ? cached.context : 0;
     const identity = sessionIdentity(chatId, model.provider, model.account);
-    const id = this.store.conversation(record.promptId, model.provider, model.model, 'compaction', model.account, record.taskType, model.id);
-    const signal = AbortSignal.any([cancelled, AbortSignal.timeout(this.timeoutMs)]);
+    const id = this.store.conversation(task?.id ?? record.promptId, model.provider, model.model, 'compaction', model.account, record.taskType, model.id);
+    // The message still has to be answered within the turn's own time.
+    const signal = AbortSignal.any([cancelled, AbortSignal.timeout(task ? Math.min(this.timeoutMs, Math.floor(task.budget.timeout_ms / 2)) : this.timeoutMs)]);
     // No tool context is ever registered for this token, so every Quotient and file tool call is refused.
     const request: RunRequest = { model: model.model, prompt: keep, instructions: record.instructions, ...(record.fresh ? { freshPrompt: true } : {}), ...(record.effort ? { effort: record.effort } : {}),
       cwd: chat.workspace, provider: model.provider, account: model.account, identity, sessionId: record.session, compact: true,
@@ -293,6 +355,7 @@ export class IdleCompaction {
     let usage = emptyUsage(), credits: number | undefined;
     try {
       for await (const event of provider.run(request)) {
+        task?.silence?.refresh();
         if (event.type === 'session') session = event.id;
         if (event.type === 'compacted') compacted = true;
         if (event.type === 'summary') summary = event.text;
@@ -321,7 +384,7 @@ export class IdleCompaction {
       console.error(`Idle compaction read ${usage.cacheRead} of about ${context} tokens from the cache. Turned off for Claude Code ${version}.`);
     }
 
-    const requests = this.store.transcript(chatId).slice(-3).map(prompt => prompt.original_text);
+    const requests = this.store.transcript(chatId).filter(prompt => prompt.id !== task?.id).slice(-3).map(prompt => prompt.original_text);
     const reason = failure ?? (!compacted ? 'the CLI did not compact' : !session || session === record.session ? 'no forked session'
       : summaryProblem(summary, requests, this.files(chatId)));
     // Without a boundary or summary to check, every further attempt would be paid for and refused.
@@ -331,20 +394,27 @@ export class IdleCompaction {
     }
     let accepted = false;
     // From here to the commit nothing is awaited, so no turn can begin in between.
-    if (!reason && !this.turns.has(chatId) && this.store.lastPromptAt(chatId) === prompted) {
+    if (!reason && (task ? this.turns.get(chatId) === task : !this.turns.has(chatId)) && this.store.lastPromptAt(chatId) === prompted) {
       accepted = this.store.replaceSession(chatId, record.session, record.sessionKey, session!, () => {
         const kept = behind ? { ...record, lastPromptAt: prompted, lastRequest: requests.at(-1)!.slice(-3000) } : record;
-        this.store.saveIdleRecord(chatId, { ...kept, session: session!, state: 'done', reason: undefined, note: this.handover(chatId, kept, manual), totals });
+        this.store.saveIdleRecord(chatId, { ...kept, session: session!, state: 'done', reason: undefined, note: this.handover(chatId, kept, manual ? 'at the user’s request' : task ? 'before the message above, which seemed to start a new task' : 'while idle'), totals });
         this.store.saveSessionInstructions(session!, compactedInstructions(record.instructions));
+        this.store.saveWithheldTools(session!, this.store.withheldTools(record.session));
         const before = this.store.cacheState(chatId);
         this.store.saveCacheState(chatId, { session: session!, model: model.model, instructions: cacheHash(record.instructions), tools: cacheHash(JSON.stringify(record.tools)),
           at: Date.now(), turnAt: before?.turnAt ?? before?.at ?? record.endedAt, context: Math.ceil((record.instructions.length + summary!.length) / 4) });
       });
     }
+    this.store.recordStartCost(model.provider, 'compaction', id, record.instructions.length, toolListChars(record.tools));
     this.store.finishConversation(id, accepted ? 'ok' : cancelled.aborted ? 'cancelled' : 'error', accepted ? session : undefined, { ...usage, estimated: !measured }, Date.now() - started, measured, credits);
-    if (!accepted) return this.finish(chatId, record, reason ?? 'the chat moved on', manual);
+    if (task) {
+      const spent = measured ? task.measuredUsage : task.estimatedUsage;
+      for (const key of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) spent[key] += usage[key];
+      this.tell(task, { type: 'call_usage', conversationId: id, role: 'compaction', model: model.model, usage, actual: measured });
+    }
+    if (!accepted) return this.finish(chatId, record, reason ?? 'the chat moved on', manual, task);
     // The summary is kept for a later move to another account, which must not lose it.
-    this.store.event(record.promptId, { type: 'idle_compaction', accepted: true, context, summary: summary!.slice(0, 24_000), ...(manual ? { manual } : {}) });
+    this.store.event(task?.id ?? record.promptId, { type: 'idle_compaction', accepted: true, context, summary: summary!.slice(0, 24_000), ...(manual ? { manual } : {}), ...(task ? { newTask: true } : {}) });
     return undefined;
   }
 
@@ -360,9 +430,9 @@ export class IdleCompaction {
   }
 
   /** What the summary must not have lost, taken from the record itself. */
-  private handover(chatId: string, record: IdleRecord, manual: boolean): string {
+  private handover(chatId: string, record: IdleRecord, when: string): string {
     const tasks = openTasks(this.store.latestTasks(chatId) ?? []);
-    const text = `\n\n[Quotient: the conversation was compacted ${manual ? 'at the user’s request' : 'while idle'}.${tasks.length ? ` Open tasks: ${JSON.stringify(tasks).slice(0, 2000)}` : ''}\nThe user’s last request was: ${record.lastRequest.slice(-2000)}]`;
+    const text = `\n\n[Quotient: the conversation was compacted ${when}.${tasks.length ? ` Open tasks: ${JSON.stringify(tasks).slice(0, 2000)}` : ''}\nThe user’s last request was: ${record.lastRequest.slice(-2000)}]`;
     // Cut by bytes, without leaving half a character.
     return Buffer.byteLength(text) <= noteBytes ? text : `${Buffer.from(text).subarray(0, noteBytes - 4).toString().replace(/�+$/, '')}…]`;
   }

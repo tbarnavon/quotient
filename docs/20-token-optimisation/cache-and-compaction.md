@@ -83,6 +83,10 @@ The largest avoidable cost found: resuming after an hour rewrites about 247k tok
 
 **Other triggers:** a smaller automatic window ([settings](cli-settings.md#claude-code)), or compactly's method, where a small model decides that a new task has started. The second needs an extra model call.
 
+### Before a new task
+
+Built as `task_compaction` ([README](README.md#features-with-a-switch)). When a message arrives in a large chat whose cache is warm and whose task list is finished, the cheapest reachable Claude model is asked whether it starts a new task. Only a clear yes compacts, on a fork and with the same checks as idle compaction. The user sees a notice, and the message is sent afterwards. A judge that fails or takes over 20 seconds counts as no.
+
 ### On request
 
 `/compact` works in Orchestrator threads on Claude, Codex, Qoder and Kimi. The idle settings, waiting time, cache age, size, savings and quota thresholds do not apply; a subscription at its limit and a missing login still do. It waits for no turn: a running turn refuses it, and a new message or Stop ends it. When it fails, the original session stays. It never turns idle compaction off. A second `/compact` with nothing new is refused.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { GitHubAuth } from './github.js';
+import { GitHubAuth, githubMissing } from './github.js';
 import { backupCommand, backupSettings, heartbeat, stateVolumes } from './backup.js';
 import { CoreBackups } from './backup-core.js';
 import { askRecoveryCode, copyOptions, decryptBackup, serviceHooks } from './backup-service.js';
@@ -22,6 +22,7 @@ import { UsageLookup } from './usage-lookup.js';
 import { claudeLogins } from './claude-login.js';
 import { LinuxSessions } from './sessions.js';
 import { evaluationSchema } from './evaluation.js';
+import { tokenFeatures } from './token-features.js';
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
 import type { orchestratorRunActivity } from './orchestrator-run.js';
 
@@ -38,6 +39,9 @@ npm start -- <command> [options]
   evaluate --run          Run isolated cases (live model calls, defaults to 12 small cases in all modes)
                           Requires --orchestrators IDS --worker ID --max-tokens N
                           Use --cases IDS, --sizes small,medium,large, --modes standalone,delegated,orchestrated
+                          --compare-feature NAME runs each case with a token feature on and off
+                          (${tokenFeatures.join(', ')})
+                          --repeats N runs each case N times (1 to 10)
   evaluation-results      Read grouped results from saved evaluation samples
   chats                   List persistent chats
   runs --chat UUID        Inspect saved Orchestrator runs
@@ -70,7 +74,7 @@ async function main(): Promise<void> {
     connection: { type: 'string' }, dev: { type: 'boolean' }, port: { type: 'string' }, host: { type: 'string' }, 'fork-home': { type: 'string' },
     'no-browser': { type: 'boolean' }, lan: { type: 'boolean' }, 'tailscale-serve': { type: 'boolean' }, provider: { type: 'string' }, account: { type: 'string' },
     cases: { type: 'string', multiple: true }, sizes: { type: 'string', multiple: true }, modes: { type: 'string', multiple: true },
-    run: { type: 'boolean' }, yes: { type: 'boolean' }, orchestrators: { type: 'string' }, worker: { type: 'string' }, 'max-tokens': { type: 'string' }, 'timeout-ms': { type: 'string' },
+    run: { type: 'boolean' }, yes: { type: 'boolean' }, orchestrators: { type: 'string' }, worker: { type: 'string' }, 'max-tokens': { type: 'string' }, 'timeout-ms': { type: 'string' }, 'compare-feature': { type: 'string' }, repeats: { type: 'string' },
   } });
   const command = positionals[0];
   if (!command || values.help) { console.log(help); return; }
@@ -157,6 +161,7 @@ async function main(): Promise<void> {
     engine.remote = new RemoteEnvironments(store, join(config.data_dir, 'link'), engine);
     const nativeAuth = new NativeAuth(config, (provider, fresh, account) => engine.loggedIn(provider, fresh, account), (provider, account) => engine.signedIn(provider, account));
     const githubAuth = new GitHubAuth();
+    engine.githubSignedIn = async () => !githubMissing(await githubAuth.view());
     const backups = new CoreBackups(join(config.data_dir, 'backup'), process.env.QUOTIENT_BACKUP_SHARE || '/backup-share', engine.remote);
     const server = apiServer(engine, token, usageLookup, nativeAuth, githubAuth, backups);
     await listen(server, config.server.port, config.server.host);
@@ -195,11 +200,11 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(await response.json(), null, 2)); return;
   }
   if (command === 'evaluate') {
-    const input = evaluationSchema.parse({ run: values.run, orchestrators: values.orchestrators?.split(','), worker: values.worker, cases: values.cases?.flatMap(value => value.split(',')), sizes: values.sizes?.flatMap(value => value.split(',')), modes: values.modes?.flatMap(value => value.split(',')), max_tokens: Number(values['max-tokens']), ...(values['timeout-ms'] ? { timeout_ms: Number(values['timeout-ms']) } : {}) });
+    const input = evaluationSchema.parse({ run: values.run, orchestrators: values.orchestrators?.split(','), worker: values.worker, cases: values.cases?.flatMap(value => value.split(',')), sizes: values.sizes?.flatMap(value => value.split(',')), modes: values.modes?.flatMap(value => value.split(',')), max_tokens: Number(values['max-tokens']), ...(values['timeout-ms'] ? { timeout_ms: Number(values['timeout-ms']) } : {}), ...(values['compare-feature'] ? { compare_feature: values['compare-feature'] } : {}), ...(values.repeats ? { repeats: Number(values.repeats) } : {}) });
     const controller = new AbortController(), stop = () => controller.abort();
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
     try {
-      const report = await postTool(`${url}/evaluate`, token, input, AbortSignal.any([controller.signal, AbortSignal.timeout(input.timeout_ms + 30000)])) as { status: string; quality: { failed: number; notRun: number } };
+      const report = await postTool(`${url}/evaluate`, token, input, AbortSignal.any([controller.signal, AbortSignal.timeout(input.timeout_ms + 30000)]), 16 * 1024 * 1024) as { status: string; quality: { failed: number; notRun: number } };
       console.log(JSON.stringify(report, null, 2)); if (report.status !== 'ok' || report.quality.failed || report.quality.notRun) process.exitCode = 1;
     } finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
     return;

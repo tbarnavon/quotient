@@ -26,6 +26,9 @@ export type EvaluationSample = {
   delegations: number; escalations: number; duration_ms: number; quotaBefore: unknown; quotaAfter: unknown;
 };
 
+/** Keeps the calls of feature comparisons, aliased `v` for their conversation, out of what routing measures. */
+export const notCompared = 'v.prompt_id NOT IN (SELECT p.id FROM prompts p JOIN comparison_samples s ON s.chat_id=p.chat_id)';
+
 /** `basis` is set when the factor comes from finished tasks rather than an evaluation. */
 export type EvaluationCostFactor = { factor: number; cases: number; basis?: 'measured_quota' | 'measured_credits' | 'measured_tokens' };
 
@@ -157,8 +160,12 @@ export class Store {
     this.db.exec(`CREATE TABLE IF NOT EXISTS tool_outputs(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,ts INTEGER NOT NULL,bytes INTEGER NOT NULL,output BLOB);
       CREATE INDEX IF NOT EXISTS tool_outputs_chat ON tool_outputs(chat_id);
       CREATE TABLE IF NOT EXISTS tool_results(id INTEGER PRIMARY KEY,ts INTEGER NOT NULL,tool TEXT NOT NULL,role TEXT NOT NULL,conversation_id TEXT NOT NULL,raw_chars INTEGER NOT NULL,returned_chars INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS start_costs(id INTEGER PRIMARY KEY,ts INTEGER NOT NULL,cli TEXT NOT NULL,role TEXT NOT NULL,conversation_id TEXT NOT NULL,instruction_chars INTEGER NOT NULL,tool_chars INTEGER NOT NULL,first_request_tokens INTEGER);
       CREATE TABLE IF NOT EXISTS workers(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,ts INTEGER NOT NULL,payload TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS workers_chat ON workers(chat_id);`);
+    this.db.exec('CREATE TABLE IF NOT EXISTS session_tools(session TEXT PRIMARY KEY,withheld TEXT NOT NULL)');
+    // Apart from evaluation_samples, which routing reads: a run with a feature switched is evidence about the feature only.
+    this.db.exec('CREATE TABLE IF NOT EXISTS comparison_samples(chat_id TEXT PRIMARY KEY,run_id TEXT NOT NULL,ts INTEGER NOT NULL,feature TEXT NOT NULL,enabled INTEGER NOT NULL,case_id TEXT NOT NULL,payload TEXT NOT NULL)');
     // The CLIs drop their session files after about as long, so an older worker could not be resumed.
     this.db.prepare('DELETE FROM workers WHERE ts<?').run(Date.now() - 30 * 24 * 60 * 60_000);
     this.db.exec('BEGIN');
@@ -186,6 +193,10 @@ export class Store {
       sample.parentTokens, sample.workerTokens, sample.delegations, sample.escalations, sample.duration_ms,
       JSON.stringify(sample.quotaBefore), JSON.stringify(sample.quotaAfter), budget?.parent ?? null, budget?.worker ?? null,
     );
+  }
+  saveComparisonSample(chatId: string, runId: string, feature: string, variant: 'on' | 'off', caseId: string, sample: object): void {
+    this.db.prepare(`INSERT INTO comparison_samples(chat_id,run_id,ts,feature,enabled,case_id,payload) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(chat_id) DO UPDATE SET payload=excluded.payload`).run(chatId, runId, Date.now(), feature, Number(variant === 'on'), caseId, JSON.stringify(sample));
   }
   chatEvaluationCosts(chatId: string, compute: () => Map<string, EvaluationCostFactor>): Map<string, EvaluationCostFactor> {
     const select = this.db.prepare('SELECT factors FROM chat_evaluation_costs WHERE chat_id=?');
@@ -281,6 +292,18 @@ export class Store {
   }
   saveSessionInstructions(session: string, held: HeldInstructions): void {
     this.db.prepare('INSERT INTO session_instructions(session,payload) VALUES(?,?) ON CONFLICT(session) DO UPDATE SET payload=excluded.payload').run(session, JSON.stringify(held));
+  }
+  forgetSessionInstructions(session: string): void { this.db.prepare('DELETE FROM session_instructions WHERE session=?').run(session); }
+  /** The tools left out of a session. None when nothing readable is stored, which offers the full list. */
+  withheldTools(session: string): string[] {
+    const row = this.db.prepare('SELECT withheld FROM session_tools WHERE session=?').get(session);
+    try {
+      const names: unknown = JSON.parse(String(row?.withheld));
+      return Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : [];
+    } catch { return []; }
+  }
+  saveWithheldTools(session: string, names: readonly string[]): void {
+    this.db.prepare('INSERT INTO session_tools(session,withheld) VALUES(?,?) ON CONFLICT(session) DO UPDATE SET withheld=excluded.withheld').run(session, JSON.stringify(names));
   }
   idleRecord(chat: string): IdleRecord | undefined {
     const row = this.db.prepare('SELECT payload FROM idle_compaction WHERE chat_id=?').get(chat);
@@ -528,6 +551,10 @@ export class Store {
   /** Sizes only, never content. */
   recordToolResult(tool: string, role: string, conversation: string, rawChars: number, returnedChars: number): void {
     this.db.prepare('INSERT INTO tool_results(ts,tool,role,conversation_id,raw_chars,returned_chars) VALUES(?,?,?,?,?,?)').run(Date.now(), tool, role, conversation, rawChars, returnedChars);
+  }
+  /** What every model call starts with. `firstRequest` is measured, and only known for the first call of a session. Sizes only, never content. */
+  recordStartCost(cli: string, role: string, conversation: string, instructionChars: number, toolChars: number, firstRequest?: number): void {
+    this.db.prepare('INSERT INTO start_costs(ts,cli,role,conversation_id,instruction_chars,tool_chars,first_request_tokens) VALUES(?,?,?,?,?,?,?)').run(Date.now(), cli, role, conversation, instructionChars, toolChars, firstRequest ?? null);
   }
   toolResultTotals(from = 0, to = Date.now()): { tool: string; calls: number; raw_chars: number; returned_chars: number }[] {
     return this.db.prepare(`SELECT tool,COUNT(*) AS calls,SUM(raw_chars) AS raw_chars,SUM(returned_chars) AS returned_chars

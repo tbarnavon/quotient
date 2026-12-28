@@ -38,7 +38,7 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         // A streamed answer starts at once and carries a keep-alive every 15 s. A silent JSON answer made Kimi give up
         // after 5 minutes and send the call again, while a question to the user may wait up to an hour.
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-        const mcp = makeToolServer(names, (name, args) => engine.tool(cap, name, args));
+        const mcp = makeToolServer(names, (name, args) => engine.tool(cap, name, args), engine.plainExec(cap));
         res.once('close', () => {
           if (!res.writableEnded) engine.cancelContext(cap);
           void mcp.close();

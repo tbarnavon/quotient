@@ -7,6 +7,7 @@ export type WorkspaceEvaluationCase = {
   task: string;
   files: Readonly<Record<string, string>>;
   preserveSources?: boolean;
+  followUps?: readonly string[];
 };
 
 export const mediumEvaluationCases = [
@@ -158,6 +159,22 @@ test('arranges delivery after the grace period', () => {
   const delay = enqueue(account, 1765, (id, delay) => delay);
   assert.equal(delay,635);
 });`,
+    },
+  },
+  {
+    id: 'parking-fee-follow-up',
+    task: 'Fix the parking fee. quote(entry, exit) takes ISO timestamps and returns {hours, cents}. A stay of up to 15 minutes is free and reports zero hours. Otherwise every started hour counts and costs 250 cents. An exit before the entry throws RangeError. The logic is spread over the modules under parking/.',
+    followUps: ['Now add a daily cap to the same quote: each 24-hour period counted from the entry costs at most 2000 cents, the last partial period included. The free first 15 minutes apply to the whole stay only, not to each period. hours still counts every started hour of the stay, and everything else stays as before.'],
+    files: {
+      'parking/quote.mjs': `import { stayMinutes } from './duration.mjs';
+import { feeCents } from './rates.mjs';
+export function quote(entry, exit) {
+  const hours = Math.floor(stayMinutes(entry, exit) / 60);
+  return { hours, cents: feeCents(hours) };
+}`,
+      'parking/duration.mjs': `export const stayMinutes = (entry, exit) => Math.abs(Date.parse(exit) - Date.parse(entry)) / 60_000;`,
+      'parking/rates.mjs': `const hourly = 250;
+export const feeCents = hours => hours * hourly;`,
     },
   },
 ] as const satisfies readonly WorkspaceEvaluationCase[];

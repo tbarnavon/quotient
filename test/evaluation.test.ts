@@ -53,6 +53,16 @@ export function deliveryCharge(zone, amount, method) {
     'lib/catalog.mjs': files['lib/catalog.mjs'].replace('version:0,totalCents:0', 'version:1,totalCents:items.reduce((sum,item) => sum + item.cents,0)'),
     'lib/row.mjs': files['lib/row.mjs'].replace('({id,label,cents:Math.floor', '({id,label:label.trim().toUpperCase(),cents:Math.round'),
   }),
+  'parking-fee-follow-up': files => ({
+    'parking/quote.mjs': files['parking/quote.mjs'].replace('  const hours = Math.floor(stayMinutes(entry, exit) / 60);', `  const minutes = stayMinutes(entry, exit);
+  const hours = minutes <= 15 ? 0 : Math.ceil(minutes / 60);`),
+    'parking/duration.mjs': `export function stayMinutes(entry, exit) {
+  const minutes = (Date.parse(exit) - Date.parse(entry)) / 60_000;
+  if (minutes < 0) throw new RangeError('exit before entry');
+  return minutes;
+}`,
+    'parking/rates.mjs': `export const feeCents = hours => Math.floor(hours / 24) * 2000 + Math.min(2000, hours % 24 * 250);`,
+  }),
   'late-renewal-reminders': files => ({
     'renewals/time/units.mjs': files['renewals/time/units.mjs'].replace('minutes: 1', 'minutes: 60'),
   }),
@@ -61,7 +71,7 @@ export function deliveryCharge(zone, amount, method) {
 test('large fixtures contain at least 25 modules and 1200 nonblank implementation lines', () => {
   const cases = evaluationCases.filter(entry => entry.size === 'large');
   assert.equal(cases.length, 3);
-  assert.equal(evaluationCases.filter(entry => entry.size === 'medium').length, 6);
+  assert.equal(evaluationCases.filter(entry => entry.size === 'medium').length, 7);
   for (const entry of cases) {
     const modules = Object.entries(entry.files).filter(([file]) => file.endsWith('.mjs') && !file.startsWith('spec/'));
     const lines = modules.reduce((count, [, contents]) =>

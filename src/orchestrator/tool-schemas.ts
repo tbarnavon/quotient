@@ -56,6 +56,8 @@ export const workerTools = ['exec', 'read_output', 'install_packages', 'request_
 export const directTools = ['show_ui', 'remember', 'exec', 'read_output', 'install_packages', 'request_network', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'get_usage', 'publish_artifact', 'read_sql', 'record_task', 'request_budget'];
 /** Evaluations repeat tasks, so they must not reach GitHub or change the project's sandbox image, network access or memory. */
 const evaluationTools = (names: string[]) => names.filter(name => !['update_tasks', 'resume_worker', 'remember', 'github', 'github_git', 'set_github_secret', 'wait_github_run', 'install_packages', 'request_network'].includes(name));
+/** Of no use without a GitHub sign-in. github_git stays: it can still clone and fetch a public repository. */
+export const githubTools = ['github', 'wait_github_run', 'set_github_secret'];
 /** Work the orchestrator may only start once it has written its task list for the turn. */
 export const listedWork = ['start_worker', 'resume_worker', 'start_remote_worker', 'exec', 'install_packages', 'github', 'github_git', 'set_github_secret', 'publish_artifact', 'generate_image'];
 /** Work from another environment stays in its sandbox and workspace: nothing that reaches further or asks the user. */
@@ -67,7 +69,12 @@ export const ownWorkTools = ['exec', 'install_packages', 'github', 'github_git',
 /** The tools a model call may use. */
 export function allowedTools(ctx: Context, available: { images(): boolean; environments(turn: Turn): boolean }): string[] {
   const names = roleTools(ctx, available);
-  return ctx.turn.evaluation ? evaluationTools(names) : names;
+  const offered = ctx.turn.evaluation ? evaluationTools(names) : names;
+  // Only ever takes away, so a stored list cannot bring back a tool the role no longer has.
+  const gone = offered.filter(name => ctx.withheld?.includes(name));
+  if (!gone.length) return offered;
+  // "-request_network" is no tool: it tells the MCP layer that no description may point to it.
+  return [...offered.filter(name => !gone.includes(name)), ...(gone.includes('request_network') ? ['-request_network'] : [])];
 }
 function roleTools(ctx: Context, available: { images(): boolean; environments(turn: Turn): boolean }): string[] {
   if (ctx.turn.operation) return [];

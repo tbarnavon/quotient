@@ -4,6 +4,7 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import { orchestratorSelection } from './types.js';
 import { maxDirectory } from './gateway.js';
+import { tokenFeaturesSchema } from './token-features.js';
 
 const absolutePath = z.string().refine(isAbsolute, 'must be an absolute path');
 export const executionProvider = z.enum(['claude', 'codex', 'qoder', 'kimi']);
@@ -96,6 +97,7 @@ export const configSchema = z.object({
     idle_minutes: z.number().int().min(1).max(55).default(50),
     idle_tokens: z.number().int().min(1000).default(150_000),
   }).strict().default(() => ({ auto_tokens: 200_000, idle: true, idle_minutes: 50, idle_tokens: 150_000 })),
+  token_features: tokenFeaturesSchema.default(() => tokenFeaturesSchema.parse({})),
   // Download-only internet access for sandboxes. Absent means none.
   gateway: z.object({ directory: absolutePath.max(maxDirectory) }).strict().optional(),
   spawner: z.object({

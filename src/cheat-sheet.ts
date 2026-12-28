@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { z } from 'zod';
 import { HttpError } from './http.js';
-import type { EvaluationCostFactor, Store } from './store.js';
+import { notCompared, type EvaluationCostFactor, type Store } from './store.js';
 
 export const noteKinds = ['failure', 'strength', 'quirk', 'cost'] as const;
 export const itemKinds = ['strength', 'weakness', 'vision', 'context_tokens'] as const;
@@ -330,7 +330,7 @@ export class ModelCheatSheet {
         SUM(c.estimated=0) AS measuredRuns,
         AVG(CASE WHEN c.estimated=0 AND v.status='ok' THEN c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens END) AS avgTokens
       FROM conversations v JOIN calls c ON c.conversation_id=v.id
-      WHERE v.created_at>=? AND v.role!='handoff' GROUP BY v.cli,v.model,v.task_type LIMIT 2000`).all(from) as {
+      WHERE v.created_at>=? AND v.role NOT IN ('handoff','judge') AND ${notCompared} GROUP BY v.cli,v.model,v.task_type LIMIT 2000`).all(from) as {
         provider: string; model: string; taskType: string; runs: number; ok: number; escalated: number;
         failed: number; rateLimited: number; measuredRuns: number; avgTokens: number | null;
       }[];

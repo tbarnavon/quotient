@@ -705,6 +705,8 @@ test('network access asks every time, even with full access, is kept per project
     await assert.rejects(ask({ domains: ['example.com'] }), /denied/);
     yield { type: 'done' };
   }, {}, {}, sandbox);
+  // A configured gateway that does not answer yet: the tool stays offered.
+  s.engine.config.gateway = { directory: '/gateway' };
   assert.equal(await s.engine.turn(s.chat.id, 'go', event => {
     if (event.type !== 'approval_required') return;
     asked.push(event.detail); setImmediate(() => s.engine.approve(s.chat.id, event.id as string, allow));

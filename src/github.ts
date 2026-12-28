@@ -146,6 +146,8 @@ export type GitHubAccount = {
   installed: boolean; account: string | null; error: string | null;
   signIn: { userCode: string; url: string; expiresAt: string } | null;
 };
+/** Certainly no sign-in. A sign-in that is running, failing or unreadable may still work. */
+export const githubMissing = (account: GitHubAccount): boolean => !account.installed || (!account.account && !account.error && !account.signIn);
 const authStatus = z.object({ hosts: z.record(z.string(), z.array(z.object({ state: z.string(), login: z.string().optional() }))) });
 const signInFor = 15 * 60_000;
 

@@ -25,6 +25,12 @@ export class Runtimes {
     const { cpus, memory_gb } = role === 'worker' ? this.config.workers : this.config.runtime;
     return { cpus, memory_gb };
   }
+  /** Tools this server certainly cannot serve. A configured gateway that does not answer may answer later. */
+  async unsupported(): Promise<string[]> {
+    const network = this.sandbox.network !== undefined && (this.config.gateway !== undefined
+      || await this.sandbox.network().then(state => state.available, () => true));
+    return [...(this.sandbox.packages && this.sandbox.install ? [] : ['install_packages']), ...(network ? [] : ['request_network'])];
+  }
   async open(ctx: Context): Promise<string> {
     const t = ctx.turn, runtimeId = ctx.worker?.snapshot.id ?? t.chat.id;
     if (this.stale.has(runtimeId)) { await this.close(runtimeId); this.stale.delete(runtimeId); }

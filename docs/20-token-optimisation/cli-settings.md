@@ -28,7 +28,7 @@ Sources: [environment variables](https://code.claude.com/docs/en/env-vars), [fla
 | `--tools`, `--disallowedTools`, `--strict-mcp-config`, `--setting-sources`, `--disable-slash-commands` | Fewer tools and instructions. Quotient uses these |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | No automatic memory. Quotient sets it |
 | `CLAUDE_CODE_DISABLE_CLAUDE_MDS` | Does not load `CLAUDE.md` files |
-| Hook field `updatedToolOutput` | Replaces a built-in tool's result before the model sees it. A wrong shape is silently ignored |
+| Hook field `updatedToolOutput` | Replaces a built-in tool's result before the model sees it. A wrong shape is silently ignored. Quotient uses it for repeated reads |
 | Hook field `updatedInput` | Changes a tool's arguments |
 
 ## Codex

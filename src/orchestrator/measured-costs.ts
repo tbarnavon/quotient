@@ -1,7 +1,7 @@
 import type { Model } from '../config.js';
 import { modelKeyOf, modelKeyString } from '../cheat-sheet.js';
 import { quotaRates } from '../quota-rates.js';
-import type { EvaluationCostFactor, Store } from '../store.js';
+import { notCompared, type EvaluationCostFactor, type Store } from '../store.js';
 import { budgetUsage } from '../types.js';
 
 /** Finished worker tasks a model needs of one task type before it is compared. */
@@ -35,7 +35,7 @@ export function taskCostFactors(store: Store, models: readonly Model[], now = Da
   for (const model of models) if (!configured.has(modelKeyString(modelKeyOf(model)))) configured.set(modelKeyString(modelKeyOf(model)), model.relative_cost);
   const tasks = store.db.prepare(`SELECT v.cli,v.account,v.model,v.task_type AS taskType,SUM(c.input_tokens) AS input,SUM(c.output_tokens) AS output,
       SUM(c.cache_read_tokens) AS cacheRead,SUM(c.cache_write_tokens) AS cacheWrite,MAX(c.estimated) AS estimated,SUM(c.credits) AS credits
-    FROM conversations v JOIN calls c ON c.conversation_id=v.id WHERE v.role='worker' AND v.status='ok' AND v.created_at>=? GROUP BY v.id`)
+    FROM conversations v JOIN calls c ON c.conversation_id=v.id WHERE v.role='worker' AND v.status='ok' AND v.created_at>=? AND ${notCompared} GROUP BY v.id`)
     .all(now - days) as Task[];
   const rates = quotaRates(store, now - days, now).filter(rate => rate.confidence !== 'low');
   const factors = new Map<string, EvaluationCostFactor>();

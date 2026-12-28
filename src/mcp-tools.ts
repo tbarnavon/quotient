@@ -2,6 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { toolSchemas } from './orchestrator.js';
+import { isCommandResult, plainResult } from './output.js';
 
 /** Models copy this, so a test keeps it valid. */
 export const showUiExample = '{"version":"1.0","createSurface":{"surfaceId":"deploy","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[{"id":"root","component":"Column","children":["target","send"]},{"id":"target","component":"ChoicePicker","label":"Deploy to","value":{"@path":"/target"},"variant":"mutuallyExclusive","options":[{"label":"Staging","value":"staging"},{"label":"Production","value":"production"}]},{"id":"send","component":"Button","child":"caption","action":{"event":{"name":"submit"}}},{"id":"caption","component":"Text","text":"Send"}]}}';
@@ -18,7 +19,7 @@ const descriptions: Record<string, string> = {
   publish_artifact: 'Record an immutable downloadable copy of a generated file owned by this chat workspace. Maximum 16 MiB. Files outside the workspace and credential files are rejected.',
   generate_image: 'Make or edit one image with the user’s ChatGPT subscription, through Codex. Use it for pictures, illustrations, icons and photo edits; write charts, diagrams and simple SVG yourself. Describe the image fully in prompt: subject, style, colours, format, any text in it, and whether the background is transparent. path is a new file in the workspace; without it the image is kept beside the chat’s attachments. To edit or follow existing images, give reference_paths, or use_attached_images for those the user attached. It takes one to a few minutes. To show the image to the user, put the returned markdown in your reply; workers report the path instead.',
   get_usage: 'Read current quota windows, the prompt budget and the account preference; detail: true adds the all-time usage history and the model catalog, which is long and only rarely needed. quotaRates are estimates of the percent of a quota window used per million tokens, fitted from the last 30 days. quotaForecasts say when each window would run out at the recent pace (reachesAt, null when it resets first).',
-  read_sql: 'Query usage.db with read-only SELECTs over calls, conversations, quota_snapshots, tool_results (characters per tool call) and non-content prompt columns. No mutations, attached databases, extensions, transcripts or approval details. Limited to 200 rows, 256 KiB and 2 seconds.',
+  read_sql: 'Query usage.db with read-only SELECTs over calls, conversations, quota_snapshots, tool_results (characters per tool call), start_costs (fixed size of each model call) and non-content prompt columns. No mutations, attached databases, extensions, transcripts or approval details. Limited to 200 rows, 256 KiB and 2 seconds.',
   update_tasks: 'Write or replace your task list for this turn, shown to the user beside the chat. Send every task each time, in order, with text and status: pending, in_progress, completed, waiting (needs the user) or dropped (will not be done); the last two need a note with the reason. Call it each time a task starts, finishes or is added. Required before start_worker, exec, GitHub, installs and file edits, which are refused while no task is in_progress or the list has not been updated for a while. Ending the turn with pending or in_progress tasks sends you back to them.',
   record_task: 'Record a faithful rewritten task summary and task type for usage analysis without changing the original user prompt. Do not add unstated requirements.',
   request_budget: 'Request an explicit human-approved prompt budget increase. No increase occurs without approval.',
@@ -41,17 +42,34 @@ const descriptions: Record<string, string> = {
   propose_prompt_guide: 'Propose a revised prompting guide for a provider under research (full text), or a short addition for one of its models (give model as a catalog ID). Needs the https source_urls of the official documentation you read. Proposals stay pending until the operator approves them.',
   propose_prompt_guide_change: 'Propose a short addition (one or two sentences) to the prompting guide of a provider or a catalog model, when briefs written for it were misunderstood or failed in a way a guide line would prevent, more than once. Give either provider or model, the reason, and the worker_id that showed it when there is one. Proposals stay pending until the operator approves them; the chat does not wait. At most two per prompt.',
 };
-export function makeToolServer(names: readonly string[], call: (name: string, args: unknown) => Promise<unknown>): Server {
+/** Without a gateway there is no request_network to point to. */
+function describe(name: string, names: readonly string[]): string {
+  const text = descriptions[name]!;
+  return names.includes('-request_network')
+    ? text.replace(', see request_network', '').replace(': for npm, pip and other registries use request_network and then their own tools in exec', '') : text;
+}
+export function makeToolServer(names: readonly string[], call: (name: string, args: unknown) => Promise<unknown>, plainExec = false): Server {
   const server = new Server({ name: 'quotient', version: '0.0.1' }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: names.map(name => ({
-    name, description: descriptions[name], inputSchema: z.toJSONSchema(toolSchemas[name as keyof typeof toolSchemas]) as { type: 'object' },
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: names.filter(name => !name.startsWith('-')).map(name => ({
+    name, description: describe(name, names), inputSchema: z.toJSONSchema(toolSchemas[name as keyof typeof toolSchemas]) as { type: 'object' },
   })) }));
   server.setRequestHandler(CallToolRequestSchema, async request => {
     try {
-      if (!names.includes(request.params.name)) throw new Error('Tool unavailable');
+      if (request.params.name.startsWith('-') || !names.includes(request.params.name)) throw new Error('Tool unavailable');
       const result = await call(request.params.name, request.params.arguments ?? {});
-      return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+      const text = plainExec && request.params.name === 'exec' && isCommandResult(result) ? plainResult(result) : JSON.stringify(result);
+      return { content: [{ type: 'text', text }] };
     } catch (e) { return { isError: true, content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }] }; }
   });
   return server;
+}
+const schemaChars = new Map<string, number>();
+/** Characters of the tool list a model is offered, as the server above sends it. The CLIs' own tools are not known here. */
+export function toolListChars(names: readonly string[]): number {
+  // Entries starting with "-" only name tools that were left out.
+  return names.filter(name => !name.startsWith('-')).reduce((sum, name) => {
+    let size = schemaChars.get(name);
+    if (size === undefined) schemaChars.set(name, size = JSON.stringify({ name, description: descriptions[name], inputSchema: z.toJSONSchema(toolSchemas[name as keyof typeof toolSchemas]) }).length);
+    return sum + size;
+  }, 0);
 }

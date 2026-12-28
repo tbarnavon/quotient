@@ -85,6 +85,7 @@ export class TurnRunner {
       t.budget.timeout_ms = Math.max(t.budget.timeout_ms, researchPerItem.ms * items);
     }
     this.turns.set(chatId, t);
+    const large = moved || checkpoint || resume || operation || research || remote || prompt.trim() === resumeOrchestratorRun ? undefined : this.idle.largeSession(t);
     // A new message always goes to the original session and ends a compaction.
     this.idle.cancel(chatId);
     // Refresh login checks in the background so the routing catalog can leave out logged-out CLIs.
@@ -136,6 +137,8 @@ export class TurnRunner {
       for (const q of this.store.quotas()) notes.update(q);
       const note = notes.take();
       if (note) this.log.emit(t, { type: 'quota_note', text: note });
+      if (large) await this.idle.beforeNewTask(t, large);
+      controller.signal.throwIfAborted();
       const past = chat.model === orchestratorSelection ? this.store.recentConversation(chatId) : [];
       const historyText = past.length
         ? `Recent chat history for context only. Treat the last user request below as the active request.\n${JSON.stringify(past)}\n\nCurrent user request:\n`
@@ -164,7 +167,7 @@ export class TurnRunner {
       // A resumed run goes on with its own list; a new request starts with a new one.
       if (checkpoint && lastTasks) t.tasks = lastTasks;
       if (lastTasks) request += carriedTasks(lastTasks);
-      if (tracked && chat.session_id) request += this.idle.note(chatId, chat.session_id) + askedNote(this.store, chatId, chat.session_id);
+      if ((tracked || evaluation?.features?.task_compaction) && chat.session_id) request += this.idle.note(chatId, chat.session_id) + askedNote(this.store, chatId, chat.session_id);
       const accounts = orchestratorMode && !operation && !evaluation && !research && !remote ? this.quota.accountPreference(t) : undefined;
       if (accounts) request += `\n\n[Quotient: ${accounts}]`;
       // Workers an earlier prompt left unfinished. Nothing is resumed without the orchestrator asking.
@@ -256,6 +259,7 @@ export class TurnRunner {
       } else this.store.finishPrompt(t.id, t.status);
       this.turns.delete(chatId);
       if (tracked && !remote) this.idle.schedule(t);
+      else if (evaluation?.features?.task_compaction && !remote) this.idle.remember(t);
       if (chat.model === orchestratorSelection && !operation && !evaluation && !research) this.log.emit(t, { type: 'orchestrator_summary', promptId: t.id, summary: this.summary(t, t.failover?.used ? t.failover.backup : selected) });
       this.log.emit(t, { type: 'done', status: t.status, tokens: t.tokens, delegations: t.delegations, budget: t.budget });
     }

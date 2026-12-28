@@ -47,11 +47,16 @@ export const isExecTool = (name: unknown): boolean => typeof name === 'string' &
 /** An exec result for the chat; undefined for a failure that is not a command's result, such as a refused approval. */
 function execOutput(text: string, error: boolean): ExecOutput | undefined {
   let r: Json = {};
-  try { r = JSON.parse(text) ?? {}; } catch { /* not the sandbox's JSON */ }
+  // Plain text starts with a line of the exit code and the other fields; a refusal is an error and has none.
+  const plain = error ? null : /^exit (-?\d+|null)(, timed out)?(, truncated)?(?=, |\n|$)/.exec(text);
+  if (plain) {
+    const end = text.indexOf('\n');
+    r = { stdout: end < 0 ? '' : text.slice(end + 1), stderr: '', exitCode: plain[1] === 'null' ? null : Number(plain[1]), timedOut: Boolean(plain[2]), truncated: Boolean(plain[3]) };
+  } else try { r = JSON.parse(text) ?? {}; } catch { /* not the sandbox's JSON */ }
   if (typeof r.stdout !== 'string' || typeof r.stderr !== 'string' || typeof r.timedOut !== 'boolean') {
     if (error || !text) return undefined;
     // A CLI may replace a large result with its own note, which quotes the start of the JSON.
-    return { output: text.includes('{"stdout":') ? 'The output was too large to show here. The model was told where to read it.' : boundOutput(text), failed: false };
+    return { output: text.includes('{"stdout":') || /^<persisted-output>[\s\S]*\bexit (?:\d+|null)\b/.test(text) ? 'The output was too large to show here. The model was told where to read it.' : boundOutput(text), failed: false };
   }
   const notes = [...(r.truncated ? ['[The sandbox cut this output off.]'] : []), ...(r.timedOut ? ['[Timed out]'] : [])];
   const output = [r.stdout, r.stderr].filter(Boolean).map(part => part.replace(/\n$/, '')).join('\n');
@@ -105,6 +110,8 @@ export function claudeEvents(e: Json, execCalls = new Set<unknown>()): ProviderE
 export function codexEvents(e: Json): ProviderEvent[] {
   if (e.type === 'thread.started') return [{ type: 'session', id: e.thread_id }];
   if (e.type === 'item.completed' && e.item?.type === 'agent_message') return [{ type: 'text', text: e.item.text }];
+  // Its stream has no event for a compaction, only this warning after one.
+  if (e.type === 'item.completed' && e.item?.type === 'error' && /multiple compactions/i.test(String(e.item.message))) return [{ type: 'compacted' }];
   if (e.type === 'item.started' && e.item?.type === 'mcp_tool_call') return [{ type: 'tool', name: e.item.tool, input: e.item.arguments, ...(typeof e.item.id === 'string' ? { call: e.item.id } : {}) }];
   if (e.type === 'item.completed' && e.item?.type === 'mcp_tool_call') return [toolResult(e.item.id, e.item.status === 'failed' || Boolean(e.item.error), e.item.error?.message ?? e.item.result?.content ?? e.item.result, isExecTool(e.item.tool))];
   if (e.type === 'turn.completed') {
@@ -143,20 +150,22 @@ export function compactSummary(e: Json): string | undefined {
 /** Older models without an effort level; the flag is left out for them. */
 const noEffort = /claude-3|haiku-4|sonnet-4(?!-6)|opus-4(?!-[6-9])/;
 export function claudeArgs(r: RunRequest): string[] {
-  const mcp = JSON.stringify({ mcpServers: { quotient: { timeout: cliToolMs, command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role, ...(r.toolNames ? { QUOTIENT_MCP_TOOLS: r.toolNames.join(',') } : {}) } } } });
+  const mcp = JSON.stringify({ mcpServers: { quotient: { timeout: cliToolMs, command: process.execPath, args: [fileURLToPath(new URL('./mcp.js', import.meta.url))], env: { QUOTIENT_MCP_URL: r.mcpUrl, QUOTIENT_MCP_TOKEN: r.mcpToken, QUOTIENT_MCP_ROLE: r.role, ...(r.toolNames ? { QUOTIENT_MCP_TOOLS: r.toolNames.join(',') } : {}), ...(r.plainExec ? { QUOTIENT_MCP_PLAIN_EXEC: '1' } : {}) } } } });
   if (!r.isolatedHome) throw new Error('Native file tools require an isolated CLI session');
   const files = 'Read,Write,Edit,Glob,Grep,NotebookEdit';
   const web = 'WebFetch,WebSearch';
-  const connection = Buffer.from(JSON.stringify({ url: new URL('/native-tools', r.mcpUrl).href, token: r.mcpToken })).toString('base64');
+  const connection = Buffer.from(JSON.stringify({ url: new URL('/native-tools', r.mcpUrl).href, token: r.mcpToken, ...(r.repeatReads ? { reads: true } : {}) })).toString('base64');
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const hook = (phase: string) => ({ matcher: 'Read|Write|Edit|Glob|Grep|NotebookEdit', hooks: [{ type: 'command', command: [process.execPath, fileURLToPath(new URL('./native-hook.js', import.meta.url)), connection, phase].map(quote).join(' '), timeout: cliToolMs / 1000 }] });
+  // Any compaction, Claude's own too, ends what is known about earlier reads.
+  const forget = { hooks: [{ ...hook('compact').hooks[0], timeout: 30 }] };
   // A compaction must change nothing: every tool is refused, while the model still sees the same ones.
   const refuse = { matcher: '', hooks: [{ type: 'command', command: "echo 'Tools are disabled while compacting' >&2; exit 2" }] };
-  const hooks = r.compact ? { PreToolUse: [refuse] } : { PreToolUse: [hook('before')], PostToolUse: [hook('after')], PostToolUseFailure: [hook('after')] };
+  const hooks = r.compact ? { PreToolUse: [refuse] } : { PreToolUse: [hook('before')], PostToolUse: [hook('after')], PostToolUseFailure: [hook('after')], ...(r.repeatReads ? { PreCompact: [forget], PostCompact: [forget] } : {}) };
   return ['-p', ...(r.images?.length ? ['--input-format', 'stream-json'] : []), '--output-format', 'stream-json', '--verbose', '--model', r.model,
     '--restricted', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
-    '--tools', `${files},${web}`, '--disallowedTools', 'Bash,PowerShell,Agent,Task,Skill',
-    '--strict-mcp-config', '--mcp-config', mcp, ...(r.compact ? [] : ['--allowedTools', `${files},${web},mcp__quotient__*`]),
+    '--tools', r.noTools ? '' : `${files},${web}`, '--disallowedTools', 'Bash,PowerShell,Agent,Task,Skill',
+    '--strict-mcp-config', ...(r.noTools ? [] : ['--mcp-config', mcp]), ...(r.compact || r.noTools ? [] : ['--allowedTools', `${files},${web},mcp__quotient__*`]),
     '--setting-sources', '', '--settings', JSON.stringify({ hooks, permissions: { deny: ['Read(//sessions/**)', 'Read(//home/**)', 'Read(//data/**)', 'Read(//github/**)', 'Read(**/.credentials.json)', 'Write(**/.credentials.json)', 'Edit(**/.credentials.json)'] } }),
     // /compact is a slash command.
     ...(r.compact ? [] : ['--disable-slash-commands']), '--no-chrome', '--system-prompt-snapshot', r.freshPrompt ? 'off' : 'on', '--append-system-prompt', r.instructions,
@@ -225,7 +234,7 @@ export class CliProvider implements Provider {
   }
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
     if (!this.sessions) { yield { type: 'error', message: 'Isolated CLI session runtime unavailable; no same-user fallback', unavailable: 'launch' }; return; }
-    const prompt = this.name === 'claude' ? (r.compact ? `/compact ${r.prompt}` : r.images?.length ? userMessage(r) : r.prompt) : `${r.instructions}\n\n${r.prompt}`;
+    const prompt = this.name === 'claude' ? (r.compact ? `/compact ${r.prompt}` : r.images?.length ? userMessage(r) : r.prompt) : r.instructionsHeld ? r.prompt : `${r.instructions}\n\n${r.prompt}`;
     let done = false;
     let boundary = false, summarised = false;
     let claudeResultFailed = false;

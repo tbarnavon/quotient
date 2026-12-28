@@ -54,6 +54,8 @@ export class Orchestrator {
   /** A refused login is tried again after this long: it may have been renewed outside Quotient. */
   loginRetryMs = 10 * 60_000;
   github = new GitHub();
+  /** False only when GitHub is certainly not signed in. Set by the server, which knows; absent means unknown. */
+  githubSignedIn?: () => Promise<boolean>;
   remote?: RemoteEnvironments;
   /** Set by close(); nothing new starts after it. */
   closing = false;
@@ -110,7 +112,7 @@ export class Orchestrator {
       this.quota, this.calls, this.remotes, handovers, this.idleCompaction, this);
     this.dispatcher = new ToolDispatcher({ config, store, providers, sandbox, host: this, log: this.log, approvals: this.approvals, budgets, runtimes: this.runtimes,
       models: this.models, quota: this.quota, workers: this.workers, images: this.images, remotes: this.remotes, cheatSheet: this.cheatSheet,
-      prompting: this.prompting, memory: this.memory }, this.contexts, allowed);
+      prompting: this.prompting, memory: this.memory, reads: this.calls.reads }, this.contexts, allowed);
   }
 
   // Turns
@@ -144,6 +146,7 @@ export class Orchestrator {
   hasContext(token: string): boolean { return this.dispatcher.hasContext(token); }
   providerToolNames(token: string, provider: string): string[] { return this.dispatcher.providerToolNames(token, provider); }
   cancelContext(token: string): void { this.dispatcher.cancelContext(token); }
+  plainExec(token: string): boolean { return this.dispatcher.plainExec(token); }
   approve(chatId: string, id: string, allowed: boolean): void { this.approvals.approve(chatId, id, allowed); }
 
   // Models, accounts and logins

@@ -1,3 +1,4 @@
+import type { TokenFeatures } from '../token-features.js';
 import type { Orchestrator } from '../orchestrator.js';
 import type { Task } from '../task-list.js';
 import type { Config, Model } from '../config.js';
@@ -10,7 +11,7 @@ import type { OrchestratorRun, RunWorker } from '../orchestrator-run.js';
 import type { SavedWorker } from './worker-records.js';
 import { imageLimits, type OrchestratorMode, type PromptImage, type Usage, type Event, type TaskType, type GenerationOperation, type Effort } from '../types.js';
 
-export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number; minTimeoutMs?: number };
+export type EvaluationTurn = { mode: 'standalone' | 'delegated' | 'orchestrated'; workerModel: string; maxTokens: number; minTimeoutMs?: number; features?: Partial<TokenFeatures> };
 export function evaluationInstructions(evaluation: Pick<EvaluationTurn, 'mode' | 'workerModel'>): string {
   if (evaluation.mode === 'standalone') return '\nComplete this evaluation task yourself. Delegation and budget increases are disabled.';
   if (evaluation.mode === 'delegated') return `\nDelegate the entire evaluation task exactly once to ${evaluation.workerModel}, wait for completion and return the result. Do not execute commands or use native file tools yourself. Budget increases are disabled.`;
@@ -44,9 +45,11 @@ export type Turn = { attached: TurnImages; steers: { text: string; attached: Tur
 /** How the orchestrator's last call ran, which an idle compaction repeats to meet the same cache. */
 export type LastCall = { session: string; sessionKey: string; modelId: string; instructions: string; fresh: boolean; tools: string[]; effort?: Effort | undefined; totals?: Usage | undefined };
 export type PendingApproval = { turn: Turn; finish: (allowed: boolean, reason?: string) => void };
-export type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; model: Model; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; settled?: Promise<void>; native?: string; nativeWrite?: boolean; failures: Map<string, number>; toolUse: ToolUse; /** A call that only writes a handoff summary: every tool is refused. */ summaryOnly?: boolean };
+/** `at` is when it was let through, Infinity until then. `failed` are the failures reported since it started. */
+export type OpenRead = { at: number; failed: Set<string> };
+export type Context = { id: string; uid: number; turn: Turn; provider: string; nativeFiles: boolean; model: Model; role: 'orchestrator' | 'worker'; signal: AbortSignal; interrupt?: AbortController; worker?: Worker; busy: boolean; settled?: Promise<void>; native?: string; nativeWrite?: boolean; /** Native reads that are open, by tool ID; they may overlap each other only. */ reads?: Map<string, OpenRead>; failures: Map<string, number>; toolUse: ToolUse; /** A call that only writes a handoff summary: every tool is refused. */ summaryOnly?: boolean; /** Tools left out of this call's session. */ withheld?: readonly string[] };
 /** What collaborators may use of the Orchestrator itself: its public surface, read live so that changes to it apply. */
-export type Host = Pick<Orchestrator, 'toolUrl' | 'github' | 'remote' | 'taskListRequired' | 'loginRetryMs' | 'workerWaitMs' | 'claudeWaitMs'
+export type Host = Pick<Orchestrator, 'toolUrl' | 'github' | 'githubSignedIn' | 'remote' | 'taskListRequired' | 'loginRetryMs' | 'workerWaitMs' | 'claudeWaitMs'
   | 'imageMs' | 'runPollMs' | 'runFindMs' | 'crashGraceMs' | 'closing' | 'turn' | 'createChat' | 'prepareChatWorkspace' | 'closeChatRuntime' | 'startResearch'>;
 /** Joins attachments, dropping the oldest images once a request would exceed the limits. */
 export function mergeImages(all: TurnImages[]): TurnImages {

@@ -10,7 +10,7 @@ import { configSchema } from '../src/config.js';
 import { GitHub, waitRunSchema } from '../src/github.js';
 import { postTool } from '../src/http.js';
 import { Orchestrator, remoteTools, workerTools, directTools, orchestratorTools } from '../src/orchestrator.js';
-import { boundedOutput, dropProgress, readPage, shapeOutput, stripControl, type Streams } from '../src/output.js';
+import { boundedOutput, dropProgress, plainResult, readPage, shapeOutput, stripControl, type Streams } from '../src/output.js';
 import { cargoTest, commandFilter, diffFiles, githubFilter, jest, jsonList, mergeRepeats, nodeTest, pytest, searchMatches, simpleCommand, vitest } from '../src/output-filters.js';
 import type { Sandbox } from '../src/spawner.js';
 import { Store } from '../src/store.js';
@@ -380,7 +380,7 @@ test('exec and GitHub results are shortened, read back only by their chat and me
     assert.ok(request.toolNames!.includes('read_output'));
     const result = await call('exec', { command: 'cat big' });
     id = result.output_id;
-    assert.ok(JSON.stringify(result).length < 17_000); assert.equal(result.exitCode, 0); assert.equal(result.truncated, false);
+    assert.ok(plainResult(result).length <= 16_000); assert.equal(result.exitCode, 0); assert.equal(result.truncated, false);
     const page = await call('read_output', { id, pattern: 'row 2500' });
     assert.equal(page.lines, '2501\trow 2500');
     // What was fetched is never filtered again.

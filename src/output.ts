@@ -3,7 +3,7 @@
  * whenever anything was left out, so nothing is lost and read_output can bring it back.
  */
 
-/** Characters of the whole JSON result. A CLI moves a result of 50,000 to a file the model may not read. */
+/** Characters of the whole result as it is sent. A CLI moves a result of 50,000 to a file the model may not read. */
 export const successLimit = 16_000, failureLimit = 40_000, hardLimit = 48_000;
 /** One captured stream: the start and the end of what a command printed, in bounded memory. */
 export const captureBytes = 4 * 1024 * 1024;
@@ -87,21 +87,21 @@ export function capLines(text: string, max = 4000): string {
 /** What a string costs inside JSON. */
 export const escaped = (text: string): number => JSON.stringify(text).length - 2;
 /** The longest start, or end, of a text that costs at most `budget`. */
-export function longest(text: string, budget: number, end = false): string {
+export function longest(text: string, budget: number, end = false, cost = escaped): string {
   let min = 0, max = Math.min(text.length, Math.max(0, budget));
   while (min < max) {
     const middle = Math.ceil((min + max) / 2);
-    if (escaped(end ? text.slice(text.length - middle) : text.slice(0, middle)) <= budget) min = middle; else max = middle - 1;
+    if (cost(end ? text.slice(text.length - middle) : text.slice(0, middle)) <= budget) min = middle; else max = middle - 1;
   }
   const part = end ? text.slice(text.length - min) : text.slice(0, min);
   return end ? part.replace(low, '') : part.replace(high, '');
 }
-/** The start and end of a text within `budget` escaped characters, with the size of the gap between them. */
-export function fit(text: string, budget: number, headShare = 0.5): string {
-  if (escaped(text) <= budget) return text;
+/** The start and end of a text within `budget`, with the size of the gap between them. */
+export function fit(text: string, budget: number, headShare = 0.5, cost = escaped): string {
+  if (cost(text) <= budget) return text;
   const room = Math.max(0, budget - 100);
-  let head = longest(text, Math.floor(room * headShare));
-  let tail = longest(text.slice(head.length), room - escaped(head), true);
+  let head = longest(text, Math.floor(room * headShare), false, cost);
+  let tail = longest(text.slice(head.length), room - cost(head), true, cost);
   // Whole lines read better, when that does not cost much of a part.
   const last = head.lastIndexOf('\n'), first = tail.indexOf('\n');
   if (last > head.length / 2) head = head.slice(0, last);
@@ -115,32 +115,50 @@ export type Streams = { stdout: string; stderr: string };
 export type OutputFilter = (output: Streams, exitCode: number | null) => Partial<Streams> | undefined;
 type Output = Streams & { exitCode: number | null; timedOut: boolean; truncated?: boolean };
 
+export const isCommandResult = (value: unknown): value is Streams & { exitCode: number | null } => typeof value === 'object' && value !== null
+  && typeof (value as Streams).stdout === 'string' && typeof (value as Streams).stderr === 'string' && 'exitCode' in value;
+/**
+ * A command's result as plain text, which spares the escaping of JSON. The first line holds the exit code and every
+ * other field, unknown ones included, so that nothing a command prints can be taken for them.
+ */
+export function plainResult<T extends Streams & { exitCode: number | null }>(result: T): string {
+  const { stdout, stderr, exitCode, timedOut, truncated, ...fields } = result as Streams & Record<string, unknown>;
+  const head = [`exit ${exitCode}`, ...(timedOut ? ['timed out'] : []), ...(truncated ? ['truncated'] : []),
+    ...Object.entries(fields).filter(([, value]) => value !== undefined).map(([name, value]) =>
+      `${name}: ${typeof value === 'string' && /^[\w.-]+$/.test(value) ? value : JSON.stringify(value)}`)].join(', ');
+  const text = stdout ? `${head}\n${stdout}` : head;
+  return stderr ? `${text}${text.endsWith('\n') ? '' : '\n'}[stderr]\n${stderr}` : text;
+}
+
 /**
  * The result as the model sees it. The exit code and every other field stay; `keep` stores the original and returns
  * its id. A result that would not be smaller than the raw one is returned as it was.
  */
-export function shapeOutput<T extends Output>(raw: T, keep: (original: string) => string, filter?: OutputFilter): T & { output_id?: string; shortened?: string } {
+export function shapeOutput<T extends Output>(raw: T, keep: (original: string) => string, filter?: OutputFilter, plain = false): T & { output_id?: string; shortened?: string } {
   const failed = raw.exitCode !== 0 || raw.timedOut, limit = failed ? failureLimit : successLimit;
-  const rawSize = JSON.stringify(raw).length;
+  // Limits count what is really sent: plain text, or JSON with its escapes.
+  const sizeOf = (result: Output): number => (plain ? plainResult(result) : JSON.stringify(result)).length;
+  const cost = plain ? (text: string) => text.length : escaped;
+  const rawSize = sizeOf(raw);
   const clean = { stdout: stripControl(raw.stdout), stderr: stripControl(raw.stderr) };
   // A cut or interrupted output is not complete enough to be parsed.
   const filtered = !raw.timedOut && !raw.truncated ? safely(filter, clean, raw.exitCode) : undefined;
   let stdout = filtered?.stdout ?? dropProgress(clean.stdout), stderr = filtered?.stderr ?? dropProgress(clean.stderr);
   // The id and the note below, and the fields a caller adds, need room too.
-  const room = limit - JSON.stringify({ ...raw, stdout: '', stderr: '' }).length - 600;
-  if (escaped(stdout) + escaped(stderr) > room) {
+  const room = limit - sizeOf({ ...raw, stdout: '', stderr: '' }) - 600;
+  if (cost(stdout) + cost(stderr) > room) {
     stdout = capLines(stdout); stderr = capLines(stderr);
     const half = Math.floor(room / 2), share = failed ? 0.25 : 0.5;
-    const out = Math.min(escaped(stdout), Math.max(half, room - escaped(stderr)));
-    stderr = fit(stderr, room - out, share);
-    stdout = fit(stdout, out, share);
+    const out = Math.min(cost(stdout), Math.max(half, room - cost(stderr)));
+    stderr = fit(stderr, room - out, share, cost);
+    stdout = fit(stdout, out, share, cost);
   }
   if (stdout === raw.stdout && stderr === raw.stderr && rawSize <= hardLimit) return raw;
   const total = raw.stdout.length + raw.stderr.length, lines = (text: string) => text ? text.split('\n').length : 0;
   const hidden = Math.max(0, total - stdout.length - stderr.length), hiddenLines = Math.max(0, lines(raw.stdout) + lines(raw.stderr) - lines(stdout) - lines(stderr));
   const note = `Shortened: about ${hidden} of ${total} characters (${hiddenLines} lines) left out. read_output with this output_id pages or searches the original.`;
   const shaped = { ...raw, stdout, stderr, output_id: '00000000-0000-0000-0000-000000000000', shortened: note };
-  if (JSON.stringify(shaped).length >= rawSize && rawSize <= limit) return raw;
+  if (sizeOf(shaped) >= rawSize && rawSize <= limit) return raw;
   shaped.output_id = keep(originalText(raw));
   return shaped;
 }
