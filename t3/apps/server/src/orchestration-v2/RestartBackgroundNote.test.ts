@@ -107,6 +107,36 @@ it("lists each native child once across unfinished restarts, including pre-upgra
   assert.deepEqual(work, [...runs[0]!.restartCancelledBackgroundWork!, shell]);
 });
 
+// resume_worker takes the worker id; the bridge and the ACP adapter add to it to name cards and rows.
+it("names a cut-off Quotient worker by the id resume_worker takes", () => {
+  const workerId = "3f2a9c1e-5b7d-4e21-9a30-1c6f8d2b4a57";
+  const driver = ProviderDriverKind.make("quotient");
+  for (const nativeId of [
+    `${workerId}:moment:1`,
+    workerId,
+    `${workerId}:resumed-1`,
+    `${workerId}:2`,
+    `${workerId}:resumed-2:3:moment:4`,
+  ]) {
+    const item = {
+      type: "subagent",
+      origin: "provider_native",
+      driver,
+      id: TurnItemId.make(`item:${nativeId}`),
+      title: "Fix the bug",
+      nativeItemRef: { driver, nativeId, strength: "strong" },
+    } as OrchestrationV2TurnItem;
+    // Recovery passes a provider thread's native id when the row sits on another thread.
+    for (const resumeId of [undefined, "acp-session"]) {
+      assert.equal(
+        cancelledTurnItemWork(item, resumeId)?.label,
+        `Fix the bug (id ${workerId})`,
+        nativeId,
+      );
+    }
+  }
+});
+
 it("counts a prompted mid-turn or chained continuation as delivering the note", () => {
   const cut = run(1, claudeThread, { status: "cancelled", restartCancelledBackgroundWork: lost });
   const cutTurn = { ...turnFor(cut), status: "cancelled" as const };

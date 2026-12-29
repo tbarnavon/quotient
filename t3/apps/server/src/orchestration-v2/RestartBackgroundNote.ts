@@ -48,8 +48,13 @@ export function cancelledTurnItemWork(
 ): Work | undefined {
   switch (item.type) {
     case "subagent": {
+      // Quotient adds `:…` to a worker's id to name its cards and rows; resume_worker takes the id alone.
       const nativeId =
-        item.origin === "provider_native" ? (resumeId ?? item.nativeItemRef?.nativeId) : undefined;
+        item.origin !== "provider_native"
+          ? undefined
+          : item.nativeItemRef?.driver === "quotient"
+            ? item.nativeItemRef.nativeId?.split(":")[0]
+            : (resumeId ?? item.nativeItemRef?.nativeId);
       return {
         kind: "subagent",
         label: labelWithId(
