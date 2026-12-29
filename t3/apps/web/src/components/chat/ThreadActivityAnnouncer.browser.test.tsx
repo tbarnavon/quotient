@@ -87,7 +87,7 @@ describe("ThreadActivityAnnouncer", () => {
       ["Working", "Quotient: Checking the repo"],
       ["Needs approval", "Quotient: Checking the repo"],
       ["Needs approval", "Quotient: Checking the repo"],
-      ["Needs approval", "Running rg"],
+      ["Needs approval", "Running · Search files"],
     ]);
   });
 });
