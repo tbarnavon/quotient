@@ -25,9 +25,11 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
-import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
+import { commandDisplayText } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
+  commandStatusLabel,
+  genericCommandStatusLabel,
   workEntryCommandDescription,
   contextCompactionLabel,
   isCommandCompletion,
@@ -3284,27 +3286,10 @@ function liveToolActivitySummary(
   if (description) return compactWorkEntryText(description);
   const command = activity.workEntry.command?.trim();
   if (command) {
-    const program = commandProgramName(command, windowsHost);
-    if (program === null || program === undefined) {
-      return status === "inProgress"
-        ? resolve(msg("Running command"))
-        : status === "failed"
-          ? resolve(msg("Failed command"))
-          : status === "declined"
-            ? resolve(msg("Declined command"))
-            : status === "stopped"
-              ? resolve(msg("Stopped command"))
-              : resolve(msg("Ran command"));
-    }
-    return status === "inProgress"
-      ? resolve(msg`Running ${{ program }}`)
-      : status === "failed"
-        ? resolve(msg`Failed ${{ program }}`)
-        : status === "declined"
-          ? resolve(msg`Declined ${{ program }}`)
-          : status === "stopped"
-            ? resolve(msg`Stopped ${{ program }}`)
-            : resolve(msg`Ran ${{ program }}`);
+    return (
+      commandStatusLabel(command, status, resolve, windowsHost) ??
+      genericCommandStatusLabel(status, resolve)
+    );
   }
   return (
     commandlessCommandLabel(activity.workEntry, status, resolve) ??

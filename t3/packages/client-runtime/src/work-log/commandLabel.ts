@@ -540,7 +540,7 @@ function quotedExpansionEnd(
   return text.length;
 }
 
-function tokenizeShellCommand(command: string, syntax?: ShellSyntax): string[] | null {
+export function tokenizeShellCommand(command: string, syntax?: ShellSyntax): string[] | null {
   const { redirections, tokenEnds } = syntax ?? {};
   const input = command.trim();
   const tokens: string[] = [];
@@ -902,7 +902,7 @@ function commandAfterHeredocs(
   return cursor === null ? null : command.slice(cursor).trim() || null;
 }
 
-function splitFirstShellCommand(command: string): ShellCommandSplit {
+export function splitFirstShellCommand(command: string): ShellCommandSplit {
   let quote: ShellQuote | null = null;
   let powerShellHereStringQuote: '"' | "'" | null = null;
   let escaping = false;

@@ -59,7 +59,11 @@ describe("turnDetail", () => {
     entries: ReadonlyArray<TimelineEntry>;
     activity: string | null;
   }>([
-    { name: "a running command", entries: [prompt, command("git")], activity: "Running git" },
+    {
+      name: "a running command",
+      entries: [prompt, command("git")],
+      activity: "Running · Check git status",
+    },
     {
       name: "a file change, with the verb its icon stands for",
       entries: [prompt, work("edit", { itemType: "file_change", changedFiles: ["search.ts"] })],

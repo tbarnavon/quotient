@@ -4997,44 +4997,64 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
+          // A command keeps its own item type, which carries its description to the row:
+          // the state's title is only the generic "Ran command".
+          const command = mcpIdentity === undefined ? merged.command : undefined;
+          const rawOutput = merged.data.rawOutput ?? merged.data.content;
+          const commandOutput =
+            textFromUnknown(merged.data.rawOutput) || textFromUnknown(merged.data.content);
+          const exitCode = acpProjectedCommandExitCode(status, rawOutput);
+          const base = {
+            id: providerTurnItemId(key),
+            threadId: subagent.childThreadId,
+            runId: null,
+            nodeId: subagent.childRootNodeId,
+            providerThreadId: subagent.task.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: { driver, nativeId: key, strength: "strong" },
+            parentItemId: null,
+            ordinal,
+            status,
+            title: merged.title ?? merged.kind ?? "Tool",
+            startedAt,
+            completedAt: completedAtForStatus(status, now),
+            updatedAt: now,
+          } as const;
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver,
-            turnItem: {
-              id: providerTurnItemId(key),
-              threadId: subagent.childThreadId,
-              runId: null,
-              nodeId: subagent.childRootNodeId,
-              providerThreadId: subagent.task.providerThreadId,
-              providerTurnId: null,
-              nativeItemRef: { driver, nativeId: key, strength: "strong" },
-              parentItemId: null,
-              ordinal,
-              status,
-              title: merged.title ?? merged.kind ?? "Tool",
-              startedAt,
-              completedAt: completedAtForStatus(status, now),
-              updatedAt: now,
-              type: "dynamic_tool",
-              ...(mcpIdentity === undefined
-                ? {}
-                : mcpToolPresentation({
-                    serverName: mcpIdentity.server,
-                    toolName: mcpIdentity.tool,
-                    source: unknownRecord(
-                      (
-                        unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
-                        unknownRecord(merged.data.rawOutput)
-                      )?._meta,
-                    )?.source,
-                  })),
-              toolName:
-                mcpIdentity === undefined
-                  ? (merged.title ?? merged.kind ?? "Tool")
-                  : `${mcpIdentity.server}.${mcpIdentity.tool}`,
-              input: merged.data.rawInput ?? null,
-              output: merged.data.rawOutput ?? merged.data.content ?? null,
-            },
+            turnItem:
+              merged.kind === "execute" && command !== undefined
+                ? {
+                    ...base,
+                    type: "command_execution",
+                    input: command,
+                    ...commandDescription(merged.data.rawInput),
+                    ...(commandOutput === undefined ? {} : { output: commandOutput }),
+                    ...(exitCode === undefined ? {} : { exitCode }),
+                  }
+                : {
+                    ...base,
+                    type: "dynamic_tool",
+                    ...(mcpIdentity === undefined
+                      ? {}
+                      : mcpToolPresentation({
+                          serverName: mcpIdentity.server,
+                          toolName: mcpIdentity.tool,
+                          source: unknownRecord(
+                            (
+                              unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
+                              unknownRecord(merged.data.rawOutput)
+                            )?._meta,
+                          )?.source,
+                        })),
+                    toolName:
+                      mcpIdentity === undefined
+                        ? (merged.title ?? merged.kind ?? "Tool")
+                        : `${mcpIdentity.server}.${mcpIdentity.tool}`,
+                    input: merged.data.rawInput ?? null,
+                    output: merged.data.rawOutput ?? merged.data.content ?? null,
+                  },
           });
         });
 

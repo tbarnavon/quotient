@@ -2046,7 +2046,7 @@ describe("AcpAdapter", () => {
         items.some(
           (i) =>
             i.threadId === task?.childThreadId &&
-            i.type === "dynamic_tool" &&
+            i.type === "command_execution" &&
             i.status === "completed" &&
             i.output === "probe-workspace",
         ),

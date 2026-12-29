@@ -1277,6 +1277,58 @@ it.effect("projects live worker updates and reloadable milestones into one child
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );
 
+it.effect("keeps a command's description on orchestrator and worker rows", () =>
+  Effect.gen(function* () {
+    const driver = fixtureDriver(
+      Effect.fnUntraced(function* (_, __, controller) {
+        // What the core sends for its exec tool.
+        const exec = (toolCallId: string, description: string) =>
+          ({
+            sessionUpdate: "tool_call",
+            toolCallId,
+            title: description,
+            kind: "execute",
+            status: "completed",
+            rawInput: { command: "git status", description },
+          }) as const;
+        yield* controller.emitSessionUpdate(exec("own", "Look around"));
+        yield* controller.emitSessionUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "worker",
+          title: "Check tests",
+          kind: "other",
+          status: "in_progress",
+          _meta: {
+            "quotient/worker": {
+              title: "Check tests",
+              model: "fixture-model",
+              progress: "Checking",
+              status: "running",
+              prompt: "Run tests",
+            },
+          },
+        });
+        yield* controller.emitSessionUpdate(exec("child", "Run the checks"), "worker");
+        return { stopReason: "end_turn" as const };
+      }),
+    );
+    const { adapter } = yield* driver.basicTurn({ cwd: process.cwd(), model: driver.defaultModel });
+    const harness = yield* AdapterHarness.open(adapter, { model: driver.defaultModel });
+    const thread = yield* harness.ensureThread();
+    yield* thread.turn("Delegate");
+    const items = harness.eventsOf("turn_item.updated").map((event) => event.turnItem);
+    const latest = [...new Map(items.map((item) => [item.id, item])).values()];
+    expect(
+      latest.flatMap((item) =>
+        item.type === "command_execution" ? [[item.input, item.description]] : [],
+      ),
+    ).toEqual([
+      ["git status", "Look around"],
+      ["git status", "Run the checks"],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
 it("offers the core only the history excerpt of a prompt's inline context", () => {
   const excerpt = "Context handoff (full_thread_summary):\nearlier";
   const scheduled =

@@ -28,6 +28,8 @@ import {
   fileChangeOperation,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
+import { commandProgramName } from "./commandLabel.ts";
+import { summarizeShellCommand } from "./commandSummary.ts";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
 
 import {
@@ -272,12 +274,84 @@ export function liveActivityToolStatus(status: string | undefined, presentTense:
   return "completed";
 }
 
+/**
+ * The command of a row stored as a plain tool call. Subagent commands were once
+ * kept that way, under the placeholder title that replaced their description.
+ */
+function genericCommandToolInput(item: WorkLogPresentationEntry["structuredPayload"]) {
+  if (item?.type !== "dynamic_tool" || !GENERIC_COMMAND_TITLES.has(item.toolName ?? "")) {
+    return undefined;
+  }
+  const input = item.input;
+  if (typeof input !== "object" || input === null) return undefined;
+  const { command, description } = input as { command?: unknown; description?: unknown };
+  return typeof command === "string" && command.trim()
+    ? { command, description: typeof description === "string" ? description : undefined }
+    : undefined;
+}
+
+/** "Committed changes" or "Ran make" for a command, or null when it names no program. */
+export function commandStatusLabel(
+  command: string,
+  status: ReturnType<typeof liveActivityToolStatus>,
+  resolve: M = mSource,
+  windowsHost = false,
+): string | null {
+  const known = summarizeShellCommand(command);
+  if (known) {
+    if (!["inProgress", "failed", "declined", "stopped"].includes(status)) {
+      return resolve(known.done);
+    }
+    const label = resolve(known.action);
+    return resolve(
+      status === "inProgress"
+        ? msg`Running · ${{ label }}`
+        : status === "failed"
+          ? msg`Failed · ${{ label }}`
+          : status === "declined"
+            ? msg`Declined · ${{ label }}`
+            : msg`Stopped · ${{ label }}`,
+    );
+  }
+  const program = commandProgramName(command, windowsHost);
+  if (program === null || program === undefined) return null;
+  return resolve(
+    status === "inProgress"
+      ? msg`Running ${{ program }}`
+      : status === "failed"
+        ? msg`Failed ${{ program }}`
+        : status === "declined"
+          ? msg`Declined ${{ program }}`
+          : status === "stopped"
+            ? msg`Stopped ${{ program }}`
+            : msg`Ran ${{ program }}`,
+  );
+}
+
+/**
+ * The description of a command's row. A command stored as a plain tool call has
+ * no row of its own kind to fall back on, so it gets its label here too.
+ */
 export function workEntryCommandDescription(entry: WorkLogPresentationEntry, resolve: M) {
   const item = entry.structuredPayload;
-  if (item?.type !== "command_execution") return undefined;
-  const label = item.description?.trim();
-  if (!label) return undefined;
+  const stored = genericCommandToolInput(item);
+  const label = (
+    item?.type === "command_execution" ? item.description : stored?.description
+  )?.trim();
   const status = entry.toolLifecycleStatus;
+  if (!label) {
+    if (!stored) return undefined;
+    const shown = liveActivityToolStatus(
+      workEntryDisplayIndicatesToolFailure(entry) && status !== "declined" && status !== "stopped"
+        ? "failed"
+        : status,
+      false,
+    );
+    return (
+      commandStatusLabel(stored.command, shown, resolve) ??
+      genericCommandStatusLabel(shown, resolve)
+    );
+  }
   if (status === "declined") return resolve(msg`Declined · ${{ label }}`);
   if (status === "stopped") return resolve(msg`Stopped · ${{ label }}`);
   if (status === "inProgress") return resolve(msg`Running · ${{ label }}`);
