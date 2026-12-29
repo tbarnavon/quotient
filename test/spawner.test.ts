@@ -238,6 +238,14 @@ test('a timeout stops only that command: the sandbox stays, and stays busy until
   assert.notEqual(mark(s.calls.findLast(args => args.at(-1) === 'next')!), mark(command));
 });
 
+test('past the limit, 124 is a timeout like 137', async t => {
+  const dir = await root(t), id = randomUUID();
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => args[0] === 'image' ? noImage : args.includes('timeout') ? { ...await pastLimit(), exitCode: 124 } : ok);
+  await spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir });
+  const result = await spawner.action({ action: 'exec', id, command: 'sleep 30', timeout_ms: 100 }) as CommandResult;
+  assert.deepEqual([result.timedOut, result.exitCode, result.sandbox_replaced], [true, 124, undefined]);
+});
+
 test('a command that exits 124 or 137 by itself before the limit is not a timeout', async t => {
   let code = 0;
   const s = await execSandbox(t, args => args.at(-1) === 'own' ? { ...ok, exitCode: code } : ok);
@@ -333,9 +341,11 @@ test('a real timeout ends only its own processes, and a real exit 124 or 137 bef
   // Its output stays open in a process group of its own, which `timeout` does not reach.
   const slow = await exec('echo before; setsid sleep 30 & echo $! >session; sleep 30', 1000);
   pids.push(pid('earlier'), pid('session'));
-  assert.deepEqual([slow.timedOut, slow.exitCode, slow.stdout, slow.sandbox_replaced], [true, 137, 'before\n', undefined]);
+  assert.deepEqual([slow.timedOut, slow.stdout, slow.sandbox_replaced], [true, 'before\n', undefined]);
+  // GNU or Rust `timeout`.
+  assert.ok(slow.exitCode === 137 || slow.exitCode === 124, String(slow.exitCode));
   assert.equal(running(pid('session')), false); assert.equal(running(pid('earlier')), true);
-  for (const [command, code] of [['timeout 0.1 sleep 5', 124], ['timeout --signal=KILL 0.1 sleep 5', 137], ['kill -9 $$', 137]] as const) {
+  for (const [command, code] of [['timeout 0.1 sleep 5', 124], ['exit 137', 137], ['kill -9 $$', 137]] as const) {
     const result = await exec(command);
     assert.deepEqual([result.timedOut, result.exitCode, result.sandbox_replaced], [false, code, undefined], command);
   }

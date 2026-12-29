@@ -441,7 +441,8 @@ export class DockerSpawner {
       const ran = performance.now() - began;
       const blocked = container.network ? await this.gateway!.takeBlocked(r.id).catch(() => []) : [];
       // Only our own limit is a timeout: a command may exit 124 or 137 by itself, from an inner `timeout` or a kill.
-      const timedOut = result.timedOut || (result.exitCode === 137 && ran >= r.timeout_ms);
+      // Past the limit, GNU `timeout` ends with 137 after its KILL, and the Rust one of newer Ubuntu releases with 124.
+      const timedOut = result.timedOut || ((result.exitCode === 137 || result.exitCode === 124) && ran >= r.timeout_ms);
       // After the CLI's own timeout or an abort, nothing is known about what still runs.
       let replace = result.timedOut || Boolean(signal?.aborted);
       if (!replace && timedOut) replace = !await this.killExec(name, mark, ran);
