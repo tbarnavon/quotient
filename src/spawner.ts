@@ -42,8 +42,11 @@ export async function protectWorkspace(path: string, config: Config, stateDirect
     if ((!rel.startsWith('..') && !isAbsolute(rel)) || (!inverse.startsWith('..') && !isAbsolute(inverse))) throw new HttpError(403, 'Workspace overlaps protected state, knowledge or credentials');
   }
 }
-/** `blocked_domains` are hosts the gateway refused the sandbox since its last command. */
-export type CommandResult = { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; truncated: boolean; blocked_domains?: string[] };
+/**
+ * `blocked_domains` are hosts the gateway refused the sandbox since its last command. `sandbox_replaced` says that the
+ * sandbox was removed with this command; the next one needs a new sandbox.
+ */
+export type CommandResult = { stdout: string; stderr: string; exitCode: number | null; timedOut: boolean; truncated: boolean; blocked_domains?: string[]; sandbox_replaced?: boolean };
 export type DockerRunner = (args: string[], timeout: number, signal?: AbortSignal) => Promise<CommandResult>;
 export const dockerRun: DockerRunner = async (args, timeout, signal) => {
   signal?.throwIfAborted();
@@ -140,6 +143,59 @@ export function containerArgs(config: Config, id: string, path: string, uid: num
     ...Object.entries({ ...env, ...gitTrust(path) }).flatMap(([name, value]) => ['--env', `${name}=${value}`]), image,
     ...(gateway ? ['sh', '-c', `while :; do node --v8-pool-size=1 ${gatewayMount}/forward.mjs; sleep 1; done`] : ['sleep', 'infinity'])];
 }
+/**
+ * Every command carries its own mark in QUOTIENT_EXEC, and this adds a second one which `env -i` does not drop: an open
+ * file without a name. Its children inherit both, in whatever process group.
+ */
+export const markExec = `{ f=/tmp/.quotient-exec-$QUOTIENT_EXEC; : >"$f" && exec 199<"$f"; rm -f "$f"; } 2>/dev/null`;
+/**
+ * Kills what a timed-out command left behind: every process with one of its two marks, and the children of those.
+ * Processes of earlier commands carry other marks. Arguments: the mark, and for how many seconds the command may have
+ * run. Exits 0 only after two looks in a row that found nothing and no process which may be the command's but keeps its
+ * environment to itself. Mostly builtins, as the command may have used up the process limit.
+ */
+export const killExecScript = `mark="QUOTIENT_EXEC=$1" file="/tmp/.quotient-exec-$1"
+# Fills fields with what follows the name in stat: state, parent, ... and the start time at 19.
+look() {
+  local stat=
+  IFS= read -r -d '' stat 2>/dev/null <"$1/stat"
+  [[ $stat ]] || return 1
+  stat=\${stat##*') '}; set -f; fields=($stat); set +f
+}
+mine() {
+  local key uid rest
+  while read -r key uid rest; do [[ $key == Uid: ]] && { ((uid == UID)); return; }; done 2>/dev/null <"$1/status"
+  return 1
+}
+look /proc/$$ || exit 1
+since=$((fields[19] - ($2 + 1) * 100)) clean=0
+for ((pass = 0; pass < 100 && clean < 2; pass++)); do
+  unset parent ours; declare -A parent=() ours=()
+  unknown=
+  for dir in /proc/[0-9]*; do
+    pid=\${dir#/proc/}
+    ((pid == 1 || pid == $$)) && continue
+    look "$dir" || continue
+    [[ \${fields[0]} == [ZX] ]] && continue
+    parent[$pid]=\${fields[1]}
+    if [[ -e $dir/fd/199 && $(readlink "$dir/fd/199") == "$file"* ]]; then ours[$pid]=1; continue; fi
+    { while IFS= read -r -d '' entry; do [[ $entry == "$mark" ]] && { ours[$pid]=1; break; }; done; :; } 2>/dev/null <"$dir/environ" && continue
+    # Another user's process is not the command's, and neither is one that was there before it.
+    ((fields[19] >= since)) && mine "$dir" && unknown=1
+  done
+  grown=1
+  while ((grown)); do
+    grown=0
+    for pid in "\${!parent[@]}"; do
+      [[ ! \${ours[$pid]} && \${ours[\${parent[$pid]}]} ]] && ours[$pid]=1 grown=1
+    done
+  done
+  if ((\${#ours[@]})); then kill -KILL "\${!ours[@]}" 2>/dev/null; clean=0
+  elif [[ $unknown ]]; then clean=0
+  else ((++clean)); fi
+  ((clean < 2)) && sleep 0.02
+done
+((clean >= 2))`;
 /** A Debian package name. apt reads a trailing "-" as "remove this package", so it is refused. */
 export const packageList = z.array(z.string().regex(/^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+.]$/, 'Use exact Debian package names')).min(1).max(50);
 const installScript = `log=/var/tmp/quotient-install.log
@@ -211,6 +267,21 @@ export class DockerSpawner {
     const network = this.containers.get(id)?.network;
     this.containers.delete(id);
     if (network) await this.syncGateway();
+  }
+  /** True when nothing of a timed-out command is left in the sandbox. */
+  private async killExec(name: string, mark: string, ranMs: number): Promise<boolean> {
+    try {
+      // The command may have put its own tools into PATH.
+      const result = await this.run(['exec', '--env', 'PATH=/usr/bin:/bin', name, '/usr/bin/timeout', '--signal=KILL', '5s', '/bin/bash', '-c', killExecScript, 'quotient-cleanup', mark, String(Math.ceil(ranMs / 1000))], 8000);
+      if (result.exitCode === 0 && !result.timedOut) return true;
+      console.error(`Could not stop a timed-out command: ${result.timedOut ? 'Docker did not answer in time' : result.stderr || `exit ${result.exitCode}`}`);
+    } catch (error) { console.error(`Could not stop a timed-out command: ${String(error)}`); }
+    return false;
+  }
+  /** A command can kill the main process, and the container with it. */
+  private async stopped(name: string): Promise<boolean> {
+    const result = await this.run(['exec', name, 'true'], 8000);
+    return /^Error response from daemon: .*(is not running|No such container)/m.test(result.stderr);
   }
   private async image(name: string): Promise<{ id: string; labels: Record<string, string> } | undefined> {
     const result = await this.run(['image', 'inspect', '--format', '{"id":{{json .Id}},"labels":{{json .Config.Labels}}}', name], 10000);
@@ -365,15 +436,23 @@ export class DockerSpawner {
       if (container.network) await this.syncGateway();
       // The forwarder starts with the container; a first command must not get there before it listens.
       const setup = container.network ? `mkdir -p "$HOME" "$TMPDIR" && { for i in {1..30}; do (: <>/dev/tcp/127.0.0.1/${proxyPort}) 2>/dev/null && break; sleep 0.1; done; }` : 'mkdir -p "$HOME"';
-      const result = await this.run(['exec', '--workdir', container.path, containerName(this.installation, r.id), 'timeout', '--signal=KILL', `${r.timeout_ms / 1000}s`, 'bash', '-c', `${setup} && umask 0002 && exec bash -c "$1"`, 'quotient-exec', r.command], r.timeout_ms + 5000, signal);
+      const name = containerName(this.installation, r.id), mark = randomUUID(), began = performance.now();
+      const result = await this.run(['exec', '--workdir', container.path, '--env', `QUOTIENT_EXEC=${mark}`, name, 'timeout', '--signal=KILL', `${r.timeout_ms / 1000}s`, 'bash', '-c', `${markExec}; ${setup} && umask 0002 && exec bash -c "$1"`, 'quotient-exec', r.command], r.timeout_ms + 5000, signal);
+      const ran = performance.now() - began;
       const blocked = container.network ? await this.gateway!.takeBlocked(r.id).catch(() => []) : [];
-      const timedOut = result.timedOut || result.exitCode === 124 || result.exitCode === 137;
-      if (timedOut || signal?.aborted) {
+      // Only our own limit is a timeout: a command may exit 124 or 137 by itself, from an inner `timeout` or a kill.
+      const timedOut = result.timedOut || (result.exitCode === 137 && ran >= r.timeout_ms);
+      // After the CLI's own timeout or an abort, nothing is known about what still runs.
+      let replace = result.timedOut || Boolean(signal?.aborted);
+      if (!replace && timedOut) replace = !await this.killExec(name, mark, ran);
+      else if (!replace && result.exitCode === 137) replace = await this.stopped(name);
+      replace ||= Boolean(signal?.aborted);
+      if (replace) {
         container.ready = false;
         // Keep the command's result. The sandbox stays refused until a later create or stop removes it.
         await this.remove(r.id).catch(error => console.error(String(error)));
       }
-      return { ...result, timedOut, ...(blocked.length ? { blocked_domains: [...new Set(blocked)].slice(0, 50) } : {}) };
+      return { ...result, timedOut, ...(replace ? { sandbox_replaced: true } : {}), ...(blocked.length ? { blocked_domains: [...new Set(blocked)].slice(0, 50) } : {}) };
     } finally { this.busy.delete(r.id); }
   }
   async recover(): Promise<void> {

@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { configSchema } from '../src/config.js';
-import { containerArgs, gatewaySource, DockerSpawner, SpawnerClient, spawnerServer, installationId, workspace, protectWorkspace, type CommandResult } from '../src/spawner.js';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { containerArgs, gatewaySource, DockerSpawner, SpawnerClient, spawnerServer, installationId, workspace, protectWorkspace, markExec, killExecScript, type CommandResult, type DockerRunner } from '../src/spawner.js';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LinuxSessions, sessionEnv, syncClaudeLogin } from '../src/sessions.js';
 import { Store } from '../src/store.js';
@@ -207,6 +207,152 @@ test('Docker timeout removes the container rather than leaving background execut
   await assert.rejects(spawner.action({ action: 'stop', id }), /Unknown sandbox/);
 });
 
+/** A spawner with one sandbox, whose `docker exec` calls `respond` answers. */
+async function execSandbox(t: any, respond: (args: string[]) => CommandResult | Promise<CommandResult>) {
+  const dir = await root(t), calls: string[][] = [], id = randomUUID();
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => { calls.push(args); return args[0] === 'image' ? noImage : args[0] === 'exec' ? await respond(args) : ok; });
+  await spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir });
+  const exec = (command: string, signal?: AbortSignal) => spawner.action({ action: 'exec', id, command, timeout_ms: 100 }, signal) as Promise<CommandResult>;
+  return { calls, exec, removals: () => calls.filter(args => args[0] === 'rm').length, cleanups: () => calls.filter(args => args.includes('quotient-cleanup')) };
+}
+const pastLimit = async () => { await new Promise(resolve => setTimeout(resolve, 130)); return { ...ok, stdout: 'partial', exitCode: 137 }; };
+
+test('a timeout stops only that command: the sandbox stays, and stays busy until the command is gone', async t => {
+  let release!: () => void, started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; }), cleaning = new Promise<void>(resolve => { started = resolve; });
+  const s = await execSandbox(t, async args => {
+    if (args.includes('quotient-cleanup')) { started(); await gate; return ok; }
+    return args.at(-1) === 'slow' ? await pastLimit() : ok;
+  });
+  const slow = s.exec('slow');
+  await Promise.race([cleaning, slow.then(() => assert.fail('The command was not cleaned up'))]);
+  await assert.rejects(s.exec('next'), /already running/);
+  release();
+  const result = await slow;
+  assert.equal(result.timedOut, true); assert.equal(result.stdout, 'partial'); assert.ok(!('sandbox_replaced' in result));
+  assert.equal(s.removals(), 0);
+  const mark = (args: string[]) => args.find(arg => arg.startsWith('QUOTIENT_EXEC='))!.split('=')[1]!;
+  const command = s.calls.find(args => args.at(-1) === 'slow')!, cleanup = s.cleanups()[0]!;
+  assert.equal(cleanup[cleanup.indexOf('quotient-cleanup') + 1], mark(command));
+  assert.equal((await s.exec('next')).exitCode, 0);
+  assert.notEqual(mark(s.calls.findLast(args => args.at(-1) === 'next')!), mark(command));
+});
+
+test('a command that exits 124 or 137 by itself before the limit is not a timeout', async t => {
+  let code = 0;
+  const s = await execSandbox(t, args => args.at(-1) === 'own' ? { ...ok, exitCode: code } : ok);
+  for (code of [124, 137]) {
+    const result = await s.exec('own');
+    assert.equal(result.timedOut, false, String(code)); assert.equal(result.exitCode, code); assert.ok(!('sandbox_replaced' in result));
+  }
+  assert.equal(s.removals(), 0); assert.equal(s.cleanups().length, 0);
+});
+
+test('a sandbox is replaced, and says so, when nothing shows that the command is gone', async t => {
+  const failures: [string, (args: string[]) => CommandResult | Promise<CommandResult>][] = [
+    ['processes left', args => args.includes('quotient-cleanup') ? { ...ok, exitCode: 1 } : pastLimit()],
+    ['cleanup hangs', args => args.includes('quotient-cleanup') ? { ...ok, exitCode: null, timedOut: true } : pastLimit()],
+    ['cleanup cannot start', args => { if (args.includes('quotient-cleanup')) throw new Error('spawn docker ENOENT'); return pastLimit(); }],
+    ['Docker did not answer', () => ({ ...ok, exitCode: null, timedOut: true })],
+    ['the command killed the container', args => args.at(-1) === 'true' ? { ...ok, exitCode: 1, stderr: 'Error response from daemon: container abc is not running\n' } : { ...ok, exitCode: 137 }],
+  ];
+  for (const [name, respond] of failures) {
+    const s = await execSandbox(t, respond);
+    const result = await s.exec('slow');
+    assert.equal(result.sandbox_replaced, true, name); assert.equal(s.removals(), 1, name);
+    await assert.rejects(s.exec('next'), /Unknown sandbox/, name);
+  }
+  const abort = new AbortController(), s = await execSandbox(t, () => { abort.abort(); return { ...ok, exitCode: null }; });
+  assert.equal((await s.exec('slow', abort.signal)).sandbox_replaced, true);
+  assert.equal(s.removals(), 1); assert.equal(s.cleanups().length, 0);
+});
+
+const linux = process.platform === 'linux' && spawnSync('setsid', ['true']).status === 0;
+const running = (pid: number) => { try { return !/\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; } };
+async function until(done: () => boolean) { for (let i = 0; i < 200 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(done()); }
+/** Runs a script as the spawner runs a command; every `record NAME` in it notes the process started last. */
+async function marked(dir: string, mark: string, script: string, names: string[]): Promise<Record<string, number>> {
+  const child = spawn('bash', ['-c', `${markExec}\nrecord() { echo $! >"$DIR/$1"; }\n${script}\nwait`], { env: { PATH: process.env.PATH, DIR: dir, QUOTIENT_EXEC: mark }, stdio: 'ignore', detached: true });
+  child.unref();
+  const pid = (name: string) => { try { return Number(readFileSync(join(dir, name), 'utf8')); } catch { return 0; } };
+  await until(() => names.every(name => pid(name) > 0));
+  return { shell: child.pid!, ...Object.fromEntries(names.map(name => [name, pid(name)])) };
+}
+const cleanup = (mark: string, seconds: number) => spawnSync('bash', ['-c', killExecScript, 'quotient-cleanup', mark, String(seconds)], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8', timeout: 10000 });
+
+test('the cleanup kills all a command started, in any process group, and nothing else', { skip: !linux }, async t => {
+  const dir = await root(t), mark = randomUUID(), pids: number[] = [];
+  t.after(() => { for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } });
+  const earlier = await marked(dir, randomUUID(), 'setsid sleep 30 & record earlier', ['earlier']);
+  const unmarked = spawn('sleep', ['30'], { stdio: 'ignore' });
+  const own = await marked(dir, mark, [
+    'setsid sleep 30 & record session',
+    'nohup sleep 30 >/dev/null 2>&1 & record nohup',
+    'setsid env -i sleep 30 & record emptied',
+    `setsid bash -c 'exec 199<&-; exec sleep 30' & record closed`,
+    // Neither mark, but the child of a marked process.
+    `setsid bash -c 'exec 199<&-; env -i sleep 30 & echo $! >"$DIR/child"; wait' & record parent`,
+  ].join('\n'), ['session', 'nohup', 'emptied', 'closed', 'parent', 'child']);
+  pids.push(...Object.values(own), ...Object.values(earlier), unmarked.pid!);
+  const commandLine = (pid: number) => readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+  await until(() => ['session', 'nohup', 'emptied', 'closed', 'child'].every(name => commandLine(own[name]!).startsWith('sleep')));
+  const result = cleanup(mark, 5);
+  assert.equal(result.status, 0, result.stderr);
+  for (const [name, pid] of Object.entries(own)) assert.equal(running(pid), false, name);
+  assert.equal(running(earlier.earlier!), true); assert.equal(running(earlier.shell!), true); assert.equal(running(unmarked.pid!), true);
+});
+
+/** Runs what `docker exec` would run as local processes. Like dockerd, it drops open output soon after the exit. */
+const localDocker = (home: string): DockerRunner => async (args, timeout) => {
+  if (args[0] !== 'exec') return args[0] === 'image' ? noImage : ok;
+  const env: Record<string, string> = { PATH: '/usr/bin:/bin', HOME: home };
+  let at = 1, cwd = home;
+  for (; args[at]!.startsWith('--'); at += 2) {
+    if (args[at] === '--workdir') cwd = args[at + 1]!;
+    if (args[at] === '--env') { const [name, ...value] = args[at + 1]!.split('='); env[name!] = value.join('='); }
+  }
+  const child = spawn(args[at + 1]!, args.slice(at + 2), { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '', timedOut = false;
+  child.stdout.on('data', data => { stdout += data; }); child.stderr.on('data', data => { stderr += data; });
+  child.on('exit', () => setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 200).unref());
+  const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeout);
+  // A process killed by a signal reaches Docker as 128 and the signal's number.
+  const exitCode = await new Promise<number | null>(resolve => child.on('close', (code, signal) => resolve(signal === 'SIGKILL' ? 137 : code)));
+  clearTimeout(timer);
+  return { stdout, stderr, exitCode, timedOut, truncated: false };
+};
+
+test('a real timeout ends only its own processes, and a real exit 124 or 137 before the limit is no timeout', { skip: !linux }, async t => {
+  const dir = await root(t), id = randomUUID(), pids: number[] = [];
+  t.after(() => { for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } });
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), localDocker(dir));
+  await spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir });
+  const exec = (command: string, timeout_ms = 5000) => spawner.action({ action: 'exec', id, command, timeout_ms }) as Promise<CommandResult>;
+  const pid = (name: string) => Number(readFileSync(join(dir, name), 'utf8'));
+  await exec('setsid sleep 30 >/dev/null 2>&1 & echo $! >earlier');
+  // Its output stays open in a process group of its own, which `timeout` does not reach.
+  const slow = await exec('echo before; setsid sleep 30 & echo $! >session; sleep 30', 1000);
+  pids.push(pid('earlier'), pid('session'));
+  assert.deepEqual([slow.timedOut, slow.exitCode, slow.stdout, slow.sandbox_replaced], [true, 137, 'before\n', undefined]);
+  assert.equal(running(pid('session')), false); assert.equal(running(pid('earlier')), true);
+  for (const [command, code] of [['timeout 0.1 sleep 5', 124], ['timeout --signal=KILL 0.1 sleep 5', 137], ['kill -9 $$', 137]] as const) {
+    const result = await exec(command);
+    assert.deepEqual([result.timedOut, result.exitCode, result.sandbox_replaced], [false, code, undefined], command);
+  }
+});
+
+const python = linux && spawnSync('python3', ['-c', 'import ctypes']).status === 0;
+test('the cleanup does not vouch for a new process that hides its environment', { skip: !python }, async t => {
+  const hidden = spawn('python3', ['-c', 'import ctypes, time; ctypes.CDLL(None).prctl(4, 0); print(flush=True); time.sleep(30)'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => hidden.kill('SIGKILL'));
+  await new Promise(resolve => hidden.stdout!.once('data', resolve));
+  assert.equal(cleanup(randomUUID(), 5).status, 1);
+  // One that was there before the command cannot be its own.
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  assert.equal(cleanup(randomUUID(), 0).status, 0);
+  assert.equal(running(hidden.pid!), true);
+});
+
 test('Docker recovery and container names are scoped to one installation', async t => {
   const dir = await root(t), calls: string[][] = [];
   const config = configSchema.parse({ workspace_roots: [dir] });
@@ -241,7 +387,7 @@ test('slow removals are retried, keep the command result, and hold the next requ
   const dir = await root(t), id = randomUUID(), removals: string[] = []; let slow = true, failing = false;
   const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => {
     if (args[0] === 'image') return noImage;
-    if (args[0] === 'exec') return args.at(-1) === 'slow' ? { ...ok, stdout: 'partial', exitCode: 137 } : { ...ok, stdout: 'done' };
+    if (args[0] === 'exec') return args.at(-1) === 'slow' ? { ...ok, stdout: 'partial', exitCode: null, timedOut: true } : { ...ok, stdout: 'done' };
     if (args[0] !== 'rm') return ok;
     if (failing) return { ...ok, exitCode: 1, stderr: 'daemon unavailable' };
     removals.push('rm'); if (!slow) return ok;

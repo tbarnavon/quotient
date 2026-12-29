@@ -43,26 +43,31 @@ export class Runtimes {
     catch (error) { await this.close(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
     return runtimeId;
   }
-  /** Drops a sandbox after a timeout. If that fails, the next command replaces it, so the result still reaches the model. */
+  /** Drops a sandbox that the spawner removed. If that fails, the next command replaces it, so the result still reaches the model. */
   async discard(t: Turn, id: string): Promise<void> {
     try { await this.close(id); t.sandboxes.delete(id); }
     catch (error) { this.log.emit(t, { type: 'runtime_cleanup_failed', id, message: String(error) }); }
   }
   /**
    * A restarted spawner forgets its sandboxes, and one whose removal failed stays refused until it is created again.
-   * Both are refused before the command runs, so a retry cannot repeat work.
+   * Both are refused before the command runs, so a retry cannot repeat work. `sandbox_replaced` in the result says that
+   * the sandbox this chat had is gone, with all that was outside the workspace.
    */
   async exec(ctx: Context, runtimeId: string, command: string, timeout: number): Promise<Awaited<ReturnType<Sandbox['exec']>>> {
     // A change the spawner missed, above all a removal, reaches it before the next command.
     if (this.networkStale) await this.pushNetwork();
-    try { return await this.sandbox.exec(runtimeId, command, timeout, ctx.signal); }
+    let result: Awaited<ReturnType<Sandbox['exec']>>, renewed = false;
+    try { result = await this.sandbox.exec(runtimeId, command, timeout, ctx.signal); }
     catch (error) {
       if (!(error instanceof HttpError && ((error.status === 404 && error.message.includes('Unknown sandbox')) || (error.status === 409 && error.message.includes('Sandbox requires cleanup'))))) throw error;
       ctx.signal.throwIfAborted();
       this.live.delete(runtimeId);
       await this.open(ctx);
-      return await this.sandbox.exec(runtimeId, command, timeout, ctx.signal);
+      renewed = true;
+      result = await this.sandbox.exec(runtimeId, command, timeout, ctx.signal);
     }
+    if (result.sandbox_replaced) await this.discard(ctx.turn, runtimeId);
+    return renewed ? { ...result, sandbox_replaced: true } : result;
   }
   private networkPush: Promise<unknown> = Promise.resolve();
   networkStale = false;

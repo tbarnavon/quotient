@@ -13,6 +13,8 @@ import { HttpError } from '../src/http.js';
 import type { Sandbox } from '../src/spawner.js';
 import { apiServer } from '../src/server.js';
 import { approvalView, toolTitle } from '../src/worker-view.js';
+import { plainResult } from '../src/output.js';
+import { claudeEvents } from '../src/providers.js';
 
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { resolve, promise }; }
 function setup(t: any, run: (r: RunRequest) => AsyncIterable<ProviderEvent>, budget: object = {}, orchestrator: object = {}, sandboxOverride?: Sandbox) {
@@ -560,7 +562,7 @@ test('a sandbox whose removal failed is replaced instead of failing every later 
     exec: async (_id, command) => {
       if (state !== 'ready') throw new HttpError(409, 'Service 409: {"error":"Sandbox requires cleanup"}');
       events.push(command); const timedOut = command === 'slow'; if (timedOut) state = 'dirty';
-      return { stdout: 'partial', stderr: '', exitCode: timedOut ? 137 : 0, timedOut, truncated: false };
+      return { stdout: 'partial', stderr: '', exitCode: timedOut ? 137 : 0, timedOut, truncated: false, ...(timedOut ? { sandbox_replaced: true } : {}) };
     },
     stop: async () => { if (++stops === 1) throw new HttpError(500, 'Sandbox cleanup failed'); },
   };
@@ -635,11 +637,60 @@ test('a sandbox lost to a spawner restart is recreated and the refused command r
   s = setup(t, async function* (r) {
     const exec = (command: string) => s.engine.tool(r.mcpToken, 'exec', { command });
     await exec('first');
-    known.clear(); await exec('second'); await exec('third');
+    known.clear();
+    const second = await exec('second') as any, third = await exec('third') as any;
     assert.deepEqual(ran, ['first', 'second', 'third']); assert.equal(creates, 2);
+    // Only the first command in the new sandbox says that the old one is gone.
+    assert.match(second.sandbox_replaced, /sandbox was replaced/); assert.equal(third.sandbox_replaced, undefined);
     known.clear(); keep = false; attempts = 0;
     await assert.rejects(exec('fourth'), /Unknown sandbox/);
     assert.equal(attempts, 2); assert.equal(creates, 3);
+    yield { type: 'done' };
+  }, {}, {}, sandbox);
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+});
+
+test('a timeout that the sandbox survived keeps it', async t => {
+  const events: string[] = [];
+  const sandbox: Sandbox = {
+    create: async () => { events.push('create'); }, stop: async () => { events.push('stop'); },
+    exec: async (_id, command) => { events.push(command); return { stdout: '', stderr: '', exitCode: command === 'slow' ? 137 : 0, timedOut: command === 'slow', truncated: false }; },
+  };
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    const exec = (command: string) => s.engine.tool(r.mcpToken, 'exec', { command }) as Promise<any>;
+    const slow = await exec('slow');
+    assert.equal(slow.timedOut, true); assert.equal(slow.sandbox_replaced, undefined);
+    await exec('next');
+    s.engine.github.git = async (_args, _workspace, run) => { await run('slow', 1000); return { fetched: true }; };
+    assert.deepEqual(await s.engine.tool(r.mcpToken, 'github_git', { action: 'fetch', repo: 'a/b' }), { fetched: true });
+    await exec('last');
+    assert.deepEqual(events, ['create', 'slow', 'next', 'slow', 'last']);
+    yield { type: 'done' };
+  }, {}, {}, sandbox);
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+});
+
+test('a replaced sandbox is dropped, and the result says what was lost, beside the failure notice', async t => {
+  const events: string[] = [];
+  const sandbox: Sandbox = {
+    create: async () => { events.push('create'); }, stop: async () => { events.push('stop'); },
+    exec: async (_id, command) => { events.push(command); return { stdout: 'partial', stderr: '', exitCode: 137, timedOut: true, truncated: false, sandbox_replaced: true }; },
+  };
+  const lost = 'The sandbox was replaced: files outside the workspace (including $HOME and /tmp) and background processes are gone; the workspace was kept.';
+  let s: ReturnType<typeof setup>;
+  s = setup(t, async function* (r) {
+    const exec = () => s.engine.tool(r.mcpToken, 'exec', { command: 'slow' }) as Promise<any>;
+    await exec(); await exec();
+    const third = await exec();
+    assert.equal(third.sandbox_replaced, lost); assert.match(third.notice, /failure 3 in a row/); assert.equal(third.stdout, 'partial');
+    assert.ok(JSON.stringify(third).includes(lost));
+    assert.ok(plainResult(third).split('\n')[0]!.includes(lost));
+    const shown = claudeEvents({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: plainResult(third) }] } }, new Set(['a']))[0] as any;
+    assert.equal(shown.exec.exitCode, 137); assert.match(shown.exec.output, /^partial\n\[Timed out\]$/);
+    assert.deepEqual(events, ['create', 'slow', 'stop', 'create', 'slow', 'stop', 'create', 'slow', 'stop']);
+    s.engine.github.git = async (_args, _workspace, run) => { await run('slow', 1000); throw new HttpError(400, 'git in the workspace timed out'); };
+    await assert.rejects(s.engine.tool(r.mcpToken, 'github_git', { action: 'fetch', repo: 'a/b' }), (error: Error) => error.message === `git in the workspace timed out\n${lost}`);
     yield { type: 'done' };
   }, {}, {}, sandbox);
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');

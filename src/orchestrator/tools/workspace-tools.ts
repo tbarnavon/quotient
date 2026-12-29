@@ -16,6 +16,7 @@ import { rawSizes, type ToolHandler, type ToolDeps } from './handler.js';
 
 /** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
 const orchestratorFailureLimit = 8;
+const replacedNotice = 'The sandbox was replaced: files outside the workspace (including $HOME and /tmp) and background processes are gone; the workspace was kept.';
 /** Originals belong to the chat, whichever of its agents ran the tool. */
 const keeper = (deps: ToolDeps, ctx: Context) => (original: string): string => deps.store.keepOutput(ctx.turn.chat.id, original);
 /** Command results that are sent as plain text, to be measured as such. */
@@ -159,15 +160,18 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       await deps.approvals.toolPermission(ctx, `git ${args.action}`, { repo: args.repo, directory: args.directory, ...(args.branch ? { branch: args.branch } : {}), ...(args.force ? { force: true } : {}) }, true);
       const runtimeId = await deps.runtimes.open(ctx);
       deps.log.markEffect(ctx, `git ${args.action}`);
-      let completed = false;
+      let completed = false, replaced = false;
       try {
         const result = await deps.host.github.git(githubGitSchema.parse(args), t.chat.workspace, async (command, timeout) => {
           const output = await deps.runtimes.exec(ctx, runtimeId, command, args.timeout_ms);
-          if (output.timedOut) await deps.runtimes.discard(t, runtimeId);
+          replaced ||= Boolean(output.sandbox_replaced);
           return output;
         }, ctx.signal, keeper(deps, ctx));
         completed = true;
-        return result;
+        return replaced ? { ...result as object, sandbox_replaced: replacedNotice } : result;
+      } catch (error) {
+        if (replaced && error instanceof Error) error.message += `\n${replacedNotice}`;
+        throw error;
       } finally {
         deps.log.markEffect(ctx, undefined, !completed);
         if (ctx.worker) deps.workers.progress(t, ctx.worker, 'github_git');
@@ -197,10 +201,11 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       throw error;
     } finally { alive(); }
     deps.log.markEffect(ctx, undefined, result.exitCode !== 0 || result.timedOut || ctx.signal.aborted);
-    if (result.timedOut) await deps.runtimes.discard(t, runtimeId);
     const plain = tokenFeature(deps.config, t, 'plain_exec');
-    if (plain) plainResults.add(result);
-    const shaped = shapeOutput(result, keeper(deps, ctx), commandFilter(command), plain);
+    // A field of its own, so that it stays beside any notice added below.
+    const full = result.sandbox_replaced ? { ...result, sandbox_replaced: replacedNotice } : result;
+    if (plain) plainResults.add(full);
+    const shaped = shapeOutput(full, keeper(deps, ctx), commandFilter(command), plain);
     // A silent exit 1 is how grep, diff and test answer "no".
     const answeredNo = result.exitCode === 1 && !result.timedOut && !result.stderr.trim();
     const failed = (result.exitCode !== 0 || result.timedOut) && !answeredNo;
@@ -211,7 +216,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       if (count > 1) t.retries++;
       if (ctx.worker) ctx.worker.snapshot.failures++;
       if (count >= 3 && !ctx.worker && count < orchestratorFailureLimit) {
-        return measured({ ...shaped, notice: `This is failure ${count} in a row with the same problem. Change approach or explain the blocker to the user; the chat stops at ${orchestratorFailureLimit}.` }, result);
+        return measured({ ...shaped, notice: `This is failure ${count} in a row with the same problem. Change approach or explain the blocker to the user; the chat stops at ${orchestratorFailureLimit}.` }, full);
       }
       if (count >= 3) {
         deps.log.emit(t, { type: ctx.worker ? 'worker_alert' : 'execution_alert', ...(ctx.worker ? { workerId: ctx.worker.snapshot.id } : {}), kind: 'repeated_failure', failures: count });
@@ -220,8 +225,8 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       }
     } else for (const key of ctx.failures.keys()) if (key.startsWith('exec:')) ctx.failures.delete(key);
     if (ctx.worker) deps.workers.progress(t, ctx.worker, 'exec');
-    if (repeated === 2 && ctx.worker && tokenFeature(deps.config, t, 'failure_warning')) return measured({ ...shaped, notice: 'This is the second failure in a row with the same problem. The next identical one stops you. Try a clearly different approach, or call escalate with what you found.' }, result);
-    return measured(shaped, result);
+    if (repeated === 2 && ctx.worker && tokenFeature(deps.config, t, 'failure_warning')) return measured({ ...shaped, notice: 'This is the second failure in a row with the same problem. The next identical one stops you. Try a clearly different approach, or call escalate with what you found.' }, full);
+    return measured(shaped, full);
     },
   };
 }
