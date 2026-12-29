@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { configSchema } from '../src/config.js';
+import { HttpError } from '../src/http.js';
 import { unifiedDiff } from '../src/line-diff.js';
 import { Orchestrator } from '../src/orchestrator.js';
 import { claudeArgs } from '../src/providers.js';
@@ -22,10 +23,10 @@ import { emptyUsage, orchestratorSelection, type Provider, type ProviderEvent, t
 
 type Script = (engine: Orchestrator, r: RunRequest) => AsyncIterable<ProviderEvent>;
 const ok = { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false };
-function setup(t: TestContext, script: Script, features: Partial<TokenFeatures> = {}, exec: Sandbox['exec'] = async () => ok) {
+function setup(t: TestContext, script: Script, features: Partial<TokenFeatures> = {}, exec: Sandbox['exec'] = async () => ok, mode = 'full-access') {
   const root = mkdtempSync(join(tmpdir(), 'quotient-files-')), dir = join(root, 'project'); mkdirSync(dir);
   const store = new Store(join(root, 'state'));
-  const config = configSchema.parse({ workspace_roots: [dir], permissions: { default_mode: 'full-access' }, token_features: features });
+  const config = configSchema.parse({ workspace_roots: [dir], permissions: { default_mode: mode }, token_features: features });
   let engine: Orchestrator;
   const provider: Provider = { capabilities: { canOrchestrate: true, nativeFiles: true, nativeSubagents: false, compact: false, image: false, audio: false, embeddedContext: false, webSearch: true },
     run: r => script(engine, r), auth: async () => ({ loggedIn: true, detail: 'test' }) };
@@ -179,6 +180,42 @@ test('with parallel reads off, one native call at a time as before', async t => 
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });
 
+/** The refusal as the server would send it: the model sees a reason only with a 4xx status. */
+const refusedWith = (status: number, reason: RegExp) => (error: unknown) => {
+  assert.ok(error instanceof HttpError, String(error)); assert.equal(error.status, status); assert.match(error.message, reason); return true;
+};
+test('a call that cannot be checked is refused with a reason, and releases its place', async t => {
+  const s = setup(t, async function* (engine, r) {
+    writeFileSync(join(s.chat.workspace, 'a.txt'), 'x');
+    await assert.rejects(before(engine, r, '1', 'Read', 'a.txt/b'), refusedWith(400, /a part of this path is a file/));
+    await assert.rejects(before(engine, r, '2', 'Edit', 'x'.repeat(300)), refusedWith(400, /path is too long/));
+    await assert.rejects(before(engine, r, '3', 'Read', 'a\0b'), refusedWith(400, /character that is not allowed/));
+    await assert.rejects(before(engine, r, '4', 'Grep', ''), refusedWith(400, /^Not run: this call has an invalid path\./));
+    // A batch of ordinary reads still runs together, and nothing above holds a write back.
+    await Promise.all(['5', '6', '7'].map(id => before(engine, r, id)));
+    for (const id of ['5', '6', '7']) await after(engine, r, id);
+    await before(engine, r, 'w', 'Write'); await after(engine, r, 'w', 'Write');
+    yield done;
+  });
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+});
+
+test('a denied approval and a new message are named in the refusal', async t => {
+  let asked = '';
+  const s = setup(t, async function* (engine, r) {
+    if (asked) { yield done; return; }
+    const write = before(engine, r, 'w', 'Edit');
+    const denied = assert.rejects(write, refusedWith(403, /^Not run: the user denied this Edit\./));
+    while (!asked) await delay(5);
+    engine.approve(s.chat.id, asked, false); await denied;
+    // Calls of one batch: the first hands over to the new message, the others find the session interrupted.
+    engine.steer(s.chat.id, 'now this');
+    for (const id of ['1', '2']) await assert.rejects(before(engine, r, id), refusedWith(409, /^Not run: the user sent a new message$/));
+    yield done;
+  }, {}, undefined, 'supervised');
+  assert.equal(await s.engine.turn(s.chat.id, 'go', event => { if (event.type === 'approval_required') asked = String(event.id); }), 'ok');
+});
+
 const seen = (text: string, session = 'cli') => ({ chars: text.length, session, range: '[null,null,null]', read: result(text) });
 test('a session keeps its reads over turns, until it is compacted or stopped', async t => {
   const text = numbered(100); let step: Script;
@@ -324,14 +361,16 @@ test('the hook denies on every error before a call, hides the connection, and le
     assert.equal(code, 2); assert.equal(decision.permissionDecision, 'deny'); assert.equal(err, `${decision.permissionDecisionReason}\n`);
     return decision.permissionDecisionReason as string;
   };
-  const general = 'Native file operation denied by the active session policy';
   reply = JSON.stringify({ error: 'Call update_tasks first' }); assert.equal(await denied(), 'Call update_tasks first');
   reply = JSON.stringify({ error: 'No secret-token at http://127.0.0.1:1/x now' }); assert.equal(await denied(), 'No [hidden] at [address] now');
-  reply = JSON.stringify({ error: '[{"code":"invalid"}]' }); assert.equal(await denied(), general);
-  reply = 'not json'; assert.equal(await denied(), general);
-  status = 500; reply = JSON.stringify({ error: 'ENOENT /data/x' }); assert.equal(await denied(), general);
-  assert.equal(await denied({ url: 'http://127.0.0.1:1/', token: 'x' }), general);
-  assert.equal(await denied(connection, { ...input, tool_input: { content: 'x'.repeat(1024 * 1024) } }), general);
+  reply = JSON.stringify({ error: '[{"code":"invalid"}]' }); assert.match(await denied(), /refused this call \(HTTP 409\) without a readable reason/);
+  reply = 'not json'; assert.match(await denied(), /HTTP 409\) without a readable reason/);
+  status = 500; reply = JSON.stringify({ error: 'ENOENT /data/x secret-token' });
+  const internal = await denied(); assert.match(internal, /internal error \(HTTP 500\).*Try once more/); assert.doesNotMatch(internal, /data|secret/);
+  const unreachable = await denied({ url: 'http://127.0.0.1:1/', token: 'x' });
+  assert.match(unreachable, /lost its connection to Quotient \(ECONNREFUSED\)/); assert.doesNotMatch(unreachable, /127\.0\.0\.1/);
+  assert.match(await denied(connection, { ...input, tool_input: { content: 'x'.repeat(1024 * 1024) } }), /over 1 MiB.*smaller/);
+  status = 200; reply = 'not json'; assert.match(await denied(), /file hook failed before Quotient could allow/);
   assert.deepEqual(await hook(connection, 'after', { ...input, hook_event_name: 'PostToolUse', tool_response: 'x' }), { out: '{}\n', err: '', code: 0 });
   assert.deepEqual(await hook(connection, 'compact', { session_id: 'cli' }), { out: '', err: '', code: 1 });
 });

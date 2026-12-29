@@ -8,6 +8,7 @@ const [connection, phase] = process.argv.slice(2);
 const inputLimit = (phase === 'before' ? 1 : 256) * 1024 * 1024;
 /** The engine takes requests up to 1 MiB, and escaping can make a text much longer. */
 const sentBytes = 768 * 1024;
+class InputLimit extends Error {}
 
 /** The characters of a result that reach the model, near enough to compare tools. Images and PDFs have none. */
 function shownChars(name: string, response: any): number {
@@ -31,7 +32,7 @@ async function main(): Promise<void> {
   const chunks: Buffer[] = []; let size = 0;
   for await (const chunk of process.stdin as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > inputLimit) throw new Error('Hook input limit');
+    if (size > inputLimit) throw new InputLimit();
     chunks.push(chunk);
   }
   const input = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Json;
@@ -51,17 +52,27 @@ async function main(): Promise<void> {
   };
   process.stdout.write(`${JSON.stringify(Object.keys(output).length ? { hookSpecificOutput: { hookEventName: input.hook_event_name, ...output } } : {})}\n`);
 }
-/** Quotient's own reason for a refusal. Every other failure stays general, since its text could name the connection. */
+const again = 'Try once more; if it fails again, stop and tell the user to check the Quotient server log';
+/** Quotient's own reason for a refusal. Every other failure is named in fixed words, since its text could name the connection. */
 function refusal(error: unknown): string {
-  const general = 'Native file operation denied by the active session policy';
-  if (!(error instanceof HttpError) || error.status < 400 || error.status > 499) return general;
-  try {
-    const reason = JSON.parse(error.message.replace(/^Service \d+: /, '')).error;
-    // A schema error is a JSON list, which tells the model nothing.
-    if (typeof reason !== 'string' || !reason || reason.startsWith('[')) return general;
-    const { token } = JSON.parse(Buffer.from(connection ?? '', 'base64').toString());
-    return reason.replaceAll(token, '[hidden]').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]');
-  } catch { return general; }
+  if (error instanceof InputLimit) return 'Not run: the arguments of this call are over 1 MiB. Make the change in smaller Write or Edit calls';
+  if (error instanceof HttpError) {
+    if (error.status < 400 || error.status > 499) return `Not run: Quotient had an internal error (HTTP ${error.status}) while checking this call. ${again}`;
+    try {
+      const reason = JSON.parse(error.message.replace(/^Service \d+: /, '')).error;
+      // A schema error is a JSON list, which tells the model nothing.
+      if (typeof reason === 'string' && reason && !reason.startsWith('[')) {
+        const { token } = JSON.parse(Buffer.from(connection ?? '', 'base64').toString());
+        return reason.replaceAll(token, '[hidden]').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]');
+      }
+    } catch {}
+    return `Not run: Quotient refused this call (HTTP ${error.status}) without a readable reason. Check its arguments; if they are right, tell the user`;
+  }
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+  if (name === 'AbortError' || name === 'TimeoutError') return `Not run: Quotient did not answer in time. ${again}`;
+  // A system code such as ECONNREFUSED names no address.
+  if (typeof code === 'string' && /^E[A-Z]+$/.test(code)) return `Not run: the file hook lost its connection to Quotient (${code}). ${again}`;
+  return `Not run: the file hook failed before Quotient could allow this call. ${again}`;
 }
 main().catch(error => {
   // The tool already ran, so its own result stands; failing here must not hide it.

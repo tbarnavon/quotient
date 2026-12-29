@@ -5,7 +5,7 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { HttpError } from '../../http.js';
 import { readTextChars, type ReadResult } from '../../read-memory.js';
-import { yieldToSteer, subscriptionOf, type Context, type OpenRead } from '../types.js';
+import { yieldToSteer, subscriptionOf, SteerInterrupt, type Context, type OpenRead } from '../types.js';
 import { toolSchemas, listedWork, ownWorkTools } from '../tool-schemas.js';
 import { isCommandResult, plainResult } from '../../output.js';
 import { tokenFeature } from '../../token-features.js';
@@ -25,6 +25,27 @@ const resultFields = {
   read: z.object({ start: size, lines: size, total: size, hash: z.string().length(64), text: z.string().max(readTextChars).optional() }).optional().catch(undefined),
 };
 const compactionSchema = z.object({ phase: z.literal('compact'), session: z.string().min(1).max(256) }).strict();
+/** Why a path cannot be looked up. The system's own message would name folders on the server. */
+const pathFaults: Record<string, string> = {
+  ENOTDIR: 'a part of this path is a file, not a folder', EACCES: 'permission to reach this path was denied', EPERM: 'permission to reach this path was denied',
+  ENAMETOOLONG: 'this path is too long', ELOOP: 'this path has a loop of symbolic links', ERR_INVALID_ARG_VALUE: 'this path holds a character that is not allowed',
+};
+/**
+ * What the model is told when a call is refused before it runs. Only a 4xx reason reaches it, so every expected failure
+ * gets one, in fixed words. Anything else stays a server error and is logged here, where its text is safe.
+ */
+function refused(ctx: Context, error: unknown): unknown {
+  if (error instanceof HttpError) return error;
+  if (ctx.signal.aborted) return new HttpError(409, ctx.signal.reason instanceof SteerInterrupt ? 'Not run: the user sent a new message'
+    : ctx.turn.status === 'budget_exhausted' ? 'Not run: this turn reached its limit. Make no more tool calls'
+    : 'Not run: this turn or worker is being stopped. Make no more tool calls');
+  if (error instanceof z.ZodError) {
+    const fields = [...new Set(error.issues.map(issue => issue.path.join('.')).filter(Boolean))].join(', ');
+    return new HttpError(400, `Not run: this call has an invalid ${fields || 'argument'}. Correct it and call again`);
+  }
+  console.error(`Could not check a native file call: ${String(error)}`);
+  return error;
+}
 /** Checks every tool call a model makes, then hands it to the tool's handler. */
 export class ToolDispatcher {
   private readonly handlers: Record<string, ToolHandler>;
@@ -97,6 +118,11 @@ export class ToolDispatcher {
     if (ctx.turn.operation) throw new HttpError(403, 'Native tools are disabled during auxiliary generation');
     if (ctx.turn.research) throw new HttpError(403, 'Native file tools are disabled during model research');
     if (ctx.role === 'orchestrator' && ctx.turn.evaluation?.mode === 'delegated') throw new HttpError(403, 'Native tools are disabled for full-delegation evaluation parents');
+    const before = (raw as { phase?: unknown } | null)?.phase === 'before';
+    try { return await this.fileCall(token, ctx, raw); }
+    catch (error) { throw before ? refused(ctx, error) : error; }
+  }
+  private async fileCall(token: string, ctx: Context, raw: unknown): Promise<unknown> {
     const r = z.object({ phase: z.enum(['before', 'after']), id: z.string().min(1).max(256), name: z.enum(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'NotebookEdit']), path: z.string().min(1).max(4096).optional(), failed: z.boolean().default(false), ...resultFields }).strict().parse(raw);
     if (r.phase === 'after') {
       const read = ctx.reads?.get(r.id);
@@ -145,7 +171,12 @@ export class ToolDispatcher {
       let candidate = resolve(ctx.turn.chat.workspace, r.path ?? '.');
       while (true) {
         try { candidate = await realpath(candidate); break; }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(candidate) === candidate) throw error; candidate = dirname(candidate); }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException).code ?? '';
+          if (code === 'ENOENT' && dirname(candidate) !== candidate) { candidate = dirname(candidate); continue; }
+          if (pathFaults[code]) throw new HttpError(400, `Not run: ${pathFaults[code]}. Check the path, for example with Glob`);
+          throw error;
+        }
       }
       const rel = relative(ctx.turn.chat.workspace, candidate);
       if (rel.startsWith('..') || isAbsolute(rel)) throw new HttpError(403, 'Native path is outside the workspace');
@@ -153,7 +184,11 @@ export class ToolDispatcher {
       if (++ctx.turn.tools > ctx.turn.budget.max_tool_calls) await this.deps.budgets.check(ctx.turn, ctx.signal, 'max_tool_calls');
       if (ctx.turn.tokens >= ctx.turn.budget.max_tokens) await this.deps.budgets.check(ctx.turn, ctx.signal);
       const writes = nativeWrites.includes(r.name);
-      await this.deps.approvals.toolPermission(ctx, r.name, { path: r.path }, writes);
+      await this.deps.approvals.toolPermission(ctx, r.name, { path: r.path }, writes).catch((error: unknown) => {
+        const answer = error instanceof Error ? error.message : '';
+        if (ctx.signal.aborted || (answer !== 'Approval denied' && answer !== 'Approval expired')) throw error;
+        throw new HttpError(403, `Not run: ${answer === 'Approval denied' ? 'the user denied this' : 'nobody answered the request to approve this'} ${r.name}. Do not try it again unless the user asks; say what you wanted to change`);
+      });
       if (writes) this.deps.log.markEffect(ctx, r.name);
       if (read) read.at = Date.now();
       else { ctx.nativeWrite = writes; ctx.native = r.id; }
