@@ -18,6 +18,7 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntryOpenedImagePath,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
@@ -68,7 +69,12 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
+import {
+  FetchedToolOutput,
+  ReadImagePreview,
+  TurnItemDetailStatus,
+  V2ItemInspector,
+} from "./V2ItemInspector";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -631,6 +637,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           workspaceRoot,
         })
       : null;
+  // A Read the group's strip does not list, so its picture loads only in the opened row.
+  const readImagePath = viewedImagePath ? null : workEntryOpenedImagePath(workEntry);
+  const readImage =
+    readImagePath && threadRef
+      ? resolveViewedImageAsset(readImagePath, {
+          threadId: threadRef.threadId,
+          workspaceRoot,
+        })
+      : null;
   const groupViewedImages = groupView?.viewedImages;
   // Images in this entry's expanded body page through the group's viewed images, like its strip.
   const expandImage =
@@ -887,6 +902,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             onImageExpand={expandImage}
           />
         </WorkLogDetails>
+      ) : null}
+      {expanded && readImage && threadRef && workEntry.projectedItem ? (
+        <ReadImagePreview
+          projectedItem={workEntry.projectedItem}
+          source={ctx.turnItemSource}
+          environmentId={threadRef.environmentId}
+          resource={readImage.resource}
+          alt={readImage.alt}
+          srcFragment={readImage.srcFragment}
+          workspaceRoot={workspaceRoot}
+          maxHeightRem={16}
+          onImageExpand={onImageExpand}
+        />
       ) : null}
       {(expanded || ctx.findActive) && workEntry.questionAnswer ? (
         <QuestionAnswerHistory

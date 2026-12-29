@@ -107,7 +107,7 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
-  workEntryViewedImagePath,
+  workEntryOpenedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
@@ -1275,7 +1275,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         : row.getFullDetail()
       : null;
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
-  const viewedImagePath = workEntryViewedImagePath(row.workEntry);
+  const openedImagePath = workEntryOpenedImagePath(row.workEntry);
+  // A stored result that holds the image shows that one.
+  const viewedImagePath = outputImages.length > 0 ? null : openedImagePath;
   const fetchedOutput =
     !expanded || streamsOutput || reasoning !== null
       ? null

@@ -638,6 +638,29 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : viewedImagePathOf(entry);
 }
 
+/**
+ * The image an opened row previews. A worker's Read, like one stored by an older chat, is a generic
+ * tool row without `viewedImagePath`, so its input names the file. Only the opened row uses this:
+ * such a Read neither joins its group's images nor changes its collapsed row.
+ */
+export function workEntryOpenedImagePath(entry: WorkLogPresentationEntry): string | null {
+  const viewed = workEntryViewedImagePath(entry);
+  if (viewed !== null) return viewed;
+  const item = entry.structuredPayload;
+  // The tool is named `Read`, or by its title, such as `Read /repo/shot.png`.
+  if (
+    item?.type !== "dynamic_tool" ||
+    entry.toolLifecycleStatus !== "completed" ||
+    !/^(?:Worker: )?Read(?: |$)/.test(item.toolName ?? "") ||
+    typeof item.input !== "object" ||
+    item.input === null ||
+    !("file_path" in item.input)
+  ) {
+    return null;
+  }
+  return viewedImagePreviewPath(item.input.file_path) ?? null;
+}
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   return (
     viewedImagePreviewPath(entry.viewedImagePath) ??

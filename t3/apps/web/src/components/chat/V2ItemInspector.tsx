@@ -19,7 +19,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ExternalLinkIcon } from "lucide-react";
-import { memo, type ReactNode, Suspense, use } from "react";
+import { type ComponentProps, memo, type ReactNode, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
 import { useOpenLink } from "../../browser/useOpenLink";
@@ -40,6 +40,7 @@ import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPa
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
+import { WorkLogDetails } from "./WorkLog";
 import type { TurnItemSource } from "./timelineRowContext";
 import {
   fileChangeInspectorPaths,
@@ -195,6 +196,23 @@ function ToolOutputImages(props: ToolOutputState) {
       onImageExpand={props.onImageExpand}
     />
   ));
+}
+
+/** The file a Read named, unless the stored result holds the image itself, which the panel shows. */
+export function ReadImagePreview(
+  props: {
+    readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+    readonly environmentId: EnvironmentId;
+    readonly source: TurnItemSource | undefined;
+  } & Omit<ComponentProps<typeof ChatMarkdownAssetImage>, "environmentId">,
+) {
+  const { projectedItem, environmentId, source, ...image } = props;
+  const { output } = useFetchedTurnItem(projectedItem, environmentId, source);
+  return output.pending || output.images.length > 0 ? null : (
+    <WorkLogDetails kind="media">
+      <ChatMarkdownAssetImage environmentId={environmentId} {...image} />
+    </WorkLogDetails>
+  );
 }
 
 export function TurnItemDetailStatus(props: {
