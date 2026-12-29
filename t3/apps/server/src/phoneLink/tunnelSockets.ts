@@ -12,6 +12,23 @@ interface Entry {
   until: number;
   /** The link address of the device behind the socket. */
   device: string;
+  holder: TunnelHolder | undefined;
+}
+
+/** The device links a tunnel belongs to, as sign-in asks them about its device. */
+export interface TunnelHolder {
+  /**
+   * Names the permission a paired, allowed device has right now; undefined without one. Taking
+   * the permission away changes the name for good, so whatever was handed out under it is over.
+   */
+  readonly grantOf: (device: string) => string | undefined;
+  /** False, and the session is ended, when `grant` is no longer the device's. */
+  readonly recordSession: (
+    device: string,
+    sessionId: string,
+    environmentLink: boolean,
+    grant: string | undefined,
+  ) => boolean;
 }
 
 const sockets = new Map<string, Entry>();
@@ -19,7 +36,11 @@ const sockets = new Map<string, Entry>();
 const peerKey = (address: string, port: number) => `${address.replace(/^::ffff:/i, "")} ${port}`;
 
 /** Call on `connect`, before anything is written to the socket. */
-export function registerTunnelSocket(socket: NodeNet.Socket, device = ""): void {
+export function registerTunnelSocket(
+  socket: NodeNet.Socket,
+  device = "",
+  holder?: TunnelHolder,
+): void {
   const { localAddress, localPort } = socket;
   if (localAddress === undefined || localPort === undefined) return;
   const now = performance.now();
@@ -28,7 +49,7 @@ export function registerTunnelSocket(socket: NodeNet.Socket, device = ""): void 
   }
   const key = peerKey(localAddress, localPort);
   // A port used again belongs to the new socket's device alone.
-  const entry: Entry = { open: 1, until: 0, device };
+  const entry: Entry = { open: 1, until: 0, device, holder };
   sockets.set(key, entry);
   socket.once("close", () => {
     entry.open -= 1;
@@ -51,9 +72,13 @@ export function tunnelDevice(
   address: string | undefined,
   port: number | undefined,
 ): string | undefined {
+  return openEntry(address, port)?.device;
+}
+
+function openEntry(address: string | undefined, port: number | undefined): Entry | undefined {
   if (address === undefined || port === undefined) return undefined;
   const entry = sockets.get(peerKey(address, port));
-  return entry !== undefined && entry.open > 0 && entry.device !== "" ? entry.device : undefined;
+  return entry !== undefined && entry.open > 0 && entry.device !== "" ? entry : undefined;
 }
 
 /** The socket a Node or Effect request came in on. */
@@ -71,16 +96,41 @@ export function requestDevice(source: unknown): string | undefined {
   return tunnelDevice(socket?.remoteAddress, socket?.remotePort);
 }
 
-type SessionRecorder = (device: string, sessionId: string) => void;
-let sessionRecorder: SessionRecorder | undefined;
-
-/** Set by the running device links; sessions made over the link are remembered per device. */
-export function setTunnelSessionRecorder(recorder: SessionRecorder | undefined): void {
-  sessionRecorder = recorder;
+/** The device a sign-in request came from, with the permission it had when it arrived. */
+export interface TunnelCaller {
+  readonly device: string;
+  readonly grant: string | undefined;
+  readonly holder: TunnelHolder | undefined;
 }
 
-/** Called when a request over the link was given a session. */
-export function recordTunnelSession(source: unknown, sessionId: string): void {
-  const device = requestDevice(source);
-  if (device !== undefined) sessionRecorder?.(device, sessionId);
+/**
+ * Read this before anything is awaited: later the socket may be closed, or the device no longer
+ * allowed. Undefined for a request that did not come over the link.
+ */
+export function tunnelCaller(source: unknown): TunnelCaller | undefined {
+  const socket = requestSocket(source);
+  const entry = openEntry(socket?.remoteAddress, socket?.remotePort);
+  return entry === undefined
+    ? undefined
+    : { device: entry.device, grant: entry.holder?.grantOf(entry.device), holder: entry.holder };
+}
+
+/** Whether the device still has the very permission it had when the request arrived. */
+export const isStillGranted = ({ device, grant, holder }: TunnelCaller): boolean =>
+  grant !== undefined && holder?.grantOf(device) === grant;
+
+/**
+ * Remembers a session for the device its request came from, so that it ends with the device's
+ * permission; `environmentLink` for one that links environments. False when that permission is
+ * already over, and then the session must not be handed out.
+ */
+export function recordTunnelSession(
+  caller: TunnelCaller | undefined,
+  sessionId: string,
+  environmentLink = false,
+): boolean {
+  return (
+    caller === undefined ||
+    caller.holder?.recordSession(caller.device, sessionId, environmentLink, caller.grant) === true
+  );
 }

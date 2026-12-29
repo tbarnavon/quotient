@@ -149,13 +149,12 @@ function PendingHandoffRequest(props: {
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
   const linkTo = async (machine: (typeof linkable)[number]): Promise<unknown> => {
     const [url, ...alternateUrls] = machine.urls;
-    if (url === undefined) return "interrupted";
     const code = await mintPairingCodeOn(machine.environmentId, access);
     if (Result.isFailure(code)) return code.failure;
     const linked = await link({
       environmentId: props.environmentId,
       input: {
-        url,
+        ...(url === undefined ? {} : { url }),
         ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
         pairingCode: code.success,
         access,

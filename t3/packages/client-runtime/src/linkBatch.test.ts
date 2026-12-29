@@ -27,8 +27,15 @@ describe("linkBatchCandidates", () => {
       machine("connect", { connected: false, connectOnly: true }),
       machine("viewer"),
       machine("loopback", { urls: [] }),
+      machine("paired", { urls: [], overRelay: true }),
     ];
-    const writable = new Set([id("ready"), id("linked"), id("offline"), id("loopback")]);
+    const writable = new Set([
+      id("ready"),
+      id("linked"),
+      id("offline"),
+      id("loopback"),
+      id("paired"),
+    ]);
     expect(
       linkBatchCandidates(machines, writable, "loaded").map(({ machine, blocked }) => [
         machine.label,
@@ -41,6 +48,7 @@ describe("linkBatchCandidates", () => {
       ["connect", "not_connected"],
       ["viewer", "no_access"],
       ["loopback", "no_address"],
+      ["paired", null],
     ]);
   });
 });
@@ -131,7 +139,7 @@ describe("linkBackOffer", () => {
   };
   const target = { connected: true, offersLinks: true, writable: true, links: [] };
   const offer = (overrides: {
-    readonly source?: Partial<typeof source>;
+    readonly source?: Partial<Parameters<typeof linkBackOffer>[0]["source"]>;
     readonly target?: Partial<Parameters<typeof linkBackOffer>[0]["target"]> | null;
   }) =>
     linkBackOffer({
@@ -148,6 +156,12 @@ describe("linkBackOffer", () => {
     expect(
       offer({ target: { links: [{ environmentId: id("other"), status: "reachable" }] } }),
     ).toEqual({ kind: "offered" });
+    // Without an address, only a target paired with it over the encrypted relay reaches it.
+    expect(offer({ source: { urls: [] } })).toEqual({
+      kind: "blocked",
+      reason: "source_no_address",
+    });
+    expect(offer({ source: { urls: [], overRelay: true } })).toEqual({ kind: "offered" });
   });
 
   it("says nothing where the user would not expect it", () => {

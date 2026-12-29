@@ -30,6 +30,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as PeerHttp from "./http.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
@@ -154,6 +155,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     return {
       url,
       auth,
+      authSessions: Context.get(authContext, AuthSessions.AuthSessionRepository),
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
       bearers,

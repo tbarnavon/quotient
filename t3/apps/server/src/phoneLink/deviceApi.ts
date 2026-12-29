@@ -6,6 +6,8 @@
 import * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
 
+import { PAIRED_LINK_ACCESS, type PairedLinkAnswer } from "./pairedComputers.ts";
+
 export const DEVICE_API_PREFIX = "/device-peer/v1/";
 const MAX_BODY = 16 * 1024;
 const MAX_ANSWER = 64 * 1024;
@@ -72,6 +74,18 @@ export function parseCode(value: unknown): string | null {
   const credential = (value as Record<string, unknown>).credential;
   return typeof credential === "string" && /^[\x21-\x7e]{1,512}$/.test(credential)
     ? credential
+    : null;
+}
+
+/** What a paired computer answers when asked to link; null for anything it may not say. */
+export function parseLinkAnswer(value: unknown): PairedLinkAnswer | null {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.state === "live" || raw.state === "ended") return { state: raw.state };
+  const access = PAIRED_LINK_ACCESS.find((level) => level === raw.access);
+  const credential = parseCode(value);
+  return raw.state === "code" && access !== undefined && credential !== null
+    ? { state: "code", credential, access }
     : null;
 }
 

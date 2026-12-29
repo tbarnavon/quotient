@@ -46,7 +46,7 @@ import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import * as DeviceLinks from "../phoneLink/DeviceLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
-import { recordTunnelSession, requestDevice } from "../phoneLink/tunnelSockets.ts";
+import { recordTunnelSession, tunnelCaller, type TunnelCaller } from "../phoneLink/tunnelSockets.ts";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -312,14 +312,22 @@ export const layer = HttpApiBuilder.group(
     );
     // A session issued over a paired device's tunnel is remembered for that device, so taking
     // the device's permission away signs it out.
-    const rememberDeviceSession = (request: HttpServerRequest.HttpServerRequest, token: string) =>
-      requestDevice(request.source) === undefined
+    // One it lost meanwhile gets no session at all.
+    const rememberDeviceSession = (caller: TunnelCaller | undefined, token: string) =>
+      caller === undefined
         ? Effect.void
         : sessions.verify(token).pipe(
-            Effect.tap((session) =>
-              Effect.sync(() => recordTunnelSession(request.source, session.sessionId)),
+            Effect.map((session) => recordTunnelSession(caller, session.sessionId)),
+            Effect.orElseSucceed(() => false),
+            Effect.filterOrFail(
+              (recorded) => recorded,
+              () =>
+                new EnvironmentAuth.ServerAuthInvalidCredentialError({
+                  diagnostic: "The device's permission ended before its session was issued.",
+                  credentialFailureReason: "session_revoked",
+                }),
             ),
-            Effect.ignore,
+            Effect.asVoid,
           );
 
     return handlers
@@ -362,6 +370,7 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.identifier);
             const request = yield* HttpServerRequest.HttpServerRequest;
+            const caller = tunnelCaller(request.source);
             const previousCredential = EnvironmentAuth.selectRequestCredential(
               request,
               sessions.cookieName,
@@ -375,7 +384,7 @@ export const layer = HttpApiBuilder.group(
                 ? previousCredential.token
                 : undefined,
             );
-            yield* rememberDeviceSession(request, result.sessionToken);
+            yield* rememberDeviceSession(caller, result.sessionToken);
             const cookieName = result.cookieName ?? sessions.cookieName;
             const selectedCookie = yield* Effect.fromResult(
               Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
@@ -417,6 +426,7 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.identifier);
             const request = yield* HttpServerRequest.HttpServerRequest;
+            const caller = tunnelCaller(request.source);
             const requestedScopes =
               args.payload.scope === undefined
                 ? undefined
@@ -457,7 +467,7 @@ export const layer = HttpApiBuilder.group(
                 proof.thumbprint,
                 proof.consume,
               );
-              yield* rememberDeviceSession(request, renewed.access_token);
+              yield* rememberDeviceSession(caller, renewed.access_token);
               return renewed;
             }
             const issued = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
@@ -477,7 +487,7 @@ export const layer = HttpApiBuilder.group(
                 ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
                 : undefined,
             );
-            yield* rememberDeviceSession(request, issued.access_token);
+            yield* rememberDeviceSession(caller, issued.access_token);
             return issued;
           },
           traceRelayRequest,

@@ -3,6 +3,7 @@ import {
   linkableMachines,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
+  relayLinkableIds,
 } from "@t3tools/client-runtime/link-request";
 import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
 import {
@@ -16,6 +17,7 @@ import { useContext, useEffect, useEffectEvent } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { deviceLinkEnvironment } from "./deviceLink";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import { useEnvironmentIdentities, useEnvironments } from "./environments";
 import { environmentPresentations } from "./presentation";
@@ -30,6 +32,23 @@ export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtom
 export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (environmentId) =>
   peerLinkEnvironment.list({ environmentId, input: {} }),
 );
+
+const deviceLinkStatusesAtom = environmentAtomList("peer-links:device-links", (environmentId) =>
+  deviceLinkEnvironment.status({ environmentId, input: {} }),
+);
+
+/** For each environment, the machines it can link to over the encrypted relay. */
+export function useRelayLinkable(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyMap<EnvironmentId, ReadonlySet<EnvironmentId>> {
+  const statuses = useAtomValue(deviceLinkStatusesAtom(environmentIdsKey(environmentIds)));
+  return new Map(
+    environmentIds.map((environmentId, index) => {
+      const status = statuses[index];
+      return [environmentId, relayLinkableIds(status?._tag === "Success" ? status.value : null)];
+    }),
+  );
+}
 
 /** Whether `environmentId` offers links, so its threads may name another machine. */
 export const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -105,11 +124,13 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+  const overRelay = useRelayLinkable(enabled ? [environmentId] : []).get(environmentId);
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     connect: discovery.environments,
+    ...(overRelay === undefined ? {} : { overRelay }),
   });
 }
 
@@ -176,6 +197,7 @@ export function useLinkBackOffers(
     )
     .map((target) => target.environmentId);
   const lists = useAtomValue(peerLinkListsAtom(environmentIdsKey(listed)));
+  const relayLinkable = useRelayLinkable(listed);
   const offers = new Map<EnvironmentId, LinkBackOffer>();
   for (const target of targets) {
     if (source === undefined) break;
@@ -188,6 +210,7 @@ export function useLinkBackOffers(
           connected: source.connected,
           writable: writable.has(sourceId),
           urls: source.urls,
+          overRelay: relayLinkable.get(target.environmentId)?.has(sourceId) === true,
         },
         target: {
           connected: target.connection.phase === "connected",

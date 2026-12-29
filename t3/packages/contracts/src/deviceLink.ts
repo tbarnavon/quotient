@@ -51,6 +51,8 @@ export const LinkedDevice = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   /** Null for a phone. */
   orchestrator: Schema.NullOr(DeviceOrchestratorState),
+  /** Whether this environment can link to the computer's over the relay, without an address. */
+  linkable: Schema.optionalKey(Schema.Boolean),
 });
 export type LinkedDevice = typeof LinkedDevice.Type;
 

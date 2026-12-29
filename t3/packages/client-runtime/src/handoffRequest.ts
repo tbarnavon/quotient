@@ -6,7 +6,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 
-import type { LinkableMachine } from "./linkRequest.ts";
+import { hasLinkRoute, type LinkableMachine } from "./linkRequest.ts";
 
 export type HandoffRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -50,13 +50,13 @@ export const HANDOFF_LINK_DEFAULT_ACCESS: AuthMcpClientAccess = "approval-requir
 
 /**
  * Machines the thread's environment has no link to yet, which this client is connected to and
- * knows an address for: it can link them and then move the thread there. Whether its session
+ * can link to: it can link them and then move the thread there. Whether its session
  * there may create the link is the caller's check.
  */
 export const handoffLinkCandidates = (
   machines: ReadonlyArray<LinkableMachine>,
 ): ReadonlyArray<LinkableMachine> =>
-  machines.filter((machine) => !machine.linked && machine.connected && machine.urls.length > 0);
+  machines.filter((machine) => !machine.linked && machine.connected && hasLinkRoute(machine));
 
 /**
  * The machine the card starts on: the user's pick, else the agent's suggestion, while it can

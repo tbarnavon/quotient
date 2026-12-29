@@ -34,6 +34,12 @@ import { HttpServerRequest } from "effect/http";
 
 import { ownHostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import {
+  isStillGranted,
+  recordTunnelSession,
+  tunnelCaller,
+  type TunnelCaller,
+} from "../phoneLink/tunnelSockets.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -199,6 +205,8 @@ interface PendingCode {
   readonly resource: string;
   readonly access: AuthMcpClientAccess;
   readonly approvedAtRevocationCount: number;
+  /** The paired device it was approved over. The sign-in ends with that device's permission. */
+  readonly approvedOver: TunnelCaller | undefined;
   readonly expiresAtMs: number;
 }
 
@@ -253,6 +261,17 @@ const redirectWith = (
   }
   return url.toString();
 };
+
+/**
+ * A sign-in approved over a paired device ends with that device's permission. One that links
+ * environments must also be finished by the device that began it, not from another address.
+ */
+const mayFinish = (
+  { approvedOver, peerLink }: PendingCode,
+  caller: TunnelCaller | undefined,
+): boolean =>
+  approvedOver === undefined ||
+  (isStillGranted(approvedOver) && (!peerLink || caller?.device === approvedOver.device));
 
 export const redirectForError = (error: McpOAuthRedirectError, issuer: string) =>
   redirectWith(error.redirectUri, {
@@ -450,6 +469,7 @@ const make = Effect.gen(function* () {
     authorization: AuthorizationRequest,
     access: AuthMcpClientAccess,
     approvedAtRevocationCount: number,
+    approvedOver: TunnelCaller | undefined,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const code = Buffer.from(yield* random.randomBytes(32)).toString("base64url");
@@ -464,6 +484,7 @@ const make = Effect.gen(function* () {
         resource: authorization.resource,
         access,
         approvedAtRevocationCount,
+        approvedOver,
         expiresAtMs: now + AUTHORIZATION_CODE_TTL_MS,
       });
       return next;
@@ -476,6 +497,7 @@ const make = Effect.gen(function* () {
       return yield* new McpOAuthPageError({ description: linksDisabled });
     }
     const { decision } = input;
+    const caller = tunnelCaller(input.request.source);
     // Read before the approver is checked: "revoke all others" then ends this sign-in whether
     // it lands before the check or after the code is handed out.
     const approvedAtRevocationCount = yield* environmentAuth.otherSessionRevocationCount;
@@ -488,7 +510,12 @@ const make = Effect.gen(function* () {
         });
       }
       access = yield* environmentAuth
-        .consumeMcpApprovalCode(decision.code, decision.access, input.authorization.client.peerLink)
+        .consumeMcpApprovalCode(
+          decision.code,
+          decision.access,
+          input.authorization.client.peerLink,
+          caller?.grant === undefined ? undefined : { device: caller.device, grant: caller.grant },
+        )
         .pipe(
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (cause) =>
             Effect.logError("MCP approval code check failed.", { cause }).pipe(
@@ -514,7 +541,12 @@ const make = Effect.gen(function* () {
         });
       }
     }
-    const code = yield* mintCode(input.authorization, access, approvedAtRevocationCount);
+    const code = yield* mintCode(
+      input.authorization,
+      access,
+      approvedAtRevocationCount,
+      caller,
+    );
     yield* Effect.logInfo("Approved an MCP client sign-in.", {
       client: input.authorization.client.name,
       access,
@@ -538,6 +570,7 @@ const make = Effect.gen(function* () {
     function* ({ request, urls, token }) {
       const fail = (error: AuthMcpTokenError["error"], description: string) =>
         new AuthMcpTokenError({ error, error_description: description });
+      const caller = tunnelCaller(request.source);
       if (token.grant_type !== "authorization_code") {
         return yield* fail("unsupported_grant_type", "Only authorization_code is supported.");
       }
@@ -570,7 +603,8 @@ const make = Effect.gen(function* () {
         pending.resource !== urls.resource ||
         !sameResource(urls, token.resource) ||
         !(yield* pkceVerifies(verifier, pending.codeChallenge)) ||
-        (pending.peerLink && linksDisabled !== undefined)
+        (pending.peerLink && linksDisabled !== undefined) ||
+        !mayFinish(pending, caller)
       ) {
         return yield* fail("invalid_grant", "The authorization code is invalid or expired.");
       }
@@ -593,6 +627,10 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      // Signed out with the paired device whose tunnel it was issued over.
+      if (!recordTunnelSession(caller, issued.sessionId, pending.peerLink)) {
+        return yield* fail("invalid_grant", "This device's permission here has ended.");
+      }
       return {
         access_token: issued.token,
         token_type: "Bearer",

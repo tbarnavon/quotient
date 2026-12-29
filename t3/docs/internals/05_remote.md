@@ -41,6 +41,17 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
+- **A link over the relay names a computer, not an address.** It stores the paired computer's device
+  link address, and [`pairedComputerHttp`](../../apps/server/src/peer/pairedComputerHttp.ts) sends
+  its requests on streams of that link. Never store or accept a URL for it: a port or secret path
+  changes, and an address someone can type could be spoofed. Code that calls a peer uses the client
+  that comes with the resolved link.
+- **Whatever a paired device is handed ends with its permission.** Each device has a `grant` id that
+  [`DeviceLinkHost`](../../apps/server/src/phoneLink/host.ts) replaces when the permission ends. Link
+  codes, pending sign-ins and new sessions carry the id they began under and are refused when it is
+  no longer the device's. Read the caller with `tunnelCaller` before anything is awaited.
+- **An environment id is only a claim.** A link stays bound to the device address or the addresses it
+  was made with, or to addresses the user gives; never pick a paired device for it by environment id.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.

@@ -12,8 +12,10 @@ import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./ba
 export const PeerLink = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
-  /** Addresses the peer was linked at, tried in order. */
+  /** Addresses the peer was linked at, tried in order. Empty for one reached only `overRelay`. */
   urls: Schema.Array(TrimmedNonEmptyString),
+  /** Reached through the encrypted relay, as a computer this one is paired with. */
+  overRelay: Schema.optionalKey(Schema.Boolean),
   access: AuthMcpClientAccess,
   linkedAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,
@@ -43,8 +45,11 @@ export const PeerLinkName = Schema.Struct({
 export type PeerLinkName = typeof PeerLinkName.Type;
 
 export const PeerLinkCreateInput = Schema.Struct({
-  /** Where the peer answers: an https, Tailscale, LAN or loopback base URL. */
-  url: TrimmedNonEmptyString,
+  /**
+   * Where the peer answers: an https, Tailscale, LAN or loopback base URL. Left out with
+   * `expectedEnvironmentId` for a paired computer that is only reached over the encrypted relay.
+   */
+  url: Schema.optionalKey(TrimmedNonEmptyString),
   /** More addresses for the same peer, tried after `url`. */
   alternateUrls: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   /** A pairing code from the peer (`t3 pair` there, or its Connections settings). */
@@ -262,8 +267,11 @@ export const PeerLinkRequestAnswerInput = Schema.Struct({
       environmentId: Schema.optionalKey(EnvironmentId),
       /** What the client calls that machine. */
       label: Schema.optionalKey(TrimmedNonEmptyString),
-      /** The addresses the client knows for that machine, most preferred first. */
-      urls: Schema.NonEmptyArray(TrimmedNonEmptyString),
+      /**
+       * The addresses the client knows for that machine, most preferred first. None for a machine
+       * this environment reaches over the encrypted relay.
+       */
+      urls: Schema.Array(TrimmedNonEmptyString),
       access: AuthMcpClientAccess,
       pairingCode: TrimmedNonEmptyString,
     }),

@@ -327,7 +327,7 @@ const make = Effect.gen(function* () {
         const [url, ...alternateUrls] = answer.urls;
         return peerLinks
           .link({
-            url,
+            ...(url === undefined ? {} : { url }),
             ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
             pairingCode: answer.pairingCode,
             access: answer.access,

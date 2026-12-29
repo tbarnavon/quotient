@@ -57,7 +57,8 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
   MCP_APPROVAL_SUBJECT_PREFIX,
-  PEER_LINK_PAIRING_SUBJECT_PREFIX,
+  type PairingDevice,
+  peerLinkPairingSubject,
 } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -689,6 +690,8 @@ export class EnvironmentAuth extends Context.Service<
       code: string,
       access: AuthMcpClientAccess,
       peerLink?: boolean,
+      /** The paired device the code came from, whose own link codes it may use. */
+      holder?: PairingDevice,
     ) => Effect.Effect<
       AuthMcpClientAccess,
       ServerAuthMcpApprovalCodeError | ServerAuthInternalError
@@ -1089,7 +1092,7 @@ export const make = Effect.gen(function* () {
       readonly proofKeyThumbprint?: string;
       readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
-      readonly allowedSubject?: string;
+      readonly allowedSubjects?: ReadonlyArray<string>;
       /** Shown to approvers when the credential waits on T3 Connect device approval. */
       readonly requestMetadata?: AuthClientMetadata;
     },
@@ -1479,7 +1482,7 @@ export const make = Effect.gen(function* () {
         : (input?.scopes ?? AuthStandardClientScopes),
       subject:
         input?.purpose === "peer-link" && input.access
-          ? `${PEER_LINK_PAIRING_SUBJECT_PREFIX}${input.access}`
+          ? peerLinkPairingSubject(input.access)
           : "one-time-token",
       ...(input?.label ? { label: input.label } : {}),
       ...(input?.access && input.purpose !== "peer-link" ? { mcpApproval: input.access } : {}),
@@ -1784,10 +1787,16 @@ export const make = Effect.gen(function* () {
     code,
     access,
     peerLink = false,
+    holder,
   ) =>
     resolveBootstrapGrant(code.trim(), {
       requiredScopes: mcpClientScopes(access),
-      allowedSubject: `${peerLink ? PEER_LINK_PAIRING_SUBJECT_PREFIX : MCP_APPROVAL_SUBJECT_PREFIX}${access}`,
+      allowedSubjects: peerLink
+        ? [
+            peerLinkPairingSubject(access),
+            ...(holder === undefined ? [] : [peerLinkPairingSubject(access, holder)]),
+          ]
+        : [`${MCP_APPROVAL_SUBJECT_PREFIX}${access}`],
     }).pipe(
       Effect.catchTags({
         ServerAuthInvalidCredentialError: () =>

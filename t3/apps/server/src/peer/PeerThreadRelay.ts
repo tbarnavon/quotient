@@ -177,7 +177,7 @@ const make = Effect.gen(function* () {
     }
     const timeout = PeerLinks.probeTimeout(resolved.url);
     const query = new URLSearchParams({ thread: input.threadId, ...params });
-    const response = yield* HttpClient.withScope(httpClient)
+    const response = yield* HttpClient.withScope(resolved.httpClient ?? httpClient)
       .execute(
         HttpClientRequest.get(`${resolved.url}${route}?${query}`).pipe(
           HttpClientRequest.setHeaders({ authorization: `Bearer ${resolved.token}` }),

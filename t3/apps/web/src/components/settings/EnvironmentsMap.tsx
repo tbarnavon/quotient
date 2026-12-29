@@ -63,7 +63,12 @@ import {
   useRetainedRelayEnvironments,
 } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { peerLinkEnvironment, peerLinkListsAtom, usePeerLinkHosts } from "~/state/peerLinks";
+import {
+  peerLinkEnvironment,
+  peerLinkListsAtom,
+  usePeerLinkHosts,
+  useRelayLinkable,
+} from "~/state/peerLinks";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { preparedConnectionsAtom, useEnvironmentsWithScope } from "~/state/session";
@@ -303,6 +308,14 @@ function useFleetGraph() {
     links: [],
     connect,
   });
+  const relayLinkable = useRelayLinkable(
+    environments
+      .filter(
+        (environment) =>
+          environment.connection.phase === "connected" && writable.has(environment.environmentId),
+      )
+      .map((environment) => environment.environmentId),
+  );
   const machineById = new Map(machines.map((machine) => [machine.environmentId, machine]));
   const listByHost = new Map(hosts.map((host, index) => [host.environmentId, lists[index]]));
   const inputs = environments.map((environment, index): FleetEnvironmentInput => {
@@ -310,6 +323,7 @@ function useFleetGraph() {
     const connected = environment.connection.phase === "connected";
     const active = connected ? Option.getOrNull(prepared[index] ?? Option.none()) : null;
     const offersLinks = offersLinkedEnvironments(environment.serverConfig);
+    const reachable = relayLinkable.get(environment.environmentId);
     return {
       environmentId: environment.environmentId,
       label: environment.label,
@@ -329,6 +343,7 @@ function useFleetGraph() {
       offersLinks,
       canWriteAccess: writable.has(environment.environmentId),
       hasLinkAddress: (machineById.get(environment.environmentId)?.urls.length ?? 0) > 0,
+      ...(reachable === undefined ? {} : { relayLinkable: reachable }),
       outgoing:
         list === undefined
           ? { state: connected && !offersLinks ? "off" : "unknown" }

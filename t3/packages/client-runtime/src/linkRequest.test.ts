@@ -9,9 +9,11 @@ import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import {
   ANOTHER_ADDRESS,
+  hasLinkRoute,
   linkableMachines,
   linkPairing,
   linkRequestAnswerInput,
+  relayLinkableIds,
   linkRequestFailureMessage,
   linkRequestTarget,
   linkRequestTargetName,
@@ -51,6 +53,18 @@ describe("linkRequestAnswerInput", () => {
         pairingCode: "abc",
       }),
     ).toMatchObject({ answer: { urls: ["https://box.ts.net"] } });
+  });
+
+  it("needs an address for a machine unless it is reached over the encrypted relay", () => {
+    const answer = (overRelay: boolean) =>
+      linkRequestAnswerInput(item, {
+        type: "link",
+        target: { ...vps, urls: [], overRelay },
+        access: "auto",
+        pairingCode: "abc",
+      });
+    expect(answer(false)).toBeNull();
+    expect(answer(true)).toMatchObject({ answer: { environmentId: vps.environmentId, urls: [] } });
   });
 });
 
@@ -184,6 +198,43 @@ describe("linkableMachines", () => {
         saved: { enabled: mini.entry.enabled, connection: mini.connection },
         urls: [],
       },
+    ]);
+  });
+
+  it("reaches a machine paired with the thread's own over the encrypted relay", () => {
+    const here = presentation("environment-here", "Here");
+    const [box, old, closed] = ["box", "old", "closed"].map((name) =>
+      presentation(`environment-${name}`, name),
+    );
+    const device = (environmentId: EnvironmentId, allowsThis: boolean) => ({
+      address: "address",
+      name: "computer",
+      kind: "computer" as const,
+      online: true,
+      connected: true,
+      allowed: true,
+      allowsThis,
+      environmentId,
+      orchestrator: null,
+    });
+    const listed = linkableMachines({
+      environments: [here, box!, old!, closed!],
+      threadEnvironmentId: here.environmentId,
+      links: [],
+      connect: new Map(),
+      overRelay: relayLinkableIds({
+        devices: [
+          { ...device(box!.environmentId, true), linkable: true },
+          // From a server that cannot link over the relay yet, and a computer that lets nobody in.
+          device(old!.environmentId, true),
+          { ...device(closed!.environmentId, false), linkable: true },
+        ],
+      }),
+    });
+    expect(listed.map((machine) => [machine.label, hasLinkRoute(machine)])).toEqual([
+      ["box", true],
+      ["old", false],
+      ["closed", false],
     ]);
   });
 

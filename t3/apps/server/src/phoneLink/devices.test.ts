@@ -189,7 +189,7 @@ async function machine(
     const device = requestDevice(request);
     if (request.url?.startsWith("/login") && device !== undefined) {
       const session = new URL(request.url, "http://x").searchParams.get("session");
-      host?.recordSession(device, session ?? `${name}-session`);
+      host?.recordSession(device, session ?? `${name}-session`, false, host.grantOf(device));
     }
     if (request.url === "/echo") {
       response.writeHead(200, { "content-type": "application/octet-stream" });
@@ -524,6 +524,66 @@ describe("two computers", () => {
     await a.host.setAllowed(addressOfB, true);
     await until(() => b.host.status().devices[0]?.allowsThis === true);
     expect((await get(b.port, `${access.path}api`)).status).toBe(200);
+  });
+
+  it("signs out the oldest sessions past the limit and never loses track of a live one", async () => {
+    const server = await relay();
+    const ended = new Set<string>();
+    const a = await machine("Alpha", server.url, {
+      revokeSessions: async (ids) => ids.forEach((id) => ended.add(id)),
+      sessionState: async (id) => (ended.has(id) ? "ended" : id === "expired" ? "gone" : "active"),
+    });
+    const b = await machine("Beta", server.url);
+    const { addressOfB } = await pair(server, a, b);
+    const issue = (id: string, environmentLink = false) =>
+      a.host.recordSession(addressOfB, id, environmentLink, a.host.grantOf(addressOfB));
+
+    issue("link", true);
+    issue("expired");
+    const ids = Array.from({ length: 230 }, (_, index) => `session-${index}`);
+    for (const id of ids) issue(id);
+    // The link and the newest 199 stay. The expired one only leaves the list.
+    await until(() => ended.size >= 31);
+    expect([...ended]).toEqual(ids.slice(0, 31));
+
+    await a.host.setAllowed(addressOfB, false);
+    expect([...ended].toSorted()).toEqual([...ids, "link"].toSorted());
+  });
+
+  it("gives out no session under a permission that is over", async () => {
+    const server = await relay();
+    const a = await machine("Alpha", server.url);
+    const b = await machine("Beta", server.url);
+    const { addressOfB } = await pair(server, a, b);
+    const before = a.host.grantOf(addressOfB);
+    expect(a.host.recordSession(addressOfB, "in-time", false, before)).toBe(true);
+    await a.host.setAllowed(addressOfB, false);
+    await a.host.setAllowed(addressOfB, true);
+    // Issued by a request from before, and ready only now.
+    expect(a.host.recordSession(addressOfB, "too-late", true, before)).toBe(false);
+    expect(a.revoked).toEqual(["in-time", "too-late"]);
+  });
+
+  it("stays closed to a device it could not sign out, and can try again", async () => {
+    const server = await relay();
+    const ended: Array<string> = [];
+    let failing = true;
+    const a = await machine("Alpha", server.url, {
+      revokeSessions: async (ids) => {
+        if (failing) throw new Error("database is locked");
+        ended.push(...ids);
+      },
+    });
+    const b = await machine("Beta", server.url);
+    const { addressOfB } = await pair(server, a, b);
+    a.host.recordSession(addressOfB, "session", false, a.host.grantOf(addressOfB));
+    await expect(a.host.setAllowed(addressOfB, false)).rejects.toThrow(/could not be signed out/);
+    await expect(a.host.removeDevice(addressOfB)).rejects.toThrow(/could not be signed out/);
+    expect(a.host.status().devices).toMatchObject([{ address: addressOfB, allowed: false }]);
+    failing = false;
+    await a.host.removeDevice(addressOfB);
+    expect(ended).toEqual(["session"]);
+    expect(a.host.status().devices).toEqual([]);
   });
 
   it("joins without letting the other computer in, when asked", async () => {

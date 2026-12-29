@@ -29,6 +29,8 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Base64Url from "effect/encoding/Base64Url";
 import { FetchHttpClient } from "effect/http";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
@@ -54,6 +56,7 @@ import {
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { PairedComputers } from "../../phoneLink/pairedComputers.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
@@ -61,6 +64,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
+import { layerPairedServer, linkOverRelay, pairOverRelay } from "../pairedRelay.testkit.ts";
 import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
@@ -643,6 +647,42 @@ it.live.each([
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread moves to a paired computer over the encrypted relay", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns).pipe(
+        Effect.provideService(PairedComputers, yield* pairOverRelay(laptop, b, box)),
+      );
+      expect(yield* linkOverRelay(a.links, b, box, "full-access")).toMatchObject({
+        urls: [],
+        overRelay: true,
+      });
+      yield* seedThread(a, laptopRepo);
+      // Git cannot shrink this below 768 KiB, so the upload spans many frames of the link.
+      const random = yield* SecureRandom.SecureRandom;
+      const notes = Base64Url.encode(yield* random.randomBytes(768 * 1024));
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      yield* fileSystem.writeFileString(path.join(laptopRepo, "notes.md"), notes);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
+      expect(there.thread.branch).toBe("fix/login");
+      expect(
+        yield* fileSystem.readFileString(path.join(there.thread.worktreePath!, "notes.md")),
+      ).toBe(notes);
+    }),
+  ).pipe(Effect.provide(Layer.merge(layerTestHost, layerPairedServer))),
 );
 
 it.live("a thread whose subagents were stopped moves with their task and their work", () =>

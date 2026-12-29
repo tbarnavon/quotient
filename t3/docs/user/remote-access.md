@@ -54,7 +54,7 @@ On the other computer, open **Settings → Sharing & access → Devices**, choos
 
 This also works while the local environment is off. The other computer then lists this one by name as a device that only opens it, and the app reconnects by itself after a restart, after sleep and when the network returns. It needs the system's secure storage (the keychain, or a keyring such as GNOME Keyring or KWallet on Linux).
 
-With the local environment on, the link goes through it, and you can also let the other computer use this one. A computer added that way is reachable only while the local environment is on. One added while it was off works either way. Removing a computer here does not remove this one from its list; do that there under **Devices**.
+With the local environment on, the link goes through it, and you can also let the other computer use this one. The two then also become [linked environments](#link-another-environment). A computer added that way is reachable only while the local environment is on. One added while it was off works either way. Removing a computer here does not remove this one from its list; do that there under **Devices**.
 
 ## Pair over a LAN or private network
 
@@ -118,6 +118,10 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 ## Link another environment
 
 Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other.
+
+Two computers paired under **Devices** link by themselves over the encrypted relay, with no address or code, once both are up to date. Each one links to the other only if the other has **Allowed** on for it. These links use Supervised access and show **Encrypted relay** in place of an address; link again by hand to choose another level. A link keeps to the way it was made: to move one between an address and the relay, **Forget** it first. A link you **Forget** or revoke stays gone until you link by hand or pair again. A computer you added while the desktop app's local environment was off is paired with the app only: turn the local environment on and add it again with a new link.
+
+To link any other machine:
 
 1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.

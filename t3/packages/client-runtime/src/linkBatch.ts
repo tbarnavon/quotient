@@ -10,7 +10,7 @@ import * as Result from "effect/Result";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import type { LinkableMachine } from "./linkRequest.ts";
+import { hasLinkRoute, type LinkableMachine } from "./linkRequest.ts";
 
 /** Pairings a batch opens at once, so a fleet is not signed in to all at the same moment. */
 const LINK_BATCH_CONCURRENCY = 4;
@@ -60,7 +60,7 @@ export const linkBatchCandidates = (
             ? "not_connected"
             : !writable.has(machine.environmentId)
               ? "no_access"
-              : machine.urls.length === 0
+              : !hasLinkRoute(machine)
                 ? "no_address"
                 : null,
   }));
@@ -118,6 +118,8 @@ export const linkBackOffer = (input: {
     /** The client's session there may create pairing codes: `access:write`. */
     readonly writable: boolean;
     readonly urls: ReadonlyArray<string>;
+    /** The target reaches it over the encrypted relay. */
+    readonly overRelay?: boolean;
   };
 }): LinkBackOffer => {
   const { target, source } = input;
@@ -125,7 +127,7 @@ export const linkBackOffer = (input: {
   if (!target.offersLinks) return { kind: "blocked", reason: "target_links_off" };
   if (!target.writable) return { kind: "blocked", reason: "target_no_access" };
   if (!source.writable) return { kind: "blocked", reason: "source_no_access" };
-  if (source.urls.length === 0) return { kind: "blocked", reason: "source_no_address" };
+  if (!hasLinkRoute(source)) return { kind: "blocked", reason: "source_no_address" };
   // Unknown or already there: offering it could replace a working token.
   if (
     target.links === null ||
@@ -218,7 +220,8 @@ type MintPairingCode = (
 
 /**
  * One link to `machine`: a one-use code minted there with the client's session, handed to
- * `link` with the addresses the client has for it. The code stays in this call.
+ * `link` with the addresses the client has for it. With none, the linking environment looks for
+ * it among its paired computers. The code stays in this call.
  */
 export async function linkWithMintedCode(input: {
   readonly machine: BatchMachine;
@@ -228,12 +231,11 @@ export async function linkWithMintedCode(input: {
 }): Promise<LinkAttemptOutcome> {
   const { machine } = input;
   const [url, ...alternateUrls] = machine.urls;
-  if (url === undefined) return { kind: "failed", failure: "unreachable", detail: null };
   try {
     const minted = await input.mint(machine.environmentId, input.access);
     if (Result.isFailure(minted)) return { kind: "failed", failure: "no_code", detail: null };
     const linked = await input.link({
-      url,
+      ...(url === undefined ? {} : { url }),
       ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
       expectedEnvironmentId: machine.environmentId,
       expectedLabel: machine.label,

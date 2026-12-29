@@ -324,6 +324,8 @@ export function linkThroughRoutes(input: {
       if (
         link.environmentId === input.sourceEnvironmentId ||
         link.access !== "full-access" ||
+        // Over the encrypted relay, which only the host reaches it by: no address to pass on.
+        link.urls.length === 0 ||
         routes.has(link.environmentId) ||
         peerLinkHealth(link, input.now).kind !== "reachable"
       ) {

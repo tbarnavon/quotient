@@ -472,6 +472,7 @@ const migrationEntries = [
   [164, "PrivatePushRelay", () => import("./Migrations/164_PrivatePushRelay.ts")],
   [165, "PrivatePushUsage", () => import("./Migrations/165_PrivatePushUsage.ts")],
   [166, "PrivatePushAnswers", () => import("./Migrations/166_PrivatePushAnswers.ts")],
+  [167, "PeerLinkDevice", () => import("./Migrations/167_PeerLinkDevice.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

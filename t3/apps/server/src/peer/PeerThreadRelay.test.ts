@@ -45,10 +45,12 @@ import { encodeThreadHistoryCursor } from "../orchestration-v2/threadHistoryPagi
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { PairedComputers } from "../phoneLink/pairedComputers.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import { layerPairedServer, linkOverRelay, pairOverRelay } from "./pairedRelay.testkit.ts";
 import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -227,6 +229,41 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
       expect(yield* a.relay.item({ ...input, itemId: boxItem })).toEqual({ item: null });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("reads a paired computer's thread over the encrypted relay", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox();
+      const a = yield* makeLaptop.pipe(
+        Effect.provideService(PairedComputers, yield* pairOverRelay(laptop, b, box)),
+      );
+      expect(yield* linkOverRelay(a.links, b, box, "read-only")).toMatchObject({
+        urls: [],
+        overRelay: true,
+      });
+
+      const received = yield* Queue.unbounded<unknown>();
+      const subscription = yield* a.relay.subscribe(input).pipe(
+        Stream.runForEach((item) => Queue.offer(received, item)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(received)).toMatchObject({
+        kind: "snapshot",
+        projection: { thread: { id: boxThread, title: "On the box" } },
+      });
+      const archived = yield* b.publish(archivedEvent("event:archived-relay"));
+      expect(yield* Queue.take(received)).toMatchObject({
+        kind: "event",
+        sequence: archived.sequence,
+      });
+      expect(yield* a.relay.item({ ...input, itemId: boxItem })).toEqual({ item: null });
+
+      // Unsubscribing ends the stream on the box too, through the relay.
+      yield* Fiber.interrupt(subscription);
+      yield* Deferred.await(b.closed);
+    }),
+  ).pipe(Effect.provide(layerPairedServer)),
 );
 
 it.effect("tells the client when the linked environment closes the stream", () =>

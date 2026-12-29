@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/link-batch";
 import {
   ANOTHER_ADDRESS,
+  hasLinkRoute,
   type LinkPairingInput,
   linkPairing,
   staleLinkChoices,
@@ -218,7 +219,9 @@ function LinkedEnvironmentRow({
           <p className="text-xs text-muted-foreground">
             {m(accessConfig[link.access].label)} · {status}
           </p>
-          <p className="truncate text-xs text-muted-foreground/80">{link.urls.join(", ")}</p>
+          <p className="truncate text-xs text-muted-foreground/80">
+            {link.overRelay === true ? gt`Encrypted relay` : link.urls.join(", ")}
+          </p>
         </div>
         {canUnlink ? (
           <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
@@ -364,7 +367,7 @@ export function LinkEnvironmentDialog({
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   // A picked machine that left the list has no address here either.
-  const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
+  const needsAddress = selected !== null && (machine === null || !hasLinkRoute(machine));
   const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
@@ -477,7 +480,7 @@ export function LinkEnvironmentDialog({
         : prefilledAddress
           ? [address.trim(), ...(prefill?.alternateAddresses ?? [])]
           : [address.trim()];
-    if (inFlight.current || !ready || url === undefined) return;
+    if (inFlight.current || !ready) return;
     inFlight.current = true;
     setBusy(true);
     const throughInput =
@@ -485,7 +488,9 @@ export function LinkEnvironmentDialog({
         ? null
         : await resolveThrough(
             through,
-            prefilledAddress && prefill?.saved ? [url, ...alternateUrls] : null,
+            prefilledAddress && prefill?.saved && url !== undefined
+              ? [url, ...alternateUrls]
+              : null,
           );
     const code = through === null ? await resolvePairingCode() : null;
     const result =
@@ -498,7 +503,7 @@ export function LinkEnvironmentDialog({
           : await link({
               environmentId,
               input: {
-                url,
+                ...(url === undefined ? {} : { url }),
                 ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
                 // A typed address links alone: only this app's own addresses, or the machine the
                 // dialog opened for at its address, name a machine.

@@ -23,6 +23,18 @@ import {
 export const MCP_APPROVAL_SUBJECT_PREFIX = "mcp-approval:";
 export const PEER_LINK_PAIRING_SUBJECT_PREFIX = `${MCP_APPROVAL_SUBJECT_PREFIX}peer-link:`;
 
+/** A paired device under the permission it has now, as the only one that may use a code. */
+export interface PairingDevice {
+  readonly device: string;
+  readonly grant: string;
+}
+
+/** The subject of a code that links another environment at `access`, for one device or anyone. */
+export const peerLinkPairingSubject = (access: string, holder?: PairingDevice) =>
+  `${PEER_LINK_PAIRING_SUBJECT_PREFIX}${
+    holder === undefined ? "" : `device:${holder.device}:${holder.grant}:`
+  }${access}`;
+
 const SqliteFlag = Schema.Literals([0, 1]);
 
 export const AuthPairingLinkRecord = Schema.Struct({
@@ -63,8 +75,8 @@ export const ConsumeAuthPairingLinkInput = Schema.Struct({
   proofKeyThumbprint: Schema.NullOr(Schema.String),
   requestedScopes: Schema.optionalKey(AuthEnvironmentScopes),
   requiredScopes: Schema.optionalKey(AuthEnvironmentScopes),
-  /** Allow a purpose-bound code only when its subject matches the request. */
-  allowedSubject: Schema.optionalKey(Schema.String),
+  /** Allow a purpose-bound code only when its subject is one the request may use. */
+  allowedSubjects: Schema.optionalKey(Schema.Array(Schema.String)),
   consumedAt: Schema.DateTimeUtcFromString,
   now: Schema.DateTimeUtcFromString,
 });
@@ -232,7 +244,7 @@ export const make = Effect.gen(function* () {
       proofKeyThumbprint,
       requestedScopes,
       requiredScopes,
-      allowedSubject,
+      allowedSubjects,
       consumedAt,
       now,
     }) =>
@@ -245,7 +257,7 @@ export const make = Effect.gen(function* () {
           AND expires_at > ${now}
           AND (
             subject NOT LIKE ${`${MCP_APPROVAL_SUBJECT_PREFIX}%`}
-            OR subject = ${allowedSubject ?? null}
+            OR subject IN (SELECT value FROM json_each(${JSON.stringify(allowedSubjects ?? [])}))
           )
           AND (
             proof_key_thumbprint IS NULL

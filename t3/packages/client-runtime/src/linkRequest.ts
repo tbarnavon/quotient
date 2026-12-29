@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
   type AuthMcpClientAccess,
+  type DeviceLinkStatus,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type OrchestrationV2TurnItem,
@@ -103,7 +104,25 @@ export interface LinkableMachine {
    * only over SSH or loopback, which name this client's device.
    */
   readonly urls: ReadonlyArray<string>;
+  /** The thread's environment reaches it over the encrypted relay, so it needs no address. */
+  readonly overRelay?: boolean;
 }
+
+/** Whether a link to `machine` needs no address from the user. */
+export const hasLinkRoute = (machine: Pick<LinkableMachine, "urls" | "overRelay">): boolean =>
+  machine.urls.length > 0 || machine.overRelay === true;
+
+/** The machines an environment can link to over the encrypted relay, from its device link. */
+export const relayLinkableIds = (
+  status: Pick<DeviceLinkStatus, "devices"> | null | undefined,
+): ReadonlySet<EnvironmentId> =>
+  new Set(
+    status?.devices.flatMap((device) =>
+      device.linkable === true && device.allowsThis === true && device.environmentId !== null
+        ? [device.environmentId]
+        : [],
+    ),
+  );
 
 /** A loopback address names whichever machine opens it: the linking server, not this one. */
 const isLoopbackUrl = (url: string) => {
@@ -125,6 +144,8 @@ export function linkableMachines(input: {
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
+  /** The machines the thread environment can link to over the encrypted relay. */
+  readonly overRelay?: ReadonlySet<EnvironmentId>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
@@ -155,6 +176,7 @@ export function linkableMachines(input: {
             ...(connect === undefined ? [] : [connect.httpBaseUrl]),
           ]),
         ].filter((url) => !isLoopbackUrl(url)),
+        ...(input.overRelay?.has(environment.environmentId) ? { overRelay: true } : {}),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -239,7 +261,7 @@ export const ANOTHER_ADDRESS = "another-address";
 /**
  * What a link request links: a machine from the client's catalog, or an address.
  * `urls` is empty when the client knows no direct address for the machine,
- * so the user types one.
+ * so the user types one unless it is reached `overRelay`.
  */
 export type LinkRequestTarget =
   | { readonly kind: "none" }
@@ -248,6 +270,7 @@ export type LinkRequestTarget =
       readonly environmentId: EnvironmentId;
       readonly label: string;
       readonly urls: ReadonlyArray<string>;
+      readonly overRelay?: boolean;
       readonly linked: boolean;
     }
   | { readonly kind: "address" };
@@ -283,6 +306,7 @@ export function linkRequestTarget(
     environmentId: machine?.environmentId ?? (chosen as EnvironmentId),
     label: machine?.label ?? linkRequestTargetName(item, resolve),
     urls: machine?.urls ?? [],
+    ...(machine?.overRelay === true ? { overRelay: true } : {}),
     linked: machine?.linked ?? false,
   };
 }
@@ -493,7 +517,7 @@ export function linkRequestAnswerInput(
         readonly type: "link";
         /** The machine picked, or an address typed in its place. */
         readonly target:
-          | Pick<LinkableMachine, "environmentId" | "label" | "urls">
+          | Pick<LinkableMachine, "environmentId" | "label" | "urls" | "overRelay">
           | { readonly url: string };
         readonly access: AuthMcpClientAccess;
         readonly pairingCode: string;
@@ -511,15 +535,14 @@ export function linkRequestAnswerInput(
     if (url.length === 0) return null;
     return { ...base, answer: { type: "link", urls: [url], access: answer.access, pairingCode } };
   }
-  const [first, ...rest] = target.urls;
-  if (first === undefined) return null;
+  if (!hasLinkRoute(target)) return null;
   return {
     ...base,
     answer: {
       type: "link",
       environmentId: target.environmentId,
       label: target.label,
-      urls: [first, ...rest],
+      urls: target.urls,
       access: answer.access,
       pairingCode,
     },

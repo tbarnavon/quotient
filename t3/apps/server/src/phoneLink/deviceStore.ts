@@ -27,13 +27,22 @@ export interface DeviceRecord {
   readonly coreAuto: boolean;
   /** What a one-time code made for it may grant: never more than whoever paired it held. */
   readonly scopes: ReadonlyArray<string>;
-  /** Sessions this server issued over its tunnel. */
+  /** Names its permission here. A new one is given whenever that is taken away or paired anew. */
+  readonly grant: string;
+  /** Sessions this server issued over its tunnel. One leaves only once it is over. */
   readonly sessions: ReadonlyArray<string>;
+  /** The session of the other computer's environment link to this one, until it is taken away here. */
+  readonly linkSession: string | null;
   /** The other computer ended the pairing. */
   readonly removedByPeer: boolean;
+  /** When it was paired; 0 for a pairing made before this was kept. */
+  readonly pairedAt: number;
 }
 
+/** Past this many live sessions, a device's oldest are signed out. */
 export const MAX_DEVICE_SESSIONS = 200;
+
+export const newGrant = (): string => NodeCrypto.randomUUID();
 
 export const phoneRecord = (): DeviceRecord => ({
   kind: "phone",
@@ -44,11 +53,14 @@ export const phoneRecord = (): DeviceRecord => ({
   coreKnown: false,
   coreAuto: false,
   scopes: [],
+  grant: "",
   sessions: [],
+  linkSession: null,
   removedByPeer: false,
+  pairedAt: 0,
 });
 
-const strings = (value: unknown, limit: number): ReadonlyArray<string> =>
+const strings = (value: unknown, limit = Infinity): ReadonlyArray<string> =>
   Array.isArray(value)
     ? value.filter((entry): entry is string => typeof entry === "string").slice(-limit)
     : [];
@@ -75,8 +87,11 @@ function record(value: unknown): DeviceRecord | undefined {
     coreKnown: raw.coreKnown === true,
     coreAuto: raw.coreAuto === true,
     scopes: strings(raw.scopes, 32),
-    sessions: strings(raw.sessions, MAX_DEVICE_SESSIONS),
+    grant: typeof raw.grant === "string" ? raw.grant : base.grant,
+    sessions: strings(raw.sessions),
+    linkSession: typeof raw.linkSession === "string" ? raw.linkSession : null,
     removedByPeer: raw.removedByPeer === true,
+    pairedAt: typeof raw.pairedAt === "number" ? raw.pairedAt : 0,
   };
 }
 

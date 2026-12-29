@@ -11,15 +11,20 @@ import {
   type DeviceLinkInvitation,
   type DeviceLinkStatus,
   type DeviceLinkUnavailable,
+  managedCapabilityDenial,
+  type ManagedPolicySummary,
+  mcpClientScopes,
   type QuotientEnvironmentsChange,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatDevicePairing } from "@t3tools/shared/phoneLink";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -31,14 +36,16 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { peerLinkPairingSubject } from "../persistence/AuthPairingLinks.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import type { CoreEnvironments } from "./corePairing.ts";
-import { type DeviceCaller, DeviceLinkHost } from "./host.ts";
+import { type DeviceCaller, DeviceLinkHost, type DeviceLinkHostOptions } from "./host.ts";
 import { setDeviceLinkInterceptor } from "./intercept.ts";
-import { setTunnelSessionRecorder } from "./tunnelSockets.ts";
+import { PairedComputers, type PairedComputersShape } from "./pairedComputers.ts";
 
 declare const __QUOTIENT_BUILD_LINK_RELAY_URL__: string | undefined;
 
@@ -88,6 +95,8 @@ export class DeviceLinks extends Context.Service<
     readonly removeDevice: (address: string) => Effect.Effect<void, DeviceLinkError>;
     readonly stopDeviceTask: (id: string) => Effect.Effect<void, DeviceLinkError>;
     readonly setRelayUrl: (relayUrl: string | null) => Effect.Effect<void, DeviceLinkError>;
+    /** For this server's own environment links. No client is given this. */
+    readonly computers: PairedComputersShape;
   }
 >()("quotient-t3/phoneLink/DeviceLinks") {}
 
@@ -96,6 +105,49 @@ const failure = (cause: unknown) =>
 
 const standard = (scopes: ReadonlyArray<string>) =>
   AuthStandardClientScopes.filter((scope) => scopes.includes(scope));
+
+/** What the host needs of this server to let paired computers link to it, and to end that. */
+export const linkIssuing = (
+  auth: EnvironmentAuth.EnvironmentAuth["Service"],
+  authSessions: AuthSessions.AuthSessionRepository["Service"],
+  policy: ManagedPolicySummary | undefined,
+  runPromise: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
+) =>
+  ({
+    ...(managedCapabilityDenial(policy, "linkedEnvironments") !== undefined
+      ? {}
+      : {
+          // Only this device can use it, over the link and under the permission it has now.
+          issueLinkCode: (access, holder) =>
+            runPromise(
+              auth
+                .createPairingLink({
+                  scopes: mcpClientScopes(access),
+                  subject: peerLinkPairingSubject(access, holder),
+                  label: DEVICE_LINK_PAIRING_LABEL,
+                })
+                .pipe(Effect.map((code) => code.credential)),
+            ),
+        }),
+    sessionState: (id) =>
+      runPromise(
+        Effect.gen(function* () {
+          const found = yield* authSessions.getById({ sessionId: AuthSessionId.make(id) });
+          if (Option.isNone(found)) return "gone";
+          if (found.value.revokedAt !== null) return "ended";
+          return DateTime.isGreaterThan(found.value.expiresAt, yield* DateTime.now)
+            ? "active"
+            : "gone";
+        }),
+      ),
+    // Tries each one before it fails for any.
+    revokeSessions: (ids) =>
+      runPromise(
+        Effect.forEach(ids, (id) => Effect.exit(auth.revokeClient(AuthSessionId.make(id)))).pipe(
+          Effect.flatMap((exits) => Effect.forEach(exits, (exit) => exit, { discard: true })),
+        ),
+      ),
+  }) satisfies Partial<DeviceLinkHostOptions>;
 
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -106,6 +158,7 @@ export const make = Effect.gen(function* () {
   const server = yield* HttpServer.HttpServer;
   const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sessions = yield* SessionStore.SessionStore;
+  const authSessions = yield* AuthSessions.AuthSessionRepository;
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
@@ -166,14 +219,7 @@ export const make = Effect.gen(function* () {
           })
           .pipe(Effect.map((code) => code.credential)),
       ),
-    revokeSessions: (ids) =>
-      runPromise(
-        Effect.forEach(
-          ids,
-          (id) => auth.revokeClient(AuthSessionId.make(id)).pipe(Effect.ignore),
-          { discard: true },
-        ),
-      ),
+    ...linkIssuing(auth, authSessions, policy.summary, runPromise),
     core,
     watchSession: (sessionId, proofKeyThumbprint, invalid) => {
       // Ends when the session is revoked or expires; one that is already gone ends at once.
@@ -189,11 +235,9 @@ export const make = Effect.gen(function* () {
     },
   });
   setDeviceLinkInterceptor(host);
-  setTunnelSessionRecorder((device, sessionId) => host.recordSession(device, sessionId));
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       setDeviceLinkInterceptor(undefined);
-      setTunnelSessionRecorder(undefined);
       host.close();
     }),
   );
@@ -256,7 +300,16 @@ export const make = Effect.gen(function* () {
     removeDevice: (address) => promise(() => host.removeDevice(address)),
     stopDeviceTask: (id) => promise(() => host.stopTask(id)),
     setRelayUrl: (relayUrl) => attempt(() => host.setRelayUrl(relayUrl)),
+    computers: host.computers,
   });
 });
 
 export const layer = Layer.effect(DeviceLinks, make);
+
+/** For the environment links, which also run where there are no device links. */
+export const layerPairedComputers = Layer.effect(
+  PairedComputers,
+  Effect.serviceOption(DeviceLinks).pipe(
+    Effect.map((links) => (Option.isSome(links) ? links.value.computers : undefined)),
+  ),
+);

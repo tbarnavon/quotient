@@ -84,6 +84,20 @@ The QR code of [Devices](02-architecture.md) holds a link invitation and a one-t
 | The other computer opens something here | Streams it opens are refused: only the app dials |
 | The other computer's pages act as the app | Its responses are filtered and sandboxed as on a server's `/device-link/<secret>/` |
 
+**Automatic environment links.** A computer that is allowed here also gets a [linked environment](../t3/docs/user/remote-access.md#link-another-environment) to this one, over the relay and without anyone typing a code. It asks over the device-to-device API, and gets a one-time code for **Supervised** access, or read-only if what it was granted covers no more; never higher. A higher level takes a link made by hand.
+
+| Risk | Mitigation |
+|---|---|
+| Something else is reached under the paired computer's name | The link stores the computer's lasting link address, never a port, secret path or URL, and only this server dials it. No user, agent or remote input can name this transport as an address, and plain http addresses are still refused. The computer that answers must identify itself as the environment expected before any code or token is sent |
+| The code is used by someone else, or later | The code, and the sign-in it starts, are bound to the paired computer and to its permission of that moment. They work only over its own link, not at another address of this server, and are over as soon as **Allowed** goes off or it is removed, also after it is allowed or paired again. This is checked again when the token is issued |
+| The link outlives the permission | Its session is one issued over the device's tunnel: **Allowed** off or **Remove** signs it out here, and the other computer drops it. Every session issued to a device is kept track of while it is valid: past 200 the oldest are signed out, never just forgotten, and the automatic link's is not among them. If signing out fails, the device stays refused and listed, and an error asks to try again. Allowing again makes a new one. This also signs out a link made by hand over the relay, which must then be made again by hand |
+| A link the user removed comes back | A link removed on either side stays gone, also after Allowed is switched off and on, until the user links by hand or pairs again |
+| Links chain to a third computer | One hop only: a link leads to a directly paired computer, and linked work there cannot use that computer's own links |
+| A paired computer lies about which environment it is | Its environment id is its own claim, so a link stays with the computer or the addresses it was made with. Another computer that claims the id gets neither the link, a code nor a token, and does not disturb it; renewing by hand does not move the link to a paired computer either, unless it is forgotten first. Without a link, an id claimed by two paired computers is used for neither. **What remains:** a computer that is the only one to claim an id, when no link to that environment exists, is believed |
+| A paired computer answers a sign-in with something harmful | Discovery and sign-in answers over the relay are read up to 256 KiB. What it writes in a refusal is not shown or logged, as it could repeat the code it was just sent; the messages are this server's own |
+
+Managed policy and the server's own rules apply as to links made by hand: with linked environments off on either side, nothing is linked.
+
 Device pairing is off when the server runs without sign-in or a policy refuses remote clients.
 
 ## Links between environments

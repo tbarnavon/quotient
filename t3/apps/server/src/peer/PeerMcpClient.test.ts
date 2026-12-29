@@ -77,6 +77,12 @@ const layerFixedPeerLink = (
         }),
       recordOutcome: () => Effect.void,
       recordExpiry: () => Effect.void,
+      automatic: {
+        stored: Effect.succeed([]),
+        removedSince: () => Effect.die("unused"),
+        link: () => Effect.die("unused"),
+        drop: () => Effect.die("unused"),
+      },
       ...overrides,
     }),
   );

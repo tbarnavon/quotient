@@ -258,6 +258,21 @@ describe("fleetLinkOffer", () => {
     }
   });
 
+  it("links without a code or an address to a computer paired over the encrypted relay", () => {
+    const paired = build([
+      environment("laptop", [], { relayLinkable: new Set([id("box")]) }),
+      environment("box", [], { hasLinkAddress: false }),
+      environment("other", []),
+    ]);
+    expect(fleetLinkOffer(paired, node("laptop"), node("box"))).toMatchObject({
+      path: "code-less",
+      target: { kind: "machine", environmentId: id("box") },
+    });
+    expect(fleetLinkOffer(paired, node("other"), node("box"))).toMatchObject({
+      path: "pairing-code",
+    });
+  });
+
   it("links again at every address the source saved, not one another host reports", () => {
     const own = ["https://vm.example.ts.net", "https://vm.lan"];
     const target = (cups: Partial<PeerLinkSummary>) => {

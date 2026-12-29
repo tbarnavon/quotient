@@ -117,6 +117,7 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
 import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as PeerAutoLinks from "./peer/PeerAutoLinks.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as DeviceLinks from "./phoneLink/DeviceLinks.ts";
 import * as QuotientAccountCleanup from "./provider/quotientAccountCleanup.ts";
@@ -1043,8 +1044,10 @@ const layerMakeRoutes = Layer.mergeAll(
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(
     Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
+      Layer.merge(PeerAutoLinks.layer),
       Layer.provideMerge(PeerMcpClient.layer),
       Layer.provideMerge(PeerLinks.layer),
+      Layer.provide(DeviceLinks.layerPairedComputers),
     ),
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.
