@@ -2,6 +2,7 @@ import { planEntries, type Task } from './task-list.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { attachedFileMaxBytes } from './attached-files.js';
@@ -17,6 +18,10 @@ import { approvalView, ownToolName, toolKind, toolTitle, workerStats, workerTitl
 const maxInputLine = 112 * 1024 * 1024;
 type Wire = Record<string, unknown>;
 type RunActivity = ReturnType<typeof orchestratorRunActivity>;
+/** The core did not take the request, or gave no answer to it. */
+class CoreUnavailable extends Error {}
+/** A long chat holds many megabytes of text, and one that is refused here can never be resumed. */
+const loadedChatMaxBytes = 256 * 1024 * 1024;
 type LoadedChat = Chat & { prompts: { id: string; original_text: string }[]; events: { event: Event }[]; runs?: RunActivity[] };
 class RpcError extends Error { constructor(readonly code: number, message: string, readonly data?: unknown) { super(message); } }
 const sessionParams = z.object({ sessionId: z.uuid() });
@@ -152,11 +157,12 @@ export class AcpBridge {
       ...(data === undefined ? {} : { body: JSON.stringify(data) }), signal: signal ?? AbortSignal.timeout(15000), redirect: 'error',
     }).catch((error: unknown) => {
       if ((error as Error).name === 'AbortError') throw error;
-      throw new Error(`Cannot reach the Quotient core at ${this.url}; check that it is running`, { cause: error });
+      throw new CoreUnavailable((error as Error).name === 'TimeoutError' ? `The Quotient core at ${this.url} did not answer in time`
+        : `Cannot reach the Quotient core at ${this.url}; check that it is running`, { cause: error });
     });
-    let text = '';
+    let text = '', bytes = 0;
     if (response.body) for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
-      text += chunk; if (Buffer.byteLength(text) > maxBytes) throw new Error('API response exceeded its size limit');
+      text += chunk; bytes += Buffer.byteLength(chunk); if (bytes > maxBytes) throw new Error('API response exceeded its size limit');
     }
     if (!response.ok) {
       let detail = text;
@@ -166,7 +172,16 @@ export class AcpBridge {
     return JSON.parse(text) as T;
   }
   private session(id: string): Chat { const chat = this.sessions.get(id); if (!chat) throw new RpcError(-32602, 'Session is not loaded'); return chat; }
-  private async refreshCatalog(): Promise<void> { this.catalog = catalogSchema.parse(await this.request('/models', 'GET', undefined, AbortSignal.timeout(4000), 512 * 1024)); }
+  // A core that has just started, or that resumes several chats at once, can take some seconds.
+  private async refreshCatalog(): Promise<void> { this.catalog = catalogSchema.parse(await this.request('/models', 'GET', undefined, AbortSignal.timeout(15_000), 512 * 1024)); }
+  /** T3 gives a session up for a new one when loading it fails, so a core that is only restarting gets some time. For reads only. */
+  private async patiently<T>(read: () => Promise<T>): Promise<T> {
+    for (const until = Date.now() + 20_000; ;) {
+      try { return await read(); }
+      catch (error) { if (!(error instanceof CoreUnavailable) || Date.now() >= until) throw error; }
+      await delay(500);
+    }
+  }
   private availableModels() {
     return this.catalog!.models.filter(model => model.can_orchestrate &&
       (!this.scope || (this.scope === 'orchestrator' ? model.id === orchestratorSelection : model.provider === this.scope)));
@@ -236,8 +251,8 @@ export class AcpBridge {
     if (method === 'session/load') {
       const { sessionId } = sessionParams.parse(params); const data = await this.setup(params);
       if (this.turns.has(sessionId)) throw new RpcError(-32602, 'Session already has an active turn');
-      await this.refreshCatalog();
-      const chat = await this.request<LoadedChat>(`/chats/${sessionId}`);
+      await this.patiently(() => this.refreshCatalog());
+      const chat = await this.patiently(() => this.request<LoadedChat>(`/chats/${sessionId}`, 'GET', undefined, AbortSignal.timeout(60_000), loadedChatMaxBytes));
       if (this.scope && this.scope !== 'orchestrator' && !this.availableModels().some(model => model.id === chat.model)) {
         throw new RpcError(-32602, 'Session belongs to a different provider or its model is unavailable');
       }

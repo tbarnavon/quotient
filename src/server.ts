@@ -198,7 +198,7 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
       if (chatMatch && req.method === 'GET') {
         const chat = engine.store.chat(chatMatch[1]);
         if (!chat) throw new HttpError(404, 'Unknown chat');
-        return json(res, 200, { ...chat, model: engine.activeModelId(chat.model), prompts: engine.store.transcript(chat.id), events: engine.store.history(chat.id), runs: engine.store.orchestratorRuns(chat.id).map(orchestratorRunActivity) });
+        return json(res, 200, { ...chat, model: engine.activeModelId(chat.model), prompts: engine.store.transcript(chat.id), events: engine.store.replay(chat.id), runs: engine.store.orchestratorRuns(chat.id).map(orchestratorRunActivity) });
       }
       if (chatMatch && req.method === 'PATCH') {
         const data = z.union([

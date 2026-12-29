@@ -432,6 +432,13 @@ export class Store {
   history(chat: string): unknown[] {
     return this.db.prepare('SELECT e.id,e.ts,e.payload FROM events e JOIN prompts p ON p.id=e.prompt_id WHERE p.chat_id=? ORDER BY e.id').all(chat).map(row => ({ id: row.id, ts: row.ts, event: JSON.parse(row.payload as string) }));
   }
+  /** Only what a client shows again when it loads the chat. The whole history also holds every tool call and worker report. */
+  replay(chat: string): unknown[] {
+    return this.db.prepare(`SELECT e.id,e.ts,e.payload FROM events e JOIN prompts p ON p.id=e.prompt_id WHERE p.chat_id=?
+      AND (json_extract(e.payload,'$.type') IN ('start','orchestrator_summary','cache_notice','bug_report')
+        OR (json_extract(e.payload,'$.type')='text' AND json_extract(e.payload,'$.role')='orchestrator')) ORDER BY e.id`)
+      .all(chat).map(row => ({ id: row.id, ts: row.ts, event: JSON.parse(row.payload as string) }));
+  }
   recentConversation(chat: string): { user: string; assistant: string }[] {
     const prompts = this.db.prepare("SELECT id, substr(original_text, 1, 2000) AS user FROM prompts WHERE chat_id=? AND status <> 'running' ORDER BY ts DESC,rowid DESC LIMIT 4").all(chat);
     const response = this.db.prepare(`SELECT substr(json_extract(payload,'$.text'), -1000) AS text FROM events

@@ -897,3 +897,38 @@ test('a lost prompt cache is a notice or a quoted line, is replayed once and nev
   assert.ok(!prompts.some(sent => sent.includes('Prompt cache lost')));
   assert.ok(!JSON.stringify(value.store.recentConversation(value.id)).includes('Prompt cache lost'));
 });
+
+test('a chat with a very long history still loads, without its tool and worker events', async t => {
+  const f = await fixture(t);
+  await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'hello' }] });
+  const [{ id: prompt }] = f.store.transcript(f.id);
+  f.store.event(prompt, { type: 'tool_result', role: 'worker', output: 'hidden '.repeat(500_000) });
+  f.store.event(prompt, { type: 'text', role: 'worker', text: 'worker only' });
+  f.store.event(prompt, { type: 'text', role: 'orchestrator', text: `${'long '.repeat(600_000)}the end` });
+  f.messages.length = 0;
+  const loaded = await f.call('session/load', { sessionId: f.id, cwd: f.path, mcpServers: [] });
+  assert.ok(loaded.result, JSON.stringify(loaded.error));
+  const shown = f.messages.filter(m => m.method === 'session/update').map(m => m.params.update);
+  assert.ok(shown.some(u => u.sessionUpdate === 'user_message_chunk' && u.content.text === 'hello'));
+  assert.ok(shown.some(u => u.sessionUpdate === 'agent_message_chunk' && u.content.text.endsWith('the end')));
+  assert.doesNotMatch(JSON.stringify(shown), /worker only/);
+  const answer = await (await fetch(`${f.url}/chats/${f.id}`, { headers: { authorization: `Bearer ${token}` } })).text();
+  assert.doesNotMatch(answer, /hidden|worker only/);
+});
+
+test('loading a chat waits for a core that is restarting, and a failed load is not hidden', async t => {
+  const f = await fixture(t), real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  let refused = 0;
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    if (refused < 2) { refused++; throw new TypeError('fetch failed'); }
+    return await real(...args);
+  };
+  const loaded = await f.call('session/load', { sessionId: f.id, cwd: f.path, mcpServers: [] });
+  assert.ok(loaded.result, JSON.stringify(loaded.error)); assert.equal(refused, 2);
+  const unknown = await f.call('session/load', { sessionId: '00000000-0000-4000-8000-000000000000', cwd: f.path, mcpServers: [] });
+  assert.match(unknown.error.message, /Unknown chat/);
+  globalThis.fetch = async () => { throw new DOMException('late', 'TimeoutError'); };
+  const slow = await f.call('session/new', { cwd: f.path, mcpServers: [] });
+  assert.match(slow.error.message, /did not answer in time/);
+});
