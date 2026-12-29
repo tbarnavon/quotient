@@ -371,7 +371,8 @@ test('Docker recovery and container names are scoped to one installation', async
   assert.notEqual(args[args.indexOf('--name') + 1], other[other.indexOf('--name') + 1]);
   const label = args.find(arg => arg.startsWith('quotient.installation='))!;
   await new DockerSpawner(config, async request => { calls.push(request); return { ...ok, stdout: request[0] === 'ps' ? 'abcdef123456\n' : '' }; }, first).recover();
-  assert.deepEqual(calls, [['ps', '-aq', '--filter', 'label=quotient.managed=true', '--filter', `label=${label}`], ['rm', '-f', '-v', 'abcdef123456']]);
+  assert.deepEqual(calls, [['ps', '-aq', '--filter', 'label=quotient.managed=true', '--filter', `label=${label}`], ['rm', '-f', '-v', 'abcdef123456'],
+    ['volume', 'ls', '-q', '--filter', 'label=quotient.managed=true', '--filter', `label=${label}`]]);
   await assert.rejects(new DockerSpawner(config, async request => ({ ...ok, stdout: request[0] === 'ps' ? 'invalid-container' : '' }), second).recover(), /Invalid Docker container/);
 });
 
@@ -512,6 +513,40 @@ function fakeGateway(blocked: string[] = []) {
   return { states, control, blocked };
 }
 
+/** The home volume a `docker run` should mount: named after its container, and labelled for recovery. */
+const homeMount = (args: string[]) => `type=volume,src=${args[args.indexOf('--name') + 1]}-home,dst=/var/cache/quotient,volume-label=quotient.managed=true,volume-label=${args.find(arg => arg.startsWith('quotient.installation='))}`;
+
+test('a sandbox renewed for new packages keeps its home until it stops', async t => {
+  const dir = await root(t), id = randomUUID(); let calls: string[][] = [], broken = false;
+  const gateway = { setState: async () => {}, takeBlocked: async () => [] };
+  const config = configSchema.parse({ workspace_roots: [dir], gateway: { directory: '/gateway' } });
+  const spawner = new DockerSpawner(config, async args => { calls.push(args); return args[0] === 'image' ? noImage : broken && args[0] === 'run' ? { ...ok, exitCode: 1, stderr: 'no space' } : ok; }, undefined, undefined, gateway as any);
+  const create = (more: object = {}) => spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir, ...more });
+  const take = () => { const done = calls.filter(args => ['rm', 'volume', 'run'].includes(args[0]!)); calls = []; return done; };
+  await create();
+  const [first] = take(), mount = homeMount(first!), volume = `${first![first!.indexOf('--name') + 1]}-home`;
+  assert.ok(first!.includes(mount));
+  await create(); assert.deepEqual(take(), []);
+  await create({ renew: true });
+  const renewed = take();
+  assert.deepEqual(renewed.map(args => args[0]), ['rm', 'run']); assert.ok(renewed[1]!.includes(mount));
+  await assert.rejects(create({ renew: true, uid: 200002 }), /another conversation/); assert.deepEqual(take(), []);
+  await spawner.action({ action: 'stop', id });
+  assert.deepEqual(take().map(args => args.slice(0, 2)), [['rm', '-f'], ['volume', 'rm']]);
+  await create(); take(); broken = true;
+  await assert.rejects(create({ renew: true }), /no space/);
+  assert.deepEqual(take().at(-1), ['volume', 'rm', '-f', volume]);
+  await spawner.close();
+});
+
+test('recovery deletes the homes a crash left, and only those of this installation', async t => {
+  const dir = await root(t), calls: string[][] = [], home = `quotient-${randomUUID()}-0123456789abcdef-home`;
+  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => { calls.push(args); return args[1] === 'ls' ? { ...ok, stdout: `${home}\nprojects\n` } : args[1] === 'rm' ? { ...ok, exitCode: 1, stderr: 'in use' } : { ...ok, stdout: '' }; }, 'abc');
+  await spawner.recover();
+  assert.deepEqual(calls.slice(-2), [['volume', 'ls', '-q', '--filter', 'label=quotient.managed=true', '--filter', 'label=quotient.installation=abc'], ['volume', 'rm', '-f', home]]);
+  await spawner.close();
+});
+
 test('a sandbox mounts only its own gateway folder and a disk cache, and reports what was refused', async t => {
   const dir = await root(t), project = join(dir, 'project'), scratch = join(dir, 'scratch');
   await mkdir(project); await mkdir(join(scratch, 'a'), { recursive: true });
@@ -527,7 +562,7 @@ test('a sandbox mounts only its own gateway folder and a disk cache, and reports
   assert.deepEqual(gateway.states.at(-1), { policy, sandboxes: { [one]: project, [two]: 'scratch' } });
   const run = calls.find(args => args[0] === 'run')!;
   const mounts = run.filter((_, index) => run[index - 1] === '--mount');
-  assert.deepEqual(mounts.slice(1), [`type=bind,src=/gateway/${one},dst=/run/quotient,readonly`, 'type=volume,dst=/var/cache/quotient']);
+  assert.deepEqual(mounts.slice(1), [`type=bind,src=/gateway/${one},dst=/run/quotient,readonly`, homeMount(calls.find(args => args[0] === 'run')!)]);
   assert.doesNotMatch(mounts.join(' '), new RegExp(two));
   assert.equal(run[run.indexOf('--network') + 1], 'none'); assert.ok(run.includes('--read-only'));
   const env = Object.fromEntries(run.filter((_, index) => run[index - 1] === '--env').map(entry => [entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)]));
@@ -543,7 +578,8 @@ test('a sandbox mounts only its own gateway folder and a disk cache, and reports
   assert.ok(!('blocked_domains' in (await spawner.action({ action: 'exec', id: one, command: 'true' }) as object)));
   await spawner.action({ action: 'stop', id: one });
   assert.deepEqual(Object.keys(gateway.states.at(-1)!.sandboxes), [two]);
-  assert.ok(calls.at(-1)!.includes('-v'));
+  const name = calls.find(args => args[0] === 'run')!; const container = name[name.indexOf('--name') + 1];
+  assert.deepEqual(calls.slice(-2), [['rm', '-f', '-v', container], ['volume', 'rm', '-f', `${container}-home`]]);
   await spawner.close();
 });
 

@@ -69,7 +69,7 @@ async function installPackages(deps: ToolDeps, ctx: Context, packages: string[],
     if (result.status === 'failed') return result;
   }
   for (const id of t.sandboxes) deps.runtimes.stale.add(id);
-  return { status: 'installed', packages, note: 'Available from the next exec, which starts a fresh sandbox: /tmp is empty and background processes are gone.' };
+  return { status: 'installed', packages, note: 'Available from the next exec, which starts a new sandbox. The workspace and $HOME are kept, with everything installed there, so do not install it again. /tmp is empty (and $HOME too if it is below /tmp), and background processes are gone.' };
 }
 /** Asks every time, even with full access, unless all of it is already allowed. */
 async function requestNetwork(deps: ToolDeps, ctx: Context, sources: string[], domains: string[], reason: string): Promise<unknown> {

@@ -18,7 +18,7 @@ export class Runtimes {
     const closing = this.sandbox.stop(id).then(() => { this.live.delete(id); }).finally(() => { this.closures.delete(id); });
     this.closures.set(id, closing); await closing;
   }
-  /** Sandboxes that started before a package install. Each is replaced just before its next command, never during one. */
+  /** Sandboxes that started before a package install. Each is replaced just before its next command, never during one, and keeps its `$HOME`. */
   stale = new Set<string>();
   /** Settings size worker sandboxes apart from a chat's own, which the orchestrator or a directly chosen model uses. */
   resources(role: 'orchestrator' | 'worker') {
@@ -33,13 +33,14 @@ export class Runtimes {
   }
   async open(ctx: Context): Promise<string> {
     const t = ctx.turn, runtimeId = ctx.worker?.snapshot.id ?? t.chat.id;
-    if (this.stale.has(runtimeId)) { await this.close(runtimeId); this.stale.delete(runtimeId); }
-    if (this.live.has(runtimeId)) return runtimeId;
+    await this.closures.get(runtimeId);
+    const live = this.live.has(runtimeId), renew = this.stale.delete(runtimeId) && live;
+    if (live && !renew) return runtimeId;
     const checkpoint = ctx.worker?.checkpoint ?? t.run;
     if (checkpoint) { checkpoint.sandboxUsed = true; this.log.saveRun(t, false); }
     this.live.set(runtimeId, ctx.uid); t.sandboxes.add(runtimeId);
     try { await this.pushNetwork(); await this.sandbox.create(runtimeId, t.chat.workspace, { chatId: t.chat.id, role: ctx.role, uid: ctx.uid,
-      resources: this.resources(ctx.role) }, ctx.signal); }
+      resources: this.resources(ctx.role), ...(renew ? { renew } : {}) }, ctx.signal); }
     catch (error) { await this.close(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
     return runtimeId;
   }

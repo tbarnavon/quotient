@@ -696,10 +696,10 @@ test('a replaced sandbox is dropped, and the result says what was lost, beside t
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });
 
-test('package installs ask every time, even with full access, and the next command gets a fresh sandbox', async t => {
+test('package installs ask every time, even with full access, and the next command gets a new sandbox with the same home', async t => {
   const installed: string[] = [], installs: string[][] = [], events: string[] = []; let result: any, pending: string[] | undefined;
   const sandbox: Sandbox = {
-    create: async () => { events.push('create'); }, stop: async () => { events.push('stop'); },
+    create: async (_id, _path, owner) => { events.push(owner.renew ? 'renew' : 'create'); }, stop: async () => { events.push('stop'); },
     exec: async (_id, command) => { events.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; },
     packages: async () => ({ installed, ...(pending ? { pending } : {}) }),
     install: async (_path, packages) => { installs.push(packages); if (result) return result; installed.push(...packages); return { status: 'installed', packages }; },
@@ -713,7 +713,7 @@ test('package installs ask every time, even with full access, and the next comma
     assert.equal((await install('cmake', 'cmake')).status, 'installed');
     assert.deepEqual(events, ['create', 'one']);
     await tool('exec', { command: 'two' }); await tool('exec', { command: 'three' });
-    assert.deepEqual(events, ['create', 'one', 'stop', 'create', 'two', 'three']);
+    assert.deepEqual(events, ['create', 'one', 'renew', 'two', 'three']);
     assert.deepEqual(asked.map(detail => [detail.operation, detail.detail.packages, detail.detail.reason]), [['install_packages', ['cmake'], 'build the ROM']]);
     assert.equal((await install('cmake')).status, 'installed'); assert.equal(asked.length, 1);
     result = { status: 'installing' };

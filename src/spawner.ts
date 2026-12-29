@@ -69,6 +69,8 @@ export function installationId(config: Config, namespace = process.env.QUOTIENT_
   return createHash('sha256').update(JSON.stringify([namespace ?? null, config.data_dir])).digest('hex');
 }
 function containerName(installation: string, id: string): string { return `quotient-${id}-${installation.slice(0, 16)}`; }
+/** The disk with a sandbox's `$HOME` and caches. It has a name, so that a sandbox replaced for new packages can keep it. */
+function homeVolume(installation: string, id: string): string { return `${containerName(installation, id)}-home`; }
 /** `--mount` takes CSV: a field with a comma or a quote must be quoted, and spaces need nothing. */
 function mountField(key: string, value: string): string {
   if (/[\r\n]/.test(value)) throw new Error('Unsafe mount path');
@@ -129,7 +131,8 @@ function gitTrust(path: string): Record<string, string> {
 /** What one sandbox may use. The operator sets it in Settings, apart for workers and the chat's own sandbox. */
 export type SandboxResources = { cpus: number; memory_gb: number };
 const defaultResources: SandboxResources = { cpus: 1, memory_gb: 1 };
-export type SandboxOwner = { chatId: string; role: 'orchestrator' | 'worker'; uid: number; resources?: SandboxResources };
+/** `renew` replaces a running sandbox, so that it starts from the project's current image, and keeps its `$HOME`. */
+export type SandboxOwner = { chatId: string; role: 'orchestrator' | 'worker'; uid: number; resources?: SandboxResources; renew?: boolean };
 export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, WorkspaceSource>, image = config.spawner.image, gateway?: string, { cpus, memory_gb }: SandboxResources = defaultResources): string[] {
   const env = gateway ? networkEnv() : { HOME: '/tmp/home', NPM_CONFIG_PREFIX: '/tmp/home/.local', PYTHONUSERBASE: '/tmp/home/.local', XDG_CACHE_HOME: '/tmp/home/.cache', PATH: '/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin' };
   // --init reaps finished background processes. Left as zombies, they would use up the process limit.
@@ -138,8 +141,8 @@ export function containerArgs(config: Config, id: string, path: string, uid: num
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
     '--user', `${uid}:${config.spawner.gid}`, '--tmpfs', `/tmp:rw,nosuid,nodev,size=${256 * memory_gb}m`,
     '--mount', workspaceMount(path, volumes), '--workdir', path,
-    // The cache volume is anonymous, so `rm -v` deletes it with the sandbox.
-    ...(gateway ? ['--mount', gateway, '--mount', `type=volume,dst=${cache}`] : []),
+    // Docker keeps a named volume, so the spawner deletes it with the sandbox. The labels let it find one left by a crash.
+    ...(gateway ? ['--mount', gateway, '--mount', `type=volume,src=${homeVolume(installation, id)},dst=${cache},volume-label=quotient.managed=true,volume-label=quotient.installation=${installation}`] : []),
     ...Object.entries({ ...env, ...gitTrust(path) }).flatMap(([name, value]) => ['--env', `${name}=${value}`]), image,
     ...(gateway ? ['sh', '-c', `while :; do node --v8-pool-size=1 ${gatewayMount}/forward.mjs; sleep 1; done`] : ['sleep', 'infinity'])];
 }
@@ -217,7 +220,7 @@ const samePackages = (a: string[], b: string[]) => a.length === b.length && a.ev
 export const maxExecMs = 10 * 60_000;
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), id: z.uuid(), chat_id: z.uuid(), role: z.enum(['orchestrator', 'worker']), workspace: z.string(), uid: z.number().int().min(200001).max(265535),
-    resources: z.object({ cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict().optional() }).strict(),
+    resources: z.object({ cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict().optional(), renew: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('exec'), id: z.uuid(), command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(maxExecMs).default(30000) }).strict(),
   z.object({ action: z.literal('stop'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('packages'), workspace: z.string() }).strict(),
@@ -232,6 +235,8 @@ export class DockerSpawner {
   private synced: Promise<unknown> = Promise.resolve();
   private resync?: NodeJS.Timeout;
   private busy = new Set<string>();
+  /** Sandboxes that may have a home volume to delete. */
+  private homes = new Set<string>();
   private workspaceVolumes?: ReadonlyMap<string, WorkspaceSource>;
   private installs = new Map<string, { packages: string[]; settled: boolean; done: Promise<InstallResult> }>();
   private closing = new AbortController();
@@ -256,13 +261,20 @@ export class DockerSpawner {
     }
     return false;
   }
-  private async remove(id: string): Promise<void> {
+  private async removeObject(args: string[]): Promise<void> {
     // A busy host can take long to remove a container, and Docker refuses a second removal while the first still runs.
     for (let attempt = 1; ; attempt++) {
-      const result = await this.run(['rm', '-f', '-v', containerName(this.installation, id)], 20000);
-      if (!result.timedOut && (result.exitCode === 0 || /^Error response from daemon: No such container: /m.test(result.stderr))) break;
+      const result = await this.run(args, 20000);
+      if (!result.timedOut && (result.exitCode === 0 || /^Error response from daemon: (No such container: |get \S+: no such volume)/m.test(result.stderr))) return;
       if (attempt === 3 || !(result.timedOut || /already in progress/.test(result.stderr))) throw new Error(`Sandbox cleanup failed: ${result.timedOut ? 'Docker did not answer in time' : result.stderr}`);
       await delay(500);
+    }
+  }
+  private async remove(id: string, keepHome = false): Promise<void> {
+    await this.removeObject(['rm', '-f', '-v', containerName(this.installation, id)]);
+    if (this.homes.has(id) && !keepHome) {
+      await this.removeObject(['volume', 'rm', '-f', homeVolume(this.installation, id)]);
+      this.homes.delete(id);
     }
     const network = this.containers.get(id)?.network;
     this.containers.delete(id);
@@ -383,8 +395,11 @@ export class DockerSpawner {
         const existing = this.containers.get(r.id);
         if (existing) {
           if (existing.path !== path || existing.chatId !== r.chat_id || existing.role !== r.role || existing.uid !== r.uid) throw new HttpError(409, 'Sandbox belongs to another conversation');
-          if (existing.ready) return { id: r.id };
-          await this.remove(r.id);
+          if (existing.ready && !r.renew) return { id: r.id };
+          // One that is not ready was given up, so nothing of it is kept.
+          const keepHome = existing.ready;
+          existing.ready = false;
+          await this.remove(r.id, keepHome);
         }
         if ([...this.containers.values()].some(container => container.uid === r.uid)) throw new HttpError(409, 'Sandbox UID belongs to another conversation');
         // The core enforces the operator's worker limit from Settings; this is only the hard ceiling.
@@ -399,6 +414,7 @@ export class DockerSpawner {
           // Without a gateway that answers, the sandbox starts with no way out at all.
           container.network = await this.syncGateway();
           const mount = container.network ? gatewaySource(this.config.gateway?.directory ?? '', r.id, this.gatewayVolume) : undefined;
+          if (mount) this.homes.add(r.id);
           // Docker follows links in a bind source on the host, and an agent working in a parent folder could put one there
           // after the checks above. A fresh file that only the checked folder holds shows the right one was mounted.
           const marker = this.isBelowBind(path) ? `.quotient-mount-${randomUUID()}` : undefined;
@@ -491,6 +507,13 @@ export class DockerSpawner {
       const removed = await this.run(['rm', '-f', '-v', ...ids], 30000);
       if (removed.exitCode !== 0 || removed.timedOut) throw new Error(`Sandbox recovery cleanup failed: ${removed.stderr}`);
     }
+    // Homes of sandboxes that a crash left behind. One that stays only takes up space, so it does not stop the start.
+    const volumes = await this.run(['volume', 'ls', '-q', '--filter', 'label=quotient.managed=true', '--filter', `label=quotient.installation=${this.installation}`], 10000);
+    const homes = volumes.stdout.trim().split(/\s+/).filter(name => /^quotient-[a-f0-9-]+-home$/.test(name));
+    if (homes.length) {
+      const removed = await this.run(['volume', 'rm', '-f', ...homes], 60000);
+      if (removed.exitCode !== 0 || removed.timedOut) console.error(`Could not remove old sandbox homes: ${removed.timedOut ? 'Docker did not answer in time' : removed.stderr}`);
+    }
     if (this.gateway) {
       await this.syncGateway();
       // A restarted gateway gets its sockets and policy back without waiting for the next command.
@@ -529,7 +552,7 @@ export class SpawnerClient implements Sandbox {
       }
     }
   }
-  async create(id: string, path: string, owner: SandboxOwner, signal?: AbortSignal): Promise<void> { await this.send({ action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid, ...(owner.resources ? { resources: owner.resources } : {}) }, signal); }
+  async create(id: string, path: string, owner: SandboxOwner, signal?: AbortSignal): Promise<void> { await this.send({ action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid, ...(owner.resources ? { resources: owner.resources } : {}), ...(owner.renew ? { renew: true } : {}) }, signal); }
   // Two captured streams can grow six times in JSON.
   exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return this.send({ action: 'exec', id, command, timeout_ms: timeout }, signal, 13 * captureBytes); }
   packages(path: string, signal?: AbortSignal): Promise<PackageStatus> { return post(this.url, this.token, { action: 'packages', workspace: path }, signal); }

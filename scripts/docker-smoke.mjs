@@ -19,7 +19,8 @@ for (let attempt = 1; ; attempt++) {
 }
 step('the spawner and the gateway answer');
 
-await spawner.create(id, workspace, { chatId: randomUUID(), role: 'worker', uid });
+const owner = { chatId: randomUUID(), role: 'worker', uid };
+await spawner.create(id, workspace, owner);
 try {
   const run = async (command, timeout = 30000) => {
     const result = await spawner.exec(id, command, timeout);
@@ -53,9 +54,17 @@ try {
   assert.deepEqual(blocked.blocked_domains, [refused]);
   await passes(`curl --fail --silent --show-error --retry 3 --max-time 25 --output /dev/null https://${allowed}/is-number/latest`);
   step('downloads work only through the gateway and only from an allowed host');
+
+  await passes('echo kept > "$HOME/tool" && echo lost > /tmp/tool');
+  await spawner.create(id, workspace, { ...owner, renew: true });
+  assert.equal(await passes('cat "$HOME/tool"; test -e /tmp/tool || echo new; touch "$HOME/more"'), 'kept\nnew');
+  step('a sandbox replaced for new packages keeps its home');
 } finally {
   await spawner.stop(id);
   await rm(`${workspace}/smoke.txt`, { force: true });
 }
 await assert.rejects(spawner.exec(id, 'true', 5000), /Unknown sandbox/);
-step('the stopped sandbox is gone');
+await spawner.create(id, workspace, owner);
+try { assert.equal((await spawner.exec(id, 'test -e "$HOME/tool"', 5000)).exitCode, 1, 'The home outlived its sandbox'); }
+finally { await spawner.stop(id); }
+step('the stopped sandbox is gone, with its home');
