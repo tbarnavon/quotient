@@ -11,7 +11,7 @@ import { KimiProvider } from '../src/kimi.js';
 import { toolListChars } from '../src/mcp-tools.js';
 import { Orchestrator } from '../src/orchestrator.js';
 import type { EvaluationTurn } from '../src/orchestrator/types.js';
-import { claudeArgs, CliProvider, codexEvents } from '../src/providers.js';
+import { claudeArgs, CliProvider, codexContext, codexEvents } from '../src/providers.js';
 import type { SessionRuntime } from '../src/sessions.js';
 import type { Sandbox } from '../src/spawner.js';
 import { Store } from '../src/store.js';
@@ -371,8 +371,10 @@ test('the Codex and Kimi CLIs get a message without the held instructions', asyn
   const runtime = (entry: string): SessionRuntime => ({ prepare: async () => ({ command: process.execPath, args: [entry], env: {}, home: cwd, cwd, model: 'kimi-code/k' }) });
   for (const provider of [new CliProvider('codex', 'codex', runtime(codex)), new KimiProvider(kimi, runtime(kimi), () => cwd)]) {
     const said = async (r: RunRequest) => { let text = ''; for await (const event of provider.run(r)) if (event.type === 'text') text += event.text; return text.trim(); };
-    assert.equal(await said(request), 'THE RULES\n\nTHE MESSAGE');
-    assert.equal(await said({ ...request, instructionsHeld: true }), 'THE MESSAGE');
+    // Codex also gets where it is and what it may do, with every message.
+    const context = provider instanceof CliProvider ? codexContext(request) : '';
+    assert.equal(await said(request), `THE RULES\n\nTHE MESSAGE${context}`);
+    assert.equal(await said({ ...request, instructionsHeld: true }), `THE MESSAGE${context}`);
   }
   assert.deepEqual(codexEvents({ type: 'item.completed', item: { type: 'error', message: 'Heads up: Long threads and multiple compactions can cause the model to be less accurate.' } }), [{ type: 'compacted' }]);
 });

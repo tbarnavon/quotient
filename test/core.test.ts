@@ -11,7 +11,7 @@ import { readUsageSql } from '../src/analytics-query.js';
 import { usageDashboard } from '../src/usage-dashboard.js';
 import { qoderUsage, kimiUsage, kimiReady } from '../src/usage-lookup.js';
 import { budgetAnswerMs, cliToolMs, toolCallMs } from '../src/http.js';
-import { assistantBlock, boundOutput, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, providerEnv, userMessage } from '../src/providers.js';
+import { assistantBlock, boundOutput, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, codexContext, providerEnv, userMessage } from '../src/providers.js';
 
 function temp(t: any): string { const dir = mkdtempSync(join(tmpdir(), 'quotient-test-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; }
 
@@ -216,6 +216,17 @@ test('Codex cached input is not double counted and failure is terminal', () => {
   assert.deepEqual(events[0], { type: 'usage', usage: { input: 30, output: 10, cacheRead: 70, cacheWrite: 0, estimated: false } });
   assert.deepEqual(codexEvents({ type: 'turn.completed' }), [{ type: 'done' }]);
   assert.equal(codexEvents({ type: 'turn.failed', error: { message: 'quota exceeded' } })[0].type, 'error');
+});
+
+test('Codex is not told that its own read-only sandbox covers the Quotient tools', () => {
+  const args = codexArgs({ model: 'gpt', prompt: 'hello', instructions: 'safe', cwd: '/projects/app', isolatedHome: '/sessions/200001', mcpUrl: 'http://localhost/tools', mcpToken: 'cap', role: 'worker', signal: new AbortController().signal });
+  // Its own tools stay restricted; only the text about it is left out.
+  for (const flag of ['sandbox_mode="read-only"', 'approval_policy="never"', 'include_permissions_instructions=false', 'include_environment_context=false']) assert.equal(args[args.indexOf(flag) - 1], '-c', flag);
+  const text = codexContext({ cwd: '/projects/app', toolNames: ['exec'] }, new Date('2026-12-29T12:00:00Z'));
+  assert.match(text, /working directory is \/projects\/app\. Today is 2026-12-\d\d \(/);
+  assert.match(text, /do not report the workspace as read-only unless a Quotient tool refused/);
+  assert.doesNotMatch(codexContext({ cwd: '/projects/app', toolNames: [] }), /MCP tools/);
+  assert.equal(codexContext({ cwd: '/projects/app', generateImage: true }), '');
 });
 
 test('provider flags disable native shell, subagents, ambient settings and API keys', () => {

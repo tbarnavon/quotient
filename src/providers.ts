@@ -173,6 +173,14 @@ export function claudeArgs(r: RunRequest): string[] {
     // The fork leaves the original session as it is until the summary is accepted.
     ...(r.sessionId ? ['--resume', r.sessionId, ...(r.compact ? ['--fork-session'] : [])] : [])];
 }
+/** Replaces Codex's own environment block. Sent with every message: older sessions still hold that block, and the date moves on. */
+export function codexContext(r: Pick<RunRequest, 'cwd' | 'toolNames' | 'generateImage'>, now = new Date()): string {
+  if (r.generateImage) return '';
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+  const access = r.toolNames && !r.toolNames.length ? ''
+    : ' Files and commands are reached through Quotient’s MCP tools, such as its exec, and Quotient alone decides what they may do. A read-only sandbox or an approval policy of "never" that Codex mentions covers only Codex’s own built-in tools, never Quotient’s: do not report the workspace as read-only unless a Quotient tool refused the change.';
+  return `\n\n[Quotient: The working directory is ${r.cwd}. Today is ${now.toLocaleDateString('sv-SE', { timeZone })} (${timeZone}).${access}]`;
+}
 export function codexArgs(r: RunRequest): string[] {
   if (!r.isolatedHome) throw new Error('Codex requires an isolated CLI session');
   if (r.sessionId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(r.sessionId)) throw new Error('Invalid Codex session ID');
@@ -184,6 +192,9 @@ export function codexArgs(r: RunRequest): string[] {
     // An image made in a normal session would stay in the CLI's home, where nobody finds it; generate_image collects it.
     `features.image_generation=${Boolean(r.generateImage)}`, `web_search="${r.generateImage ? 'disabled' : 'live'}"`,
     'approval_policy="never"', 'sandbox_mode="read-only"',
+    // Those two cover Codex's own tools only, but Codex describes them to the model as the access of the whole session,
+    // which then refuses to change files through Quotient. codexContext says what really applies.
+    'include_permissions_instructions=false', 'include_environment_context=false',
     'forced_login_method="chatgpt"', 'cli_auth_credentials_store="file"', 'check_for_update_on_startup=false',
     // Codex itself caps this at 90% of the model's window.
     ...(r.autoCompactTokens ? [`model_auto_compact_token_limit=${r.autoCompactTokens}`] : []),
@@ -234,7 +245,7 @@ export class CliProvider implements Provider {
   }
   async *run(r: RunRequest): AsyncGenerator<ProviderEvent> {
     if (!this.sessions) { yield { type: 'error', message: 'Isolated CLI session runtime unavailable; no same-user fallback', unavailable: 'launch' }; return; }
-    const prompt = this.name === 'claude' ? (r.compact ? `/compact ${r.prompt}` : r.images?.length ? userMessage(r) : r.prompt) : r.instructionsHeld ? r.prompt : `${r.instructions}\n\n${r.prompt}`;
+    const prompt = this.name === 'claude' ? (r.compact ? `/compact ${r.prompt}` : r.images?.length ? userMessage(r) : r.prompt) : `${r.instructionsHeld ? '' : `${r.instructions}\n\n`}${r.prompt}${codexContext(r)}`;
     let done = false;
     let boundary = false, summarised = false;
     let claudeResultFailed = false;
