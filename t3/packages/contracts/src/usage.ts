@@ -170,6 +170,46 @@ export const QuotientUsageWindow = Schema.Struct({
 });
 export type QuotientUsageWindow = typeof QuotientUsageWindow.Type;
 
+const QuotientProjectTokens = {
+  /** The CLI that was called, such as "claude" or "codex". */
+  provider: Schema.String,
+  input: NonNegativeInt,
+  output: NonNegativeInt,
+  cacheRead: NonNegativeInt,
+  cacheWrite: NonNegativeInt,
+};
+
+/** Recorded tokens by workspace folder, as the Quotient core answers. */
+export const QuotientWorkspaceUsage = Schema.Struct({
+  /** Names the core's database, so a core reached twice counts once. */
+  source: Schema.NonEmptyString,
+  rows: Schema.Array(
+    Schema.Struct({
+      /** Null for every chat without a project. */
+      workspace: Schema.NullOr(Schema.String),
+      /** The repository of a confirmed git worktree. */
+      repository: Schema.NullOr(Schema.String),
+      ...QuotientProjectTokens,
+    }),
+  ),
+});
+export type QuotientWorkspaceUsage = typeof QuotientWorkspaceUsage.Type;
+
+/** The same figures with each folder assigned to its project. */
+export const QuotientProjectUsage = Schema.Struct({
+  source: Schema.NonEmptyString,
+  rows: Schema.Array(
+    Schema.Struct({
+      /** The project's folder; null for every chat without a project. */
+      path: Schema.NullOr(Schema.String),
+      /** Null where this environment knows no project at the folder. */
+      title: Schema.NullOr(Schema.String),
+      ...QuotientProjectTokens,
+    }),
+  ),
+});
+export type QuotientProjectUsage = typeof QuotientProjectUsage.Type;
+
 const QuotientTokenTotals = {
   measuredTokens: NonNegativeInt,
   estimatedTokens: NonNegativeInt,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configSchema } from '../src/config.js';
@@ -8,7 +8,7 @@ import { Store, QuotaNotes } from '../src/store.js';
 import { budgetUsage, emptyUsage } from '../src/types.js';
 import { sessionIdentity } from '../src/sessions.js';
 import { readUsageSql } from '../src/analytics-query.js';
-import { usageDashboard } from '../src/usage-dashboard.js';
+import { projectUsage, usageDashboard } from '../src/usage-dashboard.js';
 import { qoderUsage, kimiUsage, kimiReady } from '../src/usage-lookup.js';
 import { budgetAnswerMs, cliToolMs, toolCallMs } from '../src/http.js';
 import { assistantBlock, boundOutput, claudeEvents, codexEvents, quotaEvent, claudeArgs, codexArgs, codexContext, providerEnv, userMessage } from '../src/providers.js';
@@ -111,6 +111,43 @@ test('SQLite logs each role, resumes sessions and recovers interrupted prompts',
   store.close();
 });
 
+test('project usage sums workers by project, keeps one scratch row and only confirmed worktrees', async t => {
+  const root = realpathSync(temp(t)), store = new Store(join(root, 'state'));
+  t.after(() => store.close());
+  const [app, other, tree, forged, scratch] = ['a/app', 'b/app', 'tree', 'forged', 'scratch'].map(name => join(root, name));
+  for (const path of [app, other, tree, forged, join(scratch, 'chat-old')]) mkdirSync(path, { recursive: true });
+  mkdirSync(join(app, '.git/worktrees/tree'), { recursive: true });
+  writeFileSync(join(tree, '.git'), `gitdir: ${app}/.git/worktrees/tree\n`);
+  writeFileSync(join(app, '.git/worktrees/tree/gitdir'), `${tree}/.git\n`);
+  // Claims to be a worktree, but the repository does not know it.
+  writeFileSync(join(forged, '.git'), `gitdir: ${app}/.git/worktrees/tree\n`);
+  const config = configSchema.parse({ workspace_roots: [root], scratch_root: scratch });
+  assert.deepEqual((await projectUsage(store, config, 0, Date.now() + 1)).rows, []);
+  const spend = (workspace: string, input: number, kind: 'project' | 'scratch' = 'project', provider = 'claude', role = 'orchestrator') => {
+    const prompt = store.prompt(store.createChat(workspace, 'claude-opus', kind).id, 'private');
+    const id = store.conversation(prompt, provider, 'opus', role);
+    store.finishConversation(id, 'ok', undefined, { ...emptyUsage(), input, output: 2, cacheRead: 3, cacheWrite: 4 }, 1, true);
+    return id;
+  };
+  spend(app, 100); spend(app, 50, 'project', 'claude', 'worker'); spend(app, 7, 'project', 'codex', 'worker');
+  spend(other, 30); spend(tree, 20); spend(forged, 10);
+  spend(join(scratch, 'chat-one'), 5, 'scratch');
+  spend(join(scratch, 'chat-old'), 6); // Recorded as a project before scratch chats were marked.
+  const row = (workspace: string | null, provider: string, input: number, calls = 1, repository: string | null = null) =>
+    ({ workspace, repository, provider, input, output: 2 * calls, cacheRead: 3 * calls, cacheWrite: 4 * calls });
+  const report = await projectUsage(store, config, 0, Date.now() + 1);
+  const order = (a: { workspace: string | null; provider: string }, b: { workspace: string | null; provider: string }) =>
+    `${a.workspace} ${a.provider}`.localeCompare(`${b.workspace} ${b.provider}`);
+  assert.deepEqual(report.rows.toSorted(order), [
+    row(app, 'claude', 150, 2), row(app, 'codex', 7), row(other, 'claude', 30), row(tree, 'claude', 20, 1, app),
+    row(forged, 'claude', 10), row(null, 'claude', 11, 2),
+  ].toSorted(order));
+  store.db.prepare('UPDATE calls SET ts=1000').run();
+  store.db.prepare('UPDATE calls SET ts=2000 WHERE input_tokens=30').run();
+  assert.deepEqual((await projectUsage(store, config, 1000, 2000)).rows.filter(r => r.workspace === other), []);
+  assert.deepEqual((await projectUsage(store, config, 2000, 2001)).rows, [row(other, 'claude', 30)]);
+});
+
 test('usage SQL is isolated, read-only, content-restricted and bounded', async t => {
   const store = new Store(temp(t)); t.after(() => store.close());
   const chat = store.createChat('/workspace', 'claude-opus');
@@ -119,6 +156,18 @@ test('usage SQL is isolated, read-only, content-restricted and bounded', async t
   assert.deepEqual((await readUsageSql(store.path, 'SELECT SUM(input_tokens) AS tokens FROM calls')).rows, [{ tokens: 10 }]);
   for (const sql of ['DELETE FROM calls RETURNING *', 'SELECT original_text FROM prompts', 'SELECT detail FROM approvals', 'SELECT payload FROM events', 'SELECT * FROM sqlite_master', "SELECT load_extension('/tmp/extension')", 'SELECT randomblob(100000000)', "ATTACH DATABASE '/tmp/other.db' AS other", 'PRAGMA writable_schema=ON', 'WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM r) SELECT * FROM r']) await assert.rejects(readUsageSql(store.path, sql), /Query rejected/);
   assert.equal(store.db.prepare('SELECT COUNT(*) n FROM calls').get()!.n, 1);
+  assert.deepEqual((await readUsageSql(store.path, `SELECT ch.workspace, ch.workspace_kind, ch.created_at > 0 AS dated, SUM(c.input_tokens) AS tokens
+    FROM calls c JOIN conversations v ON v.id=c.conversation_id JOIN prompts p ON p.id=v.prompt_id JOIN chats ch ON ch.id=p.chat_id GROUP BY ch.workspace`)).rows,
+    [{ workspace: '/workspace', workspace_kind: 'project', dated: 1, tokens: 10 }]);
+  assert.deepEqual((await readUsageSql(store.path, 'SELECT x.i FROM (SELECT id AS i FROM chats) x')).rows, [{ i: chat.id }]);
+  for (const column of ['model', 'session_id', 'session_key', 'runtime_mode', 'orchestrator_mode']) {
+    for (const sql of [`SELECT ${column} FROM chats`, `SELECT ch.${column} AS id FROM chats AS ch`, `SELECT x.v FROM (SELECT ${column} AS v FROM chats) x`,
+      `WITH x AS (SELECT ${column} AS workspace FROM chats) SELECT workspace FROM x`, `SELECT id FROM chats WHERE ${column} IS NOT NULL`,
+      `SELECT (SELECT ${column} FROM chats) AS v FROM calls`]) await assert.rejects(readUsageSql(store.path, sql), /Query rejected/, sql);
+  }
+  for (const sql of ['SELECT * FROM chats', 'SELECT x.id FROM (SELECT * FROM chats) x', 'SELECT original_text AS workspace FROM prompts']) {
+    await assert.rejects(readUsageSql(store.path, sql), /Query rejected/, sql);
+  }
   const many = await readUsageSql(store.path, Array.from({ length: 210 }, (_, i) => `SELECT ${i} AS n`).join(' UNION ALL '));
   assert.equal(many.rows.length, 200); assert.equal(many.truncated, true);
   const controller = new AbortController(); const query = readUsageSql(store.path, 'SELECT * FROM calls', controller.signal); controller.abort(); await assert.rejects(query, /cancelled/);

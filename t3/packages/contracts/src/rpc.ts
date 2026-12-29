@@ -453,6 +453,7 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import {
+  QuotientProjectUsage,
   QuotientUsageDashboard,
   QuotientUsageWindow,
   UsagePricing,
@@ -743,6 +744,7 @@ export const WS_METHODS = {
   serverPrivateAndroidPush: "server.privateAndroidPush",
   serverGetUsageSummary: "server.getUsageSummary",
   serverGetQuotientUsageDashboard: "server.getQuotientUsageDashboard",
+  serverGetQuotientProjectUsage: "server.getQuotientProjectUsage",
   serverGetModelCheatSheet: "server.getModelCheatSheet",
   serverUpdateModelCheatSheet: "server.updateModelCheatSheet",
   serverGetPrompting: "server.getPrompting",
@@ -1427,6 +1429,13 @@ const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
 const WsServerGetQuotientUsageDashboardRpc = Rpc.make(WS_METHODS.serverGetQuotientUsageDashboard, {
   payload: Schema.Struct({ instanceId: ProviderInstanceId, window: QuotientUsageWindow }),
   success: QuotientUsageDashboard,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetQuotientProjectUsageRpc = Rpc.make(WS_METHODS.serverGetQuotientProjectUsage, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, window: QuotientUsageWindow }),
+  /** Null when the Quotient core is too old to report projects. */
+  success: Schema.NullOr(QuotientProjectUsage),
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -3175,6 +3184,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerGetQuotientUsageDashboardRpc,
+  WsServerGetQuotientProjectUsageRpc,
   WsServerGetModelCheatSheetRpc,
   WsServerUpdateModelCheatSheetRpc,
   WsServerGetPromptingRpc,

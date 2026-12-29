@@ -90,7 +90,8 @@ import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { QuotientEstimates } from "./QuotientEstimates";
-import { QuotientForecastContext } from "./QuotientForecast";
+import { QuotientForecastContext, type QuotientSource } from "./QuotientForecast";
+import { QuotientProjectBreakdown, refreshQuotientProjects } from "./QuotientProjectBreakdown";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
@@ -331,6 +332,7 @@ export function UsagePage() {
   }, []);
 
   const refreshQuotient = (nextWindow: UsageSummaryInput) => {
+    refreshQuotientProjects(projectSources, nextWindow);
     for (const { environmentId, instanceId } of quotientSources) {
       appAtomRegistry.refresh(
         serverEnvironment.quotientUsageDashboard({
@@ -412,6 +414,12 @@ export function UsagePage() {
             instanceId,
           }))
       : [],
+  );
+
+  const projectSources = quotientSources.filter(
+    ({ environmentId }) =>
+      presentationsWithProviders.get(environmentId)?.serverConfig?.environment.capabilities
+        .quotientProjectUsage === true,
   );
 
   const windowLabel =
@@ -619,6 +627,7 @@ export function UsagePage() {
                 refreshingUsage={refreshingUsage}
                 showChatGptSharing={showChatGptSharing}
                 onSelectModel={selectUsageModel}
+                projectSources={projectSources}
               />
             )}
           </WorkspacePageContainer>
@@ -667,6 +676,7 @@ function UsageOverview({
   refreshingUsage,
   showChatGptSharing,
   onSelectModel,
+  projectSources,
 }: {
   readonly merged: MergedUsage;
   readonly shownWindow: UsageSummaryInput;
@@ -680,11 +690,15 @@ function UsageOverview({
   readonly refreshingUsage: boolean;
   readonly showChatGptSharing: boolean;
   readonly onSelectModel: (key: string) => void;
+  /** Empty where no selected environment can report usage by project. */
+  readonly projectSources: readonly QuotientSource[];
 }) {
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [chosenBreakdown, setBreakdown] = useState<"model" | "project" | "time">("model");
+  const breakdown =
+    chosenBreakdown === "project" && projectSources.length === 0 ? "model" : chosenBreakdown;
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -957,23 +971,41 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "model" || value === "project" || value === "time") setBreakdown(value);
             }}
           >
             {(
               [
                 { value: "model", label: gt`Model` },
+                { value: "project", label: gt`Project` },
                 { value: "time", label: shownHourly ? gt`Hour` : gt`Day` },
               ] as const
-            ).map((option) => (
-              <Toggle key={option.value} value={option.value}>
-                {option.label}
-              </Toggle>
-            ))}
+            )
+              .filter((option) => option.value !== "project" || projectSources.length > 0)
+              .map((option) => (
+                <Toggle key={option.value} value={option.value}>
+                  {option.label}
+                </Toggle>
+              ))}
           </ToggleGroup>
         </div>
 
-        {breakdown === "model" ? (
+        {breakdown === "project" ? (
+          <QuotientProjectBreakdown
+            sources={projectSources}
+            window={shownWindow}
+            hiddenProviders={hiddenProviders}
+            showingCost={metric === "cost"}
+            missingEnvironments={selectedEnvironments
+              .filter(
+                (environment) =>
+                  !projectSources.some(
+                    (source) => source.environmentId === environment.environmentId,
+                  ),
+              )
+              .map((environment) => environment.label)}
+          />
+        ) : breakdown === "model" ? (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-right text-xs text-muted-foreground">

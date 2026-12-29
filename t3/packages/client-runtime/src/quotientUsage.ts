@@ -1,4 +1,4 @@
-import type { QuotientUsageDashboard } from "@t3tools/contracts";
+import type { QuotientProjectUsage, QuotientUsageDashboard } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -116,5 +116,67 @@ export function formatQuotaRate(value: number | undefined, locale: string): stri
   if (value === undefined) return "–";
   return new Intl.NumberFormat(locale, { style: "percent", maximumSignificantDigits: 2 }).format(
     value / 100,
+  );
+}
+
+interface QuotientProjectRow {
+  readonly key: string;
+  /** Null for every chat without a project. */
+  readonly path: string | null;
+  /** The project's title, else its folder's name; null for chats without a project. */
+  readonly name: string | null;
+  /** Null for chats without a project, which share one row across environments. */
+  readonly environmentLabel: string | null;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly total: number;
+}
+
+/**
+ * The project rows of every answering environment, most used first. A core that two environments
+ * reach counts once. The same path in two environments is two folders on two computers.
+ */
+export function quotientProjectRows(
+  reports: readonly {
+    readonly environmentId: string;
+    readonly environmentLabel: string;
+    readonly usage: QuotientProjectUsage;
+  }[],
+  hiddenProviders: ReadonlySet<string>,
+): readonly QuotientProjectRow[] {
+  const counted = new Set<string>();
+  const rows = new Map<string, QuotientProjectRow>();
+  for (const { environmentId, environmentLabel, usage } of reports) {
+    // Two instances or environments can reach one core; a core without records has no rows.
+    if (counted.has(usage.source)) continue;
+    counted.add(usage.source);
+    for (const row of usage.rows) {
+      if (hiddenProviders.has(row.provider)) continue;
+      const key = JSON.stringify(row.path === null ? null : [environmentId, row.path]);
+      const previous = rows.get(key);
+      const input = (previous?.input ?? 0) + row.input;
+      const output = (previous?.output ?? 0) + row.output;
+      const cacheRead = (previous?.cacheRead ?? 0) + row.cacheRead;
+      const cacheWrite = (previous?.cacheWrite ?? 0) + row.cacheWrite;
+      rows.set(key, {
+        key,
+        path: row.path,
+        name:
+          row.path === null
+            ? null
+            : (row.title ?? row.path.split(/[\\/]/).filter(Boolean).at(-1) ?? row.path),
+        environmentLabel: row.path === null ? null : environmentLabel,
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        total: input + output + cacheRead + cacheWrite,
+      });
+    }
+  }
+  return [...rows.values()].sort(
+    (left, right) => right.total - left.total || (left.path ?? "").localeCompare(right.path ?? ""),
   );
 }

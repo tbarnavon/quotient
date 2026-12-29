@@ -114,6 +114,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverPrepareTriage]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
   [WS_METHODS.serverGetQuotientUsageDashboard]: "server",
+  [WS_METHODS.serverGetQuotientProjectUsage]: "server",
   [WS_METHODS.serverGetPrompting]: "server",
   [WS_METHODS.serverGetDelegationBriefs]: "server",
   [WS_METHODS.serverGetPromptGuideVersions]: "server",

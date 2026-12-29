@@ -23858,6 +23858,12 @@
   "1fd7572404bd5706": [["subscription"], " · Limit 5-godzinny"],
   "7bb765a2ee21e656": [["subscription"], " · Limit tygodniowy"],
   "51e76dd7422dc142": ["Pozostało ", ["percent"], "% · reset za ", ["duration"]],
+  "53cbaef50f6ac7b7": [
+    "Zaktualizuj serwer Quotient środowiska ",
+    ["environment"],
+    ", aby zobaczyć użycie według projektu."
+  ],
+  "9bfc674aa20c8c14": ["Nieuwzględnione: ", ["environments"]],
   "8d802467f2a7f93b": "Pokazać użycie agentów?",
   "49c31501ce3a30cf": "Quotient odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
   "d0eb90f0a42166b7": "Nie zezwalaj",
@@ -23975,6 +23981,13 @@
   "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
   "9f69134e21a5865e": "Wybierz środowisko, aby zobaczyć użycie.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "3ec92236be098c6d": "Zestawienie użycia według projektu",
+  "827544992c82c1c9": "Tylko czaty Quotient. Pozostałe użycie z tej strony nie jest uwzględnione.",
+  "9a0188df0d99d18e": "Koszty według projektu nie są dostępne. Pokazywane są tokeny.",
+  "ac561114bf02ce2d": "Wejście",
+  "9e43f1aa8254b880": "Odczyt cache",
+  "c798642f5b113171": "Zapis cache",
+  "dcdd052a4b37a041": "Wyjście",
   "fb8d1b27c581abb5": [
     [
       "count",

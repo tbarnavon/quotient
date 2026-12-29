@@ -2046,6 +2046,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetQuotientUsageDashboard,
       staleTimeMs: 30_000,
     }),
+    quotientProjectUsage: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:quotient-project-usage",
+      tag: WS_METHODS.serverGetQuotientProjectUsage,
+      staleTimeMs: 30_000,
+    }),
     consumeResetCredit: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:consume-reset-credit",
       tag: WS_METHODS.providerConsumeResetCredit,

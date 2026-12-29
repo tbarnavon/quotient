@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   ProviderSetupError,
   QuotientUsageDashboard,
+  QuotientWorkspaceUsage,
   ModelCheatSheet,
   ModelCheatSheetError,
   type ModelCheatSheetAction,
@@ -191,6 +192,9 @@ const decodeOrchestratorModel = Schema.decodeUnknownEffect(
 );
 const decodeUsageDashboard = Schema.decodeUnknownEffect(
   Schema.fromJsonString(QuotientUsageDashboard),
+);
+const decodeWorkspaceUsage = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(QuotientWorkspaceUsage),
 );
 const isUsageReadError = Schema.is(UsageReadError);
 const decodeCheatSheet = Schema.decodeUnknownEffect(Schema.fromJsonString(ModelCheatSheet));
@@ -1098,6 +1102,50 @@ const create = Effect.fn("QuotientDriver.create")(function* (
           }),
     ),
   );
+  const readQuotientWorkspaceUsage = Effect.fn("QuotientDriver.readQuotientWorkspaceUsage")(
+    function* (window: QuotientUsageWindow, since: number) {
+      if (!(yield* input.usageAccess ?? Effect.succeed(false))) {
+        return yield* new UsageReadError({
+          reason: "scanFailed",
+          detail: "Usage access is disabled for this Quotient instance.",
+        });
+      }
+      const range = dashboardRange(window);
+      if (!range || range.to <= range.from) {
+        return yield* new UsageReadError({
+          reason: "invalidWindow",
+          detail: "Choose a valid usage window.",
+        });
+      }
+      const connection = yield* Effect.tryPromise({
+        try: () => readConnection(config),
+        catch: () => new QuotientConnectionError({ detail: "Invalid private connection" }),
+      });
+      // The page's totals drop history older than the retention setting, so this does too.
+      const from = Math.min(Math.max(range.from, Math.ceil(since)), range.to - 1);
+      const response = yield* HttpClient.execute(
+        HttpClientRequest.get(`${connection.url}/project-usage?from=${from}&to=${range.to}`).pipe(
+          HttpClientRequest.setHeader("Authorization", `Bearer ${connection.token}`),
+        ),
+      );
+      if (response.status === 404) return null;
+      const ok = yield* HttpClientResponse.filterStatusOk(response);
+      return yield* ok.text.pipe(Effect.flatMap(decodeWorkspaceUsage));
+    },
+    Effect.timeout("10 seconds"),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.mapError((cause) =>
+      isUsageReadError(cause)
+        ? cause
+        : new UsageReadError({
+            reason: "scanFailed",
+            detail: "Could not read usage by project from the Quotient core.",
+            cause,
+          }),
+    ),
+  );
   const cheatSheetRequest = Effect.fn("QuotientDriver.cheatSheetRequest")(function* (
     change: ModelCheatSheetAction | null,
   ) {
@@ -1554,6 +1602,7 @@ const create = Effect.fn("QuotientDriver.create")(function* (
       ? {
           setOrchestratorModel,
           readQuotientUsageDashboard,
+          readQuotientWorkspaceUsage,
           readModelCheatSheet,
           updateModelCheatSheet,
           readPrompting,

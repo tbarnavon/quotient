@@ -19,6 +19,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -311,6 +312,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import { resolveQuotientProjects } from "./usage/quotientProjects.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -1237,6 +1239,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverRefreshProviders,
   WS_METHODS.serverSetOrchestratorModel,
   WS_METHODS.serverGetQuotientUsageDashboard,
+  WS_METHODS.serverGetQuotientProjectUsage,
   WS_METHODS.serverGetModelCheatSheet,
   WS_METHODS.serverUpdateModelCheatSheet,
   WS_METHODS.serverGetPrompting,
@@ -2282,6 +2285,9 @@ export const layerServerConfigWsRpc = (options: {
     Effect.gen(function* () {
       const { currentSession, settingsClient, directFileAttachments } = options;
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
+      const usageSql = yield* SqlClient.SqlClient;
+      const usageProjects = yield* ProjectStore.ProjectStoreV2;
+      const usageFileSystem = yield* FileSystem.FileSystem;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
@@ -2553,6 +2559,34 @@ export const layerServerConfigWsRpc = (options: {
             });
           }
           return yield* instance.readQuotientUsageDashboard(window);
+        }),
+        [WS_METHODS.serverGetQuotientProjectUsage]: Effect.fnUntraced(function* ({
+          instanceId,
+          window,
+        }) {
+          const failure = (detail: string, cause?: unknown) =>
+            new UsageReadError({
+              reason: "scanFailed",
+              detail,
+              ...(cause === undefined ? {} : { cause }),
+            });
+          const instance = yield* providerInstances.getInstance(instanceId);
+          if (!instance?.enabled || !instance.readQuotientWorkspaceUsage) {
+            return yield* failure("This provider does not report usage by project.");
+          }
+          const { usageHistoryRetentionDays: days } = yield* serverSettings.getSettings.pipe(
+            Effect.mapError((cause) => failure("Could not read the server settings.", cause)),
+          );
+          const since =
+            days === "unlimited" ? 0 : (yield* Clock.currentTimeMillis) - days * 86_400_000;
+          const usage = yield* instance.readQuotientWorkspaceUsage(window, since);
+          if (usage === null) return null;
+          return yield* resolveQuotientProjects(usage).pipe(
+            Effect.provideService(SqlClient.SqlClient, usageSql),
+            Effect.provideService(ProjectStore.ProjectStoreV2, usageProjects),
+            Effect.provideService(FileSystem.FileSystem, usageFileSystem),
+            Effect.mapError((cause) => failure("Could not read the project list.", cause)),
+          );
         }),
         [WS_METHODS.serverGetModelCheatSheet]: Effect.fnUntraced(function* ({ instanceId }) {
           const instance = yield* providerInstances.getInstance(instanceId);

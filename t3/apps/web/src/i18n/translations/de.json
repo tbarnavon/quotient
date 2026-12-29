@@ -22299,6 +22299,12 @@
   "1fd7572404bd5706": [["subscription"], " · 5-Stunden-Limit"],
   "7bb765a2ee21e656": [["subscription"], " · Wochenlimit"],
   "51e76dd7422dc142": [["percent"], "% übrig · Zurücksetzung in ", ["duration"]],
+  "53cbaef50f6ac7b7": [
+    "Aktualisiere den Quotient-Server von ",
+    ["environment"],
+    ", um die Nutzung nach Projekt zu sehen."
+  ],
+  "9bfc674aa20c8c14": ["Nicht enthalten: ", ["environments"]],
   "8d802467f2a7f93b": "Agenten-Nutzung anzeigen?",
   "49c31501ce3a30cf": "Quotient liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
   "d0eb90f0a42166b7": "Nicht erlauben",
@@ -22425,6 +22431,13 @@
   "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
   "9f69134e21a5865e": "Wähle eine Umgebung, um die Nutzung zu sehen.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "3ec92236be098c6d": "Nutzungsaufschlüsselung nach Projekt",
+  "827544992c82c1c9": "Nur Quotient-Chats. Andere Nutzung auf dieser Seite ist nicht enthalten.",
+  "9a0188df0d99d18e": "Kosten sind nicht nach Projekt verfügbar. Es werden Tokens angezeigt.",
+  "ac561114bf02ce2d": "Eingabe",
+  "9e43f1aa8254b880": "Cache-Lesen",
+  "c798642f5b113171": "Cache-Schreiben",
+  "dcdd052a4b37a041": "Ausgabe",
   "fb8d1b27c581abb5": [
     [
       "count",

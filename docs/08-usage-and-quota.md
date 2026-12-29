@@ -50,6 +50,15 @@ The orchestrator's own usage is logged too (`cli = 'orchestrator'`).
 
 Access: read-only SQL tool for the orchestrator ("what used the most this week?"), optional dashboard page.
 
+`read_sql` reads the usage and quota tables, `bug_reports`, and only these columns of the two tables that hold chat content:
+
+| Table | Columns |
+|---|---|
+| `prompts` | `id`, `chat_id`, `ts`, `total_tokens`, `status`, `task_type` |
+| `chats` | `id`, `workspace`, `workspace_kind`, `created_at` |
+
+Prompt text, session ids and session keys stay blocked, so `SELECT *` on either table is refused. Tokens per project are `calls` → `conversations` (`calls.conversation_id`) → `prompts` (`conversations.prompt_id`) → `chats` (`prompts.chat_id`), grouped by `chats.workspace`; calls of workers are included. `workspace_kind = 'scratch'` marks chats without a project, and a git worktree has its own path there. The Usage page's **Project** breakdown shows the same records and also counts a confirmed worktree to its project.
+
 ### Percent per million tokens (estimate)
 
 `quotaRates` (`src/quota-rates.ts`) fits, for each subscription, window and model, how many percent of the window 1M tokens use. Overlapping calls are merged into busy intervals, the snapshot rise around each is read, and non-negative least squares splits it between models. Tokens are weighted by each model's list-price ratios, an assumption; the raw rate then follows each model's own cache mix. It is in `get_usage` and on the Usage pages (at least the last 30 days).

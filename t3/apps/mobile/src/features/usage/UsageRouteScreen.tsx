@@ -65,6 +65,7 @@ import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
 import { QuotientCredits } from "./QuotientCredits";
 import { QuotientEstimates } from "./QuotientEstimates";
 import { QuotientForecastContext } from "./QuotientForecast";
+import { QuotientProjects, refreshQuotientProjects } from "./QuotientProjects";
 import { usageBreakdownPeriods, type UsageTimePeriod } from "./usageDetails";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -195,6 +196,14 @@ function UsageScreen(props: {
           : [],
       )
     : [];
+  const serverConfigs = useAtomValueWhileVisible(
+    environmentPresentations.serverConfigsAtom,
+    !headerOnly,
+  );
+  const projectSources = quotientSources.filter(
+    ({ environmentId }) =>
+      serverConfigs.get(environmentId)?.environment.capabilities.quotientProjectUsage === true,
+  );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
@@ -223,7 +232,9 @@ function UsageScreen(props: {
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
       : days;
   const chartTotals = usageBreakdownPeriods(merged, isPast24Hours);
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [chosenBreakdown, setBreakdown] = useState<"model" | "project" | "time">("model");
+  const breakdown =
+    chosenBreakdown === "project" && projectSources.length === 0 ? "model" : chosenBreakdown;
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
@@ -242,6 +253,7 @@ function UsageScreen(props: {
     });
   };
   const refreshQuotient = (nextWindow: typeof window) => {
+    refreshQuotientProjects(projectSources, nextWindow);
     for (const { environmentId, instanceId } of quotientSources) {
       appAtomRegistry.refresh(
         serverEnvironment.quotientUsageDashboard({
@@ -489,16 +501,35 @@ function UsageScreen(props: {
                         <BreakdownSection merged={merged} metric={metric} wide={wide} />
                         <SettingsSection title={gt`Usage breakdown`}>
                           <View className="gap-4 p-4">
-                            <SegmentedControl<"model" | "time">
+                            <SegmentedControl<"model" | "project" | "time">
                               options={[
-                                { value: "model", label: gt`By model` },
-                                { value: "time", label: gt`By time` },
+                                { value: "model" as const, label: gt`By model` },
+                                ...(projectSources.length > 0
+                                  ? [{ value: "project" as const, label: gt`By project` }]
+                                  : []),
+                                { value: "time" as const, label: gt`By time` },
                               ]}
                               selected={breakdown}
                               onSelect={setBreakdown}
                               size="compact"
                             />
-                            {breakdown === "time" ? (
+                            {breakdown === "project" ? (
+                              <QuotientProjects
+                                sources={projectSources}
+                                window={window}
+                                hiddenProviders={hiddenProviders}
+                                showingCost={metric === "cost"}
+                                missingEnvironments={selectedEnvironments
+                                  .filter(
+                                    (environment) =>
+                                      !projectSources.some(
+                                        (source) =>
+                                          source.environmentId === environment.environmentId,
+                                      ),
+                                  )
+                                  .map((environment) => environment.label)}
+                              />
+                            ) : breakdown === "time" ? (
                               <UsageTimeRows
                                 periods={chartTotals}
                                 hourly={isPast24Hours}

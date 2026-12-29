@@ -270,6 +270,14 @@ test('usage dashboard requires authentication and reports persisted Orchestrator
   const grouped = await read(0, Date.now() + 1);
   assert.equal(grouped.source, recorded.source);
   assert.deepEqual(grouped.records.map(row => row.input), [10, 20, call.input], 'calls are summed within one quarter hour only');
+
+  const projects = `${f.url}/project-usage`;
+  assert.equal((await fetch(`${projects}?from=0&to=1`)).status, 401);
+  assert.equal((await fetch(`${projects}?from=0&to=1`, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+  assert.equal((await fetch(`${projects}?from=2&to=1`, { headers })).status, 400);
+  const byProject = await (await fetch(`${projects}?from=0&to=${Date.now() + 1}`, { headers })).json() as { source: string; rows: { workspace: string | null; input: number }[] };
+  assert.equal(byProject.source, recorded.source);
+  assert.deepEqual(byProject.rows.map(row => [row.workspace, row.input]), [[f.store.chat(f.id)!.workspace, call.input + 30]]);
 });
 
 test('ACP resumes a saved Orchestrator run with completed worker evidence and updates one activity row', async t => {

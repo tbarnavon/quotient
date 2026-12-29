@@ -12,7 +12,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { makeToolServer } from './mcp-tools.js';
 import { OrchestratorRunInterrupted, orchestratorRunActivity } from './orchestrator-run.js';
 import { updateUsageData, usageData } from './usage-data.js';
-import { usageDashboard, usageDayMs, usageRecords } from './usage-dashboard.js';
+import { projectUsage, usageDashboard, usageDayMs, usageRecords } from './usage-dashboard.js';
 import { executionProvider } from './config.js';
 import { NativeAuth, nativeAuthRequest, nativeInstance } from './native-auth.js';
 import { githubAuthAction, type GitHubAuth } from './github.js';
@@ -77,11 +77,12 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
         }).strict().refine(range => range.to > range.from && range.to - range.from <= 92 * usageDayMs, 'Choose a usage window up to 92 days').parse(Object.fromEntries(params));
         return json(res, 200, usageDashboard(engine.store, engine.config.models, from, to, now, engine.emails));
       }
-      if (req.method === 'GET' && req.url?.split('?')[0] === '/usage/records') {
+      if (req.method === 'GET' && ['/usage/records', '/project-usage'].includes(req.url?.split('?')[0] ?? '')) {
+        const [path, query] = req.url!.split('?');
         const { from, to } = z.object({
           from: z.coerce.number().int().nonnegative(), to: z.coerce.number().int().positive().max(8.64e15),
-        }).strict().refine(range => range.to > range.from, 'to must be after from').parse(Object.fromEntries(new URLSearchParams(req.url.split('?')[1])));
-        return json(res, 200, usageRecords(engine.store, from, to));
+        }).strict().refine(range => range.to > range.from, 'to must be after from').parse(Object.fromEntries(new URLSearchParams(query)));
+        return json(res, 200, path === '/project-usage' ? await projectUsage(engine.store, engine.config, from, to) : usageRecords(engine.store, from, to));
       }
       const usageMatch = /^\/usage\/([^/?]+)$/.exec(req.url?.split('?')[0] ?? '');
       if (req.method === 'GET' && usageMatch) {

@@ -4,7 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 export type QueryResult = { rows: Record<string, unknown>[]; truncated: boolean };
 const tables = new Set(['calls', 'conversations', 'quota_snapshots', 'tool_results', 'start_costs', 'bug_reports']);
-const promptColumns = new Set(['id', 'chat_id', 'ts', 'total_tokens', 'status', 'task_type']);
+/** Tables a query may read only these columns of; their other columns hold text or session secrets. */
+const readableColumns = new Map([
+  ['prompts', new Set(['id', 'chat_id', 'ts', 'total_tokens', 'status', 'task_type'])],
+  ['chats', new Set(['id', 'workspace', 'workspace_kind', 'created_at'])],
+]);
 const functions = new Set(['count', 'sum', 'avg', 'min', 'max', 'total', 'round', 'coalesce', 'nullif', 'ifnull', 'abs', 'lower', 'upper', 'length', 'substr', 'substring', 'date', 'time', 'datetime', 'julianday', 'strftime', 'unixepoch']);
 
 function execute(path: string, sql: string): QueryResult {
@@ -13,7 +17,7 @@ function execute(path: string, sql: string): QueryResult {
     db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF');
     db.setAuthorizer((action, table, column, name) => {
       if (action === constants.SQLITE_SELECT) return constants.SQLITE_OK;
-      if (action === constants.SQLITE_READ && ((tables.has(table ?? '') && (name === 'main' || (name === null && column === ''))) || (name === 'main' && table === 'prompts' && promptColumns.has(column ?? '')))) return constants.SQLITE_OK;
+      if (action === constants.SQLITE_READ && ((tables.has(table ?? '') && (name === 'main' || (name === null && column === ''))) || (name === 'main' && readableColumns.get(table ?? '')?.has(column ?? '')))) return constants.SQLITE_OK;
       if (action === constants.SQLITE_FUNCTION && functions.has((column ?? '').toLowerCase())) return constants.SQLITE_OK;
       return constants.SQLITE_DENY;
     });

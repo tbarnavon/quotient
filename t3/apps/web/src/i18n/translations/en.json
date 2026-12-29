@@ -21940,6 +21940,12 @@
   "1fd7572404bd5706": [["subscription"], " · 5-hour limit"],
   "7bb765a2ee21e656": [["subscription"], " · Weekly limit"],
   "51e76dd7422dc142": [["percent"], "% left · resets in ", ["duration"]],
+  "53cbaef50f6ac7b7": [
+    "Update the Quotient server on ",
+    ["environment"],
+    " to see usage by project."
+  ],
+  "9bfc674aa20c8c14": ["Not included: ", ["environments"]],
   "8d802467f2a7f93b": "Show agent usage?",
   "49c31501ce3a30cf": "Quotient reads these from each agent, system-wide. Pick which agents to allow.",
   "d0eb90f0a42166b7": "Don't allow",
@@ -22066,6 +22072,13 @@
   "748868c96e771b99": "Select an environment to see limits.",
   "9f69134e21a5865e": "Select an environment to see usage.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "3ec92236be098c6d": "Usage breakdown by project",
+  "827544992c82c1c9": "Quotient chats only. Other usage on this page is not included.",
+  "9a0188df0d99d18e": "Costs are not available by project. Tokens are shown.",
+  "ac561114bf02ce2d": "Input",
+  "9e43f1aa8254b880": "Cache read",
+  "c798642f5b113171": "Cache write",
+  "dcdd052a4b37a041": "Output",
   "fb8d1b27c581abb5": [
     [
       "count",

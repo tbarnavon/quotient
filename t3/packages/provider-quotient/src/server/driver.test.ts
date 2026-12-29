@@ -79,6 +79,9 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     usageWindow: undefined as { from: number; to: number } | undefined,
     environmentChanges: [] as unknown[],
     chatUsage: undefined as object | undefined,
+    /** What the core answers `/project-usage` with; without it, it is too old for the route. */
+    projectUsage: undefined as object | undefined,
+    projectUsageQuery: "",
     /** How the core answers `/settings/environments`; without one it has no such route. */
     environments: undefined as
       | ((method: string | undefined, response: NodeHttp.ServerResponse) => void)
@@ -95,6 +98,7 @@ const core = Effect.fn("QuotientTest.core")(function* () {
         "/settings/orchestrator",
         "/usage/dashboard",
         "/usage/records",
+        "/project-usage",
         "/settings/native-provider",
         "/settings/native-auth/qoder",
         "/settings/environments",
@@ -114,6 +118,12 @@ const core = Effect.fn("QuotientTest.core")(function* () {
     if (url.pathname.startsWith("/chats/")) {
       if (!state.chatUsage) response.writeHead(404);
       response.end(JSON.stringify(state.chatUsage ?? { error: "Unknown chat" }));
+      return;
+    }
+    if (url.pathname === "/project-usage") {
+      state.projectUsageQuery = url.search;
+      if (!state.projectUsage) response.writeHead(404);
+      response.end(JSON.stringify(state.projectUsage ?? { error: "Not found" }));
       return;
     }
     if (url.pathname === "/settings/environments") {
@@ -593,6 +603,41 @@ it.effect("reads the dashboard in the selected time zone and honors revoked usag
     expect(Exit.isFailure(yield* Effect.exit(instance.readQuotientUsageDashboard!(window)))).toBe(
       true,
     );
+    expect(state.requests).toBe(before);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
+
+it.effect("reads usage by workspace, clips it to the history kept and accepts an older core", () =>
+  Effect.gen(function* () {
+    const { config, state } = yield* core();
+    let allowed = true;
+    const instance = yield* QuotientDriver.create({
+      instanceId: ProviderInstanceId.make("quotient-project-usage"),
+      displayName: undefined,
+      enabled: true,
+      environment: [],
+      config,
+      usageAccess: Effect.sync(() => allowed),
+    });
+    const window = {
+      sinceDay: UsageDay.make("2026-03-08"),
+      untilDay: UsageDay.make("2026-03-08"),
+      timeZone: "America/Los_Angeles",
+    };
+    const from = Date.parse("2026-03-08T08:00:00Z");
+    const to = Date.parse("2026-03-09T07:00:00Z");
+    expect(yield* instance.readQuotientWorkspaceUsage!(window, 0)).toBeNull();
+    expect(state.projectUsageQuery).toBe(`?from=${from}&to=${to}`);
+    state.projectUsage = { source: "empty", rows: [] };
+    expect(yield* instance.readQuotientWorkspaceUsage!(window, from + 1000)).toEqual(
+      state.projectUsage,
+    );
+    expect(state.projectUsageQuery).toBe(`?from=${from + 1000}&to=${to}`);
+    allowed = false;
+    const before = state.requests;
+    expect(
+      Exit.isFailure(yield* Effect.exit(instance.readQuotientWorkspaceUsage!(window, 0))),
+    ).toBe(true);
     expect(state.requests).toBe(before);
   }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
 );

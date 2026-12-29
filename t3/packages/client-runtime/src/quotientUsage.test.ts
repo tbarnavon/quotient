@@ -10,6 +10,7 @@ import {
   quotaRateGroups,
   quotaWindowTitle,
   quotientForecasts,
+  quotientProjectRows,
   subscriptionName,
 } from "./quotientUsage.ts";
 
@@ -144,5 +145,61 @@ describe("limit cards", () => {
       "a\nclaude/five_hour",
       "b\nclaude/five_hour",
     ]);
+  });
+});
+
+describe("usage by project", () => {
+  const row = (
+    path: string | null,
+    provider: string,
+    input: number,
+    title: string | null = null,
+  ) => ({
+    path,
+    title,
+    provider,
+    input,
+    output: 1,
+    cacheRead: 2,
+    cacheWrite: 3,
+  });
+  const report = (environmentId: string, source: string, rows: ReturnType<typeof row>[]) => ({
+    environmentId,
+    environmentLabel: environmentId.toUpperCase(),
+    usage: { source, rows },
+  });
+
+  it("adds providers and worktrees, sorts by total and tells equal folder names apart", () => {
+    const rows = quotientProjectRows(
+      [
+        report("one", "a", [
+          row("/x/app", "claude", 10),
+          row("/x/app", "codex", 20),
+          row("/x/app", "claude", 5),
+          row("/y/app", "claude", 100),
+          row(null, "claude", 1),
+          row("/x/titled", "claude", 0, "Titled"),
+        ]),
+        report("two", "b", [row("/x/app", "claude", 2), row(null, "claude", 3)]),
+      ],
+      new Set(),
+    );
+    expect(rows.map((r) => [r.name, r.path, r.environmentLabel, r.total])).toEqual([
+      ["app", "/y/app", "ONE", 106],
+      ["app", "/x/app", "ONE", 53],
+      [null, null, null, 16],
+      ["app", "/x/app", "TWO", 8],
+      ["Titled", "/x/titled", "ONE", 6],
+    ]);
+    expect(rows[1]).toMatchObject({ input: 35, output: 3, cacheRead: 6, cacheWrite: 9 });
+  });
+
+  it("counts a core reached twice once, and applies the provider filter", () => {
+    const usage = [row("/x/app", "claude", 10), row("/x/app", "codex", 20)];
+    const reports = [report("one", "a", usage), report("two", "a", usage)];
+    expect(quotientProjectRows(reports, new Set()).map((r) => r.total)).toEqual([42]);
+    expect(quotientProjectRows(reports, new Set(["codex"])).map((r) => r.total)).toEqual([16]);
+    expect(quotientProjectRows(reports, new Set(["codex", "claude"]))).toEqual([]);
+    expect(quotientProjectRows([report("one", "empty", [])], new Set())).toEqual([]);
   });
 });

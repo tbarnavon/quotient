@@ -36,6 +36,7 @@ import type {
   QuotientSettingsError,
   QuotientSettingsView,
   QuotientUsageDashboard,
+  QuotientWorkspaceUsage,
   QuotientUsageWindow,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
@@ -107,6 +108,11 @@ export interface ProviderInstance {
   readonly readQuotientUsageDashboard?: (
     window: QuotientUsageWindow,
   ) => Effect.Effect<QuotientUsageDashboard, UsageReadError>;
+  /** Tokens by workspace folder from `since` on; null when the core is too old to report them. */
+  readonly readQuotientWorkspaceUsage?: (
+    window: QuotientUsageWindow,
+    since: number,
+  ) => Effect.Effect<QuotientWorkspaceUsage | null, UsageReadError>;
   readonly readModelCheatSheet?: () => Effect.Effect<ModelCheatSheet, ModelCheatSheetError>;
   readonly updateModelCheatSheet?: (
     change: ModelCheatSheetAction,

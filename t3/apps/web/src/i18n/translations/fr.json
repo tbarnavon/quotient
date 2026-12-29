@@ -22335,6 +22335,12 @@
   "1fd7572404bd5706": [["subscription"], " · Limite sur 5 heures"],
   "7bb765a2ee21e656": [["subscription"], " · Limite hebdomadaire"],
   "51e76dd7422dc142": [["percent"], "% restants · réinitialisation dans ", ["duration"]],
+  "53cbaef50f6ac7b7": [
+    "Mettez à jour le serveur Quotient de ",
+    ["environment"],
+    " pour voir l’utilisation par projet."
+  ],
+  "9bfc674aa20c8c14": ["Non inclus : ", ["environments"]],
   "8d802467f2a7f93b": "Afficher l’utilisation des agents ?",
   "49c31501ce3a30cf": "Quotient lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
   "d0eb90f0a42166b7": "Ne pas autoriser",
@@ -22461,6 +22467,13 @@
   "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
   "9f69134e21a5865e": "Sélectionnez un environnement pour voir l’utilisation.",
   "451292eabe8e5d5a": [["environment"], " : ", ["error"]],
+  "3ec92236be098c6d": "Répartition de l’utilisation par projet",
+  "827544992c82c1c9": "Discussions Quotient uniquement. Le reste de l’utilisation affichée sur cette page n’est pas inclus.",
+  "9a0188df0d99d18e": "Les coûts ne sont pas disponibles par projet. Les tokens sont affichés.",
+  "ac561114bf02ce2d": "Entrée",
+  "9e43f1aa8254b880": "Lecture du cache",
+  "c798642f5b113171": "Écriture du cache",
+  "dcdd052a4b37a041": "Sortie",
   "fb8d1b27c581abb5": [
     [
       "count",

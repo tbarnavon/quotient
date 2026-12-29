@@ -142,6 +142,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverRetryResourceTelemetry]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetUsageSummary]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetQuotientUsageDashboard]: AuthDiagnosticsReadScope,
+  [WS_METHODS.serverGetQuotientProjectUsage]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetModelCheatSheet]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetPrompting]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetDelegationBriefs]: AuthOrchestrationReadScope,

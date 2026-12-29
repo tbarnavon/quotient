@@ -22099,6 +22099,12 @@
   "1fd7572404bd5706": [["subscription"], " · 5-timmarsgräns"],
   "7bb765a2ee21e656": [["subscription"], " · Veckogräns"],
   "51e76dd7422dc142": [["percent"], "% kvar · återställs om ", ["duration"]],
+  "53cbaef50f6ac7b7": [
+    "Uppdatera Quotient-servern för ",
+    ["environment"],
+    " för att se användning per projekt."
+  ],
+  "9bfc674aa20c8c14": ["Ingår inte: ", ["environments"]],
   "8d802467f2a7f93b": "Visa agenternas användning?",
   "49c31501ce3a30cf": "Quotient läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "d0eb90f0a42166b7": "Tillåt inte",
@@ -22216,6 +22222,13 @@
   "748868c96e771b99": "Välj en miljö för att se gränser.",
   "9f69134e21a5865e": "Välj en miljö för att se användning.",
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
+  "3ec92236be098c6d": "Uppdelning av användning per projekt",
+  "827544992c82c1c9": "Endast Quotient-chattar. Övrig användning på den här sidan ingår inte.",
+  "9a0188df0d99d18e": "Kostnader finns inte per projekt. Tokens visas.",
+  "ac561114bf02ce2d": "Indata",
+  "9e43f1aa8254b880": "Cacheläsning",
+  "c798642f5b113171": "Cacheskrivning",
+  "dcdd052a4b37a041": "Utdata",
   "fb8d1b27c581abb5": [
     [
       "count",

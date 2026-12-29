@@ -1,4 +1,5 @@
-import type { Model } from './config.js';
+import type { Config, Model } from './config.js';
+import { memoryKey } from './memory.js';
 import { quotaRates } from './quota-rates.js';
 import { quotaForecasts } from './quota-forecast.js';
 import type { Store } from './store.js';
@@ -29,6 +30,51 @@ export function usageRecords(store: Store, from: number, to: number) {
     GROUP BY c.ts / 900000, v.cli, v.model, p.chat_id ORDER BY ts
   `).all(from, to);
   return { source, records };
+}
+
+export type WorkspaceUsage = {
+  /** Null for every chat without a project. */
+  workspace: string | null;
+  /** The repository of a git worktree, only where the repository itself confirms the link. */
+  repository: string | null;
+  provider: string; input: number; output: number; cacheRead: number; cacheWrite: number;
+};
+
+/**
+ * Recorded tokens of each workspace and provider, workers included, for the Usage page's project list.
+ * T3 knows the projects and their names; only the core knows which folders are scratch space.
+ */
+export async function projectUsage(store: Store, config: Config, from: number, to: number) {
+  const source = store.db.prepare('SELECT id FROM prompts ORDER BY rowid LIMIT 1').get()?.id ?? 'empty';
+  const totals = store.db.prepare(`
+    SELECT CASE WHEN ch.workspace_kind = 'scratch' THEN NULL ELSE ch.workspace END AS workspace, v.cli AS provider,
+      SUM(c.input_tokens) AS input, SUM(c.output_tokens) AS output,
+      SUM(c.cache_read_tokens) AS cacheRead, SUM(c.cache_write_tokens) AS cacheWrite
+    FROM calls c JOIN conversations v ON v.id = c.conversation_id JOIN prompts p ON p.id = v.prompt_id
+      JOIN chats ch ON ch.id = p.chat_id
+    WHERE c.ts >= ? AND c.ts < ? AND c.input_tokens+c.output_tokens+c.cache_read_tokens+c.cache_write_tokens > 0
+    GROUP BY 1, v.cli ORDER BY 1, v.cli
+  `).all(from, to) as Omit<WorkspaceUsage, 'repository'>[];
+  const keys = new Map<string, string>();
+  const rows = new Map<string, WorkspaceUsage>();
+  for (const total of totals) {
+    let { workspace } = total, repository: string | null = null;
+    if (workspace !== null) {
+      let key = keys.get(workspace);
+      if (key === undefined) keys.set(workspace, key = await memoryKey(workspace, config));
+      // Chats recorded before scratch chats were marked are known by their folder.
+      if (key === 'scratch') workspace = null;
+      else if (key !== workspace) repository = key;
+    }
+    const id = JSON.stringify([workspace, total.provider]);
+    const row = rows.get(id);
+    if (!row) rows.set(id, { ...total, workspace, repository });
+    else {
+      row.input += total.input; row.output += total.output;
+      row.cacheRead += total.cacheRead; row.cacheWrite += total.cacheWrite;
+    }
+  }
+  return { source, rows: [...rows.values()] };
 }
 
 export function usageDashboard(store: Store, models: readonly Model[], from: number, to: number, now = Date.now(), emails: ReadonlyMap<string, string> = new Map()) {
