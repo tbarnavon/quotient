@@ -94,6 +94,7 @@ export class Orchestrator {
     this.approvals = new Approvals(config, store, this.log, this);
     const budgets = new Budgets(config, this.approvals, this.notes);
     this.runtimes = new Runtimes(config, sandbox, this.network, this.log);
+    this.runtimes.keepHomes(() => [...this.turns.values()].flatMap(t => [t.chat.id, ...[...t.active].map(worker => worker.snapshot.id)]));
     this.models = new ModelCatalog(config, store, providers, this.cheatSheet, this.notes, this);
     this.quota = new QuotaRouting(config, store, this.models, this.turns);
     // Workers make model calls, and model calls report to workers, so these two reach each other through the facade.
@@ -318,6 +319,7 @@ export class Orchestrator {
       t.controller.abort(new Error('Server shutting down'));
     }
     while (this.turns.size) await new Promise<void>(resolve => setImmediate(resolve));
+    this.runtimes.stopKeeping();
     for (const id of this.runtimes.live.keys()) await this.runtimes.close(id);
   }
 }

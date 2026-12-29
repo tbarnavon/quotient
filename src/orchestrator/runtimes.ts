@@ -18,6 +18,16 @@ export class Runtimes {
     const closing = this.sandbox.stop(id).then(() => { this.live.delete(id); }).finally(() => { this.closures.delete(id); });
     this.closures.set(id, closing); await closing;
   }
+  private keeping?: NodeJS.Timeout;
+  /** The spawner deletes a home that no sandbox used for an hour, and cannot see that its worker is still at work. */
+  keepHomes(working: () => string[], every = 60_000): void {
+    this.keeping = setInterval(() => {
+      const ids = working();
+      // One that fails is made up for by the next.
+      if (ids.length) this.sandbox.keep?.(ids).catch(() => {});
+    }, every).unref();
+  }
+  stopKeeping(): void { clearInterval(this.keeping); }
   /** Sandboxes that started before a package install. Each is replaced just before its next command, never during one, and keeps its `$HOME`. */
   stale = new Set<string>();
   /** Settings size worker sandboxes apart from a chat's own, which the orchestrator or a directly chosen model uses. */
@@ -52,7 +62,7 @@ export class Runtimes {
   /**
    * A restarted spawner forgets its sandboxes, and one whose removal failed stays refused until it is created again.
    * Both are refused before the command runs, so a retry cannot repeat work. `sandbox_replaced` in the result says that
-   * the sandbox this chat had is gone, with all that was outside the workspace.
+   * the sandbox this chat had is gone, with its `/tmp` and processes; the new one gets its `$HOME` again.
    */
   async exec(ctx: Context, runtimeId: string, command: string, timeout: number): Promise<Awaited<ReturnType<Sandbox['exec']>>> {
     // A change the spawner missed, above all a removal, reaches it before the next command.

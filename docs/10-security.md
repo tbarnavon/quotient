@@ -21,11 +21,11 @@
 | A prompt-injected agent publishes the user's code through an allowed host | Downloads only: the gateway ends TLS and forwards `GET` and `HEAD` without a body, drops `Authorization`, `Cookie` and method-override headers, and refuses upgrades. Nothing is allowed until the user approves the exact domains, in every permission mode; evaluations and research cannot ask |
 | Data leaks in the requested URLs or headers of a download | Accepted risk: anything a sandbox can read can be encoded in a request. Every new domain needs approval and each request's host is logged |
 | An allowed domain's operator learns those URLs, or changes data on a `GET` | Accepted risk: chosen domains see what is requested from them. Allow only domains you trust; a wildcard also allows names that carry data |
-| Downloaded packages are malicious, or their install scripts misbehave | Accepted risk: install scripts run in the sandbox, which can change the workspace. They have no credentials, no Docker socket and no upload route, and the caches are deleted with the sandbox |
+| Downloaded packages are malicious, or their install scripts misbehave | Accepted risk: install scripts run in the sandbox, which can change the workspace. They have no credentials, no Docker socket and no upload route, and the caches are deleted an hour after the sandbox stops; until then only the same worker or chat gets them again |
 | The gateway is used to reach the host or private network, also by DNS rebinding | It resolves names itself, refuses non-public addresses and connects to the address it checked; HTTPS on port 443 to hostnames only |
 | A compromised gateway | It holds no Docker socket, credentials, workspace or data, runs unprivileged on its own network, and only the spawner can control it. It does see everything sandboxes download |
 | The gateway's TLS key is stolen | The CA is created at each start and stays in the gateway; only sandboxes trust it |
-| Downloads fill the disk | Accepted risk: a sandbox's cache volume has no size limit; it is deleted with the sandbox |
+| Downloads fill the disk | Accepted risk: a sandbox's cache volume has no size limit; it is deleted an hour after the sandbox stops |
 | Poisoned instruction updates | Updater proposes diffs, human approves |
 | Agent leaks data through web tools (search queries, fetched URLs) | Accepted risk: CLI web tools are enabled because research and current docs need them. They run outside the sandbox. Don't put secrets in prompts; research findings and orchestrator notes stay pending until approved |
 | Poisoned research findings | Every finding needs an https source, stays pending until approved, and only approved data reaches prompts |

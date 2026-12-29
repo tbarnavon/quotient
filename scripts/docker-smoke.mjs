@@ -65,6 +65,6 @@ try {
 }
 await assert.rejects(spawner.exec(id, 'true', 5000), /Unknown sandbox/);
 await spawner.create(id, workspace, owner);
-try { assert.equal((await spawner.exec(id, 'test -e "$HOME/tool"', 5000)).exitCode, 1, 'The home outlived its sandbox'); }
+try { assert.equal((await spawner.exec(id, 'cat "$HOME/tool" && touch "$HOME/again"', 5000)).stdout.trim(), 'kept', 'The home did not outlive its sandbox'); }
 finally { await spawner.stop(id); }
-step('the stopped sandbox is gone, with its home');
+step('a stopped sandbox is gone, and finds its home again when it is called back');

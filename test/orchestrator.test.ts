@@ -650,6 +650,23 @@ test('a sandbox lost to a spawner restart is recreated and the refused command r
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });
 
+test('the homes of a chat and its workers are kept for as long as they work, without a sandbox too', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const kept: string[][] = [], sandbox: Sandbox = { create: async () => {}, stop: async () => {}, exec: async () => { throw new Error('unused'); }, keep: async ids => { kept.push(ids); } };
+  let s: ReturnType<typeof setup>, worker = '';
+  s = setup(t, async function* (r) {
+    if (r.role === 'worker') { t.mock.timers.tick(60_000); yield { type: 'session', id: 'w' }; yield { type: 'done' }; return; }
+    const started = await s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'work', context: '' }) as any;
+    worker = started.id;
+    await s.engine.tool(r.mcpToken, 'wait_worker', { id: worker });
+    t.mock.timers.tick(60_000);
+    yield { type: 'done' };
+  }, {}, {}, sandbox);
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+  assert.deepEqual(kept, [[s.chat.id, worker], [s.chat.id]]);
+  t.mock.timers.tick(600_000); assert.equal(kept.length, 2);
+});
+
 test('a timeout that the sandbox survived keeps it', async t => {
   const events: string[] = [];
   const sandbox: Sandbox = {
@@ -677,7 +694,7 @@ test('a replaced sandbox is dropped, and the result says what was lost, beside t
     create: async () => { events.push('create'); }, stop: async () => { events.push('stop'); },
     exec: async (_id, command) => { events.push(command); return { stdout: 'partial', stderr: '', exitCode: 137, timedOut: true, truncated: false, sandbox_replaced: true }; },
   };
-  const lost = 'The sandbox was replaced: files outside the workspace (including $HOME and /tmp) and background processes are gone; the workspace was kept.';
+  const lost = 'The sandbox was replaced: /tmp and background processes are gone. The workspace and $HOME are kept, with everything installed there, so do not install it again ($HOME is empty only if it is below /tmp).';
   let s: ReturnType<typeof setup>;
   s = setup(t, async function* (r) {
     const exec = () => s.engine.tool(r.mcpToken, 'exec', { command: 'slow' }) as Promise<any>;

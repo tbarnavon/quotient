@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { copyFile, mkdtemp, mkdir, readdir, symlink, rm, writeFile } from 'node:fs/promises';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -513,38 +513,86 @@ function fakeGateway(blocked: string[] = []) {
   return { states, control, blocked };
 }
 
-/** The home volume a `docker run` should mount: named after its container, and labelled for recovery. */
-const homeMount = (args: string[]) => `type=volume,src=${args[args.indexOf('--name') + 1]}-home,dst=/var/cache/quotient,volume-label=quotient.managed=true,volume-label=${args.find(arg => arg.startsWith('quotient.installation='))}`;
+/** The home volume a `docker run` should mount: named after its container and user, and labelled for recovery. */
+const homeName = (args: string[]) => `${args[args.indexOf('--name') + 1]}-home-${args[args.indexOf('--user') + 1]!.split(':')[0]}`;
+const homeMount = (args: string[]) => `type=volume,src=${homeName(args)},dst=/var/cache/quotient,volume-label=quotient.managed=true,volume-label=${args.find(arg => arg.startsWith('quotient.installation='))}`;
 
-test('a sandbox renewed for new packages keeps its home until it stops', async t => {
-  const dir = await root(t), id = randomUUID(); let calls: string[][] = [], broken = false;
-  const gateway = { setState: async () => {}, takeBlocked: async () => [] };
+/** A spawner with a gateway, whose timers the test moves; `take` returns the changes asked of Docker since the last call. */
+async function homeSpawner(t: TestContext, answer: (args: string[]) => CommandResult | Promise<CommandResult> | undefined = () => undefined) {
+  const dir = await root(t), id = randomUUID(); let calls: string[][] = [];
   const config = configSchema.parse({ workspace_roots: [dir], gateway: { directory: '/gateway' } });
-  const spawner = new DockerSpawner(config, async args => { calls.push(args); return args[0] === 'image' ? noImage : broken && args[0] === 'run' ? { ...ok, exitCode: 1, stderr: 'no space' } : ok; }, undefined, undefined, gateway as any);
-  const create = (more: object = {}) => spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'orchestrator', workspace: dir, ...more });
+  const spawner = new DockerSpawner(config, async args => { calls.push(args); return await answer(args) ?? (args[0] === 'image' ? noImage : ok); }, 'test', undefined, fakeGateway().control);
+  t.after(() => spawner.close());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const create = (more: object = {}) => spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'worker', workspace: dir, ...more });
   const take = () => { const done = calls.filter(args => ['rm', 'volume', 'run'].includes(args[0]!)); calls = []; return done; };
+  const minutes = async (count: number) => { t.mock.timers.tick(count * 60_000); await new Promise(resolve => setImmediate(resolve)); };
+  return { spawner, id, create, take, minutes, stop: () => spawner.action({ action: 'stop', id }) };
+}
+
+test('a home stays for an hour after its sandbox stops, and is never deleted while one uses it', async t => {
+  const { id, spawner, create, take, minutes, stop } = await homeSpawner(t);
   await create();
-  const [first] = take(), mount = homeMount(first!), volume = `${first![first!.indexOf('--name') + 1]}-home`;
+  const [first] = take(), mount = homeMount(first!), volume = homeName(first!);
   assert.ok(first!.includes(mount));
   await create(); assert.deepEqual(take(), []);
   await create({ renew: true });
-  const renewed = take();
-  assert.deepEqual(renewed.map(args => args[0]), ['rm', 'run']); assert.ok(renewed[1]!.includes(mount));
-  await assert.rejects(create({ renew: true, uid: 200002 }), /another conversation/); assert.deepEqual(take(), []);
-  await spawner.action({ action: 'stop', id });
-  assert.deepEqual(take().map(args => args.slice(0, 2)), [['rm', '-f'], ['volume', 'rm']]);
-  await create(); take(); broken = true;
-  await assert.rejects(create({ renew: true }), /no space/);
-  assert.deepEqual(take().at(-1), ['volume', 'rm', '-f', volume]);
-  await spawner.close();
+  assert.deepEqual(take().map(args => [args[0], args.includes(mount)]), [['rm', false], ['run', true]]);
+  await assert.rejects(create({ renew: true, uid: 200002 }), /another conversation/);
+  await minutes(600); assert.deepEqual(take(), []);
+  // Called back in time: the same home, and the old hour no longer counts.
+  await stop(); await minutes(59); await create();
+  assert.deepEqual(take().map(args => [args[0], args.includes(mount)]), [['rm', false], ['run', true]]);
+  await minutes(600); assert.deepEqual(take(), []);
+  await stop(); take(); await minutes(59);
+  // At work without a sandbox: the core asks for more time, for this one only.
+  await spawner.action({ action: 'keep', ids: [id] }); await minutes(59); assert.deepEqual(take(), []);
+  await spawner.action({ action: 'keep', ids: [randomUUID()] }); await minutes(1);
+  assert.deepEqual(take(), [['volume', 'rm', '-f', volume]]);
+  // Another user could not read the files, so it gets its own home.
+  await create({ uid: 200002 }); const other = take()[0]!;
+  assert.ok(other.includes(homeMount(other))); assert.notEqual(homeName(other), volume);
 });
 
-test('recovery deletes the homes a crash left, and only those of this installation', async t => {
-  const dir = await root(t), calls: string[][] = [], home = `quotient-${randomUUID()}-0123456789abcdef-home`;
-  const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => { calls.push(args); return args[1] === 'ls' ? { ...ok, stdout: `${home}\nprojects\n` } : args[1] === 'rm' ? { ...ok, exitCode: 1, stderr: 'in use' } : { ...ok, stdout: '' }; }, 'abc');
+test('a sandbox that was killed or could not start keeps its home', async t => {
+  let broken = false;
+  const { spawner, id, create, take, minutes } = await homeSpawner(t, args =>
+    args[0] === 'exec' && args.at(-1) === 'hang' ? { ...ok, exitCode: null, timedOut: true } : args[0] === 'run' && broken ? { ...ok, exitCode: 1, stderr: 'no space' } : undefined);
+  await create(); const volume = homeName(take()[0]!);
+  assert.equal((await spawner.action({ action: 'exec', id, command: 'hang' }) as CommandResult).sandbox_replaced, true);
+  broken = true; await assert.rejects(create(), /no space/); broken = false;
+  await create();
+  assert.deepEqual(take().filter(args => args[0] !== 'rm').map(args => [args[0], homeName(args)]), [['run', volume], ['run', volume]]);
+  await minutes(600); assert.deepEqual(take(), []);
+});
+
+test('a home that cannot be deleted is tried again, and a new sandbox waits for a deletion under way', async t => {
+  let answer: ((result: CommandResult) => void) | undefined;
+  const { create, take, minutes, stop } = await homeSpawner(t, args => args[0] === 'volume' ? new Promise(resolve => { answer = resolve; }) : undefined);
+  t.mock.method(console, 'error', () => {});
+  await create(); await stop(); take(); await minutes(60);
+  assert.equal(take().length, 1);
+  answer!({ ...ok, exitCode: 1, stderr: 'volume is in use' }); await minutes(0);
+  await minutes(60); assert.equal(take().length, 1);
+  const again = create();
+  // Long enough for a creation that does not wait to reach Docker.
+  const began = performance.now(); while (performance.now() - began < 100) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(take(), []);
+  answer!(ok); await again;
+  assert.deepEqual(take().map(args => args[0]), ['run']);
+  await minutes(600); assert.deepEqual(take(), []);
+});
+
+test('a restarted spawner keeps the homes it finds for an hour, and touches no other volume', async t => {
+  let found = '';
+  const { spawner, create, take, minutes } = await homeSpawner(t, args => args[1] === 'ls' ? { ...ok, stdout: `${found}\nprojects\n` } : args[0] === 'ps' ? { ...ok, stdout: '' } : undefined);
+  await create(); const used = homeName(take()[0]!), unused = `quotient-${randomUUID()}-0123456789abcdef-home-200009`;
+  await spawner.close(); take();
+  found = `${used}\n${unused}`;
   await spawner.recover();
-  assert.deepEqual(calls.slice(-2), [['volume', 'ls', '-q', '--filter', 'label=quotient.managed=true', '--filter', 'label=quotient.installation=abc'], ['volume', 'rm', '-f', home]]);
-  await spawner.close();
+  assert.deepEqual(take(), [['volume', 'ls', '-q', '--filter', 'label=quotient.managed=true', '--filter', 'label=quotient.installation=test']]);
+  await minutes(59); await create(); assert.equal(homeName(take()[0]!), used);
+  await minutes(60); assert.deepEqual(take(), [['volume', 'rm', '-f', unused]]);
 });
 
 test('a sandbox mounts only its own gateway folder and a disk cache, and reports what was refused', async t => {
@@ -579,7 +627,7 @@ test('a sandbox mounts only its own gateway folder and a disk cache, and reports
   await spawner.action({ action: 'stop', id: one });
   assert.deepEqual(Object.keys(gateway.states.at(-1)!.sandboxes), [two]);
   const name = calls.find(args => args[0] === 'run')!; const container = name[name.indexOf('--name') + 1];
-  assert.deepEqual(calls.slice(-2), [['rm', '-f', '-v', container], ['volume', 'rm', '-f', `${container}-home`]]);
+  assert.deepEqual(calls.at(-1), ['rm', '-f', '-v', container]);
   await spawner.close();
 });
 

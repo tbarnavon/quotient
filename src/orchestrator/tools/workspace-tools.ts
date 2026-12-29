@@ -16,7 +16,7 @@ import { rawSizes, type ToolHandler, type ToolDeps } from './handler.js';
 
 /** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
 const orchestratorFailureLimit = 8;
-const replacedNotice = 'The sandbox was replaced: files outside the workspace (including $HOME and /tmp) and background processes are gone; the workspace was kept.';
+const replacedNotice = 'The sandbox was replaced: /tmp and background processes are gone. The workspace and $HOME are kept, with everything installed there, so do not install it again ($HOME is empty only if it is below /tmp).';
 /** Originals belong to the chat, whichever of its agents ran the tool. */
 const keeper = (deps: ToolDeps, ctx: Context) => (original: string): string => deps.store.keepOutput(ctx.turn.chat.id, original);
 /** Command results that are sent as plain text, to be measured as such. */
