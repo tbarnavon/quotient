@@ -247,18 +247,18 @@ export async function introduceEnvironments(input: {
     if (bothLinked()) return { kind: "linked" };
 
     // The second is the one dragged onto: it invites, unless that leaves the join refused.
-    const attempts = (
-      [
-        [second, first],
-        [first, second],
-      ] as const
-    )
-      .filter(([inviter]) => io.read(inviter.environmentId).status?.relayUrl != null)
-      .toSorted(
-        ([, left], [, right]) =>
-          Number(io.throughComputer(left.environmentId)) -
-          Number(io.throughComputer(right.environmentId)),
-      );
+    const attempts = [
+      ...(
+        [
+          [second, first],
+          [first, second],
+        ] as const
+      ).filter(([inviter]) => io.read(inviter.environmentId).status?.relayUrl != null),
+    ].sort(
+      ([, left], [, right]) =>
+        Number(io.throughComputer(left.environmentId)) -
+        Number(io.throughComputer(right.environmentId)),
+    );
     if (attempts.length === 0) return { kind: "no-relay", labels };
 
     onStep?.("pairing");
