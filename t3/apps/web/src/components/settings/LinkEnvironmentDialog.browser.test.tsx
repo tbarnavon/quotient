@@ -78,7 +78,11 @@ describe("LinkEnvironmentDialog", () => {
 
     await userEvent.click(linkButton());
 
-    await expect.element(page.getByRole("alert")).toHaveTextContent(/^Set a relay address first/);
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "Set a relay address first: on mac or vm, open Settings → Sharing & access → Devices.",
+      );
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
