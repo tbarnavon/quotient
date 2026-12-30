@@ -5,7 +5,6 @@
 ---
 
 - The relative cost calibration still needs a live evaluation pilot. Every model keeps its configured estimate until qualifying shared-case measurements are recorded. See [Evaluation](11-evaluation.md).
-- Subscriptions: **Claude Pro and ChatGPT Plus.**
 - Default orchestrator: **always Opus** (decided). The [evaluation](11-evaluation.md) tool can still compare other orchestrator models.
 - Weekly model and prompting-guide research can be enabled in Quotient settings. It is off by default because it uses subscription quota. Findings still require operator approval.
 - Host: any Linux machine with Docker (location doesn't matter). Size it for one orchestrator + a few light sandboxes.

@@ -20,12 +20,12 @@ Goal: support **many CLIs, better than T3 does**, with every provider behaving t
 
 Adding a provider = writing one adapter (its models are discovered and get a cheat-sheet card), with no change to routing, usage or sandbox code.
 
-**Provider order (based on my subscriptions):**
+**Provider order:**
 
 | Priority | Provider | Status |
 |---|---|---|
-| 1 | **Claude Code** (Opus / Sonnet / Haiku) | Have it, works today |
-| 2 | **Codex** (ChatGPT) | Have it, works today |
+| 1 | **Claude Code** (Opus / Sonnet / Haiku) | Works today |
+| 2 | **Codex** (ChatGPT) | Works today |
 | 3 | **Qoder CLI** | Dedicated headless adapter |
 | 4 | **Kimi Code** | Dedicated native ACP adapter |
 

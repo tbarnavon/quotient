@@ -6,14 +6,14 @@
 
 ## Goals
 
-- **Get the most out of my subscriptions.** Spend each subscription's quota where it is worth the most, and avoid hitting limits on one while others sit unused.
-- **Use subscriptions through official CLIs.** Drive Claude Code, Codex CLI, Qoder CLI and Kimi Code in headless mode with my own logins.
-- **Model-agnostic master.** Any supported model can be the orchestrator, set in config. Mine is Opus 5.5, but the project is meant to be **open source**, and users may not want Claude.
+- **Get the most out of existing subscriptions.** Spend each subscription's quota where it is worth the most, and avoid hitting limits on one while others sit unused.
+- **Use subscriptions through official CLIs.** Drive Claude Code, Codex CLI, Qoder CLI and Kimi Code in headless mode with the user's own logins.
+- **Model-agnostic master.** Any supported model can be the orchestrator, set in config. The default is Opus, but the project is meant to be **open source**, and users may not want Claude.
 - **Capability-aware.** Knows which model can do what (image generation, vision, long context, code…).
 - **Cost-aware.** Knows, relatively, what will consume more quota than something else.
 - **Quota-aware.** Shifts work away from a subscription that is running low.
 - **Measured.** Every call is logged with its token usage so decisions are based on data.
-- **Fully remote.** Server runs on a VM; I use it from the **T3 desktop app and phone app** as clients.
+- **Fully remote.** The server runs on any Docker host; the **desktop app and phone app** are its clients.
 
 ## Non-goals
 

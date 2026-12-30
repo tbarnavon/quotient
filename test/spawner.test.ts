@@ -83,8 +83,8 @@ test('spawner uses Docker-assigned volume names and mounts only the selected dir
   const config = configSchema.parse({ workspace_roots: [projects], scratch_root: scratch });
   const calls: string[][] = [];
   const mounts = [
-    { Type: 'volume', Destination: projects, Name: 'coolify-projects', RW: true },
-    { Type: 'volume', Destination: scratch, Name: 'coolify-scratch', RW: true },
+    { Type: 'volume', Destination: projects, Name: 'stack-projects', RW: true },
+    { Type: 'volume', Destination: scratch, Name: 'stack-scratch', RW: true },
     { Type: 'bind', Destination: '/var/run/docker.sock', RW: true },
   ];
   const spawner = new DockerSpawner(config, async args => {
@@ -98,7 +98,7 @@ test('spawner uses Docker-assigned volume names and mounts only the selected dir
   await spawner.recover();
   await spawner.action(request);
   const args = calls.find(args => args[0] === 'run')!;
-  assert.equal(args[args.indexOf('--mount') + 1], `type=volume,src=coolify-projects,dst=${project},volume-nocopy,volume-subpath=team/repo`);
+  assert.equal(args[args.indexOf('--mount') + 1], `type=volume,src=stack-projects,dst=${project},volume-nocopy,volume-subpath=team/repo`);
   assert.equal(args.filter(arg => arg === '--mount').length, 1);
   await spawner.close();
   mounts[1].Type = 'bind';

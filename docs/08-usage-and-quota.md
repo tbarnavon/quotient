@@ -136,7 +136,7 @@ The orchestrator learns about it in two ways:
 **Push note format**, kept to a line or two so it costs almost nothing:
 
 ```text
-[usage] Claude Pro 5h window: 76% (was 52%) · resets in 1h40
+[usage] Claude 5h window: 76% (was 52%) · resets in 1h40
 [usage] This conversation: 41k tokens · 2/4 delegations · 55% of budget
 ```
 

@@ -84,9 +84,9 @@ T3 Code's hosted relay (**T3 Connect**) is not used: it is a third-party service
 
 | Route | Use |
 |---|---|
-| Tailscale (supported, optional) | VM, desktop and phone on the same tailnet; `t3 serve --tailscale-serve` gives HTTPS via MagicDNS. Kept for users who want it; not my setup. |
+| Tailscale (supported, optional) | VM, desktop and phone on the same tailnet; `t3 serve --tailscale-serve` gives HTTPS via MagicDNS. Kept for users who want it. |
 | LAN | `t3 serve --lan` + `t3 pair` when on the same network. |
-| **Public URL (my setup)** | Own domain behind a reverse proxy (HTTPS). Exposed to the internet, so the proxy must add authentication on top of T3 pairing tokens (e.g. auth gateway, client certificates), plus rate limiting. |
+| Public URL | Own domain behind a reverse proxy (HTTPS). Exposed to the internet, so the proxy must add authentication on top of T3 pairing tokens (e.g. auth gateway, client certificates), plus rate limiting. |
 
 In the fork, T3 Connect is **removed from the code** (not just unused), so the apps never fall back to it. Pairing stays: one-time pairing links/QR codes, treated as passwords.
 

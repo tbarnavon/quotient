@@ -52,7 +52,7 @@ echo 'QUOTIENT_FCM_KEY_FILE=/etc/quotient/fcm.json' >> .env
 docker compose up --detach client
 ```
 
-The mount is in `compose.override.yaml`, which `docker compose` loads by itself. Coolify does not load it, so use the relay there.
+The mount is in `compose.override.yaml`, which `docker compose` loads by itself. A hosting panel that reads only `compose.yaml` does not load it, so use the relay there.
 
 Only the `client` service mounts it, read-only. Sandboxes and the orchestrator never see it.
 

@@ -27,7 +27,7 @@ Each backup is a `quotient-backup-<time>.tar.gz` with a `manifest.json` (checksu
 
 ## Settings
 
-Environment variables, in `.env` or in Coolify:
+Environment variables, in `.env` or in your hosting panel:
 
 | Variable | Default | |
 | --- | --- | --- |
@@ -102,9 +102,9 @@ docker compose run --rm restore quotient-backup-….tar.gz --yes
 docker compose up --detach
 ```
 
-## Coolify
+## With a hosting panel
 
-Run these on the server over SSH. They reuse the backup container's volumes, so you do not need to know the names Coolify gave them.
+Run these on the server over SSH. They reuse the backup container's volumes, so you do not need to know the names the panel gave them.
 
 ```sh
 docker ps --all --filter label=com.docker.compose.service=backup --format '{{.Names}}'
@@ -113,7 +113,7 @@ project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.pr
 docker cp "$backup:/backups/quotient" ./quotient-backups        # copy them out
 ```
 
-Restore. Use `docker stop`, not Coolify's **Stop** button, which may remove the container these commands need:
+Restore. Use `docker stop`, not the panel's **Stop** button, which may remove the container these commands need:
 
 ```sh
 containers=$(docker ps --quiet --filter "label=com.docker.compose.project=$project")

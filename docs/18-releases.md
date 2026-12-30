@@ -1,6 +1,6 @@
 # 18 — Releases and automatic updates
 
-The desktop and Android apps update themselves from this repository's GitHub releases. The server does not: whoever deploys it updates it (Docker, Coolify).
+The desktop and Android apps update themselves from this repository's GitHub releases. The server does not: whoever deploys it updates it.
 
 | Channel | What it installs | How it is published |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
-# Loaded by `docker compose` on a plain Docker host. Coolify reads only compose.yaml, and some
-# versions reject the `:+` below.
+# Loaded by `docker compose` on a plain Docker host. Some hosting panels read only
+# compose.yaml, or reject the `:+` below.
 services:
   client:
     environment:
