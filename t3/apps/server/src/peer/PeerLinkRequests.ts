@@ -84,6 +84,7 @@ export class PeerLinkRequests extends Context.Service<
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const peerLinks = yield* PeerLinks.PeerLinks;
+  const byAddress = yield* PeerLinks.AddressLinks;
   const random = yield* SecureRandom.SecureRandom;
 
   const readCard = (threadId: ThreadId, turnItemId: TurnItemId) =>
@@ -195,6 +196,12 @@ const make = Effect.gen(function* () {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message: peerLinks.disabled,
+        });
+      }
+      if (input.url !== undefined && !byAddress) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `${PeerLinks.RELAY_ONLY} Tell the user, or call again without url for a computer that is already paired.`,
         });
       }
       const unreadable = (error: unknown) =>

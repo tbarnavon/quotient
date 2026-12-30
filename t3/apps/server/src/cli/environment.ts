@@ -237,7 +237,7 @@ const environmentLinkCommand = Command.make("link", {
   ),
 }).pipe(
   Command.withDescription(
-    "Link another Quotient environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
+    "Linking by address is no longer offered: environments link by themselves over the encrypted relay, once the two computers are paired under Settings → Sharing & access → Devices.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {

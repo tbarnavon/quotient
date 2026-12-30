@@ -132,6 +132,7 @@ const button = (label: string) =>
     element.textContent?.trim().startsWith(label),
   )!;
 const selected = (label: string) => button(label).getAttribute("aria-pressed") === "true";
+const otherWaysOpen = () => button("Other ways").getAttribute("aria-expanded") === "true";
 const field = () => document.body.querySelector<HTMLTextAreaElement>("textarea")!;
 const paste = (text: string) =>
   act(async () => {
@@ -155,7 +156,11 @@ describe("AddEnvironmentDialog", () => {
   it("pastes through the server when there is one, with the switch", async () => {
     mocks.primary = EnvironmentId.make("here");
     await show({ deviceLink });
-    expect(selected("Paste link")).toBe(true);
+    // The relay comes first; the other ways are folded away until asked for.
+    expect(otherWaysOpen()).toBe(false);
+    expect(text()).not.toContain("Address and code");
+    await act(async () => button("Other ways").click());
+    expect(selected("Address and code")).toBe(true);
     expect(text()).toContain(SWITCH);
     expect(text()).not.toContain(NOTICE);
     await paste(pasted);
@@ -166,7 +171,7 @@ describe("AddEnvironmentDialog", () => {
 
   it("pastes in a desktop app without a server, without the switch", async () => {
     await show({ deviceLink });
-    expect(selected("Paste link")).toBe(true);
+    expect(otherWaysOpen()).toBe(false);
     expect(field().disabled).toBe(false);
     expect(text()).not.toContain(SWITCH);
     expect(text()).not.toContain(NOTICE);
@@ -202,10 +207,10 @@ describe("AddEnvironmentDialog", () => {
     expect(mocks.register).not.toHaveBeenCalled();
   });
 
-  it("opens on Address and code in a browser without a server, and says why", async () => {
+  it("unfolds the other ways in a browser without a server, and says why", async () => {
     await show();
+    expect(otherWaysOpen()).toBe(true);
     expect(selected("Address and code")).toBe(true);
-    await act(async () => button("Paste link").click());
     expect(text()).toContain(NOTICE);
     expect(field().disabled).toBe(true);
     expect(text()).not.toContain(SWITCH);

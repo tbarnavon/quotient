@@ -3,19 +3,13 @@ import {
   linkableMachines,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
-  relayLinkableIds,
 } from "@t3tools/client-runtime/link-request";
-import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
-import {
-  createPeerLinkEnvironmentAtoms,
-  linkThroughRoutes,
-} from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import { linkedByStatus } from "@t3tools/client-runtime/introduce";
+import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
+import { AuthAccessReadScope, type DeviceLinkStatus, type EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
 
-import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { deviceLinkEnvironment } from "./deviceLink";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
@@ -37,17 +31,42 @@ const deviceLinkStatusesAtom = environmentAtomList("peer-links:device-links", (e
   deviceLinkEnvironment.status({ environmentId, input: {} }),
 );
 
-/** For each environment, the machines it can link to over the encrypted relay. */
-export function useRelayLinkable(
+/**
+ * Each environment's device link status, pushed by its server. A link list that lacks a computer
+ * the status says is linked is read again, so a link made meanwhile shows by itself.
+ */
+export function useDeviceLinkStatuses(
   environmentIds: ReadonlyArray<EnvironmentId>,
-): ReadonlyMap<EnvironmentId, ReadonlySet<EnvironmentId>> {
-  const statuses = useAtomValue(deviceLinkStatusesAtom(environmentIdsKey(environmentIds)));
-  return new Map(
-    environmentIds.map((environmentId, index) => {
-      const status = statuses[index];
-      return [environmentId, relayLinkableIds(status?._tag === "Success" ? status.value : null)];
-    }),
-  );
+): ReadonlyMap<EnvironmentId, DeviceLinkStatus> {
+  const key = environmentIdsKey(environmentIds);
+  const statuses = useAtomValue(deviceLinkStatusesAtom(key));
+  const lists = useAtomValue(peerLinkListsAtom(key));
+  const registry = useContext(RegistryContext);
+  const byId = new Map<EnvironmentId, DeviceLinkStatus>();
+  const behind: Array<string> = [];
+  environmentIds.forEach((environmentId, index) => {
+    const status = statuses[index];
+    if (status?._tag !== "Success") return;
+    byId.set(environmentId, status.value);
+    const list = lists[index];
+    if (list?._tag !== "Success") return;
+    for (const linked of linkedByStatus(status.value)) {
+      if (list.value.links.every((link) => link.environmentId !== linked)) {
+        behind.push(`${environmentId} ${linked}`);
+      }
+    }
+  });
+  const behindKey = behind.join("\n");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link the server made on its own is not pushed, its device status is
+  useEffect(() => {
+    if (behindKey === "") return;
+    for (const environmentId of new Set(behindKey.split("\n").map((line) => line.split(" ")[0]!))) {
+      registry.refresh(
+        peerLinkEnvironment.list({ environmentId: environmentId as EnvironmentId, input: {} }),
+      );
+    }
+  }, [behindKey, registry]);
+  return byId;
 }
 
 /** Whether `environmentId` offers links, so its threads may name another machine. */
@@ -124,106 +143,10 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
-  const overRelay = useRelayLinkable(enabled ? [environmentId] : []).get(environmentId);
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
     connect: discovery.environments,
-    ...(overRelay === undefined ? {} : { overRelay }),
   });
-}
-
-/**
- * The machines `sourceId` can link to through another environment's full-access link, by
- * environment id. Reads those environments' links only while `enabled`: listing them asks every
- * linked machine whether it answers.
- */
-export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) {
-  const { environments } = useEnvironments();
-  const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
-  const nowMinute = useNowMinute();
-  const hosts = environments
-    .filter(
-      (environment) =>
-        enabled &&
-        environment.environmentId !== sourceId &&
-        environment.connection.phase === "connected" &&
-        offersLinkedEnvironments(environment.serverConfig) &&
-        writable.has(environment.environmentId),
-    )
-    .map((environment) => environment.environmentId);
-  const lists = useAtomValue(peerLinkListsAtom(environmentIdsKey(hosts)));
-  return linkThroughRoutes({
-    sourceEnvironmentId: sourceId,
-    hosts: hosts.map((environmentId, index) => {
-      const list = lists[index];
-      return { environmentId, links: list?._tag === "Success" ? list.value.links : [] };
-    }),
-    now: DateTime.makeUnsafe(nowMinute),
-  });
-}
-
-const NOT_OFFERED: LinkBackOffer = { kind: "hidden" };
-
-/**
- * Whether linking `sourceId` to each of `targetIds` can also link that machine back, and the
- * source as the reverse link names it. Only machines that could link back are asked for their
- * links, and only while `enabled`: listing asks every machine they link to whether it answers.
- */
-export function useLinkBackOffers(
-  sourceId: EnvironmentId,
-  targetIds: ReadonlyArray<EnvironmentId>,
-  enabled: boolean,
-) {
-  const { environments } = useEnvironments();
-  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-  const writable = useEnvironmentsWithScope(environments, AuthAccessWriteScope);
-  const source = linkableMachines({
-    environments,
-    threadEnvironmentId: null,
-    links: [],
-    connect: discovery.environments,
-  }).find((machine) => machine.environmentId === sourceId);
-  const wanted = new Set(targetIds);
-  const targets = environments.filter((environment) => wanted.has(environment.environmentId));
-  const listed = targets
-    .filter(
-      (target) =>
-        enabled &&
-        target.connection.phase === "connected" &&
-        offersLinkedEnvironments(target.serverConfig) &&
-        writable.has(target.environmentId),
-    )
-    .map((target) => target.environmentId);
-  const lists = useAtomValue(peerLinkListsAtom(environmentIdsKey(listed)));
-  const relayLinkable = useRelayLinkable(listed);
-  const offers = new Map<EnvironmentId, LinkBackOffer>();
-  for (const target of targets) {
-    if (source === undefined) break;
-    const list = lists[listed.indexOf(target.environmentId)];
-    offers.set(
-      target.environmentId,
-      linkBackOffer({
-        source: {
-          environmentId: sourceId,
-          connected: source.connected,
-          writable: writable.has(sourceId),
-          urls: source.urls,
-          overRelay: relayLinkable.get(target.environmentId)?.has(sourceId) === true,
-        },
-        target: {
-          connected: target.connection.phase === "connected",
-          offersLinks: offersLinkedEnvironments(target.serverConfig),
-          writable: writable.has(target.environmentId),
-          links: list?._tag === "Success" ? list.value.links : null,
-        },
-      }),
-    );
-  }
-  return {
-    source: source ?? null,
-    offerFor: (targetId: EnvironmentId | null): LinkBackOffer =>
-      (targetId === null ? undefined : offers.get(targetId)) ?? NOT_OFFERED,
-  };
 }

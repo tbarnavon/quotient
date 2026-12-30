@@ -20,29 +20,20 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as AuthHttp from "../auth/http.ts";
-import * as McpOAuth from "../auth/McpOAuth.ts";
-import * as McpOAuthHttp from "../auth/mcpOAuthHttp.ts";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
-import * as McpHttpServer from "../mcp/McpHttpServer.ts";
-import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
-import * as PeerHttp from "./http.ts";
-import * as PeerClientPairing from "./PeerClientPairing.ts";
+import * as LinkRoutes from "./linkRoutes.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
-class PeerTestApi extends HttpApi.make("environment")
-  .add(EnvironmentHttpApi.groups.metadata)
-  .add(EnvironmentHttpApi.groups.mcpOAuth)
-  .add(EnvironmentHttpApi.groups.peerLink) {}
+class PeerTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.metadata) {}
 
 export const descriptorOf = (
   environmentId: string,
@@ -75,16 +66,19 @@ export const layerEnvironmentAuth = (prefix: string) =>
   );
 
 /**
- * The environment a link points at, as it runs: its descriptor, MCP OAuth,
- * and `/mcp` with `tools` behind the real client authenticator, on a real
- * socket. The descriptor can be swapped, as when its address comes to answer
- * as another environment, and every bearer it receives is recorded.
+ * The environment a link points at, as it runs: its descriptor and the link
+ * routes the production server mounts, with `tools` on `/mcp`, on a real
+ * socket. They are open to any caller, so that a test can link by address,
+ * unless `tunnelOnly` closes them as the server does. The descriptor can be
+ * swapped, as when its address comes to answer as another environment, and
+ * every bearer it receives is recorded.
  */
 export const servePeer = <E, R, E2 = never, R2 = never>(
   initial: ExecutionEnvironmentDescriptor,
   tools: Layer.Layer<never, E, R>,
   /** More of its HTTP routes, whose handlers get the same auth and settings. */
   routes: Layer.Layer<never, E2, R2> = Layer.empty,
+  options: { readonly tunnelOnly?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const descriptor = yield* Ref.make(initial);
@@ -120,19 +114,11 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     );
     const layerRoutes = Layer.mergeAll(
       HttpApiBuilder.layer(PeerTestApi).pipe(
-        Layer.provide(
-          McpOAuthHttp.layerWithLinkState(() => Effect.succeed({ linked: false })).pipe(
-            Layer.provide(McpOAuth.layer),
-          ),
-        ),
-        Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
         Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
-        Layer.provide(AuthHttp.layerAuthenticatedAuth),
       ),
-      McpHttpServer.layerMcpTransport(tools).pipe(
-        Layer.provide(McpSessionRegistryTestkit.layer),
-        Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-      ),
+      options.tunnelOnly === true
+        ? LinkRoutes.layerRoutes(tools).pipe(Layer.provide(LinkRoutes.layerTunnelOnly))
+        : LinkRoutes.layerRoutes(tools),
       routes,
     ).pipe(
       Layer.provide(layerRecordBearers),
@@ -190,6 +176,8 @@ export const layerLinkingEnvironment = <E = never>(
     E | Layer.Error<typeof Sqlite.layerMemory>
   > = Sqlite.layerMemory,
   settings = ServerSettings.layerTest(),
+  /** Links by address are for tests only: `false` is what the server does. */
+  options: { readonly byAddress?: boolean } = {},
 ) =>
   PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
@@ -199,6 +187,7 @@ export const layerLinkingEnvironment = <E = never>(
     Layer.provide(FetchHttpClient.layer),
     // Peers here are served on 127.0.0.1, so only `localhost` stands for this machine.
     Layer.provide(Layer.succeed(PeerLinks.LoopbackHost, (host) => host === "localhost")),
+    Layer.provide(Layer.succeed(PeerLinks.AddressLinks, options.byAddress ?? true)),
     // Services that act for this environment, such as delegation, name it too.
     Layer.provideMerge(
       Layer.succeed(ServerEnvironment.ServerEnvironment, {

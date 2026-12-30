@@ -272,11 +272,25 @@ describe("a paired phone", () => {
   });
 
   it("is not taken for a tailnet peer when the server listens on a tailnet address", () => {
-    const socket = { localAddress: "100.100.0.1", localPort: 4000, once: () => socket };
+    const server = { address: "100.100.0.1", port: 3773 };
+    const socket = {
+      localAddress: "100.100.0.1",
+      localPort: 4000,
+      remoteAddress: server.address,
+      remotePort: server.port,
+      once: () => socket,
+    };
     registerTunnelSocket(socket as unknown as NodeNet.Socket);
     const from = (remotePort: number) =>
       ({
-        source: { socket: { remoteAddress: "::ffff:100.100.0.1", remotePort } },
+        source: {
+          socket: {
+            remoteAddress: "::ffff:100.100.0.1",
+            remotePort,
+            localAddress: `::ffff:${server.address}`,
+            localPort: server.port,
+          },
+        },
         headers: {},
       }) as unknown as HttpServerRequest.HttpServerRequest;
     expect(isTailscalePeerRequest(from(4001))).toBe(true);

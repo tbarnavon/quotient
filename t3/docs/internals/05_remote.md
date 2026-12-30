@@ -25,6 +25,23 @@ A [peer link](../../apps/server/src/peer/PeerLinks.ts) lets one environment's ag
 by signing in to the target's `/mcp` as an ordinary OAuth client (`t3code-peer-link`). The receiving
 side lists and revokes it in Sharing & access like any other session, and owns its expiry/renewal.
 
+- **Relay only.** Two environments link by being paired as devices; linking by address is refused
+  ([`PeerLinks.AddressLinks`](../../apps/server/src/peer/PeerLinks.ts) is off outside tests).
+- **The routes a link needs exist only inside the device link.**
+  [`linkRoutes.ts`](../../apps/server/src/peer/linkRoutes.ts) is the outermost check: it looks up the
+  request's socket with `tunnelCaller`, never a header, and answers 404 to anything that is not a
+  paired, allowed computer. A computer whose permission just ended gets 403, because the other side
+  reads a 404 as "needs an update". Add a route a link calls to
+  [`linkRoutePaths.ts`](../../apps/server/src/peer/linkRoutePaths.ts), or it stays a 404. The
+  `/device-link/<secret>/` proxy refuses the same paths and `/device-peer/`, so a client cannot borrow
+  its computer's identity.
+- **Pairing makes the links.** [`PeerAutoLinks`](../../apps/server/src/peer/PeerAutoLinks.ts) links to
+  every paired computer that allows it. An app connected to both environments introduces them with
+  `createInvitation` on one, which needs a relay address, and `joinDevice({ text, allow: true })` on
+  the other. That counts as pairing again, so it also brings back a removed link.
+  `LinkedDevice.environmentLink` reports the state, or why there is no link, on the device status
+  stream.
+
 - **Mode ceilings always narrow.** Forwarded calls carry the calling agent's modes in
   `T3-Mode-Limit`, which the receiving `/mcp` can only intersect downward with the link's approved
   access.

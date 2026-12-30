@@ -126,6 +126,8 @@
   "54dc64ded641cab5": "Utilisez des versions compatibles de l’app et du serveur pour vous connecter.",
   "1ae1c265cf9f96a7": "ID de trace :",
   "231ebd12f91c2ba1": "Réessayer maintenant",
+  "b5c55cf29169e463": ["Associer des machines à ", ["environment"], "…"],
+  "2f54bc605c17e367": "Associer des environnements",
   "10da7d087cc8511f": "Fermer",
   "222febaf80bd2401": "Obsolète",
   "8f29268b15b0a3c9": "En échec",
@@ -629,7 +631,7 @@
   "e1cdc6dc6cf969d1": "Coller le lien",
   "cdd3d1b6fddbc2aa": "Se connecte avec un lien d’association copié sur l’ordinateur",
   "491e9ed5347b5df3": "Connexion à l’ordinateur par le relais chiffré…",
-  "c95a35c71786f521": "Se connecter avec une adresse",
+  "9e34245727330291": "Autres méthodes",
   "6709f3d2bb833134": "Reconnexion",
   "fa6b43208084ed2f": "Cette version de l’application ne peut pas s’associer par le relais. Mettez l’application à jour ou connectez-vous avec une adresse.",
   "478e63b9e9bea62f": "Ce code QR est endommagé ou n’est pas destiné à cette application. Affichez-en un nouveau sur l’ordinateur et scannez-le à nouveau.",
@@ -3270,10 +3272,10 @@
     ["machine"],
     ". Liez-la depuis les Réglages sur un appareil autorisé."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Cette machine n’est pas encore liée à ",
+  "32c8553eceed0f8d": [
+    "Cette machine n’est pas encore associée à ",
     ["machine"],
-    ". Le déplacement du fil les lie d’abord, avec un code que cet appareil crée là-bas. Choisissez ce que les agents d’ici peuvent y faire."
+    ". Le déplacement du fil les associe d’abord, via le relais chiffré. Choisissez ce que les agents d’ici peuvent faire là-bas ; ceux de là-bas obtiennent ici un accès supervisé."
   ],
   "522b0a03d2b2eae6": "Ce que les agents d’ici peuvent faire là-bas",
   "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
@@ -3306,10 +3308,51 @@
   "5dd5998c57655c2e": "Refuser",
   "d6ea3e6e3cae3dbb": "Associer une machine",
   "9244ee7f89e09a0a": ["Associer ", ["targetName"]],
-  "3aea27773d2ebc38": "Autre adresse…",
-  "299defa04a3b0fa0": "Associez une machine que cette app ne connaît pas, par son adresse https ou Tailscale.",
+  "460d498e7dfff3d8": "Appairage des deux ordinateurs…",
+  "8e68ea1c07a4a49f": "En attente de l’association…",
+  "4557d8b17075552e": "Réglage de l’accès…",
   "d2a1bf41151c3ed6": "Collez le code",
   "39b198b273068df8": "Association…",
+  "e024f441e5dd2fc0": "L’autre ordinateur est hors ligne",
+  "0191b5c1b5ce9c32": "Non autorisé sur l’autre ordinateur",
+  "0a8437e2b7ffdadf": "Mettez d’abord à jour l’autre ordinateur",
+  "a684be1326f71583": "Association supprimée. Associez-les à nouveau pour la rétablir",
+  "15ece6383751aaaf": "Les environnements associés sont désactivés",
+  "75b4feefa7a9e2bd": "Association pas encore possible. Nouvelle tentative",
+  "868035b9665da156": [
+    "Impossible de vérifier ",
+    ["name"],
+    ". Mettez Quotient à jour sur cette machine, puis réessayez."
+  ],
+  "5723dfff886541a8": ["Une stratégie désactive l’appairage d’ordinateurs sur ", ["name"], "."],
+  "b5a905fe55341c97": [
+    "L’appairage d’ordinateurs nécessite une connexion, désactivée sur ",
+    ["name"],
+    "."
+  ],
+  "9eb20f6355e16414": [
+    "Définissez d’abord une adresse de relais : sur ",
+    ["first"],
+    " ou ",
+    ["second"],
+    ", ouvrez Réglages → Partage et accès → Appareils."
+  ],
+  "99f5ed0f59aa753c": [
+    "Impossible d’associer ",
+    ["first"],
+    " et ",
+    ["second"],
+    ". Vérifiez que les deux sont en ligne, puis réessayez."
+  ],
+  "63e12abb51dce06f": "L’association n’apparaît pas encore. Elle est en cours de configuration.",
+  "720570ea97b9beeb": [
+    "Appairés, mais ",
+    ["from"],
+    " n’est pas encore associé à ",
+    ["to"],
+    ". ",
+    ["reason"]
+  ],
   "27c5912abdd81aef": "Utiliser ce lien",
   "b99a1372e730f8ce": "Associer",
   "f5416717675d12c3": "Associé",
@@ -4364,32 +4407,11 @@
   "9cc3c721b0c8d818": "On ne sait pas encore si elle est associée",
   "e4a5c813644623b8": "Déjà associée",
   "925784e5630d12ab": "Cette app n’y est pas connectée",
-  "e4e3a0e32860a38a": "Votre session là-bas ne peut pas créer de codes d’appairage",
-  "82410ee7e0b0a43f": "Aucune adresse joignable par une autre machine",
-  "16dce40186d05bc8": [
-    ["target"],
-    " ne peut pas s’associer en retour : Environnements associés y est désactivé."
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " ne peut pas s’associer en retour : votre session là-bas ne peut pas créer d’associations."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " ne peut pas s’associer en retour : votre session sur ",
-    ["source"],
-    " ne peut pas créer de codes d’appairage."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " ne peut pas s’associer en retour : cette app n’a aucune adresse à laquelle ",
-    ["source"],
-    " est joignable."
-  ],
+  "7785550d20178fc5": "Cette application ne peut pas gérer les accès là-bas",
   "4cc505ac3795d0e4": "Injoignable",
-  "9734646e5b74dc5a": "Code d’appairage refusé",
+  "edd24a162dc3524f": "L’autre ordinateur a refusé l’association",
   "b85b2b5b53c9a874": "Un autre environnement a répondu",
-  "8e4409d2062d8f3d": "Impossible d’obtenir un code d’appairage là-bas",
+  "5f51929641fc7269": "Impossible d’obtenir l’autorisation d’associer là-bas",
   "123b603bb41f3798": "Association impossible",
   "778771cda9fabf61": "une machine",
   "3286abe604774ebb": "En attente d’une réponse dans le fil d’origine",
@@ -10859,8 +10881,6 @@
   "5aecefdf7630f733": "Touchez pour scanner",
   "230a7de3117292db": "Ou utilisez le relais géré",
   "5883004554464d02": "Fermer les environnements",
-  "83a931e05f64c696": ["Associer plusieurs machines à ", ["environment"], "…"],
-  "613383a88d730855": "Associer plusieurs environnements",
   "9a39c49efb0558f8": [
     "Impossible de vérifier quelles machines sont déjà associées ; aucune ne peut donc être choisie : ",
     ["error"]
@@ -10893,11 +10913,11 @@
       }
     ]
   ],
-  "b550d04490078bda": "Les agents d’ici pourront alors lancer des fils sur chaque machine choisie, leur envoyer des messages et les attendre. Chaque association apparaît sous Clients autorisés dans Partage et accès de la machine concernée, où elle peut être révoquée.",
+  "6f0b816fc982a067": "Les agents d’ici et de chaque ordinateur choisi pourront alors travailler les uns sur les autres avec un accès supervisé, via le relais chiffré. Vous pourrez oublier une association plus tard dans l’application web ou de bureau.",
   "c2553b323479499a": "Cette app ne connaît aucune autre machine. Ajoutez-les d’abord dans Environnements.",
   "03860d65c4052ab5": "Vérification des machines déjà associées…",
   "78258a630e2c20fe": ["Associé depuis ", ["environment"]],
-  "795a90347cecb382": "Expirée. Associez-la à nouveau avec un nouveau code d’appairage.",
+  "3b8d27590500be3e": "Expirée. Associez à nouveau pour renouveler.",
   "5b60debdda719afc": "Ne répond pas pour le moment.",
   "03620c7b7897054d": [
     [
@@ -12111,16 +12131,14 @@
   "d9209e3f3cade31a": ["Recharger ", ["title"]],
   "12f0890f800baa7a": "Page indisponible",
   "481373fbd4042755": "Seule une session qui gère les accès ici peut répondre.",
-  "a5df4321e1820773": "Les agents d’ici pourront alors lancer des fils là-bas, leur envoyer des messages et les attendre. L’association apparaît sous Clients autorisés dans Partage et accès de cette machine, où elle peut être révoquée.",
-  "9cab5bd6475291cf": "Vérifier cette adresse",
-  "03ce9bea5f88ddbd": "Cette app ne peut pas confirmer qu’il s’agit de l’une de vos machines. Le code d’appairage que vous collez y est envoyé.",
-  "890d9af4a3637219": [
-    "Cette app n’a pour ",
+  "319cb05fff25bb44": "Les agents d’ici pourront alors lancer des fils là-bas, leur écrire et les attendre, avec l’accès choisi. Ceux de là-bas obtiennent ici un accès supervisé. Les deux se connectent via le relais chiffré.",
+  "286b40d44e8d55b1": [
+    "Cette application n’est connectée à aucune machine à l’adresse ",
     {
       "i": 1,
       "v": "v"
     },
-    " aucune adresse joignable par une autre machine. Saisissez son adresse https ou Tailscale."
+    ". Ajoutez-la dans Réglages → Environnements, puis redemandez."
   ],
   "b45e9badadee2740": [
     "Cet environnement est déjà associé à ",
@@ -12129,15 +12147,6 @@
       "v": "v"
     },
     ". L’agent peut utiliser cette association telle quelle ; modifiez son accès dans Paramètres → Environnements."
-  ],
-  "e8235ebb43ad7228": "Créez un lien sur une machine : Paramètres → Partage et accès → Clients autorisés → Créer un lien, puis collez son code ici.",
-  "328711cef53afae8": [
-    "Créez un lien sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " : Paramètres → Partage et accès → Clients autorisés → Créer un lien, puis collez son code ici."
   ],
   "f4df93b2da86737f": "Un agent d’ici n’obtient jamais non plus là-bas plus que son propre mode ici. Les fils qu’il y démarre ne peuvent pas modifier les fils, projets ou paramètres propres à cet environnement.",
   "b82fac2740308147": [
@@ -13879,18 +13888,6 @@
   "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
   "db00c929f2ff47c0": "Réorienter ou démarrer",
   "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
-  "ed38905fcb789a13": [
-    "Votre session sur ",
-    ["targetName"],
-    " ne peut pas créer de codes d’appairage."
-  ],
-  "1ea17acfdb86b419": "Utiliser plutôt un code d’appairage",
-  "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
-  "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
-  "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
-  "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
-  "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
-  "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "652e3e4292197762": "Seulement quand un fil a besoin de vous",
   "c484a6192b725afd": "Approbations, questions et échecs. Les tours terminés restent silencieux.",
   "733b1f24386eec96": "Impossible de mettre à jour les notifications",
@@ -14264,6 +14261,23 @@
     ["usage"],
     ". macOS peut inclure cette mémoire dans le total de Quotient."
   ],
+  "904d32934c0589be": [
+    "Cette application n’est pas connectée à ",
+    ["name"],
+    ". Ajoutez-le ou reconnectez-le ici, puis associez-les."
+  ],
+  "bc5068181a3bfc84": [
+    "Cette application ne peut pas gérer les accès sur ",
+    ["name"],
+    ". Reconnectez-vous à ",
+    ["name"],
+    " avec un lien qui l’autorise, puis associez-les."
+  ],
+  "7e7d43eb3194b0b7": [
+    "Les environnements associés sont désactivés sur ",
+    ["name"],
+    ". Activez-les là-bas ou demandez à la personne qui l’administre."
+  ],
   "6b1e1ad82f6b5ddc": "Mettez à jour le serveur Quotient de l’environnement pour parcourir les tickets.",
   "9af41779502534ed": "Texte",
   "bb628d54f9b0aafd": [
@@ -14419,8 +14433,6 @@
   "d53cb947184502ef": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez Quotient.",
   "95ae3d7e2c28b6b2": "Voici Quotient. La réponse de votre agent est prête à être lue à voix haute.",
   "caca7271c6a2b0ca": "Mettez à jour Quotient sur cet environnement pour l’associer directement.",
-  "20c5acaff240dcfb": [["target"], " n’est pas en ligne dans Quotient."],
-  "22c1a412c9f422d0": "Lancez Quotient dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "ae40da21fb443d95": "Historique git consulté",
   "2a77b7bf0132af2c": "Consulter l’historique git",
   "4acd38d1a495e265": "Modifications consultées",

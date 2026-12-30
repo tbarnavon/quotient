@@ -34,6 +34,26 @@ export const DeviceOrchestratorState = Schema.Literals([
 ]);
 export type DeviceOrchestratorState = typeof DeviceOrchestratorState.Type;
 
+/** How the link from this environment to a computer's environment stands, and why there is none. */
+export const DeviceEnvironmentLinkState = Schema.Literals([
+  "linked",
+  /** Being set up, or about to be tried. */
+  "linking",
+  /** The encrypted channel to it is not open. */
+  "offline",
+  /** The other computer does not let this one use it. */
+  "not-allowed",
+  /** Its version has no environment links over the relay: it needs an update. */
+  "outdated",
+  /** Someone removed the link. Pairing the two again brings it back. */
+  "removed",
+  /** Linked environments are off on either side, by setting or policy. */
+  "disabled",
+  /** Anything else. It is tried again. */
+  "failed",
+]);
+export type DeviceEnvironmentLinkState = typeof DeviceEnvironmentLinkState.Type;
+
 export const LinkedDevice = Schema.Struct({
   address: Schema.String,
   /** The device's own name for itself: untrusted, bounded, without control characters. */
@@ -53,6 +73,8 @@ export const LinkedDevice = Schema.Struct({
   orchestrator: Schema.NullOr(DeviceOrchestratorState),
   /** Whether this environment can link to the computer's over the relay, without an address. */
   linkable: Schema.optionalKey(Schema.Boolean),
+  /** The link from this environment to the computer's; null for a phone. Absent from older servers. */
+  environmentLink: Schema.optionalKey(Schema.NullOr(DeviceEnvironmentLinkState)),
 });
 export type LinkedDevice = typeof LinkedDevice.Type;
 

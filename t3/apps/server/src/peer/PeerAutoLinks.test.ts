@@ -54,6 +54,7 @@ import * as PeerAutoLinks from "./PeerAutoLinks.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { linkOverRelay } from "./pairedRelay.testkit.ts";
 
 const Probe = Schema.Struct({ caller: Schema.String, modes: Schema.String });
 const ProbeToolkit = Toolkit.make(
@@ -162,7 +163,12 @@ interface Environment {
 const environment = Effect.fnUntraced(function* (
   descriptor: ExecutionEnvironmentDescriptor,
   relayUrl: string,
-  options: { readonly announcedAs?: string; readonly linksOff?: boolean } = {},
+  options: {
+    readonly announcedAs?: string;
+    readonly linksOff?: boolean;
+    /** Serves the link routes at its address too, and links by address, as no server does. */
+    readonly byAddress?: boolean;
+  } = {},
 ) {
   installHooks();
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "auto-links-test-"));
@@ -172,6 +178,7 @@ const environment = Effect.fnUntraced(function* (
     descriptor,
     McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
     layerBodies,
+    { tunnelOnly: options.byAddress !== true },
   ).pipe(
     Effect.provideContext(
       yield* Layer.build(
@@ -217,14 +224,20 @@ const environment = Effect.fnUntraced(function* (
     state.host.close();
     hosts.clear();
   });
+  let restarts = 0;
   // Follows the host over a restart, as a server started again gets a new one.
   const computers: PairedComputersShape = {
     list: () => {
       state.listed += 1;
-      return state.host.computers.list();
+      // A new host counts from the start again, and the offline moment between may go unseen.
+      return state.host.computers.list()?.map((computer) => ({
+        ...computer,
+        connection: computer.connection + restarts * 1_000,
+      }));
     },
     connect: (address) => state.host.computers.connect(address),
     requestLink: (address, held) => state.host.computers.requestLink(address, held),
+    report: (address, reported) => state.host.computers.report(address, reported),
     observe: (listener) => {
       observers.add(listener);
       const stop = state.host.computers.observe(listener);
@@ -234,9 +247,11 @@ const environment = Effect.fnUntraced(function* (
       };
     },
   };
-  const context = yield* Layer.build(layerLinkingEnvironment(descriptor)).pipe(
-    Effect.provideService(PairedComputers, computers),
-  );
+  const context = yield* Layer.build(
+    layerLinkingEnvironment(descriptor, undefined, undefined, undefined, {
+      byAddress: options.byAddress === true,
+    }),
+  ).pipe(Effect.provideService(PairedComputers, computers));
   const links = Context.get(context, PeerLinks.PeerLinks);
   return Object.assign(state, {
     descriptor,
@@ -255,6 +270,7 @@ const environment = Effect.fnUntraced(function* (
       const { port } = moved.address() as NodeNet.AddressInfo;
       hosts.set(port, state);
       hosts.delete(firstPort);
+      restarts += 1;
       state.host = start(port);
     }),
     autoLink: PeerAutoLinks.run.pipe(
@@ -479,9 +495,7 @@ it.live("never replaces a link the user made, and links by hand over the relay",
           .issuePairingCredential({ access, purpose: "peer-link" })
           .pipe(Effect.map((pairing) => pairing.credential));
 
-      // An address that works is kept, and the relay is not added to it.
       yield* a.links.link({
-        url: b.served.url,
         pairingCode: yield* code("read-only"),
         access: "read-only",
         expectedEnvironmentId: box.environmentId,
@@ -489,11 +503,9 @@ it.live("never replaces a link the user made, and links by hand over the relay",
       yield* a.autoLink;
       yield* Effect.sleep("300 millis");
       expect(b.asked).toBe(0);
-      const kept = yield* linkOf(a, b);
-      expect(kept).toMatchObject({ access: "read-only", urls: [b.served.url] });
-      expect(kept).not.toHaveProperty("overRelay");
+      expect(yield* linkOf(a, b)).toMatchObject({ access: "read-only", overRelay: true });
 
-      // Addresses only the other machine's containers know, as Docker gives them.
+      // Clients that still send addresses link over the relay all the same.
       const dockerOnly = ["http://10.0.11.6:4319", "http://10.0.12.3:4319"];
       yield* a.links.unlink(box.environmentId);
       yield* a.links.link({
@@ -507,13 +519,12 @@ it.live("never replaces a link the user made, and links by hand over the relay",
       expect(yield* linkOf(a, b)).toMatchObject({ access: "auto", urls: [], overRelay: true });
       expect((yield* a.call(box.environmentId)).modes).toBe("auto");
 
-      // Without naming the paired environment, plain http is refused as ever, and so is the
-      // name that stands for the relay.
-      for (const url of [dockerOnly[0]!, "http://device-link.invalid"]) {
+      // Without a paired environment to go to, an address is no way to link.
+      for (const url of [b.served.url, "https://box.example", "http://device-link.invalid"]) {
         const refused = yield* a.links
           .link({ url, pairingCode: "unused", access: "auto" })
           .pipe(Effect.flip);
-        expect(refused.message).toContain("is plain http");
+        expect(refused).toMatchObject({ reason: "incompatible", message: PeerLinks.RELAY_ONLY });
       }
       const elsewhere = yield* a.links
         .link({
@@ -523,7 +534,7 @@ it.live("never replaces a link the user made, and links by hand over the relay",
           expectedEnvironmentId: descriptorOf("environment-other", "Other").environmentId,
         })
         .pipe(Effect.flip);
-      expect(elsewhere.message).toContain("is plain http");
+      expect(elsewhere.message).toContain(PeerLinks.RELAY_ONLY);
     }),
   ),
 );
@@ -572,6 +583,165 @@ it.live("asks an older or closed computer once per connection, and links after i
       b.old = false;
       yield* b.restart;
       yield* linked(a, b);
+    }),
+  ),
+);
+
+it.live("shows and logs why a computer is not linked, once per change, and tries again soon", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* relay;
+      const a = yield* environment(laptop, server.url);
+      const b = yield* environment(box, server.url);
+      let status = 500;
+      b.answer = (request, response) => {
+        if (request.url !== "/device-peer/v1/link" || status === 200) return false;
+        b.asked += 1;
+        request.resume();
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: "Words of the other computer" }));
+        return true;
+      };
+      /** What the status stream would push: read only when told of a change. */
+      const pushed: Array<string | null | undefined> = [];
+      const watch = () =>
+        a.host.subscribe(() => {
+          const state = a.host.status().devices[0]?.environmentLink;
+          if (pushed.at(-1) !== state) pushed.push(state);
+        });
+      watch();
+      const shows = (state: string) =>
+        until(
+          `Laptop shows ${state}`,
+          Effect.sync(() => pushed.at(-1) === state),
+        );
+      const warnings: Array<string> = [];
+      yield* a.autoLink.pipe(
+        Effect.provide(
+          Logger.layer([
+            Logger.make((entry) => {
+              if (entry.logLevel === "Warn") warnings.push(NodeUtil.inspect(entry.message));
+            }),
+          ]),
+        ),
+      );
+      yield* pair(server, a, b);
+      yield* shows("failed");
+      expect(pushed).toContain("linking");
+      // The retry 5 seconds later fails the same way, which is no news.
+      const before = b.asked;
+      yield* askedAgain(b, before);
+      expect(pushed.at(-1)).toBe("failed");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("HTTP 500");
+      expect(warnings[0]).not.toContain("Words of the other computer");
+
+      status = 404;
+      yield* b.restart;
+      yield* shows("outdated");
+      expect(warnings).toHaveLength(2);
+
+      // Updated, it is back within a moment, and so is the link.
+      status = 200;
+      yield* b.restart;
+      yield* shows("linked");
+
+      const laptopOnBox = deviceOf(b).address;
+      yield* Effect.promise(() => b.host.setAllowed(laptopOnBox, false));
+      yield* shows("not-allowed");
+      yield* Effect.promise(() => b.host.setAllowed(laptopOnBox, true));
+      yield* shows("linked");
+      yield* a.links.unlink(box.environmentId);
+      yield* shows("removed");
+      b.host.close();
+      yield* shows("offline");
+      expect(warnings).toHaveLength(2);
+    }),
+  ),
+);
+
+it.live("shows that linked environments are off on the other computer", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* relay;
+      const a = yield* environment(laptop, server.url);
+      const b = yield* environment(box, server.url, { linksOff: true });
+      yield* pair(server, a, b);
+      expect(deviceOf(b).environmentLink).toBe("disabled");
+      yield* a.autoLink;
+      yield* until(
+        "Laptop shows it",
+        Effect.sync(() => deviceOf(a).environmentLink === "disabled"),
+      );
+    }),
+  ),
+);
+
+it.live("a link by hand that stopped working gives way once the computers are paired again", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* relay;
+      const a = yield* environment(laptop, server.url);
+      const b = yield* environment(box, server.url);
+      yield* pair(server, a, b);
+      yield* linkOverRelay(a.links, b.served, box, "read-only");
+      yield* a.autoLink;
+      yield* until(
+        "it is left as it is",
+        Effect.sync(() => deviceOf(a).environmentLink === "linked"),
+      );
+      expect(b.asked).toBe(0);
+
+      const [session] = yield* b.served.linkedSessions;
+      yield* b.served.auth.revokeClient(session!.sessionId);
+      yield* pair(server, a, b);
+      yield* until(
+        "Laptop has a link that works",
+        linkOf(a, b).pipe(Effect.map((link) => link?.access === "approval-required")),
+      );
+      expect((yield* a.call(box.environmentId)).caller).toBe("Quotient · Laptop");
+      expect(yield* b.served.linkedSessions).toHaveLength(1);
+    }),
+  ),
+);
+
+it.live("a paired computer can sign in and call tools as a link only, not as an agent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* relay;
+      const a = yield* environment(laptop, server.url);
+      const b = yield* environment(box, server.url);
+      yield* pair(server, a, b);
+      const client = yield* PairedComputerHttp.make(() =>
+        a.host.computers.connect(deviceOf(a).address),
+      );
+      const origin = PairedComputerHttp.PAIRED_COMPUTER_ORIGIN;
+      const registered = yield* client.execute(
+        HttpClientRequest.post(`${origin}/oauth/mcp/register`).pipe(
+          HttpClientRequest.setBody(
+            HttpBody.jsonUnsafe({
+              client_name: "Agent",
+              redirect_uris: ["http://127.0.0.1/callback"],
+            }),
+          ),
+        ),
+      );
+      expect(registered.status).toBe(400);
+
+      const agent = yield* b.served.auth.issueMcpClientSession({
+        label: "Agent",
+        access: "full-access",
+        peerLink: false,
+        client: { deviceType: "bot" },
+      });
+      const called = yield* client.execute(
+        HttpClientRequest.post(`${origin}/mcp`).pipe(
+          HttpClientRequest.bearerToken(agent.token),
+          HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
+          HttpClientRequest.setBody(HttpBody.jsonUnsafe({})),
+        ),
+      );
+      expect(called.status).toBe(401);
     }),
   ),
 );
@@ -644,7 +814,8 @@ it.live("a paired computer's code and sign-in work only over its link, while it 
     Effect.gen(function* () {
       const server = yield* relay;
       const a = yield* environment(laptop, server.url);
-      const b = yield* environment(box, server.url);
+      // Its sign-in is open to any caller here, so that the code itself is what refuses.
+      const b = yield* environment(box, server.url, { byAddress: true });
       yield* pair(server, a, b);
       const code = Effect.gen(function* () {
         const answer = yield* Effect.promise(() =>
@@ -704,8 +875,8 @@ it.live("a renewal by hand never sends its code to another computer that claims 
   Effect.scoped(
     Effect.gen(function* () {
       const server = yield* relay;
-      const a = yield* environment(laptop, server.url);
-      const b = yield* environment(box, server.url);
+      const a = yield* environment(laptop, server.url, { byAddress: true });
+      const b = yield* environment(box, server.url, { byAddress: true });
       const c = yield* environment(impostor, server.url);
       const renew = Effect.gen(function* () {
         const pairing = yield* b.served.auth.issuePairingCredential({
@@ -809,7 +980,7 @@ it.live("a failed attempt for a computer the user then links by hand is over", (
       yield* pair(server, a, b);
       yield* a.autoLink;
       yield* askedAgain(b, 0);
-      yield* linkTo(a.links, b.served);
+      yield* linkOverRelay(a.links, b.served, box, "read-only");
       const [asked, listed] = [b.asked, a.listed];
       // Past the time of the next attempt, 5 seconds after the first.
       yield* Effect.sleep("6 seconds");

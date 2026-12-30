@@ -71,7 +71,6 @@ const hub: FleetEnvironmentInput = {
   refusedRouteIds: [],
   offersLinks: true,
   canWriteAccess: true,
-  hasLinkAddress: true,
   outgoing: { state: "loaded", links: hubLinks },
 };
 

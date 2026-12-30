@@ -82,6 +82,8 @@ const layerFixedPeerLink = (
         removedSince: () => Effect.die("unused"),
         link: () => Effect.die("unused"),
         drop: () => Effect.die("unused"),
+        refused: () => Effect.die("unused"),
+        observe: () => () => undefined,
       },
       ...overrides,
     }),

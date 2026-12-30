@@ -1,28 +1,21 @@
+import { type IntroduceOutcome, introduceOutcomeText } from "@t3tools/client-runtime/introduce";
 import {
   linkBatchBlockLabel,
   linkBatchCandidates,
-  linkBatchFailureLabel,
-  type LinkBatchOutcome,
   linkBatchSummary,
   linkListState,
   runLinkBatch,
 } from "@t3tools/client-runtime/link-batch";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import * as Result from "effect/Result";
+import type { LinkableMachine } from "@t3tools/client-runtime/link-request";
+import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { useId, useRef, useState } from "react";
 
 import { useEnvironments } from "~/state/environments";
-import { mintPairingCodeOn } from "~/state/peerPairingCode";
-import { peerLinkEnvironment, useLinkableMachines, useLinkBackOffers } from "~/state/peerLinks";
+import { useIntroduce } from "~/state/introduce";
+import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentsWithScope } from "~/state/session";
-import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -36,10 +29,9 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { LinkAccessPicker } from "./LinkAccessPicker";
 
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();
-const NO_OUTCOMES: ReadonlyMap<EnvironmentId, LinkBatchOutcome> = new Map();
+const NO_OUTCOMES: ReadonlyMap<EnvironmentId, IntroduceOutcome> = new Map();
 
 export function LinkSeveralEnvironmentsAction({
   environmentId,
@@ -61,17 +53,14 @@ export function LinkSeveralEnvironmentsAction({
   );
 }
 
-/**
- * Links the machines this app already reaches in one go. Each pairing code is
- * minted on its machine and passed straight to the linking environment; none
- * is ever held in state, shown, or logged.
- */
+/** Links the machines this app already reaches in one go, introducing them one after another. */
 export function LinkSeveralEnvironmentsDialog({
   environmentId,
   open,
   onOpenChange,
   preset,
   presetOnly = false,
+  labels,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
@@ -80,6 +69,8 @@ export function LinkSeveralEnvironmentsDialog({
   readonly preset?: ReadonlyArray<EnvironmentId>;
   /** Lists only the `preset` machines: they were picked for this link, not as a suggestion. */
   readonly presetOnly?: boolean;
+  /** Names of `preset` machines this app has no entry for, so they are listed with the reason. */
+  readonly labels?: ReadonlyMap<EnvironmentId, string>;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -88,65 +79,51 @@ export function LinkSeveralEnvironmentsDialog({
     (environment) => environment.environmentId === environmentId,
   )?.label;
   const known = useLinkableMachines(environmentId, open);
-  const machines =
-    presetOnly && preset !== undefined
+  const machines = [
+    ...(presetOnly && preset !== undefined
       ? known.filter((machine) => preset.includes(machine.environmentId))
-      : known;
+      : known),
+    // Picked on the map, but only another machine's link names them.
+    ...(preset ?? [])
+      .filter((id) => known.every((machine) => machine.environmentId !== id))
+      .map(
+        (id): LinkableMachine => ({
+          environmentId: id,
+          label: labels?.get(id) ?? id,
+          machine: "server",
+          connected: false,
+          connectOnly: false,
+          linked: false,
+          saved: null,
+          urls: [],
+        }),
+      ),
+  ];
   // The same shared list `useLinkableMachines` reads `linked` from.
   const links = useEnvironmentQuery(
     open ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
   const linksState = linkListState(links);
   const writable = useEnvironmentsWithScope(machines, AuthAccessWriteScope);
+  const { end, introduce } = useIntroduce();
   const [selected, setSelected] = useState<ReadonlySet<EnvironmentId>>(() => new Set(preset));
-  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
   const [outcomes, setOutcomes] = useState(NO_OUTCOMES);
   const [linking, setLinking] = useState(NO_MACHINES);
   // Enter then a click can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-  // The failure cause holds the request, and with it the code; keep it out of the console.
-  const quiet = { reportFailure: false, reportDefect: false };
-  const link = useAtomCommand(peerLinkEnvironment.linkInBatch, {
-    label: "link several environments",
-    ...quiet,
-  });
-  // Each machine links back once, so each refreshes its own list.
-  const linkOn = useAtomCommand(peerLinkEnvironment.link, {
-    label: "link environment back",
-    ...quiet,
-  });
-  const [alsoLinkBack, setAlsoLinkBack] = useState(false);
   const candidates = linkBatchCandidates(machines, writable, linksState);
   const selectable = candidates.flatMap(({ machine, blocked }) =>
     blocked === null && outcomes.get(machine.environmentId)?.kind !== "linked" ? [machine] : [],
   );
   const chosen = selectable.filter((machine) => selected.has(machine.environmentId));
-  const linkBack = useLinkBackOffers(
-    environmentId,
-    selectable.map((machine) => machine.environmentId),
-    open,
-  );
-  const canLinkBack = (machine: { readonly environmentId: EnvironmentId }) =>
-    linkBack.offerFor(machine.environmentId).kind === "offered";
-  const backOffered = linkBack.source !== null && selectable.some(canLinkBack);
-  const oneWayOnly = chosen.filter((machine) => !canLinkBack(machine)).length;
   const busy = linking.size > 0;
   const summary = linkBatchSummary(outcomes);
-  const backFailed = [...outcomes.values()].filter(
-    (outcome) => outcome.kind === "linked" && outcome.back?.kind === "failed",
-  ).length;
-  // Picked on the map, but only another machine's link names them: this app has no session there.
-  const unlisted = (preset ?? []).filter(
-    (id) => !candidates.some(({ machine }) => machine.environmentId === id),
-  ).length;
 
   const handleOpenChange = (next: boolean) => {
     onOpenChange(next);
     if (!next) {
       setSelected(NO_MACHINES);
       setOutcomes(NO_OUTCOMES);
-      setAccess("approval-required");
-      setAlsoLinkBack(false);
     }
   };
   const toggle = (id: EnvironmentId, checked: boolean) =>
@@ -161,30 +138,12 @@ export function LinkSeveralEnvironmentsDialog({
     inFlight.current = true;
     setLinking(new Set(chosen.map((machine) => machine.environmentId)));
     const results = await runLinkBatch({
-      machines: chosen,
-      access,
-      mint: mintPairingCodeOn,
-      link: async (input) => {
-        const result = await link({ environmentId, input });
-        return result._tag === "Success"
-          ? Result.succeed(result.value)
-          : Result.fail(squashAtomCommandFailure(result));
-      },
-      ...(alsoLinkBack && linkBack.source !== null
-        ? {
-            back: {
-              source: linkBack.source,
-              targets: new Set(chosen.filter(canLinkBack).map((machine) => machine.environmentId)),
-              link: async (targetId, input) => {
-                const result = await linkOn({ environmentId: targetId, input });
-                return result._tag === "Success"
-                  ? Result.succeed(result.value)
-                  : Result.fail(squashAtomCommandFailure(result));
-              },
-            },
-          }
-        : {}),
-      refreshLinks: links.refresh,
+      machines: chosen.map((machine) => machine.environmentId),
+      introduce: (id) =>
+        introduce([
+          end(environmentId),
+          end(id, chosen.find((machine) => machine.environmentId === id)?.label),
+        ]),
       onOutcome: (id, outcome) => {
         setOutcomes((current) => new Map(current).set(id, outcome));
         setLinking((current) => {
@@ -194,6 +153,7 @@ export function LinkSeveralEnvironmentsDialog({
         });
       },
     });
+    links.refresh();
     inFlight.current = false;
     setLinking(NO_MACHINES);
     // What failed stays picked, so linking again retries only those.
@@ -217,9 +177,8 @@ export function LinkSeveralEnvironmentsDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              Agents here can then launch, message and wait on threads on each machine you pick.
-              Each appears under Authorized clients in that machine's Sharing & access, where it can
-              be revoked.
+              Agents here and on each computer you pick can then work on each other with Supervised
+              access, over the encrypted relay. You can forget a link later in Linked environments.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -234,11 +193,7 @@ export function LinkSeveralEnvironmentsDialog({
           >
             {candidates.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                {presetOnly ? (
-                  <T>This app is not connected to any of the machines you picked.</T>
-                ) : (
-                  <T>This app knows no other machines. Add them under Environments first.</T>
-                )}
+                <T>This app knows no other machines. Add them under Environments first.</T>
               </p>
             ) : (
               <div className="space-y-1.5">
@@ -294,23 +249,13 @@ export function LinkSeveralEnvironmentsDialog({
                     const id = machine.environmentId;
                     const outcome = outcomes.get(id);
                     const available = blocked === null && outcome?.kind !== "linked";
-                    const back = outcome?.kind === "linked" ? outcome.back : undefined;
+                    const failure = outcome === undefined ? null : introduceOutcomeText(outcome, m);
                     const status = linking.has(id)
                       ? gt`Linking…`
                       : outcome?.kind === "linked"
-                        ? back?.kind === "linked"
-                          ? gt({
-                              context:
-                                "status of a machine that was just linked in both directions",
-                            })`Linked both ways`
-                          : back?.kind === "failed"
-                            ? gt({
-                                context:
-                                  "status of a machine: the link to it was made, the link back from it failed",
-                              })`Linked one way`
-                            : gt({ context: "status of a machine that was just linked" })`Linked`
-                        : outcome?.kind === "failed"
-                          ? linkBatchFailureLabel(outcome.failure, m)
+                        ? gt({ context: "status of a machine that was just linked" })`Linked`
+                        : outcome !== undefined
+                          ? gt`Not linked`
                           : blocked === null
                             ? null
                             : linkBatchBlockLabel(blocked, m);
@@ -328,21 +273,14 @@ export function LinkSeveralEnvironmentsDialog({
                           />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate font-medium">{machine.label}</span>
-                            {outcome?.kind === "failed" && outcome.detail !== null ? (
-                              <span className="block text-xs text-destructive">
-                                {outcome.detail}
-                              </span>
-                            ) : null}
-                            {back?.kind === "failed" ? (
-                              <span className="block text-xs text-destructive">
-                                {gt`Could not link back: ${{ reason: back.detail ?? linkBatchFailureLabel(back.failure, m) }}`}
-                              </span>
-                            ) : null}
+                            {failure === null ? null : (
+                              <span className="block text-xs text-destructive">{failure}</span>
+                            )}
                           </span>
                           {status === null ? null : (
                             <span
                               className={
-                                outcome?.kind === "failed" || back?.kind === "failed"
+                                failure !== null
                                   ? "shrink-0 text-xs text-destructive"
                                   : "shrink-0 text-xs text-muted-foreground"
                               }
@@ -357,17 +295,6 @@ export function LinkSeveralEnvironmentsDialog({
                 </ul>
               </div>
             )}
-            {unlisted > 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {gt`${plural(
-                  { count: unlisted },
-                  {
-                    one: part`${n} machine needs a pairing code, so it is not listed.`,
-                    other: part`${n} machines need a pairing code, so they are not listed.`,
-                  },
-                )}`}
-              </p>
-            ) : null}
             {outcomes.size > 0 && !busy ? (
               <p role="status" className="text-xs text-muted-foreground">
                 {summary.failed.length === 0
@@ -379,43 +306,7 @@ export function LinkSeveralEnvironmentsDialog({
                       },
                     )}`
                   : gt`Linked ${{ linked: summary.linked }} of ${{ total: outcomes.size }}. The ones that failed stay selected, so you can try them again.`}
-                {backFailed > 0
-                  ? ` ${gt`${plural(
-                      { count: backFailed },
-                      {
-                        one: part`${n} machine could not link back.`,
-                        other: part`${n} machines could not link back.`,
-                      },
-                    )}`}`
-                  : null}
               </p>
-            ) : null}
-            <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
-            {backOffered && sourceLabel !== undefined ? (
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
-                <Checkbox
-                  checked={alsoLinkBack}
-                  disabled={busy}
-                  onCheckedChange={setAlsoLinkBack}
-                />
-                <span className="min-w-0 space-y-0.5">
-                  <span className="block font-medium text-foreground">
-                    {gt`Also link each machine back to ${{ source: sourceLabel }}`}
-                  </span>
-                  <span className="block text-xs text-muted-foreground">
-                    {gt`Agents there can then work on ${{ source: sourceLabel }} too.`}
-                    {alsoLinkBack && oneWayOnly > 0
-                      ? ` ${gt`${plural(
-                          { count: oneWayOnly },
-                          {
-                            one: part`${n} machine stays one-way.`,
-                            other: part`${n} machines stay one-way.`,
-                          },
-                        )}`}`
-                      : null}
-                  </span>
-                </span>
-              </label>
             ) : null}
           </form>
         </DialogPanel>

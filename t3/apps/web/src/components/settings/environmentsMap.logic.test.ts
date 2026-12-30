@@ -52,7 +52,6 @@ const environment = (
   refusedRouteIds: [],
   offersLinks: true,
   canWriteAccess: true,
-  hasLinkAddress: true,
   outgoing:
     typeof links !== "string"
       ? { state: "loaded", links }
@@ -233,7 +232,6 @@ describe("fleetLinkOffer", () => {
       environment("nucbox"),
       environment("guest", [], { canWriteAccess: false }),
       environment("nolabs", "off", { offersLinks: false }),
-      environment("ssh-only", [], { hasLinkAddress: false }),
       environment("asleep", "unknown", { phase: "offline" }),
     ],
     [connectMachine("gpu")],
@@ -241,120 +239,48 @@ describe("fleetLinkOffer", () => {
   const offer = (source: string, target: string) =>
     fleetLinkOffer(graph, node(source), target === "client" ? FLEET_CLIENT_NODE_ID : node(target));
 
-  it("links without a code only where the client can mint one on the target", () => {
-    expect(offer("nucbox", "cups")).toEqual({
-      kind: "link",
-      sourceEnvironmentId: id("nucbox"),
-      path: "code-less",
-      renews: false,
-      target: { kind: "machine", environmentId: id("cups") },
-    });
-    expect(offer("cups", "nucbox")).toMatchObject({ path: "code-less", renews: true });
-    for (const target of ["guest", "ssh-only", "asleep", "gpu"]) {
+  it("offers a link to any other machine, leaving what stands in the way to the dialog", () => {
+    for (const target of ["nucbox", "guest", "asleep", "gpu"]) {
       expect(offer("cups", target), target).toMatchObject({
-        path: "pairing-code",
-        target: { kind: "machine", environmentId: id(target) },
+        kind: "link",
+        sourceEnvironmentId: id("cups"),
+        targetEnvironmentId: id(target),
       });
     }
+    expect(offer("cups", "nucbox")).toMatchObject({ renews: true });
+    expect(offer("cups", "old")).toMatchObject({ renews: false });
+    expect(offer("nucbox", "cups")).toMatchObject({ renews: false });
   });
 
-  it("links without a code or an address to a computer paired over the encrypted relay", () => {
-    const paired = build([
-      environment("laptop", [], { relayLinkable: new Set([id("box")]) }),
-      environment("box", [], { hasLinkAddress: false }),
-      environment("other", []),
-    ]);
-    expect(fleetLinkOffer(paired, node("laptop"), node("box"))).toMatchObject({
-      path: "code-less",
-      target: { kind: "machine", environmentId: id("box") },
-    });
-    expect(fleetLinkOffer(paired, node("other"), node("box"))).toMatchObject({
-      path: "pairing-code",
-    });
-  });
-
-  it("links again at every address the source saved, not one another host reports", () => {
-    const own = ["https://vm.example.ts.net", "https://vm.lan"];
-    const target = (cups: Partial<PeerLinkSummary>) => {
-      const result = fleetLinkOffer(
-        build([
-          environment("nucbox", [link("vm", { urls: ["https://vm.other.example"] })]),
-          environment("cups", [link("vm", { urls: own, ...cups })]),
-        ]),
-        node("cups"),
-        node("vm"),
-      );
-      return result.kind === "link" ? [result.renews, result.target] : result.kind;
-    };
-    expect(target({})).toEqual([
-      true,
-      {
-        kind: "address",
-        addresses: own,
-        saved: true,
-        expected: { environmentId: id("vm"), label: "vm" },
-      },
-    ]);
-    // The client's clock can run ahead of the source's: a link it thinks expired keeps its addresses.
-    expect(target({ status: "expired" })).toMatchObject([false, { addresses: own, saved: true }]);
-    // A link with no address of its own links again only at an address the user gives.
-    const [, empty] = target({ urls: [] }) as [boolean, object];
-    expect(empty).toMatchObject({ addresses: [], saved: false });
-    expect(empty).not.toHaveProperty("expected");
-  });
-
-  it("names no machine at another host's address while the source's links are unknown", () => {
-    for (const state of ["loading", "error", "unknown"] as const) {
-      const result = fleetLinkOffer(
-        build([
-          environment("nucbox", [link("vm", { access: "full-access" })]),
-          environment("cups", state),
-        ]),
-        node("cups"),
-        node("vm"),
-      );
-      expect(result, state).toMatchObject({
-        path: "pairing-code",
-        target: { addresses: ["https://vm.example.ts.net"], saved: false },
-      });
-      expect(result.kind === "link" && result.target, state).not.toHaveProperty("expected");
-    }
-  });
-
-  it("links through a machine that holds a full-access link there and whose access the client manages", () => {
-    const through = (hosts: ReadonlyArray<FleetEnvironmentInput>) => {
-      const result = fleetLinkOffer(build(hosts), node("mbp"), node("vm"));
-      return result.kind === "link" ? [result.path, result.target] : result.kind;
-    };
-    const full = link("vm", { access: "full-access" });
-    expect(through([environment("mbp"), environment("nucbox", [full])])).toEqual([
-      "through-link",
-      {
-        kind: "address",
-        addresses: ["https://vm.example.ts.net"],
-        saved: false,
-        expected: { environmentId: id("vm"), label: "vm" },
-        through: { viaEnvironmentId: id("nucbox"), environmentId: id("vm"), label: "vm" },
-      },
-    ]);
-    for (const [why, nucbox] of [
-      ["a lower link", environment("nucbox", [link("vm")])],
-      ["an expired link", environment("nucbox", [{ ...full, status: "expired" }])],
-      ["a link that does not answer", environment("nucbox", [{ ...full, status: "unreachable" }])],
-      ["no access management", environment("nucbox", [full], { canWriteAccess: false })],
+  it("says why a link cannot start from a machine", () => {
+    for (const [source, target, reason] of [
+      ["cups", "cups", "same-machine"],
+      ["cups", "client", "not-an-environment"],
+      ["gpu", "cups", "not-an-environment"],
+      ["guest", "cups", "source-forbidden"],
+      ["nolabs", "cups", "source-off"],
+      ["asleep", "cups", "source-disconnected"],
     ] as const) {
-      expect(through([environment("mbp"), nucbox]), why).toMatchObject(["pairing-code", {}]);
+      expect(offer(source, target), source).toEqual({ kind: "unavailable", reason });
     }
-    // Its own link is not a way to a new one.
-    expect(through([environment("mbp", [full])])).toMatchObject(["pairing-code", {}]);
-    // A link it has gets its code through the other machine, and stays at its own address.
-    const own = link("vm", { urls: ["https://vm.lan"] });
-    expect(
-      through([
-        environment("nucbox", [{ ...full, urls: ["https://vm.other.example"] }]),
-        environment("mbp", [own]),
-      ]),
-    ).toMatchObject(["through-link", { addresses: ["https://vm.lan"], saved: true }]);
+  });
+});
+
+describe("unlinked paired computers", () => {
+  const unlinked = [
+    { environmentId: id("box"), name: "box", state: "not-allowed" as const },
+    { environmentId: id("vm"), name: "vm", state: "outdated" as const },
+  ];
+  const listed = (links: Parameters<typeof environment>[1]) => {
+    const graph = build([environment("laptop", links, { unlinked })]);
+    const found = graph.nodes.find((entry) => entry.id === node("laptop"));
+    return found?.kind === "environment" ? found.unlinked.map((computer) => computer.name) : null;
+  };
+
+  it("keeps those the machine holds no link to", () => {
+    expect(listed([link("vm")])).toEqual(["box"]);
+    // While its links are unread, what its device link says stands.
+    expect(listed("loading")).toEqual(["box", "vm"]);
   });
 });
 

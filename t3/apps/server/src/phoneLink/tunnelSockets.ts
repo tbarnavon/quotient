@@ -22,6 +22,8 @@ export interface TunnelHolder {
    * the permission away changes the name for good, so whatever was handed out under it is over.
    */
   readonly grantOf: (device: string) => string | undefined;
+  /** Whether the paired device is a computer with an environment of its own, rather than a phone. */
+  readonly isComputer: (device: string) => boolean;
   /** False, and the session is ended, when `grant` is no longer the device's. */
   readonly recordSession: (
     device: string,
@@ -33,7 +35,24 @@ export interface TunnelHolder {
 
 const sockets = new Map<string, Entry>();
 
-const peerKey = (address: string, port: number) => `${address.replace(/^::ffff:/i, "")} ${port}`;
+/** The ends of a connection as the server's side of it names them. */
+export interface PeerSocket {
+  readonly remoteAddress?: string | undefined;
+  readonly remotePort?: number | undefined;
+  readonly localAddress?: string | undefined;
+  readonly localPort?: number | undefined;
+}
+
+const endKey = (address: string | undefined, port: number | undefined) =>
+  address === undefined || port === undefined
+    ? undefined
+    : `${address.replace(/^::ffff:/i, "")} ${port}`;
+
+/**
+ * Both ends, not only the caller's: the system gives a port in use to another local program too
+ * when that one connects to another address of this server.
+ */
+const connectionKey = (from: string, to: string) => `${from} > ${to}`;
 
 /** Call on `connect`, before anything is written to the socket. */
 export function registerTunnelSocket(
@@ -41,14 +60,15 @@ export function registerTunnelSocket(
   device = "",
   holder?: TunnelHolder,
 ): void {
-  const { localAddress, localPort } = socket;
-  if (localAddress === undefined || localPort === undefined) return;
+  const from = endKey(socket.localAddress, socket.localPort);
+  const to = endKey(socket.remoteAddress, socket.remotePort);
+  if (from === undefined || to === undefined) return;
   const now = performance.now();
   for (const [key, entry] of sockets) {
     if (entry.open === 0 && entry.until <= now) sockets.delete(key);
   }
-  const key = peerKey(localAddress, localPort);
-  // A port used again belongs to the new socket's device alone.
+  const key = connectionKey(from, to);
+  // The same ends used again belong to the new socket's device alone.
   const entry: Entry = { open: 1, until: 0, device, holder };
   sockets.set(key, entry);
   socket.once("close", () => {
@@ -57,43 +77,42 @@ export function registerTunnelSocket(
   });
 }
 
-/** Whether a connection's peer, as the server sees it, is a paired device behind the link. */
-export function isTunnelPeer(address: string | undefined, port: number | undefined): boolean {
-  if (address === undefined || port === undefined) return false;
-  const entry = sockets.get(peerKey(address, port));
-  return entry !== undefined && (entry.open > 0 || entry.until > performance.now());
+/**
+ * Whether a connection's peer is a paired device behind the link. This only takes rights away, so
+ * for a closed socket, which no longer knows its own end, the caller's end is enough.
+ */
+export function isTunnelPeer(socket: PeerSocket | null | undefined): boolean {
+  const from = endKey(socket?.remoteAddress, socket?.remotePort);
+  if (from === undefined) return false;
+  const isKnown = (entry: Entry | undefined) =>
+    entry !== undefined && (entry.open > 0 || entry.until > performance.now());
+  const to = endKey(socket?.localAddress, socket?.localPort);
+  if (to !== undefined) return isKnown(sockets.get(connectionKey(from, to)));
+  const start = connectionKey(from, "");
+  return [...sockets].some(([key, entry]) => key.startsWith(start) && isKnown(entry));
 }
 
 /**
- * The device behind a connection that is open right now, or undefined. A closed socket's port
- * can be taken by any local process, so only an open one identifies a device.
+ * The connection's entry while it is open. A closed socket's port can be taken by any local
+ * process, so only an open one, known by both its ends, identifies a device.
  */
-export function tunnelDevice(
-  address: string | undefined,
-  port: number | undefined,
-): string | undefined {
-  return openEntry(address, port)?.device;
-}
-
-function openEntry(address: string | undefined, port: number | undefined): Entry | undefined {
-  if (address === undefined || port === undefined) return undefined;
-  const entry = sockets.get(peerKey(address, port));
+function openEntry(socket: PeerSocket | undefined): Entry | undefined {
+  const from = endKey(socket?.remoteAddress, socket?.remotePort);
+  const to = endKey(socket?.localAddress, socket?.localPort);
+  if (from === undefined || to === undefined) return undefined;
+  const entry = sockets.get(connectionKey(from, to));
   return entry !== undefined && entry.open > 0 && entry.device !== "" ? entry : undefined;
 }
 
 /** The socket a Node or Effect request came in on. */
-export function requestSocket(source: unknown): {
-  readonly remoteAddress?: string | undefined;
-  readonly remotePort?: number | undefined;
-} | undefined {
+export function requestSocket(source: unknown): PeerSocket | undefined {
   if (typeof source !== "object" || source === null) return undefined;
-  return (source as { readonly socket?: { remoteAddress?: string; remotePort?: number } }).socket;
+  return (source as { readonly socket?: PeerSocket }).socket;
 }
 
 /** The device a request came from over the link, if it did. */
 export function requestDevice(source: unknown): string | undefined {
-  const socket = requestSocket(source);
-  return tunnelDevice(socket?.remoteAddress, socket?.remotePort);
+  return openEntry(requestSocket(source))?.device;
 }
 
 /** The device a sign-in request came from, with the permission it had when it arrived. */
@@ -108,8 +127,7 @@ export interface TunnelCaller {
  * allowed. Undefined for a request that did not come over the link.
  */
 export function tunnelCaller(source: unknown): TunnelCaller | undefined {
-  const socket = requestSocket(source);
-  const entry = openEntry(socket?.remoteAddress, socket?.remotePort);
+  const entry = openEntry(requestSocket(source));
   return entry === undefined
     ? undefined
     : { device: entry.device, grant: entry.holder?.grantOf(entry.device), holder: entry.holder };

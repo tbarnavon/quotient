@@ -148,6 +148,14 @@
       "types": "./src/handoffRequest.ts",
       "default": "./src/handoffRequest.ts"
     },
+    "./introduce": {
+      "types": "./src/introduce.ts",
+      "default": "./src/introduce.ts"
+    },
+    "./state/introduce": {
+      "types": "./src/state/introduce.ts",
+      "default": "./src/state/introduce.ts"
+    },
     "./link-batch": {
       "types": "./src/linkBatch.ts",
       "default": "./src/linkBatch.ts"

@@ -15,6 +15,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf, servePeer } from "../peer/PeerLinks.testkit.ts";
 
 const layerCliRuntime = Layer.mergeAll(
@@ -140,5 +141,25 @@ it.effect("links a file of environments, reports each line, and fails when one d
       expect(redacted).toContain("line 3: unreachable: ");
       expect(redacted).not.toMatch(/alice|hunter2|s3cret/);
     }),
-  ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
+  ).pipe(
+    Effect.provideService(PeerLinks.AddressLinks, true),
+    Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer)),
+  ),
+);
+
+it.effect("answers a link by address with the way that works", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-environment-cli-" });
+    const refused = yield* runCli([
+      "environment",
+      "link",
+      "https://box.example",
+      "--pairing-code",
+      "unused",
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.flip);
+    expect(refused).toMatchObject({ userMessage: PeerLinks.RELAY_ONLY });
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
 );

@@ -379,12 +379,13 @@ describe("a phone's encrypted link", () => {
     };
   };
 
-  it("is tried after the saved addresses and is not this device", () => {
+  it("is tried before the saved addresses and is not this device", () => {
     const route = linked(4000);
     expect(connectionRouteKind(route)).toBe("link");
     expect(connectionRouteLabelText(route)).toBe("Encrypted relay");
     expect(connectionRouteAddress(route)).toBeNull();
-    expect(upsertRoute([LAN, PUBLIC], route)).toEqual([LAN, PUBLIC, route]);
+    expect(upsertRoute([LAN, PUBLIC], route)).toEqual([route, LAN, PUBLIC]);
+    expect(insertRoute([route], LAN)).toEqual([route, LAN]);
     expect(
       isDirectUploadConnection({ target: route.target, httpBaseUrl: "http://127.0.0.1:4000/" }),
     ).toBe(false);

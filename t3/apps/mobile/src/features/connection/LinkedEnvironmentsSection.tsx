@@ -1,15 +1,22 @@
-import { useGT, plural, part } from "gt-react-native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { RegistryContext } from "@effect/atom-react";
+import {
+  environmentLinkText,
+  linkedByStatus,
+  unlinkedComputers,
+} from "@t3tools/client-runtime/introduce";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { useFocusEffect } from "@react-navigation/native";
 import { AuthAccessReadScope, type EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { useCallback, useContext, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { AppState, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { deviceLinkEnvironment } from "../../state/deviceLink";
 import { useEnvironmentServerConfig } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -20,6 +27,8 @@ export function LinkedEnvironmentsSection(props: {
   readonly environmentLabel: string;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const { environments } = useEnvironments();
   const config = useEnvironmentServerConfig(props.environmentId);
   const canRead = useEnvironmentScope(props.environmentId, AuthAccessReadScope);
   const supported = canRead && offersLinkedEnvironments(config);
@@ -28,6 +37,23 @@ export function LinkedEnvironmentsSection(props: {
     : null;
   const links = useEnvironmentQuery(listAtom);
   const registry = useContext(RegistryContext);
+  // Pushed by the server: why a paired computer is not linked, and when it becomes linked.
+  const status = useEnvironmentQuery(
+    supported
+      ? deviceLinkEnvironment.status({ environmentId: props.environmentId, input: {} })
+      : null,
+  ).data;
+  // A link the server made on its own is not pushed, so the status saying so asks again.
+  const unlisted =
+    status && links.data
+      ? [...linkedByStatus(status)]
+          .filter((id) => links.data?.links.every((link) => link.environmentId !== id))
+          .join("\n")
+      : "";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the device status moving is the only sign of the new link
+  useEffect(() => {
+    if (unlisted !== "" && listAtom !== null) registry.refresh(listAtom);
+  }, [unlisted, listAtom, registry]);
   // Links change outside this client, and the shared list only revalidates when built, so
   // showing the screen and bringing the app back ask again.
   useFocusEffect(
@@ -60,7 +86,11 @@ export function LinkedEnvironmentsSection(props: {
       };
     }, [hasLinks]),
   );
-  if (!supported || links.error || !links.data || links.data.links.length === 0) return null;
+  if (!supported || links.error || !links.data) return null;
+  const unlinked = unlinkedComputers(status).filter((computer) =>
+    links.data?.links.every((link) => link.environmentId !== computer.environmentId),
+  );
+  if (links.data.links.length === 0 && unlinked.length === 0) return null;
   const now = DateTime.makeUnsafe(nowMs);
   return (
     <View className="mt-5 gap-3">
@@ -69,7 +99,7 @@ export function LinkedEnvironmentsSection(props: {
           const health = peerLinkHealth(link, now);
           const status =
             health.kind === "expired"
-              ? gt`Expired. Link it again with a new pairing code.`
+              ? gt`Expired. Link it again to renew.`
               : health.kind === "unreachable"
                 ? (health.detail ?? gt`Not answering right now.`)
                 : health.kind === "failing"
@@ -99,6 +129,17 @@ export function LinkedEnvironmentsSection(props: {
             </View>
           );
         })}
+        {unlinked.map((computer) => (
+          <View key={computer.environmentId} className="gap-0.5 p-4">
+            <Text className="text-base font-t3-bold text-foreground">
+              {environments.find((entry) => entry.environmentId === computer.environmentId)
+                ?.label ?? computer.name}
+            </Text>
+            <Text className="text-xs text-foreground-muted">
+              {environmentLinkText(computer.state, m)}
+            </Text>
+          </View>
+        ))}
       </SettingsSection>
     </View>
   );

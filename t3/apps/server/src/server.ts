@@ -119,6 +119,7 @@ import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerAutoLinks from "./peer/PeerAutoLinks.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as LinkRoutes from "./peer/linkRoutes.ts";
 import * as DeviceLinks from "./phoneLink/DeviceLinks.ts";
 import * as QuotientAccountCleanup from "./provider/quotientAccountCleanup.ts";
 import { interceptDeviceLinkRequests } from "./phoneLink/intercept.ts";
@@ -1004,6 +1005,8 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
   ),
+  // The sign-in, `/mcp` and thread reads of linked environments, through a paired computer's tunnel only.
+  LinkRoutes.layer,
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),

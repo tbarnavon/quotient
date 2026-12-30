@@ -77,7 +77,8 @@ function setup(bridge: object = {}) {
   return stubGlobal("desktopBridge", bridge);
 }
 
-const linkCard = () => page.getByRole("button", { name: /Paste link/ });
+const linkField = () => page.getByPlaceholder("quotient-device:…");
+const otherWays = () => page.getByRole("button", { name: "Other ways" });
 const remoteCard = () => page.getByRole("button", { name: /Address and code/ });
 const sshCard = () => page.getByRole("button", { name: /^SSH/ });
 
@@ -91,8 +92,8 @@ async function expectDefaultModeAfterReopen() {
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("button", { name: "Add environment" }));
   // This app has neither a server nor a link of its own, so a link could not be pasted.
+  await expect.element(otherWays()).toHaveAttribute("aria-expanded", "true");
   await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
-  await expect.element(linkCard()).toHaveAttribute("aria-pressed", "false");
   await expect.element(sshCard()).toHaveAttribute("aria-pressed", "false");
   await expect.element(page.getByPlaceholder("PAIRCODE")).toBeInTheDocument();
 }
@@ -147,7 +148,7 @@ describe("AddEnvironmentDialog", () => {
     await expectDefaultModeAfterReopen();
   });
 
-  it("opens on Paste link in a desktop app without a server, and pairs by itself", async () => {
+  it("leads with the link in a desktop app without a server, and pairs by itself", async () => {
     const address = "A".repeat(43);
     const pair = vi.fn(async () => ({
       ok: true,
@@ -157,10 +158,11 @@ describe("AddEnvironmentDialog", () => {
     await using _screen = await render(<Owner />);
 
     await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-    await expect.element(linkCard()).toHaveAttribute("aria-pressed", "true");
+    await expect.element(otherWays()).toHaveAttribute("aria-expanded", "false");
+    await expect.element(remoteCard()).not.toBeInTheDocument();
     await expect.element(page.getByRole("switch")).not.toBeInTheDocument();
     await userEvent.fill(
-      page.getByPlaceholder("quotient-device:…"),
+      linkField(),
       formatDevicePairing({ link: "quotient-link:abc", token: "TOKEN" }),
     );
     await userEvent.click(page.getByRole("button", { name: "Connect", exact: true }));

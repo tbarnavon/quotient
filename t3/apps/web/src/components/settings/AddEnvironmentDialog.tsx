@@ -1,6 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { ChevronsLeftRightEllipsisIcon, LinkIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronsLeftRightEllipsisIcon,
+  PlusIcon,
+  TerminalIcon,
+} from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -43,6 +48,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { environmentCatalog } from "~/connection/catalog";
 import {
   connectPairing as connectPairingAtom,
@@ -73,7 +79,8 @@ import { ensureLocalApi } from "../../localApi";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { useDeviceConnect, useDeviceConnectProblem } from "./useDeviceConnect";
 
-type ConnectionMode = "link" | "remote" | "ssh";
+/** The other ways to connect. Pasting a computer's link over the relay is not one: it comes first. */
+type ConnectionMode = "remote" | "ssh";
 
 const SSH_PROTOCOL_NAME = "SSH";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
@@ -117,9 +124,8 @@ export function AddEnvironmentDialog({
   const hasPrimaryServer = useAtomValue(primaryEnvironmentIdAtom) !== null;
   // The desktop app pairs by itself while it has no server.
   const canPasteLink = hasPrimaryServer || desktopBridge?.deviceLink !== undefined;
-  // Pasting a link adds a new computer, so it comes first unless a known machine is targeted or
-  // links cannot be pasted here.
-  const defaultMode: ConnectionMode = routeTarget || prefill || !canPasteLink ? "remote" : "link";
+  // Pasting a link adds a new computer: not offered for another route or a machine already known.
+  const relayOffered = !routeTarget && !prefill;
   const savedDesktopSshEnvironmentKeys = (() => {
     const keys = new Set<string>();
     for (const environment of savedEnvironments) {
@@ -139,7 +145,15 @@ export function AddEnvironmentDialog({
   })();
   /** Null until the user picks one: the server here may only become known after this mounts. */
   const [chosenMode, setChosenMode] = useState<ConnectionMode | null>(null);
-  const savedBackendMode = chosenMode ?? defaultMode;
+  const savedBackendMode = chosenMode ?? "remote";
+  /** Null until the user folds or unfolds the other ways. */
+  const [otherOpen, setOtherOpen] = useState<boolean | null>(null);
+  // Where a link cannot be pasted, the other ways are what there is.
+  const otherShown = !relayOffered || (otherOpen ?? !canPasteLink);
+  // Both can be on screen at once, so the one error stays with what was tried.
+  const [linkTried, setLinkTried] = useState(false);
+  const linkError = relayOffered && (linkTried || !otherShown) ? error : null;
+  const otherError = linkError === null ? error : null;
   /** Another computer's pairing text. A password: it lives only here while the dialog is open. */
   const [pastedLink, setPastedLink] = useState("");
   const [allowBack, setAllowBack] = useState(true);
@@ -152,7 +166,8 @@ export function AddEnvironmentDialog({
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
-  const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
+  const isSshDiscoveryActive =
+    desktopBridge !== undefined && open && otherShown && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
     isSshDiscoveryActive ? desktopSshHostsStateAtom : null,
     useMessages(),
@@ -185,6 +200,8 @@ export function AddEnvironmentDialog({
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
       setChosenMode(null);
+      setOtherOpen(null);
+      setLinkTried(false);
       setPastedLink("");
       setAllowBack(true);
       setSavedBackendHost(prefill?.host ?? "");
@@ -229,6 +246,7 @@ export function AddEnvironmentDialog({
   };
 
   const handleAddSavedBackend = async () => {
+    setLinkTried(false);
     if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
@@ -328,6 +346,7 @@ export function AddEnvironmentDialog({
     const session = savedBackendSessionRef.current;
     setIsAddingSavedBackend(true);
     onErrorChange(null);
+    setLinkTried(true);
     let declined = false;
     const outcome = await connectDevice(
       { _tag: "Join", text: pastedLink, allow: allowBack },
@@ -372,6 +391,7 @@ export function AddEnvironmentDialog({
     const session = savedBackendSessionRef.current;
     setIsAddingSavedBackend(true);
     onErrorChange(null);
+    setLinkTried(false);
     setSavedBackendSshHost(target.alias);
     let resolved: DesktopSshEnvironmentTarget;
     try {
@@ -575,7 +595,7 @@ export function AddEnvironmentDialog({
         </div>
       ) : null}
       {renderRemoteFields()}
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      {otherError ? <p className="text-xs text-destructive">{otherError}</p> : null}
       <Button
         variant="outline"
         className="w-full"
@@ -594,7 +614,7 @@ export function AddEnvironmentDialog({
           <AlertDescription>
             <T>
               Pasting a link works in the Quotient desktop app, or in Quotient opened from a
-              computer of your own. Here, use an address and code instead.
+              computer of your own. Here, use another way instead.
             </T>
           </AlertDescription>
         </Alert>
@@ -646,9 +666,9 @@ export function AddEnvironmentDialog({
           </span>
         </label>
       ) : null}
-      {error ? (
+      {linkError ? (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {linkError}
         </p>
       ) : null}
       <Button
@@ -777,9 +797,9 @@ export function AddEnvironmentDialog({
             />
           </label>
         </div>
-        {error || discoveredSshHostsError ? (
+        {otherError || discoveredSshHostsError ? (
           <Alert variant="error">
-            <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>
+            <AlertDescription>{otherError ?? discoveredSshHostsError}</AlertDescription>
           </Alert>
         ) : null}
         <Button
@@ -835,42 +855,44 @@ export function AddEnvironmentDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div
-              className={cn(
-                "grid gap-3",
-                routeTarget || prefill ? "sm:grid-cols-2" : "sm:grid-cols-3",
-              )}
-            >
-              {routeTarget || prefill
-                ? null
-                : renderConnectionModeCard({
-                    mode: "link",
-                    title: gt`Paste link`,
-                    description: gt`Paste the link another computer shows. Works on any network.`,
-                    icon: <LinkIcon aria-hidden className="size-4" />,
-                  })}
-              {renderConnectionModeCard({
-                mode: "remote",
-                title: gt`Address and code`,
-                description: gt`Enter a backend host and pairing code.`,
-                icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
-              })}
-              {desktopBridge
-                ? renderConnectionModeCard({
-                    mode: "ssh",
-                    title: SSH_PROTOCOL_NAME,
-                    description: gt`Use local SSH config, agent, and tunnels for the backend.`,
-                    icon: <TerminalIcon aria-hidden className="size-4" />,
-                  })
-                : null}
-            </div>
-            <AnimatedHeight>
-              {savedBackendMode === "ssh"
-                ? renderSshFields()
-                : savedBackendMode === "link"
-                  ? renderLinkModeBody()
-                  : renderRemoteModeBody()}
-            </AnimatedHeight>
+            {relayOffered ? renderLinkModeBody() : null}
+            <Collapsible open={otherShown} onOpenChange={setOtherOpen}>
+              {relayOffered ? (
+                <CollapsibleTrigger
+                  render={<Button variant="ghost-muted" size="xs" />}
+                  disabled={isAddingSavedBackend}
+                >
+                  <ChevronDownIcon
+                    aria-hidden
+                    className={cn("size-3", otherShown && "rotate-180")}
+                  />
+                  <T>Other ways</T>
+                </CollapsibleTrigger>
+              ) : null}
+              <CollapsiblePanel>
+                <div className={cn("space-y-4", relayOffered && "pt-3")}>
+                  <div className={cn("grid gap-3", desktopBridge && "sm:grid-cols-2")}>
+                    {renderConnectionModeCard({
+                      mode: "remote",
+                      title: gt`Address and code`,
+                      description: gt`Enter a backend host and pairing code.`,
+                      icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
+                    })}
+                    {desktopBridge
+                      ? renderConnectionModeCard({
+                          mode: "ssh",
+                          title: SSH_PROTOCOL_NAME,
+                          description: gt`Use local SSH config, agent, and tunnels for the backend.`,
+                          icon: <TerminalIcon aria-hidden className="size-4" />,
+                        })
+                      : null}
+                  </div>
+                  <AnimatedHeight>
+                    {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
+                  </AnimatedHeight>
+                </div>
+              </CollapsiblePanel>
+            </Collapsible>
           </div>
         </DialogPanel>
       </DialogPopup>

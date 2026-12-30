@@ -36,7 +36,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
@@ -115,6 +117,8 @@ export interface StoredPeerLink {
   readonly deviceAddress: string | null;
   readonly automatic: boolean;
   readonly expired: boolean;
+  /** Changes each time it is linked anew. */
+  readonly linkId: string;
 }
 
 export interface AutomaticPeerLinkInput {
@@ -124,6 +128,8 @@ export interface AutomaticPeerLinkInput {
   readonly pairedAt: number;
   readonly pairingCode: string;
   readonly access: PairedLinkAccess;
+  /** The `linkId` of a link the user made that no longer works, which this one may replace. */
+  readonly replaces?: string | undefined;
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
@@ -181,6 +187,10 @@ export class PeerLinks extends Context.Service<
         environmentId: EnvironmentId,
         since: number,
       ) => Effect.Effect<boolean, PeerLinkError>;
+      /** Whether that environment no longer accepts the stored link. Fails when it did not answer. */
+      readonly refused: (environmentId: EnvironmentId) => Effect.Effect<boolean, PeerLinkError>;
+      /** Calls `listener` after the user linked or unlinked an environment. Returns a stop. */
+      readonly observe: (listener: () => void) => () => void;
       /** False when a link the user made, or a removal, came first and stands. */
       readonly link: (input: AutomaticPeerLinkInput) => Effect.Effect<boolean, PeerLinkError>;
       /** Drops the link only if it was made this way through that computer. */
@@ -295,6 +305,18 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
   { defaultValue: () => isLocalLoopbackHost },
 );
 
+/**
+ * Whether environments may still be linked by address. Off: only the tunnel of a paired computer
+ * reaches the routes a link uses. Kept for the tests of what links do, which need no relay.
+ */
+export const AddressLinks = Context.Reference<boolean>("t3/peer/PeerLinks/AddressLinks", {
+  defaultValue: () => false,
+});
+
+/** What a request to link by address is answered. */
+export const RELAY_ONLY =
+  "Environments link over the encrypted relay, not by address. Pair the two computers under Settings → Sharing & access → Devices, and they link by themselves.";
+
 /** Whether a peer holds a linked agent to its limits and keeps its work within its link. */
 const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
   peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
@@ -308,6 +330,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
+  const byAddress = yield* AddressLinks;
   const computers = yield* PairedComputers;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
@@ -390,7 +413,10 @@ const make = Effect.gen(function* () {
     urls: ReadonlyArray<string>,
     device: string | null,
   ) {
-    return [...urls.map(addressRoute), ...Option.toArray(yield* deviceRoute(device))];
+    return [
+      ...(byAddress ? urls.map(addressRoute) : []),
+      ...Option.toArray(yield* deviceRoute(device)),
+    ];
   });
 
   /** For discovery and sign-in, so with a limit over the relay. A link's own traffic has none. */
@@ -599,11 +625,16 @@ const make = Effect.gen(function* () {
             ),
           HttpClientError: (cause) =>
             Effect.fail(
-              new PeerLinkError({
-                reason: "unreachable",
-                message: `${route.name} stopped answering while linking.`,
-                ...(route.device === null ? { cause } : {}),
-              }),
+              cause.response?.status === 404
+                ? new PeerLinkError({
+                    reason: "incompatible",
+                    message: `${route.name} answered, but that Quotient version cannot be linked to. Update it there.`,
+                  })
+                : new PeerLinkError({
+                    reason: "unreachable",
+                    message: `${route.name} stopped answering while linking.`,
+                    ...(route.device === null ? { cause } : {}),
+                  }),
             ),
         }),
       ),
@@ -627,7 +658,7 @@ const make = Effect.gen(function* () {
   ) {
     const device = bound?.device_address ?? null;
     const candidates =
-      device !== null
+      device !== null || !byAddress
         ? []
         : bound !== undefined && urls.length === 0
           ? yield* decodeUrls(bound.urls_json).pipe(Effect.catch(failStorage))
@@ -685,8 +716,12 @@ const make = Effect.gen(function* () {
           ...(failures.length > 0
             ? failures.map((failure) => failure.message)
             : device !== null
-              ? ["the paired computer it is linked through is gone or does not let this one use it."]
-              : ["it has no address, and is not a paired computer that lets this one use it."]),
+              ? [
+                  "the paired computer it is linked through is gone or does not let this one use it.",
+                ]
+              : byAddress
+                ? ["it has no address, and is not a paired computer that lets this one use it."]
+                : ["it is not a paired computer that lets this one use it.", RELAY_ONLY]),
           ...(bound === undefined
             ? []
             : [`It is already linked. To link it another way, forget that link first.`]),
@@ -724,7 +759,7 @@ const make = Effect.gen(function* () {
     peer: ExecutionEnvironmentDescriptor,
     origins: ReadonlyArray<string>,
     input: Pick<PeerLinkCreateInput, "access" | "pairingCode">,
-    automatic?: { readonly pairedAt: number },
+    automatic?: Pick<AutomaticPeerLinkInput, "pairedAt" | "replaces">,
   ) {
     const self = yield* environment.getDescriptor;
     if (peer.environmentId === self.environmentId) {
@@ -771,7 +806,11 @@ const make = Effect.gen(function* () {
             );
             if (
               route.device !== null &&
-              Option.exists(previous, (row) => row.device_address !== route.device)
+              Option.exists(
+                previous,
+                (row) =>
+                  row.device_address !== route.device && row.secret_name !== automatic?.replaces,
+              )
             ) {
               return undefined;
             }
@@ -781,7 +820,10 @@ const make = Effect.gen(function* () {
                 WHERE environment_id = ${peer.environmentId}
               `;
             } else if (
-              Option.exists(previous, (row) => row.automatic === 0) ||
+              Option.exists(
+                previous,
+                (row) => row.automatic === 0 && row.secret_name !== automatic.replaces,
+              ) ||
               (yield* wasRemovedSince(peer.environmentId, automatic.pairedAt))
             ) {
               return undefined;
@@ -828,12 +870,20 @@ const make = Effect.gen(function* () {
     return linked;
   });
 
+  const listeners = new Set<() => void>();
+  const changedByUser = () => {
+    for (const listener of [...listeners]) listener();
+  };
+
   const linkWith = Effect.fn("PeerLinks.link")(function* (
     input: PeerLinkCreateInput,
     keepLinked: boolean,
   ) {
     if (disabled !== undefined) {
       return yield* new PeerLinkError({ reason: "disabled", message: disabled });
+    }
+    if (!byAddress && input.expectedEnvironmentId === undefined) {
+      return yield* new PeerLinkError({ reason: "incompatible", message: RELAY_ONLY });
     }
     const urls = [...(input.url === undefined ? [] : [input.url]), ...(input.alternateUrls ?? [])];
     // The user picked a machine: link through the addresses that answer as
@@ -877,9 +927,12 @@ const make = Effect.gen(function* () {
   });
 
   const link: PeerLinks["Service"]["link"] = (input) =>
-    linkWith(input, false).pipe(Effect.map((result) => result.link));
+    linkWith(input, false).pipe(
+      Effect.map((result) => result.link),
+      Effect.tap(() => Effect.sync(changedByUser)),
+    );
   const linkUnlessLinked: PeerLinks["Service"]["linkUnlessLinked"] = (input) =>
-    linkWith(input, true);
+    linkWith(input, true).pipe(Effect.tap(() => Effect.sync(changedByUser)));
 
   /** A peer's label follows its machine name, so the link takes the one its own address answers with. */
   const withLabel = (link: PeerLink, label: string) =>
@@ -1022,6 +1075,7 @@ const make = Effect.gen(function* () {
           }),
         )
         .pipe(Effect.catch(failStorage));
+      changedByUser();
       let endedThere = false;
       for (const row of deleted) endedThere = yield* endStored(row);
       return { removed: deleted.length > 0, endedThere };
@@ -1045,12 +1099,42 @@ const make = Effect.gen(function* () {
             deviceAddress: row.device_address,
             automatic: row.automatic === 1,
             expired: DateTime.isLessThanOrEqualTo(link.expiresAt, now),
+            linkId: row.secret_name,
           })),
         ),
       );
     }),
     removedSince: (environmentId, since) =>
       wasRemovedSince(environmentId, since).pipe(Effect.catch(failStorage)),
+    observe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    refused: Effect.fn("PeerLinks.automatic.refused")(function* (environmentId) {
+      const { httpClient: relayed, link, token, url } = yield* resolve(environmentId);
+      // `/mcp` checks the session before it reads what is asked, so this asks for nothing.
+      const { status } = yield* (relayed ?? peerHttpClient)
+        .execute(
+          HttpClientRequest.post(`${url}/mcp`).pipe(
+            HttpClientRequest.bearerToken(token),
+            HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
+            HttpClientRequest.setBody(HttpBody.jsonUnsafe({})),
+          ),
+        )
+        .pipe(
+          Effect.timeout(probeTimeout(url)),
+          Effect.scoped,
+          // Without the cause, which can hold the token.
+          Effect.mapError(
+            () =>
+              new PeerLinkError({
+                reason: "unreachable",
+                message: `${link.label} did not answer over its link.`,
+              }),
+          ),
+        );
+      return status === 401;
+    }),
     link: Effect.fn("PeerLinks.automatic.link")(function* (input) {
       if (disabled !== undefined) {
         return yield* new PeerLinkError({ reason: "disabled", message: disabled });

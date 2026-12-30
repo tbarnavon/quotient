@@ -6,10 +6,9 @@ import {
   type HandoffRequestItem,
   handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
-import {
-  linkRequestFailureMessage,
-  type LinkableMachine,
-} from "@t3tools/client-runtime/link-request";
+import { introduceOutcomeText } from "@t3tools/client-runtime/introduce";
+import { linkBatchFailureLabel, linkWithMintedCode } from "@t3tools/client-runtime/link-batch";
+import type { LinkableMachine } from "@t3tools/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -32,6 +31,7 @@ import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { SettingsSection } from "../settings/components/SettingsSection";
+import { useIntroduce } from "../../state/introduce";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
 import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useEnvironmentQuery } from "../../state/query";
@@ -91,6 +91,7 @@ function PendingHandoffRequest(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const { end, introduce } = useIntroduce();
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
@@ -160,24 +161,26 @@ function PendingHandoffRequest(props: {
   };
 
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
-  const linkTo = async (machine: LinkableMachine): Promise<unknown> => {
-    const [url, ...alternateUrls] = machine.urls;
-    if (url === undefined) return "interrupted";
-    const code = await mintPairingCodeOn(machine.environmentId, access);
-    if (Result.isFailure(code)) return code.failure;
-    const linked = await link({
-      environmentId: props.environmentId,
-      input: {
-        url,
-        ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
-        pairingCode: code.success,
-        access,
-        expectedEnvironmentId: machine.environmentId,
-        expectedLabel: machine.label,
+  const linkTo = async (machine: LinkableMachine): Promise<string | null> => {
+    const introduced = introduceOutcomeText(
+      await introduce([end(props.environmentId), end(machine.environmentId, machine.label)]),
+      m,
+    );
+    if (introduced !== null) return introduced;
+    // The two link each other on their own; this sets the level picked here.
+    const linked = await linkWithMintedCode({
+      machine,
+      access,
+      mint: mintPairingCodeOn,
+      link: async (input) => {
+        const result = await link({ environmentId: props.environmentId, input });
+        return result._tag === "Success"
+          ? Result.succeed(result.value)
+          : Result.fail(squashAtomCommandFailure(result));
       },
     });
-    if (linked._tag !== "Failure") return null;
-    return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
+    if (linked.kind !== "failed") return null;
+    return linked.detail ?? linkBatchFailureLabel(linked.failure, m);
   };
 
   /** Links to a machine this client is connected to, then moves the thread there. */
@@ -190,7 +193,7 @@ function PendingHandoffRequest(props: {
     inFlight.current = false;
     setBusy(null);
     if (failure !== null) {
-      if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, m));
+      setError(failure);
       return;
     }
     // Linking took a while; a message queued here meanwhile would be stranded by the move.
@@ -266,7 +269,7 @@ function PendingHandoffRequest(props: {
       {toLink !== undefined ? (
         <>
           <Text className="font-sans text-xs text-foreground-muted">
-            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`}
+            {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, over the encrypted relay. Choose what agents here may do there; agents there get Supervised access here.`}
           </Text>
           <SettingsSection title={gt`What agents here may do there`}>
             {/* A thread cannot be moved over a read-only link. */}

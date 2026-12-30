@@ -269,7 +269,7 @@ const serveBox = (
     );
     const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
       Layer.provideMerge(seedProjects(projects)),
-      Layer.provide(layerBoxPeerLinks),
+      Layer.provideMerge(layerBoxPeerLinks),
       Layer.provide(layerBoxEnv),
       Layer.provide(FetchHttpClient.layer),
     );

@@ -22,7 +22,7 @@ import { DeviceLinkHost, type DeviceLinkHostOptions } from "./host.ts";
 import { Link, type LinkTiming } from "@t3tools/shared/deviceLink/link";
 import { frame, FRAME } from "@t3tools/shared/deviceLink/streams";
 import { TestRelay } from "@t3tools/shared/testing/linkRelay";
-import { registerTunnelSocket, requestDevice } from "./tunnelSockets.ts";
+import { isTunnelPeer, registerTunnelSocket, requestDevice } from "./tunnelSockets.ts";
 
 const quick: Partial<LinkTiming> = {
   reconnectMin: 20,
@@ -733,13 +733,27 @@ describe("tunnel identity", () => {
     const socket = {
       localAddress: "127.0.0.1",
       localPort: 40001,
+      remoteAddress: "127.0.0.1",
+      remotePort: 3773,
       once: (_event: string, listener: () => void) => listeners.push(listener),
     };
     registerTunnelSocket(socket as unknown as NodeNet.Socket, "device-x");
-    const source = { socket: { remoteAddress: "::ffff:127.0.0.1", remotePort: 40001 } };
+    const caller = { remoteAddress: "::ffff:127.0.0.1", remotePort: 40001 };
+    const source = { socket: { ...caller, localAddress: "::ffff:127.0.0.1", localPort: 3773 } };
     expect(requestDevice(source)).toBe("device-x");
+    expect(isTunnelPeer(source.socket)).toBe(true);
+    // Another program may get the same port towards another address or port of this machine.
+    for (const other of [{ localAddress: "127.0.0.2" }, { localPort: 3774 }]) {
+      const socket = { ...source.socket, ...other };
+      expect(requestDevice({ socket })).toBeUndefined();
+      expect(isTunnelPeer(socket)).toBe(false);
+    }
+    // A closed socket does not know its own end: it names no device, and still counts as remote.
+    expect(requestDevice({ socket: caller })).toBeUndefined();
+    expect(isTunnelPeer(caller)).toBe(true);
     for (const listener of listeners) listener();
     expect(requestDevice(source)).toBeUndefined();
+    expect(isTunnelPeer(source.socket)).toBe(true);
   });
 
   it("a phone's link behaves as before: it dials anywhere and is never dialed", async () => {
@@ -890,6 +904,21 @@ describe("reaching the computers a computer is paired with", () => {
     expect(a.host.statusFor(ADMIN).devices).toHaveLength(1);
     await expect(a.host.openDevice(addressOfB, throughB)).rejects.toThrow(/through another/);
     await expect(a.host.resolveEndpoint(addressOfB, throughB)).rejects.toThrow(/through another/);
+    // It may introduce a third computer, which gets what the caller itself has and no more. That
+    // does not let the caller see or open it.
+    const c = await machine("Gamma", server.url);
+    const invitation = await c.host.createInvitation(() => undefined, SCOPES);
+    await until(() => server.holds(invitation.link));
+    const joined = await a.host.joinDevice(
+      formatDevicePairing({ link: invitation.link, token: "token-of-c" }),
+      true,
+      { sessionId: "through-b", scopes: ["orchestration:read", "access:admin"] },
+    );
+    expect(a.host.statusFor(throughB).devices).toEqual([]);
+    await expect(a.host.openDevice(joined.address, throughB)).rejects.toThrow(/through another/);
+    await until(() => c.host.status().devices[0]?.allowsThis === true);
+    await c.host.openDevice(c.host.status().devices[0]!.address, ADMIN);
+    expect(a.codes.at(-1)).toEqual(["orchestration:read"]);
     // B gave its own clients paths to A; none of them works from A's side of the tunnel.
     const toA = (await b.host.resolveEndpoint(addressOfA, ADMIN)).path;
     const toB = (await a.host.resolveEndpoint(addressOfB, ADMIN)).path;

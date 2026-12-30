@@ -232,26 +232,11 @@
   "9cc3c721b0c8d818": "Not known yet whether it is linked",
   "e4a5c813644623b8": "Already linked",
   "925784e5630d12ab": "This app is not connected to it",
-  "e4e3a0e32860a38a": "Your session there cannot create pairing codes",
-  "82410ee7e0b0a43f": "No address another machine can reach",
-  "16dce40186d05bc8": [["target"], " cannot link back: Linked environments is off there."],
-  "84ba1ade86e347d3": [["target"], " cannot link back: your session there cannot create links."],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " cannot link back: your session on ",
-    ["source"],
-    " cannot create pairing codes."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " cannot link back: this app has no address for ",
-    ["source"],
-    " it can reach."
-  ],
+  "7785550d20178fc5": "This app may not manage access there",
   "4cc505ac3795d0e4": "Unreachable",
-  "9734646e5b74dc5a": "Pairing code refused",
+  "edd24a162dc3524f": "The other computer refused the link",
   "b85b2b5b53c9a874": "Another environment answered",
-  "8e4409d2062d8f3d": "Could not get a pairing code there",
+  "5f51929641fc7269": "Could not get permission to link there",
   "123b603bb41f3798": "Could not link",
   "778771cda9fabf61": "a machine",
   "3286abe604774ebb": "Waiting for an answer in the original thread",
@@ -9786,10 +9771,10 @@
   "95aa1ee493ef0d9d": "Asking linked machines…",
   "3142a6397a47397d": "Choose a machine",
   "bd89fcb9c155edd4": [["machine"], " (not linked yet)"],
-  "abb2b1c0ab8a69cf": [
+  "32c8553eceed0f8d": [
     "This machine is not linked to ",
     ["machine"],
-    " yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there."
+    " yet. Moving the thread links them first, over the encrypted relay. Choose what agents here may do there; agents there get Supervised access here."
   ],
   "0f07629ec19e8b16": "No project is available on this machine.",
   "ecda9fcf706022e0": "Add project and move",
@@ -9838,36 +9823,58 @@
   "426f839dd0edd25a": "Review link…",
   "d6ea3e6e3cae3dbb": "Link a machine",
   "9244ee7f89e09a0a": ["Link ", ["targetName"]],
-  "36493e9b3a8ee7a1": "Agents here can then launch, message and wait on threads there. Revoke it in that machine's Sharing & access.",
-  "746aed20f0de2083": "Machine",
-  "c01870a0f6e931c1": "Access",
+  "70e3e0a4e4626563": "Agents here can then launch, message and wait on threads there, with the access you pick. Agents there get Supervised access here. The two connect over the encrypted relay.",
+  "460d498e7dfff3d8": "Pairing the two computers…",
+  "8e68ea1c07a4a49f": "Waiting for the link…",
+  "4557d8b17075552e": "Setting the access…",
   "d2a1bf41151c3ed6": "Paste the code",
   "39b198b273068df8": "Linking…",
+  "e024f441e5dd2fc0": "The other computer is offline",
+  "0191b5c1b5ce9c32": "Not allowed on the other computer",
+  "0a8437e2b7ffdadf": "Update the other computer first",
+  "a684be1326f71583": "Link removed. Link them again to restore it",
+  "15ece6383751aaaf": "Linked environments are turned off",
+  "75b4feefa7a9e2bd": "Could not link yet. Trying again",
+  "868035b9665da156": ["Could not check ", ["name"], ". Update Quotient there, then try again."],
+  "5723dfff886541a8": ["Pairing computers is turned off by policy on ", ["name"], "."],
+  "b5a905fe55341c97": ["Pairing computers needs sign-in, which is turned off on ", ["name"], "."],
+  "9eb20f6355e16414": [
+    "Set a relay address first: on ",
+    ["first"],
+    " or ",
+    ["second"],
+    ", open Settings → Sharing & access → Devices."
+  ],
+  "99f5ed0f59aa753c": [
+    "Could not link ",
+    ["first"],
+    " and ",
+    ["second"],
+    ". Check that both are online, then try again."
+  ],
+  "63e12abb51dce06f": "The link has not appeared yet. It is still being set up.",
+  "720570ea97b9beeb": [
+    "Paired, but ",
+    ["from"],
+    " is not linked to ",
+    ["to"],
+    " yet. ",
+    ["reason"]
+  ],
   "27c5912abdd81aef": "Use this link",
   "2e0d5a4cbdfc4afd": "Link",
   "a752a4c8a0a665c4": "Machine",
   "a5d211c810f56b07": "Decline",
   "481373fbd4042755": "Only a session that manages access here can answer this.",
-  "474774458cbb272c": "Address",
-  "89a68ae66d9266dc": "This app has no address for a machine that another machine can reach. Enter its https or Tailscale address.",
-  "890d9af4a3637219": [
-    "This app has no address for ",
+  "286b40d44e8d55b1": [
+    "This app is not connected to a machine at ",
     {
       "i": 1,
       "v": "v"
     },
-    " that another machine can reach. Enter its https or Tailscale address."
+    ". Add it under Settings → Environments, then ask again."
   ],
   "7ebb23e6bf9b19e8": "Pairing code",
-  "e8235ebb43ad7228": "Create a link on a machine: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
-  "328711cef53afae8": [
-    "Create a link on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ": Settings → Sharing & access → Authorized clients → Create link, then paste its code here."
-  ],
   "b45e9badadee2740": [
     "This environment is already linked to ",
     {
@@ -9876,7 +9883,6 @@
     },
     ". The agent can use that link as it is; change its access in Settings → Environments."
   ],
-  "000b0df227182d39": "Another address…",
   "02a9a9ff42e37247": "a linked environment",
   "4004d4b5a854dac4": ["On ", ["label"], " via ", ["via"], " · Working"],
   "bff148052d4f9ff3": ["On ", ["label"], " via ", ["via"]],
@@ -15652,8 +15658,6 @@
     ", in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here."
   ],
   "8d25830661d9f6c5": "Add another computer so you can use it from here.",
-  "e1cdc6dc6cf969d1": "Paste link",
-  "47eed36b190f1451": "Paste the link another computer shows. Works on any network.",
   "516af95b9d8c63b1": "Address and code",
   "6376c778fad07067": "Enter a backend host and pairing code.",
   "b9ef8b708adba03c": "Use local SSH config, agent, and tunnels for the backend.",
@@ -15661,7 +15665,7 @@
   "5e11277c0af743da": "Paste a full pairing URL here to fill both fields automatically.",
   "4573320c3e8ab4b7": "This machine is on your T3 Connect account. Use it as a fallback route.",
   "7a790e431eace2aa": "Add T3 Connect",
-  "63e5c8edbc60b9fc": "Pasting a link works in the Quotient desktop app, or in Quotient opened from a computer of your own. Here, use an address and code instead.",
+  "63abb23988cf26bc": "Pasting a link works in the Quotient desktop app, or in Quotient opened from a computer of your own. Here, use another way instead.",
   "c0086a06ccc75a3a": "Link from the other computer",
   "65d75f5d762d3b46": "On the other computer, open Settings → Sharing & access → Devices, choose Add a device, and copy the link.",
   "45b20299d222b793": "Let that computer use this one too",
@@ -15679,6 +15683,7 @@
   "6498bf7f6fb1554a": "Username",
   "f625bc5e4ff61842": "Port",
   "c062521c475d6cf9": "Add environment",
+  "22b785396511539f": "Other ways",
   "1b623443ebf74d30": "Provider",
   "f52bb55b43d2db0c": "Identity",
   "13b83d289879b6f2": "Config",
@@ -16948,7 +16953,6 @@
   "62b4e3182bebeb65": "How to read the lines",
   "c64204c20545e11c": "Link",
   "4d23b5f990f701dd": "Two-way",
-  "5cbab5f9826a2a0b": "Link one with a code…",
   "8b13cec7d974839e": [["label"], ", selected"],
   "19dc308cff111a9d": "Map of your machines",
   "eecfcadd76f5b188": "Arrow keys move between machines. Enter opens a machine's details, with its routes and links. Space selects a machine for linking several at once. Tab from an environment reaches its link button. Plus and minus zoom, zero fits the map.",
@@ -17019,16 +17023,6 @@
   "34592a8c83a457e2": "Standby",
   "ac1779e153e2402e": "Not in use",
   "40f2237f3d34185f": "Sign-in refused",
-  "6cf4ef73b9286a55": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " machine needs a pairing code"],
-        "other": [0, " machines each need a pairing code"]
-      }
-    ]
-  ],
   "d7e8ecca12b8195f": "Linked machines",
   "211599bb644d7351": ["Link from ", ["source"], " to ", ["target"], ": ", ["summary"]],
   "69e9a5dbd807cdd4": [
@@ -17097,8 +17091,6 @@
   ],
   "af795bee65c3f591": ["Renew link to ", ["target"]],
   "d4ed9b258c52c74c": ["Link to ", ["target"]],
-  "85d84266c832b8af": ["Renew link to ", ["target"], " with a pairing code"],
-  "4200d7a1377a9ab0": ["Link to ", ["target"], " with a pairing code"],
   "c50d044a5c197a2c": "Two links, one each way.",
   "7faa182e9651f8ac": [
     [
@@ -17203,7 +17195,7 @@
   "c1bca9ffd214ed5b": ["This app may not read the links ", ["label"], " holds."],
   "33eebd6e0005965c": ["Could not load the links ", ["label"], " holds: ", ["error"]],
   "e0817800dcff657b": "Loading linked environments…",
-  "795a90347cecb382": "Expired. Link it again with a new pairing code.",
+  "3b8d27590500be3e": "Expired. Link it again to renew.",
   "5b60debdda719afc": "Not answering right now.",
   "8814083b2c0276ea": [
     [
@@ -17558,9 +17550,6 @@
   ],
   "3836976622328d61": "What agents here may do there",
   "b20c269e7ad96f42": "An agent never gets more access there than its own mode here. Below full access, it can change only threads this link started, not that machine's own threads, projects or settings.",
-  "3aea27773d2ebc38": "Another address…",
-  "9cab5bd6475291cf": "Check this address",
-  "03ce9bea5f88ddbd": "This app cannot confirm it is one of your machines. The pairing code you paste is sent there.",
   "30b696434167411f": "Linked",
   "80bbda74ee500b82": "Machine",
   "613383a88d730855": "Link several environments",
@@ -17571,20 +17560,7 @@
     "Could not check which machines are already linked, so none can be picked: ",
     ["error"]
   ],
-  "d62626684b0158f0": "Linked both ways",
-  "bb486e5e3f188b25": "Linked one way",
   "84612fadbee54841": "Linked",
-  "aa7197da5137502b": ["Could not link back: ", ["reason"]],
-  "a9787085b681a2a1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " machine needs a pairing code, so it is not listed."],
-        "other": [0, " machines need a pairing code, so they are not listed."]
-      }
-    ]
-  ],
   "dbc792cc6573e39b": [
     [
       "linked",
@@ -17602,28 +17578,6 @@
     ["total"],
     ". The ones that failed stay selected, so you can try them again."
   ],
-  "a2d96a546ef79c08": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " machine could not link back."],
-        "other": [0, " machines could not link back."]
-      }
-    ]
-  ],
-  "c604e6989b8bf55c": ["Also link each machine back to ", ["source"]],
-  "5a8ca4ebed2d794c": ["Agents there can then work on ", ["source"], " too."],
-  "54aec45464f14415": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " machine stays one-way."],
-        "other": [0, " machines stay one-way."]
-      }
-    ]
-  ],
   "d0b7b6ce548dcd16": [
     [
       "count",
@@ -17635,8 +17589,7 @@
     ]
   ],
   "8e3378b526d615f4": "Link several…",
-  "b550d04490078bda": "Agents here can then launch, message and wait on threads on each machine you pick. Each appears under Authorized clients in that machine's Sharing & access, where it can be revoked.",
-  "e1c2c3bd84d7bcd7": "This app is not connected to any of the machines you picked.",
+  "7f5540cc6dc245a5": "Agents here and on each computer you pick can then work on each other with Supervised access, over the encrypted relay. You can forget a link later in Linked environments.",
   "c2553b323479499a": "This app knows no other machines. Add them under Environments first.",
   "18b1d4d42b945b34": "Machines",
   "03860d65c4052ab5": "Checking which machines are already linked…",
@@ -17644,22 +17597,8 @@
   "ee96ebebcfd13a80": "Loading server links…",
   "941ec7a3ed067517": "No server links",
   "ad1d7607d0036d60": "Link another machine running Quotient, such as a VPS, so agents here can launch and drive threads there.",
-  "193ef0f7d070bed2": [["via"], " could not get a pairing code from ", ["target"]],
-  "bd3cdefd7c725f7f": "Enter its address and a pairing code from it instead.",
-  "0e731b3862330fb5": "Could not link the environment",
-  "97f7b4eb0cb13847": ["Linked ", ["source"], " and ", ["target"], " both ways"],
-  "eb9b861bbe2728a8": ["Linked ", ["label"]],
-  "f9d267be945341da": ["Could not link ", ["target"], " back to ", ["source"]],
-  "e01e1cfb9b6fd380": ["Link ", ["source"], " to ", ["target"]],
-  "bda91b2c8428f104": [
-    ["via"],
-    " links to ",
-    ["target"],
-    " at full access, so it gets the pairing code. No code to paste."
-  ],
-  "d7417ba9f3a49bf5": "From Sharing & access there, or t3 pair",
-  "6cb06b0b48367329": ["Also link ", ["target"], " back to ", ["source"]],
-  "0af6c0790a164197": ["Agents on ", ["target"], " can then work on ", ["source"], " too."],
+  "8ee06ea9f9839b59": ["Linked ", ["source"], " and ", ["target"]],
+  "a6201c1cd80f414d": ["Link ", ["source"], " and ", ["target"]],
   "390b19792f7b1601": [
     "Forget ",
     ["label"],
@@ -17675,8 +17614,11 @@
   ],
   "135dc50eb50cd920": "Could not forget the link",
   "130e51beb6cf5aad": "Link an environment",
-  "122c3e355699e69d": "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that environment's Sharing & access, where it can be revoked.",
-  "dc9a0b68d101e904": "Already linked. Linking again renews it with the access you pick.",
+  "1b4424b2e9ef07d9": "Agents on each computer can then work on the other with Supervised access, over the encrypted relay. You can forget a link later in Linked environments.",
+  "1351e386eefacf0b": "Already linked. You can change what agents here may do there.",
+  "36defbfede48be1a": "Pairing the two computers…",
+  "da9f5b0c47be8762": "Waiting for the link…",
+  "5aa6807f761971e2": "Setting the access…",
   "9920fdb274a59504": "Prefer",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Less often",
@@ -21359,6 +21301,24 @@
     ["usage"],
     ". macOS can include this in Quotient’s memory total."
   ],
+  "904d32934c0589be": [
+    "This app is not connected to ",
+    ["name"],
+    ". Add or reconnect it here, then link them."
+  ],
+  "bc5068181a3bfc84": [
+    "This app may not manage access on ",
+    ["name"],
+    ". Connect to ",
+    ["name"],
+    " again with a link that allows it, then link them."
+  ],
+  "7e7d43eb3194b0b7": [
+    "Linked environments are turned off on ",
+    ["name"],
+    ". Turn them on there, or ask whoever manages it."
+  ],
+  "f5416717675d12c3": "Linked",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23301,23 +23261,6 @@
   "db00c929f2ff47c0": "Steer or start",
   "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
   "7434809c62781474": "Queued",
-  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
-  "375a5129f8602c27": [["target"], " is turned off in this app."],
-  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
-  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
-  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
-  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
-  "20c5acaff240dcfb": [["target"], " is not online in Quotient."],
-  "22c1a412c9f422d0": "Start Quotient there, then reconnect to link without a pairing code.",
-  "fa895ba7c209a3e5": [
-    "Your session on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " cannot create pairing codes."
-  ],
-  "906ff163a619191c": "Use a pairing code instead",
   "f80e32a081fb3147": "Un-settle",
   "afa99739f00a3690": "Share with guest…",
   "7e902de2e09b5afc": "Wake",

@@ -129,6 +129,8 @@
   "54dc64ded641cab5": "Verwende kompatible Versionen von App und Server, um dich zu verbinden.",
   "1ae1c265cf9f96a7": "Trace-ID:",
   "231ebd12f91c2ba1": "Jetzt erneut versuchen",
+  "b5c55cf29169e463": ["Rechner mit ", ["environment"], " verknüpfen…"],
+  "2f54bc605c17e367": "Umgebungen verknüpfen",
   "10da7d087cc8511f": "Schließen",
   "222febaf80bd2401": "Veraltet",
   "8f29268b15b0a3c9": "Fehlgeschlagen",
@@ -636,7 +638,7 @@
   "e1cdc6dc6cf969d1": "Link einfügen",
   "cdd3d1b6fddbc2aa": "Verbindet sich mit einem auf dem Computer kopierten Kopplungslink",
   "491e9ed5347b5df3": "Verbindung zum Computer über das verschlüsselte Relay wird hergestellt…",
-  "c95a35c71786f521": "Mit einer Adresse verbinden",
+  "9e34245727330291": "Andere Wege",
   "6709f3d2bb833134": "Verbindung wird wiederhergestellt",
   "fa6b43208084ed2f": "Diese App-Version kann nicht über das Relay koppeln. Aktualisiere die App oder verbinde dich mit einer Adresse.",
   "478e63b9e9bea62f": "Dieser QR-Code ist beschädigt oder nicht für diese App bestimmt. Zeige auf dem Computer einen neuen an und scanne ihn erneut.",
@@ -3224,10 +3226,10 @@
     ["machine"],
     " keine Verknüpfung erstellen. Verknüpfe den Rechner in den Einstellungen auf einem Gerät, das das darf."
   ],
-  "abb2b1c0ab8a69cf": [
+  "32c8553eceed0f8d": [
     "Dieser Rechner ist noch nicht mit ",
     ["machine"],
-    " verknüpft. Beim Verschieben werden beide zuerst verknüpft, mit einem Code, den dieses Gerät dort erstellt. Wähle, was Agenten von hier dort tun dürfen."
+    " verknüpft. Beim Verschieben des Threads werden beide zuerst über das verschlüsselte Relay verknüpft. Wähle, was Agenten von hier dort tun dürfen; Agenten von dort erhalten hier beaufsichtigten Zugriff."
   ],
   "522b0a03d2b2eae6": "Was Agenten von hier dort tun dürfen",
   "0f07629ec19e8b16": "Auf diesem Rechner ist kein Projekt verfügbar.",
@@ -3260,10 +3262,53 @@
   "5dd5998c57655c2e": "Ablehnen",
   "d6ea3e6e3cae3dbb": "Rechner verknüpfen",
   "9244ee7f89e09a0a": [["targetName"], " verknüpfen"],
-  "3aea27773d2ebc38": "Andere Adresse…",
-  "299defa04a3b0fa0": "Verknüpfe einen Rechner, den diese App nicht kennt, über seine https- oder Tailscale-Adresse.",
+  "460d498e7dfff3d8": "Die beiden Computer werden gekoppelt…",
+  "8e68ea1c07a4a49f": "Warte auf die Verknüpfung…",
+  "4557d8b17075552e": "Zugriff wird festgelegt…",
   "d2a1bf41151c3ed6": "Code einfügen",
   "39b198b273068df8": "Wird verknüpft…",
+  "e024f441e5dd2fc0": "Der andere Computer ist offline",
+  "0191b5c1b5ce9c32": "Auf dem anderen Computer nicht erlaubt",
+  "0a8437e2b7ffdadf": "Aktualisiere zuerst den anderen Computer",
+  "a684be1326f71583": "Verknüpfung entfernt. Verknüpfe beide erneut, um sie wiederherzustellen",
+  "15ece6383751aaaf": "Verknüpfte Umgebungen sind ausgeschaltet",
+  "75b4feefa7a9e2bd": "Noch nicht verknüpft. Neuer Versuch läuft",
+  "868035b9665da156": [
+    ["name"],
+    " konnte nicht geprüft werden. Aktualisiere Quotient dort und versuche es erneut."
+  ],
+  "5723dfff886541a8": [
+    "Das Koppeln von Computern ist auf ",
+    ["name"],
+    " per Richtlinie deaktiviert."
+  ],
+  "b5a905fe55341c97": [
+    "Das Koppeln von Computern erfordert eine Anmeldung, die auf ",
+    ["name"],
+    " deaktiviert ist."
+  ],
+  "9eb20f6355e16414": [
+    "Lege zuerst eine Relay-Adresse fest: Öffne auf ",
+    ["first"],
+    " oder ",
+    ["second"],
+    " Einstellungen → Freigabe & Zugriff → Geräte."
+  ],
+  "99f5ed0f59aa753c": [
+    ["first"],
+    " und ",
+    ["second"],
+    " konnten nicht verknüpft werden. Prüfe, ob beide online sind, und versuche es erneut."
+  ],
+  "63e12abb51dce06f": "Die Verknüpfung ist noch nicht da. Sie wird noch eingerichtet.",
+  "720570ea97b9beeb": [
+    "Gekoppelt, aber ",
+    ["from"],
+    " ist noch nicht mit ",
+    ["to"],
+    " verknüpft. ",
+    ["reason"]
+  ],
   "27c5912abdd81aef": "Diesen Link verwenden",
   "b99a1372e730f8ce": "Verknüpfen",
   "f5416717675d12c3": "Verknüpft",
@@ -4316,32 +4361,11 @@
   "9cc3c721b0c8d818": "Noch nicht bekannt, ob er verknüpft ist",
   "e4a5c813644623b8": "Bereits verknüpft",
   "925784e5630d12ab": "Diese App ist nicht damit verbunden",
-  "e4e3a0e32860a38a": "Deine Sitzung dort kann keine Kopplungscodes erstellen",
-  "82410ee7e0b0a43f": "Keine Adresse, die ein anderer Rechner erreichen kann",
-  "16dce40186d05bc8": [
-    ["target"],
-    " kann nicht zurückverknüpfen: Verknüpfte Umgebungen sind dort aus."
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " kann nicht zurückverknüpfen: Deine Sitzung dort kann keine Verknüpfungen erstellen."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " kann nicht zurückverknüpfen: Deine Sitzung auf ",
-    ["source"],
-    " kann keine Kopplungscodes erstellen."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " kann nicht zurückverknüpfen: Diese App kennt keine Adresse, unter der ",
-    ["source"],
-    " erreichbar ist."
-  ],
+  "7785550d20178fc5": "Diese App darf dort den Zugriff nicht verwalten",
   "4cc505ac3795d0e4": "Nicht erreichbar",
-  "9734646e5b74dc5a": "Kopplungscode abgelehnt",
+  "edd24a162dc3524f": "Der andere Computer hat die Verknüpfung abgelehnt",
   "b85b2b5b53c9a874": "Eine andere Umgebung hat geantwortet",
-  "8e4409d2062d8f3d": "Dort konnte kein Kopplungscode erstellt werden",
+  "5f51929641fc7269": "Die Berechtigung zum Verknüpfen dort konnte nicht eingeholt werden",
   "123b603bb41f3798": "Verknüpfen fehlgeschlagen",
   "778771cda9fabf61": "einen Rechner",
   "3286abe604774ebb": "Wartet auf eine Antwort im ursprünglichen Thread",
@@ -10828,8 +10852,6 @@
   "5aecefdf7630f733": "Zum Scannen tippen",
   "230a7de3117292db": "Oder das verwaltete Relay verwenden",
   "5883004554464d02": "Umgebungen schließen",
-  "83a931e05f64c696": ["Mehrere Rechner mit ", ["environment"], " verknüpfen…"],
-  "613383a88d730855": "Mehrere Umgebungen verknüpfen",
   "9a39c49efb0558f8": [
     "Es konnte nicht geprüft werden, welche Rechner bereits verknüpft sind, daher kann keiner ausgewählt werden: ",
     ["error"]
@@ -10862,11 +10884,11 @@
       }
     ]
   ],
-  "b550d04490078bda": "Agenten hier können dann auf jedem ausgewählten Rechner Threads starten, ihnen Nachrichten senden und auf sie warten. Jede Verknüpfung erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ des jeweiligen Rechners und kann dort widerrufen werden.",
+  "6f0b816fc982a067": "Agenten hier und auf jedem ausgewählten Computer können dann mit beaufsichtigtem Zugriff über das verschlüsselte Relay miteinander arbeiten. Du kannst eine Verknüpfung später in der Web- oder Desktop-App entfernen.",
   "c2553b323479499a": "Diese App kennt keine anderen Rechner. Füge sie zuerst unter „Umgebungen“ hinzu.",
   "03860d65c4052ab5": "Es wird geprüft, welche Rechner bereits verknüpft sind…",
   "78258a630e2c20fe": ["Verknüpft von ", ["environment"]],
-  "795a90347cecb382": "Abgelaufen. Verknüpfe es erneut mit einem neuen Kopplungscode.",
+  "3b8d27590500be3e": "Abgelaufen. Verknüpfe erneut, um zu verlängern.",
   "5b60debdda719afc": "Antwortet gerade nicht.",
   "03620c7b7897054d": [
     [
@@ -12076,16 +12098,14 @@
   "d9209e3f3cade31a": [["title"], " neu laden"],
   "12f0890f800baa7a": "Seite nicht verfügbar",
   "481373fbd4042755": "Nur eine Sitzung, die hier den Zugriff verwaltet, kann darauf antworten.",
-  "a5df4321e1820773": "Agenten hier können dort dann Threads starten, ihnen Nachrichten senden und auf sie warten. Sie erscheint unter „Autorisierte Clients“ in „Freigabe & Zugriff“ dieses Rechners und kann dort widerrufen werden.",
-  "9cab5bd6475291cf": "Diese Adresse prüfen",
-  "03ce9bea5f88ddbd": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
-  "890d9af4a3637219": [
-    "Diese App hat keine Adresse für ",
+  "319cb05fff25bb44": "Agenten hier können dann dort mit dem gewählten Zugriff Threads starten, ihnen schreiben und auf sie warten. Agenten von dort erhalten hier beaufsichtigten Zugriff. Beide verbinden sich über das verschlüsselte Relay.",
+  "286b40d44e8d55b1": [
+    "Diese App ist mit keinem Rechner unter ",
     {
       "i": 1,
       "v": "v"
     },
-    ", die ein anderer Rechner erreichen kann. Gib die https- oder Tailscale-Adresse ein."
+    " verbunden. Füge ihn unter Einstellungen → Umgebungen hinzu und frage erneut."
   ],
   "b45e9badadee2740": [
     "Diese Umgebung ist bereits mit ",
@@ -12094,15 +12114,6 @@
       "v": "v"
     },
     " verknüpft. Der Agent kann diese Verknüpfung so verwenden; ändere den Zugriff unter Einstellungen → Umgebungen."
-  ],
-  "e8235ebb43ad7228": "Erstelle auf einem Rechner einen Link: Einstellungen → Freigabe & Zugriff → Autorisierte Clients → Link erstellen, und füge dann seinen Code hier ein.",
-  "328711cef53afae8": [
-    "Erstelle einen Link auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ": Einstellungen → Freigabe & Zugriff → Autorisierte Clients → Link erstellen, und füge den Code dann hier ein."
   ],
   "f4df93b2da86737f": "Ein Agent von hier bekommt dort ebenfalls nie mehr als seinen eigenen Modus hier. Threads, die er dort startet, können die eigenen Threads, Projekte oder Einstellungen dieser Umgebung nicht ändern.",
   "b82fac2740308147": [
@@ -13862,18 +13873,6 @@
   "a49146194dd37d55": "Wartet, bis die aktuelle Runde endet, und startet dann eine neue Runde.",
   "db00c929f2ff47c0": "Umlenken oder starten",
   "8f978068b714399f": "Lenkt die aktuelle Runde um, wenn sie neue Eingaben annehmen kann. Andernfalls verhält es sich wie „Einreihen“, das eine neue Runde startet, wenn der Thread inaktiv ist.",
-  "ed38905fcb789a13": [
-    "Deine Sitzung auf ",
-    ["targetName"],
-    " kann keine Kopplungscodes erstellen."
-  ],
-  "1ea17acfdb86b419": "Stattdessen einen Kopplungscode verwenden",
-  "0f383e3376d7de0b": ["Zugriff auf ", ["target"], " wird geprüft…"],
-  "375a5129f8602c27": [["target"], " ist in dieser App ausgeschaltet."],
-  "99cddd640ca89e9f": "Einschalten, um ohne Kopplungscode zu verknüpfen.",
-  "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
-  "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
-  "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "652e3e4292197762": "Nur wenn ein Thread dich braucht",
   "c484a6192b725afd": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
   "733b1f24386eec96": "Benachrichtigungen konnten nicht aktualisiert werden",
@@ -14244,6 +14243,23 @@
     ["usage"],
     ". macOS kann diesen Speicher zu Quotient zählen."
   ],
+  "904d32934c0589be": [
+    "Diese App ist nicht mit ",
+    ["name"],
+    " verbunden. Füge es hier hinzu oder verbinde es neu und verknüpfe dann beide."
+  ],
+  "bc5068181a3bfc84": [
+    "Diese App darf den Zugriff auf ",
+    ["name"],
+    " nicht verwalten. Verbinde dich erneut mit ",
+    ["name"],
+    " über einen Link, der das erlaubt, und verknüpfe dann beide."
+  ],
+  "7e7d43eb3194b0b7": [
+    "Verknüpfte Umgebungen sind auf ",
+    ["name"],
+    " ausgeschaltet. Schalte sie dort ein oder frage die Person, die das System verwaltet."
+  ],
   "6b1e1ad82f6b5ddc": "Aktualisiere den T3-Code-Server der Umgebung, um Issues zu durchsuchen.",
   "9af41779502534ed": "Text",
   "bb628d54f9b0aafd": [
@@ -14410,8 +14426,6 @@
   "d53cb947184502ef": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende Quotient und öffne es erneut.",
   "95ae3d7e2c28b6b2": "Das ist Quotient. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
   "caca7271c6a2b0ca": "Aktualisiere Quotient in dieser Umgebung, um direkt zu koppeln.",
-  "20c5acaff240dcfb": [["target"], " ist in Quotient nicht online."],
-  "22c1a412c9f422d0": "Starte Quotient dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "ae40da21fb443d95": "Git-Verlauf angesehen",
   "2a77b7bf0132af2c": "Git-Verlauf ansehen",
   "4acd38d1a495e265": "Änderungen angesehen",

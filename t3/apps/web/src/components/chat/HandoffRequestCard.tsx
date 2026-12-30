@@ -6,7 +6,8 @@ import {
   type HandoffRequestItem,
   handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
-import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
+import { introduceOutcomeText } from "@t3tools/client-runtime/introduce";
+import { linkBatchFailureLabel, linkWithMintedCode } from "@t3tools/client-runtime/link-batch";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -23,6 +24,7 @@ import { T, msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, LockIcon, MinusIcon, MonitorUpIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { useIntroduce } from "~/state/introduce";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
@@ -84,6 +86,7 @@ function PendingHandoffRequest(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const { end, introduce } = useIntroduce();
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [submitting, setSubmitting] = useState(false);
@@ -147,23 +150,26 @@ function PendingHandoffRequest(props: {
     });
 
   /** Links the thread's environment to `machine`; resolves to what went wrong, or null. */
-  const linkTo = async (machine: (typeof linkable)[number]): Promise<unknown> => {
-    const [url, ...alternateUrls] = machine.urls;
-    const code = await mintPairingCodeOn(machine.environmentId, access);
-    if (Result.isFailure(code)) return code.failure;
-    const linked = await link({
-      environmentId: props.environmentId,
-      input: {
-        ...(url === undefined ? {} : { url }),
-        ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
-        pairingCode: code.success,
-        access,
-        expectedEnvironmentId: machine.environmentId,
-        expectedLabel: machine.label,
+  const linkTo = async (machine: (typeof linkable)[number]): Promise<string | null> => {
+    const introduced = introduceOutcomeText(
+      await introduce([end(props.environmentId), end(machine.environmentId, machine.label)]),
+      m,
+    );
+    if (introduced !== null) return introduced;
+    // The two link each other on their own; this sets the level picked here.
+    const linked = await linkWithMintedCode({
+      machine,
+      access,
+      mint: mintPairingCodeOn,
+      link: async (input) => {
+        const result = await link({ environmentId: props.environmentId, input });
+        return result._tag === "Success"
+          ? Result.succeed(result.value)
+          : Result.fail(squashAtomCommandFailure(result));
       },
     });
-    if (linked._tag !== "Failure") return null;
-    return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
+    if (linked.kind !== "failed") return null;
+    return linked.detail ?? linkBatchFailureLabel(linked.failure, m);
   };
 
   /** Links to a machine this client is connected to, then moves the thread there. */
@@ -176,7 +182,7 @@ function PendingHandoffRequest(props: {
     inFlight.current = false;
     setSubmitting(false);
     if (failure !== null) {
-      if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, m));
+      setError(failure);
       return;
     }
     targets.refresh();
@@ -244,7 +250,7 @@ function PendingHandoffRequest(props: {
         {toLink !== undefined ? (
           <div className="flex min-w-0 flex-col gap-2">
             <p className="px-1 text-xs text-muted-foreground">
-              {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`}
+              {gt`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, over the encrypted relay. Choose what agents here may do there; agents there get Supervised access here.`}
             </p>
             <LinkAccessPicker value={access} onChange={setAccess} disabled={disabled} forWriting />
           </div>

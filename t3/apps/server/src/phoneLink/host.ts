@@ -18,6 +18,7 @@ import {
   type DeviceAccess,
   type DeviceLinkStatus,
   type DeviceLinkUnavailable,
+  type DeviceEnvironmentLinkState,
   EnvironmentId,
   type LinkedDevice,
   mcpClientScopes,
@@ -31,6 +32,7 @@ import {
   DEVICE_API_PREFIX,
   encodeHello,
   type Hello,
+  LINKS_DISABLED,
   parseCode,
   parseScopes,
   parseCorePairing,
@@ -47,6 +49,7 @@ import {
   type PairedComputersShape,
   type PairedLinkAccess,
   type PairedLinkAnswer,
+  type ReportedLinkState,
 } from "./pairedComputers.ts";
 import {
   forgetStoredEnvironment,
@@ -56,8 +59,9 @@ import {
   relayUrl,
   storedEnvironments,
 } from "@t3tools/shared/deviceLink/link";
-import { proxyRequest, proxyUpgrade } from "@t3tools/shared/deviceLink/proxy";
+import { proxyRequest, proxyUpgrade, splitDevicePath } from "@t3tools/shared/deviceLink/proxy";
 import { PeerStreams } from "@t3tools/shared/deviceLink/streams";
+import { isLinkRoutePath } from "../peer/linkRoutePaths.ts";
 import type { PairingDevice } from "../persistence/AuthPairingLinks.ts";
 import {
   isTunnelPeer,
@@ -171,6 +175,15 @@ function invitationAddress(text: string): string | undefined {
   }
 }
 
+/**
+ * Whether a client's path to a paired computer leads to what that computer keeps for this server
+ * itself: over the tunnel it could not tell the client from this server.
+ */
+function isBetweenServers(url: string): boolean {
+  const path = splitDevicePath(url)?.path ?? "/";
+  return path.startsWith(DEVICE_API_PREFIX) || isLinkRoutePath(path);
+}
+
 const standardScopes = (scopes: ReadonlyArray<string>) =>
   AuthStandardClientScopes.filter((scope) => scopes.includes(scope));
 
@@ -197,6 +210,12 @@ export class DeviceLinkHost implements TunnelHolder {
   /** Per client session with a path, the cancel of its watch. */
   private readonly watches = new Map<string, () => void>();
   private readonly open = new Set<string>();
+  /** Per computer, how often it came back since this server started. */
+  private readonly connections = new Map<string, number>();
+  /** Computers that came back and have not said hello since. */
+  private readonly returned = new Set<string>();
+  /** How the environment links to the paired computers stand, as `PeerAutoLinks` found them. */
+  private readonly linkStates = new Map<string, ReportedLinkState>();
   private readonly announcing = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
   /** Devices whose oldest sessions are being signed out. */
@@ -326,6 +345,7 @@ export class DeviceLinkHost implements TunnelHolder {
                     allowsThis: record.removedByPeer ? false : record.allowsThis,
                     connected: peer.open,
                     pairedAt: record.pairedAt,
+                    connection: this.connections.get(peer.address) ?? 0,
                   },
                 ];
           }),
@@ -341,6 +361,12 @@ export class DeviceLinkHost implements TunnelHolder {
       );
       if (answered === null) throw new Error("The other computer sent a malformed answer.");
       return answered;
+    },
+    report: (address, state) => {
+      if (this.linkStates.get(address) === state || !this.isPaired(address)) return;
+      this.linkStates.set(address, state);
+      // Not the observers: they are what reports it.
+      for (const listener of [...this.listeners]) listener();
     },
     observe: (listener) => this.observe(listener),
   };
@@ -425,7 +451,9 @@ export class DeviceLinkHost implements TunnelHolder {
 
   /**
    * Pairs with the computer that made a pairing text. `allow` lets it use this one, with at most
-   * `scopes`. The text's own code is handed back, to open that computer through this server.
+   * the caller's scopes. The text's own code is handed back, to open that computer through this
+   * server. A caller that came through another computer may do this too, as it may invite one: it
+   * introduces two computers it can use, and still reaches nothing further through this one.
    */
   async joinDevice(
     text: string,
@@ -433,7 +461,6 @@ export class DeviceLinkHost implements TunnelHolder {
     caller: DeviceCaller,
   ): Promise<DeviceAccess> {
     const scopes = caller.scopes;
-    this.requireDirect(caller);
     const pairing = parseDevicePairing(text);
     if (pairing === null) throw new Error("This is not a pairing code from Quotient.");
     if (this.options.unavailable !== null || this.closed) {
@@ -458,6 +485,8 @@ export class DeviceLinkHost implements TunnelHolder {
     }
     this.store.set(address, {
       kind: "computer",
+      // Known before, it still has to say so again: until then it does not know this one either.
+      environmentId: null,
       allowed: allow,
       allowsThis: true,
       scopes: granted,
@@ -466,6 +495,7 @@ export class DeviceLinkHost implements TunnelHolder {
       removedByPeer: false,
       pairedAt: Date.now(),
     });
+    this.linkStates.delete(address);
     this.changed();
     await this.waitOpen(address);
     await this.announce(address);
@@ -574,6 +604,9 @@ export class DeviceLinkHost implements TunnelHolder {
     this.dropPaths((entry) => entry.address === address);
     this.limit.forget(address);
     this.open.delete(address);
+    this.connections.delete(address);
+    this.returned.delete(address);
+    this.linkStates.delete(address);
     if (this.paired?.address === address) this.paired = null;
     this.release();
     this.changed();
@@ -594,6 +627,10 @@ export class DeviceLinkHost implements TunnelHolder {
   /** The name of what a device may do here now; undefined for one that may do nothing. */
   grantOf(device: string): string | undefined {
     return this.permits(device) ? this.record(device).grant : undefined;
+  }
+
+  isComputer(device: string): boolean {
+    return this.isPaired(device) && this.record(device).kind === "computer";
   }
 
   /**
@@ -660,10 +697,14 @@ export class DeviceLinkHost implements TunnelHolder {
    */
   handleRequest(request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse): boolean {
     const url = request.url ?? "";
-    const socket = requestSocket(request);
-    const tunneled = isTunnelPeer(socket?.remoteAddress, socket?.remotePort);
+    const tunneled = isTunnelPeer(requestSocket(request));
     if (url.startsWith(DEVICE_LINK_PATH_PREFIX)) {
-      proxyRequest((secret) => this.dialSecret(secret, request, tunneled), request, response);
+      proxyRequest(
+        (secret) =>
+          isBetweenServers(url) ? undefined : this.dialSecret(secret, request, tunneled),
+        request,
+        response,
+      );
       return true;
     }
     const device = tunneled ? requestDevice(request) : undefined;
@@ -686,15 +727,20 @@ export class DeviceLinkHost implements TunnelHolder {
 
   handleUpgrade(request: NodeHttp.IncomingMessage, socket: NodeStream.Duplex, head: Buffer): boolean {
     const url = request.url ?? "";
-    const peer = requestSocket(request);
-    const tunneled = isTunnelPeer(peer?.remoteAddress, peer?.remotePort);
+    const tunneled = isTunnelPeer(requestSocket(request));
     const reject = (status: string) => {
       socket.on("error", () => undefined);
       socket.end(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
       return true;
     };
     if (url.startsWith(DEVICE_LINK_PATH_PREFIX)) {
-      proxyUpgrade((secret) => this.dialSecret(secret, request, tunneled), request, socket, head);
+      proxyUpgrade(
+        (secret) =>
+          isBetweenServers(url) ? undefined : this.dialSecret(secret, request, tunneled),
+        request,
+        socket,
+        head,
+      );
       return true;
     }
     if (url.startsWith(DEVICE_API_PREFIX)) return reject("404 Not Found");
@@ -746,6 +792,10 @@ export class DeviceLinkHost implements TunnelHolder {
       case "hello": {
         const hello = parseHello(body);
         if (hello === null) return answer(response, 400, { error: "Malformed request." });
+        // It says hello when it starts, also when its channel here never closed in between.
+        if (!this.returned.delete(device) && this.linkStates.get(device) !== "linked") {
+          this.countConnection(device);
+        }
         this.applyHello(device, hello);
         return answer(response, 200, encodeHello(this.hello(device)));
       }
@@ -771,7 +821,10 @@ export class DeviceLinkHost implements TunnelHolder {
           (body as { readonly held?: unknown } | null)?.held === true,
         );
         return answered === undefined
-          ? answer(response, 403, { error: "This computer does not let yours link to it." })
+          ? answer(response, 403, {
+              error: "This computer does not let yours link to it.",
+              ...(this.options.issueLinkCode === undefined ? { code: LINKS_DISABLED } : {}),
+            })
           : answer(response, 200, answered);
       }
       case "core-pair": {
@@ -927,6 +980,7 @@ export class DeviceLinkHost implements TunnelHolder {
       environmentId:
         computer && record.environmentId !== null ? EnvironmentId.make(record.environmentId) : null,
       orchestrator: computer ? this.pairing.state(record) : null,
+      environmentLink: computer ? this.linkState(peer, record) : null,
       ...(computer &&
       this.options.issueLinkCode !== undefined &&
       record.environmentId !== null &&
@@ -935,6 +989,19 @@ export class DeviceLinkHost implements TunnelHolder {
         ? { linkable: true }
         : {}),
     };
+  }
+
+  /** What the pairing itself tells comes first: it is newer than what the last attempt found. */
+  private linkState(peer: PairedEnvironment, record: DeviceRecord): DeviceEnvironmentLinkState {
+    if (this.options.issueLinkCode === undefined) return "disabled";
+    if (record.removedByPeer) return "not-allowed";
+    if (!peer.open) return "offline";
+    if (record.allowsThis === false) return "not-allowed";
+    return this.linkStates.get(peer.address) ?? "linking";
+  }
+
+  private countConnection(address: string): void {
+    this.connections.set(address, (this.connections.get(address) ?? 0) + 1);
   }
 
   private requirePaired(address: string): void {
@@ -1138,6 +1205,7 @@ export class DeviceLinkHost implements TunnelHolder {
       // Paired again: of what was known of it before, only its sessions are still to be ended.
       const { sessions, linkSession } = this.record(address);
       this.store.delete(address);
+      this.linkStates.delete(address);
       this.store.set(address, {
         kind: "phone",
         allowed: true,
@@ -1166,6 +1234,8 @@ export class DeviceLinkHost implements TunnelHolder {
       }
       for (const address of open) {
         if (this.open.has(address)) continue;
+        this.countConnection(address);
+        this.returned.add(address);
         // Going online is announced, and may let the orchestrators pair.
         if (this.record(address).kind === "computer") {
           void this.announce(address).catch(() => undefined);

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { environmentLinkText } from "@t3tools/client-runtime/introduce";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import {
   AuthMcpClientAccess,
@@ -129,8 +130,8 @@ export interface FleetDetailsProps {
   /** The machine a map search landed on inside the selected stack. */
   readonly found: string | null;
   readonly onSelect: (focus: FleetFocus | null) => void;
-  /** Opens the link flow from an environment, with no target picked yet. */
-  readonly onLinkFrom: (sourceId: string) => void;
+  /** Opens the link flow from an environment, to the target when one is named. */
+  readonly onLinkFrom: (sourceId: string, targetId?: string) => void;
   /** Opens the link flow from a one-way link's target back to its source. */
   readonly onLinkBack: (edge: FleetLinkEdge) => void;
   readonly onToggleStack: (stackId: string) => void;
@@ -614,6 +615,48 @@ function LinkAnother({
   );
 }
 
+/** Paired computers this one holds no link to, each with why. */
+function UnlinkedList({
+  node,
+  graph,
+  onLinkFrom,
+}: {
+  readonly node: FleetEnvironmentNode;
+  readonly graph: FleetGraph;
+  readonly onLinkFrom: (sourceId: string, targetId: string) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(node.environmentId));
+  if (node.unlinked.length === 0) return null;
+  return (
+    <ul className="space-y-1.5">
+      {node.unlinked.map((computer) => {
+        const target = graph.nodes.find(
+          (entry) => entry.kind !== "client" && entry.environmentId === computer.environmentId,
+        );
+        const label = target?.label ?? computer.name;
+        return (
+          <li key={computer.environmentId} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="min-w-0 flex-1 text-muted-foreground">
+              <span className="font-medium text-foreground" dir={textDirection(label)}>
+                {label}
+              </span>
+              {" · "}
+              {environmentLinkText(computer.state, m)}
+            </span>
+            {canLink && node.linking === "ready" && target?.kind === "environment" ? (
+              <Button size="xs" variant="outline" onClick={() => onLinkFrom(node.id, target.id)}>
+                {gt({ context: "verb, links an environment" })`Link`}
+              </Button>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function Reconnect({ environment }: { readonly environment: EnvironmentPresentation }) {
   const gt = useGT();
   const m = useMessages();
@@ -830,6 +873,7 @@ function NodeDetails({
           labelOf={(edge) => labelOf(edge.to)}
           onSelect={onSelect}
         />
+        <UnlinkedList node={node} graph={graph} onLinkFrom={onLinkFrom} />
         {linkedFrom}
       </div>
     </>

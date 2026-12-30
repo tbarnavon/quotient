@@ -48,11 +48,16 @@ A linked phone reaches the server through an encrypted relay, so it needs no add
 
 In the phone app, open **Add Environment** and scan the QR code. If the code is on that same phone, copy it instead (**Copy link** in Settings, or the text under the terminal's code) and tap **Paste link**. The terminal command waits until the phone has linked, then prints its name. The invitation works once, for 10 minutes; press Ctrl+C to cancel it. Anyone who has the code or text gets access, so do not share it or save it in logs. The QR code needs a terminal about 100 columns wide.
 
-## Add a computer to the desktop app
+## Add a computer
 
-On the other computer, open **Settings → Sharing & access → Devices**, choose **Add a device** and copy the link. In the desktop app, open **Settings → Environments → Add Environment → Paste link**, paste it and choose **Connect**. The link is a password: it works once, for 10 minutes.
+The encrypted relay is the first way to connect: it needs no address, open port or VPN. On the other computer, open **Settings → Sharing & access → Devices**, choose **Add a device** and copy the link.
 
-This also works while the local environment is off. The other computer then lists this one by name as a device that only opens it, and the app reconnects by itself after a restart, after sleep and when the network returns. It needs the system's secure storage (the keychain, or a keyring such as GNOME Keyring or KWallet on Linux).
+- **Web or desktop**: Open **Settings → Environments → Add environment**, paste the link and choose **Connect**.
+- **Phone**: Open **Add Environment** and scan the QR code, or tap **Paste link**.
+
+The link is a password: it works once, for 10 minutes. To connect with an address and pairing code, or over SSH, open **Other ways** in the same dialog. A browser that no server hosts, such as `app.t3.codes`, cannot paste a link and has to use another way.
+
+Pasting a link in the desktop app also works while the local environment is off. The other computer then lists this one by name as a device that only opens it, and the app reconnects by itself after a restart, after sleep and when the network returns. It needs the system's secure storage (the keychain, or a keyring such as GNOME Keyring or KWallet on Linux).
 
 With the local environment on, the link goes through it, and you can also let the other computer use this one. The two then also become [linked environments](#link-another-environment). A computer added that way is reachable only while the local environment is on. One added while it was off works either way. Removing a computer here does not remove this one from its list; do that there under **Devices**.
 
@@ -61,12 +66,13 @@ With the local environment on, the link goes through it, and you can also let th
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
 - **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`quotient://pair` opens directly in the desktop app).
 - **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **In the app**: **Address and code** and **SSH** are under **Other ways** when you add an environment.
 - **Pairing links**: A link made in Settings for an HTTPS address opens the server's own `/pair` page, not `app.t3.codes`. Only a build that sets its own web app address (`VITE_HOSTED_APP_URL`) sends it there.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (encrypted relay, LAN, Tailscale, VPN, public URL, SSH). T3 Code automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
 
 Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
 
@@ -119,12 +125,16 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 
 Link two T3 Code machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
-Two computers paired under **Devices** link by themselves over the encrypted relay, with no address or code, once both are up to date. Each one links to the other only if the other has **Allowed** on for it. These links use Supervised access and show **Encrypted relay** in place of an address; link again by hand to choose another level. A link keeps to the way it was made: to move one between an address and the relay, **Forget** it first. A link you **Forget** or revoke stays gone until you link by hand or pair again. A computer you added while the desktop app's local environment was off is paired with the app only: turn the local environment on and add it again with a new link.
+Linked environments talk over the encrypted relay, so there is no address or code to enter:
 
-To link any other machine:
+1. Connect the app to both machines, with permission to manage access on each. See [Add a computer](#add-a-computer). Update both first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
+2. In **Settings → Environments**, drag from one machine's `+` to the other on the map, then confirm with **Link**. **Link** and **Link several…** in the list do the same, and so does the card an agent shows when it asks to link.
 
-1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `t3 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
-2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
+The app pairs the two, and each links to the other. One of them needs a relay address, set under **Settings → Sharing & access → Devices**. If the app is connected to only one of them, add the other first.
+
+Computers already paired under **Devices** link by themselves once both are up to date. Each one links to the other only if the other has **Allowed** on for it. When a paired computer is not linked, the map and list say why. To restore a link you removed, or one lost by turning **Allowed** off, link the two again the same way.
+
+Links show **Encrypted relay** in place of an address and use Supervised access. An agent's link card and the move card let you choose the level for that direction. Links do not chain. They expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or with **Forget**. Address links can no longer be made.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.

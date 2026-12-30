@@ -746,7 +746,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(FetchHttpClient.layer),
   );
   const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
-    Layer.provide(layerBoxPeerLinks),
+    Layer.provideMerge(layerBoxPeerLinks),
     Layer.provide(layerBoxEnv),
     Layer.provide(FetchHttpClient.layer),
   );

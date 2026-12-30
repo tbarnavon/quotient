@@ -1122,7 +1122,7 @@ export const OrchestratorMcpEnvironmentLinkInput = Schema.Struct({
   }),
   url: Schema.optional(TrimmedNonEmptyString).annotate({
     description:
-      "Only an address the user gave: https, Tailscale, LAN or loopback. Never guess one.",
+      "No longer supported: links go over the encrypted relay. Leave it out.",
   }),
   hint: Schema.optional(TrimmedNonEmptyString).annotate({
     description: 'The user\'s words for the machine, e.g. "vps". Preselects it in the card.',

@@ -1,7 +1,6 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
   type AuthMcpClientAccess,
-  type DeviceLinkStatus,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type OrchestrationV2TurnItem,
@@ -15,7 +14,6 @@ import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import {
-  connectionErrorText,
   type EnvironmentConnectionPresentation,
   type EnvironmentPresentation,
 } from "./connection/presentation.ts";
@@ -92,37 +90,19 @@ export interface LinkableMachine {
   readonly connectOnly: boolean;
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
-  /** This client's saved connection to it; null when it has none (T3 Connect only, link-through). */
+  /** This client's saved connection to it; null when it has none (T3 Connect only). */
   readonly saved: {
     readonly enabled: boolean;
     readonly connection: EnvironmentConnectionPresentation;
   } | null;
   /**
-   * Where the client knows it answers, most preferred first: the addresses it
-   * reports, then its saved routes, then its T3 Connect address. The server
-   * keeps only those that answer as this machine. Empty for a machine reached
+   * Where the client knows it answers: the addresses it reports, then its saved
+   * routes, then its T3 Connect address. Only to recognise the address an agent
+   * asks for; links go over the encrypted relay. Empty for a machine reached
    * only over SSH or loopback, which name this client's device.
    */
   readonly urls: ReadonlyArray<string>;
-  /** The thread's environment reaches it over the encrypted relay, so it needs no address. */
-  readonly overRelay?: boolean;
 }
-
-/** Whether a link to `machine` needs no address from the user. */
-export const hasLinkRoute = (machine: Pick<LinkableMachine, "urls" | "overRelay">): boolean =>
-  machine.urls.length > 0 || machine.overRelay === true;
-
-/** The machines an environment can link to over the encrypted relay, from its device link. */
-export const relayLinkableIds = (
-  status: Pick<DeviceLinkStatus, "devices"> | null | undefined,
-): ReadonlySet<EnvironmentId> =>
-  new Set(
-    status?.devices.flatMap((device) =>
-      device.linkable === true && device.allowsThis === true && device.environmentId !== null
-        ? [device.environmentId]
-        : [],
-    ),
-  );
 
 /** A loopback address names whichever machine opens it: the linking server, not this one. */
 const isLoopbackUrl = (url: string) => {
@@ -144,8 +124,6 @@ export function linkableMachines(input: {
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
   readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
-  /** The machines the thread environment can link to over the encrypted relay. */
-  readonly overRelay?: ReadonlySet<EnvironmentId>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
@@ -176,7 +154,6 @@ export function linkableMachines(input: {
             ...(connect === undefined ? [] : [connect.httpBaseUrl]),
           ]),
         ].filter((url) => !isLoopbackUrl(url)),
-        ...(input.overRelay?.has(environment.environmentId) ? { overRelay: true } : {}),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -255,193 +232,49 @@ export function linkRequestInitialMachine(
     : null;
 }
 
-/** The machine choice for linking by an address typed in. */
-export const ANOTHER_ADDRESS = "another-address";
-
-/**
- * What a link request links: a machine from the client's catalog, or an address.
- * `urls` is empty when the client knows no direct address for the machine,
- * so the user types one unless it is reached `overRelay`.
- */
+/** What a link request links: a machine from the client's catalog. */
 export type LinkRequestTarget =
   | { readonly kind: "none" }
   | {
       readonly kind: "machine";
       readonly environmentId: EnvironmentId;
       readonly label: string;
-      readonly urls: ReadonlyArray<string>;
-      readonly overRelay?: boolean;
       readonly linked: boolean;
     }
-  | { readonly kind: "address" };
+  /** The agent asked for an address this client knows no machine at. */
+  | { readonly kind: "unknown-address"; readonly address: string };
 
 /**
  * Anything can answer at an address as any machine, so an address the agent
- * gave is a machine only where this client already reaches that machine. Its
- * pairing code is minted for, and sent to, the client's own addresses alone.
+ * gave is a machine only where this client already reaches that machine.
  */
 export function linkRequestTarget(
   item: Pick<LinkRequestItem, "environmentId" | "url">,
   machines: ReadonlyArray<LinkableMachine>,
-  choice: string | null,
+  choice: EnvironmentId | null,
   resolve: M = mSource,
 ): LinkRequestTarget {
-  const asked = item.url === undefined ? undefined : originOf(item.url);
-  // Two machines on separate networks can share a private address.
-  const [reached, ...others] =
-    asked === undefined
-      ? []
-      : machines.filter((machine) => machine.urls.some((url) => originOf(url) === asked));
-  const chosen =
-    item.url === undefined
-      ? (item.environmentId ?? choice)
-      : reached !== undefined && others.length === 0
-        ? reached.environmentId
-        : ANOTHER_ADDRESS;
+  let chosen = item.environmentId ?? choice;
+  if (item.url !== undefined) {
+    const asked = originOf(item.url);
+    // Two machines on separate networks can share a private address.
+    const [reached, ...others] =
+      asked === undefined
+        ? []
+        : machines.filter((machine) => machine.urls.some((url) => originOf(url) === asked));
+    if (reached === undefined || others.length > 0) {
+      return { kind: "unknown-address", address: linkDestination(item.url) };
+    }
+    chosen = reached.environmentId;
+  }
   if (chosen === null) return { kind: "none" };
-  if (chosen === ANOTHER_ADDRESS) return { kind: "address" };
   const machine = machines.find((candidate) => candidate.environmentId === chosen);
   return {
     kind: "machine",
-    environmentId: machine?.environmentId ?? (chosen as EnvironmentId),
+    environmentId: chosen,
     label: machine?.label ?? linkRequestTargetName(item, resolve),
-    urls: machine?.urls ?? [],
-    ...(machine?.overRelay === true ? { overRelay: true } : {}),
     linked: machine?.linked ?? false,
   };
-}
-
-/** Whether this client's session on a machine may create pairing codes there. */
-export type LinkMintAccess = "granted" | "denied" | "pending";
-
-/**
- * How a link gets its pairing code. `mint`: this client creates it. `checking`: connected, still
- * asking the machine what this session may do. `unavailable`: a saved machine this client is not
- * connected to, so it cannot create one yet. `manual`: the user pastes one.
- */
-export type LinkPairing =
-  | { readonly kind: "mint" }
-  | { readonly kind: "checking" }
-  | {
-      readonly kind: "unavailable";
-      readonly reason: "disabled" | "connecting" | "approval" | "failed" | "offline";
-    }
-  | { readonly kind: "manual"; readonly denied: boolean };
-
-/** What decides how a link gets its pairing code. */
-export interface LinkPairingInput {
-  /** The picked machine, or undefined for an address or a machine not in the list. */
-  readonly machine: Pick<LinkableMachine, "saved"> | undefined;
-  readonly needsAddress: boolean;
-  readonly prepared: boolean;
-  readonly access: LinkMintAccess;
-  /** Creating a code failed while connected; ignored while the machine is unavailable. */
-  readonly mintFailed: boolean;
-  /** A code is typed for this target. */
-  readonly pasted: boolean;
-  /** The user asked to paste a code for this target. */
-  readonly pasteChosen: boolean;
-}
-
-/**
- * Codes are created only on a saved machine at this client's own addresses: anything can
- * answer as that machine at an address typed in, so that one gets a code the user fetched.
- * A code typed for the target is always used; asking to paste one counts only until minting can.
- */
-export function linkPairing(input: LinkPairingInput): LinkPairing {
-  const pairing = automaticPairing(input);
-  return pairing.kind !== "manual" &&
-    (input.pasted || (input.pasteChosen && pairing.kind !== "mint"))
-    ? { kind: "manual", denied: false }
-    : pairing;
-}
-
-/**
- * The choices a link dialog drops as its saved machine comes and goes: a failed code once the
- * machine is unavailable, so it tries again once back, and a choice to paste once codes can be
- * created again, so a later outage offers Reconnect.
- */
-export function staleLinkChoices(input: LinkPairingInput): {
-  readonly mintFailed: boolean;
-  readonly pasteChosen: boolean;
-} {
-  const pairing = automaticPairing(input);
-  return {
-    mintFailed: input.mintFailed && pairing.kind === "unavailable",
-    pasteChosen: input.pasteChosen && pairing.kind === "mint",
-  };
-}
-
-// A saved machine's outage shows even without an address for it; once connected, a typed
-// address still gets a pasted code.
-const automaticPairing = (input: LinkPairingInput): LinkPairing => {
-  const saved = input.machine?.saved ?? null;
-  if (saved === null) return { kind: "manual", denied: false };
-  if (!saved.enabled) return { kind: "unavailable", reason: "disabled" };
-  const { connection } = saved;
-  if (connection.phase !== "connected") {
-    return {
-      kind: "unavailable",
-      reason: connection.awaitingApproval
-        ? "approval"
-        : connection.phase === "connecting"
-          ? "connecting"
-          : connection.phase === "error" || connection.phase === "unsupported"
-            ? "failed"
-            : "offline",
-    };
-  }
-  if (input.needsAddress || input.mintFailed) return { kind: "manual", denied: false };
-  if (!input.prepared || input.access === "pending") return { kind: "checking" };
-  return input.access === "granted" ? { kind: "mint" } : { kind: "manual", denied: true };
-};
-
-/** What a link dialog says about a saved machine it cannot create a code on yet. */
-export function linkPairingNotice(
-  pairing: Extract<LinkPairing, { kind: "checking" | "unavailable" }>,
-  machine: Pick<LinkableMachine, "label" | "saved">,
-  resolve: M = mSource,
-): { readonly title: string; readonly detail: string | null; readonly reconnect: boolean } {
-  const target = machine.label;
-  const error =
-    machine.saved === null ? null : connectionErrorText(machine.saved.connection, resolve);
-  if (pairing.kind === "checking") {
-    return {
-      title: resolve(msg`Checking access on ${{ target }}…`),
-      detail: null,
-      reconnect: false,
-    };
-  }
-  switch (pairing.reason) {
-    case "disabled":
-      return {
-        title: resolve(msg`${{ target }} is turned off in this app.`),
-        detail: resolve(msg("Turn it on to link without a pairing code.")),
-        reconnect: true,
-      };
-    case "connecting":
-      return { title: resolve(msg`Connecting to ${{ target }}…`), detail: null, reconnect: false };
-    case "approval":
-      return {
-        title: resolve(msg`${{ target }} has not approved this device yet.`),
-        detail: error,
-        reconnect: false,
-      };
-    case "failed":
-      return {
-        title: resolve(msg`Could not connect to ${{ target }}.`),
-        detail: error,
-        reconnect: true,
-      };
-    case "offline":
-      return {
-        title: resolve(msg`${{ target }} is not online in Quotient.`),
-        detail: resolve(
-          msg("Start Quotient there, then reconnect to link without a pairing code."),
-        ),
-        reconnect: true,
-      };
-  }
 }
 
 /** What a link request card shows: the actions while pending, otherwise a one-line outcome. */
@@ -508,17 +341,14 @@ export function linkRequestDisplay(
 
 /**
  * Builds the RPC payload for an answer. A link with a blank code returns null,
- * since the server rejects it; callers keep Link disabled instead.
+ * since the server rejects it.
  */
 export function linkRequestAnswerInput(
   item: Pick<LinkRequestItem, "id" | "threadId">,
   answer:
     | {
         readonly type: "link";
-        /** The machine picked, or an address typed in its place. */
-        readonly target:
-          | Pick<LinkableMachine, "environmentId" | "label" | "urls" | "overRelay">
-          | { readonly url: string };
+        readonly target: Pick<LinkableMachine, "environmentId" | "label">;
         readonly access: AuthMcpClientAccess;
         readonly pairingCode: string;
       }
@@ -529,20 +359,15 @@ export function linkRequestAnswerInput(
   if (answer.type !== "link") return { ...base, answer };
   const pairingCode = answer.pairingCode.trim();
   if (pairingCode.length === 0) return null;
-  const { target } = answer;
-  if ("url" in target) {
-    const url = target.url.trim();
-    if (url.length === 0) return null;
-    return { ...base, answer: { type: "link", urls: [url], access: answer.access, pairingCode } };
-  }
-  if (!hasLinkRoute(target)) return null;
+  const { environmentId, label } = answer.target;
   return {
     ...base,
     answer: {
       type: "link",
-      environmentId: target.environmentId,
-      label: target.label,
-      urls: target.urls,
+      environmentId,
+      label,
+      // Links between environments go over the encrypted relay: no address.
+      urls: [],
       access: answer.access,
       pairingCode,
     },

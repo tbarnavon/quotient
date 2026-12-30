@@ -247,29 +247,11 @@
   "9cc3c721b0c8d818": "Det är ännu inte känt om den är länkad",
   "e4a5c813644623b8": "Redan länkad",
   "925784e5630d12ab": "Den här appen är inte ansluten till den",
-  "e4e3a0e32860a38a": "Din session där kan inte skapa parkopplingskoder",
-  "82410ee7e0b0a43f": "Ingen adress som en annan dator kan nå",
-  "16dce40186d05bc8": [["target"], " kan inte länka tillbaka: Länkade miljöer är avstängt där."],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " kan inte länka tillbaka: din session där kan inte skapa länkar."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " kan inte länka tillbaka: din session på ",
-    ["source"],
-    " kan inte skapa parkopplingskoder."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " kan inte länka tillbaka: den här appen har ingen adress där ",
-    ["source"],
-    " kan nås."
-  ],
+  "7785550d20178fc5": "Den här appen får inte hantera åtkomst där",
   "4cc505ac3795d0e4": "Inte nåbar",
-  "9734646e5b74dc5a": "Parkopplingskoden nekades",
+  "edd24a162dc3524f": "Den andra datorn nekade länken",
   "b85b2b5b53c9a874": "En annan miljö svarade",
-  "8e4409d2062d8f3d": "Kunde inte hämta en parkopplingskod där",
+  "5f51929641fc7269": "Det gick inte att få behörighet att länka där",
   "123b603bb41f3798": "Kunde inte länka",
   "778771cda9fabf61": "en dator",
   "3286abe604774ebb": "Väntar på svar i den ursprungliga tråden",
@@ -9897,10 +9879,10 @@
   "95aa1ee493ef0d9d": "Frågar länkade maskiner…",
   "3142a6397a47397d": "Välj en dator",
   "bd89fcb9c155edd4": [["machine"], " (inte länkad än)"],
-  "abb2b1c0ab8a69cf": [
+  "32c8553eceed0f8d": [
     "Den här maskinen är inte länkad till ",
     ["machine"],
-    " än. När tråden flyttas länkas de först, med en kod som den här enheten skapar där. Välj vad agenter här får göra där."
+    " ännu. När tråden flyttas länkas de först via det krypterade reläet. Välj vad agenter här får göra där; agenter där får övervakad åtkomst här."
   ],
   "0f07629ec19e8b16": "Det finns inget tillgängligt projekt på den här maskinen.",
   "ecda9fcf706022e0": "Lägg till projekt och flytta",
@@ -9949,36 +9931,66 @@
   "426f839dd0edd25a": "Granska länk…",
   "d6ea3e6e3cae3dbb": "Länka en dator",
   "9244ee7f89e09a0a": ["Länka ", ["targetName"]],
-  "36493e9b3a8ee7a1": "Agenter här kan då starta, skicka meddelanden till och vänta på trådar där. Återkalla det under Delning och åtkomst på den datorn.",
-  "746aed20f0de2083": "Dator",
-  "c01870a0f6e931c1": "Åtkomst",
+  "70e3e0a4e4626563": "Agenter här kan sedan starta trådar där, skriva till dem och vänta på dem, med den åtkomst du väljer. Agenter där får övervakad åtkomst här. De ansluter via det krypterade reläet.",
+  "460d498e7dfff3d8": "Parkopplar de två datorerna…",
+  "8e68ea1c07a4a49f": "Väntar på länken…",
+  "4557d8b17075552e": "Ställer in åtkomsten…",
   "d2a1bf41151c3ed6": "Klistra in koden",
   "39b198b273068df8": "Länkar…",
+  "e024f441e5dd2fc0": "Den andra datorn är offline",
+  "0191b5c1b5ce9c32": "Inte tillåtet på den andra datorn",
+  "0a8437e2b7ffdadf": "Uppdatera den andra datorn först",
+  "a684be1326f71583": "Länken är borttagen. Länka dem igen för att återställa den",
+  "15ece6383751aaaf": "Länkade miljöer är avstängda",
+  "75b4feefa7a9e2bd": "Kunde inte länka ännu. Försöker igen",
+  "868035b9665da156": [
+    "Det gick inte att kontrollera ",
+    ["name"],
+    ". Uppdatera Quotient där och försök igen."
+  ],
+  "5723dfff886541a8": ["Parkoppling av datorer är avstängd genom en princip på ", ["name"], "."],
+  "b5a905fe55341c97": [
+    "Parkoppling av datorer kräver inloggning, som är avstängd på ",
+    ["name"],
+    "."
+  ],
+  "9eb20f6355e16414": [
+    "Ange först en reläadress: öppna Inställningar → Delning och åtkomst → Enheter på ",
+    ["first"],
+    " eller ",
+    ["second"],
+    "."
+  ],
+  "99f5ed0f59aa753c": [
+    "Det gick inte att länka ",
+    ["first"],
+    " och ",
+    ["second"],
+    ". Kontrollera att båda är online och försök igen."
+  ],
+  "63e12abb51dce06f": "Länken har inte dykt upp ännu. Den ställs fortfarande in.",
+  "720570ea97b9beeb": [
+    "Parkopplade, men ",
+    ["from"],
+    " är inte länkad till ",
+    ["to"],
+    " ännu. ",
+    ["reason"]
+  ],
   "27c5912abdd81aef": "Använd den här länken",
   "2e0d5a4cbdfc4afd": "Länka",
   "a752a4c8a0a665c4": "Dator",
   "a5d211c810f56b07": "Avböj",
   "481373fbd4042755": "Bara en session som hanterar åtkomst här kan svara på det här.",
-  "474774458cbb272c": "Adress",
-  "89a68ae66d9266dc": "Den här appen har ingen adress som en annan dator kan nå. Ange dess https- eller Tailscale-adress.",
-  "890d9af4a3637219": [
-    "Den här appen har ingen adress till ",
+  "286b40d44e8d55b1": [
+    "Appen är inte ansluten till någon maskin på ",
     {
       "i": 1,
       "v": "v"
     },
-    " som en annan dator kan nå. Ange dess https- eller Tailscale-adress."
+    ". Lägg till den under Inställningar → Miljöer och fråga igen."
   ],
   "7ebb23e6bf9b19e8": "Parkopplingskod",
-  "e8235ebb43ad7228": "Skapa en länk på en dator: Inställningar → Delning och åtkomst → Auktoriserade klienter → Skapa länk, och klistra sedan in koden här.",
-  "328711cef53afae8": [
-    "Skapa en länk på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ": Inställningar → Delning och åtkomst → Auktoriserade klienter → Skapa länk och klistra sedan in dess kod här."
-  ],
   "b45e9badadee2740": [
     "Den här miljön är redan länkad till ",
     {
@@ -9987,7 +9999,6 @@
     },
     ". Agenten kan använda den länken som den är; ändra dess åtkomst under Inställningar → Miljöer."
   ],
-  "000b0df227182d39": "En annan adress…",
   "02a9a9ff42e37247": "en länkad miljö",
   "4004d4b5a854dac4": ["På ", ["label"], " via ", ["via"], " · Arbetar"],
   "bff148052d4f9ff3": ["På ", ["label"], " via ", ["via"]],
@@ -15778,8 +15789,6 @@
     ", i dess Inställningar → Delning och åtkomst eller med `t3 auth pairing create`, och ange den här."
   ],
   "8d25830661d9f6c5": "Lägg till en annan dator så att du kan använda den härifrån.",
-  "e1cdc6dc6cf969d1": "Klistra in länk",
-  "47eed36b190f1451": "Klistra in länken som en annan dator visar. Fungerar på alla nätverk.",
   "516af95b9d8c63b1": "Adress och kod",
   "6376c778fad07067": "Ange en backend-värd och en parkopplingskod.",
   "b9ef8b708adba03c": "Använd lokal SSH-konfiguration, agent och tunnlar för backenden.",
@@ -15787,7 +15796,7 @@
   "5e11277c0af743da": "Klistra in en fullständig parkopplings-URL här för att fylla i båda fälten automatiskt.",
   "4573320c3e8ab4b7": "Den här datorn finns på ditt T3 Connect-konto. Använd den som reservväg.",
   "7a790e431eace2aa": "Lägg till T3 Connect",
-  "63e5c8edbc60b9fc": "Att klistra in en länk fungerar i Quotients skrivbordsapp, eller i Quotient öppnat från en egen dator. Använd adress och kod här i stället.",
+  "63abb23988cf26bc": "Att klistra in en länk fungerar i Quotients datorapp, eller i Quotient öppnat från en egen dator. Använd ett annat sätt här.",
   "c0086a06ccc75a3a": "Länk från den andra datorn",
   "65d75f5d762d3b46": "Öppna Inställningar → Delning och åtkomst → Enheter på den andra datorn, välj Lägg till en enhet och kopiera länken.",
   "45b20299d222b793": "Låt den datorn använda den här också",
@@ -15805,6 +15814,7 @@
   "6498bf7f6fb1554a": "Användarnamn",
   "f625bc5e4ff61842": "Port",
   "c062521c475d6cf9": "Lägg till miljö",
+  "22b785396511539f": "Andra sätt",
   "1b623443ebf74d30": "Leverantör",
   "f52bb55b43d2db0c": "Identitet",
   "13b83d289879b6f2": "Konfiguration",
@@ -17075,7 +17085,6 @@
   "62b4e3182bebeb65": "Så läser du linjerna",
   "c64204c20545e11c": "Länk",
   "4d23b5f990f701dd": "Åt båda håll",
-  "5cbab5f9826a2a0b": "Länka en med en kod…",
   "8b13cec7d974839e": [["label"], ", vald"],
   "19dc308cff111a9d": "Karta över dina maskiner",
   "eecfcadd76f5b188": "Piltangenterna flyttar mellan maskiner. Enter öppnar en maskins detaljer med dess rutter och länkar. Blanksteg väljer en maskin för att länka flera på en gång. Tabb från en miljö når dess länkknapp. Plus och minus zoomar, noll anpassar kartan.",
@@ -17140,16 +17149,6 @@
   "34592a8c83a457e2": "Reserv",
   "ac1779e153e2402e": "Används inte",
   "40f2237f3d34185f": "Inloggning nekad",
-  "6cf4ef73b9286a55": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " maskin behöver en parkopplingskod"],
-        "other": [0, " maskiner behöver varsin parkopplingskod"]
-      }
-    ]
-  ],
   "d7e8ecca12b8195f": "Länkade maskiner",
   "211599bb644d7351": ["Länk från ", ["source"], " till ", ["target"], ": ", ["summary"]],
   "69e9a5dbd807cdd4": [
@@ -17218,8 +17217,6 @@
   ],
   "af795bee65c3f591": ["Förnya länken till ", ["target"]],
   "d4ed9b258c52c74c": ["Länka till ", ["target"]],
-  "85d84266c832b8af": ["Förnya länken till ", ["target"], " med en parkopplingskod"],
-  "4200d7a1377a9ab0": ["Länka till ", ["target"], " med en parkopplingskod"],
   "c50d044a5c197a2c": "Två länkar, en åt varje håll.",
   "7faa182e9651f8ac": [
     [
@@ -17324,7 +17321,7 @@
   "c1bca9ffd214ed5b": ["Den här appen får inte läsa länkarna som ", ["label"], " har."],
   "33eebd6e0005965c": ["Kunde inte läsa in länkarna som ", ["label"], " har: ", ["error"]],
   "e0817800dcff657b": "Läser in länkade miljöer…",
-  "795a90347cecb382": "Har gått ut. Länka den igen med en ny parkopplingskod.",
+  "3b8d27590500be3e": "Har gått ut. Länka igen för att förnya.",
   "5b60debdda719afc": "Svarar inte just nu.",
   "8814083b2c0276ea": [
     [
@@ -17679,9 +17676,6 @@
   ],
   "3836976622328d61": "Vad agenter här får göra där",
   "b20c269e7ad96f42": "En agent får aldrig mer åtkomst där än sitt eget läge här. Utan full åtkomst kan den bara ändra trådar som den här länken startade, inte den datorns egna trådar, projekt eller inställningar.",
-  "3aea27773d2ebc38": "En annan adress…",
-  "9cab5bd6475291cf": "Kontrollera den här adressen",
-  "03ce9bea5f88ddbd": "Appen kan inte bekräfta att det är en av dina datorer. Parkopplingskoden du klistrar in skickas dit.",
   "30b696434167411f": "Länkad",
   "80bbda74ee500b82": "Dator",
   "613383a88d730855": "Länka flera miljöer",
@@ -17692,20 +17686,7 @@
     "Det gick inte att kontrollera vilka datorer som redan är länkade, så ingen kan väljas: ",
     ["error"]
   ],
-  "d62626684b0158f0": "Länkad åt båda håll",
-  "bb486e5e3f188b25": "Länkad åt ett håll",
   "84612fadbee54841": "Länkad",
-  "aa7197da5137502b": ["Kunde inte länka tillbaka: ", ["reason"]],
-  "a9787085b681a2a1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " maskin behöver en parkopplingskod och visas därför inte i listan."],
-        "other": [0, " maskiner behöver en parkopplingskod och visas därför inte i listan."]
-      }
-    ]
-  ],
   "dbc792cc6573e39b": [
     [
       "linked",
@@ -17723,28 +17704,6 @@
     ["total"],
     ". De som misslyckades är fortfarande markerade så att du kan försöka igen."
   ],
-  "a2d96a546ef79c08": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " maskin kunde inte länka tillbaka."],
-        "other": [0, " maskiner kunde inte länka tillbaka."]
-      }
-    ]
-  ],
-  "c604e6989b8bf55c": ["Länka även varje dator tillbaka till ", ["source"]],
-  "5a8ca4ebed2d794c": ["Agenter där kan då också arbeta på ", ["source"], "."],
-  "54aec45464f14415": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " maskin förblir länkad åt ett håll."],
-        "other": [0, " maskiner förblir länkade åt ett håll."]
-      }
-    ]
-  ],
   "d0b7b6ce548dcd16": [
     [
       "count",
@@ -17756,8 +17715,7 @@
     ]
   ],
   "8e3378b526d615f4": "Länka flera…",
-  "b550d04490078bda": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar på varje dator du väljer. Varje länk visas under Auktoriserade klienter i den datorns Delning och åtkomst, där den kan återkallas.",
-  "e1c2c3bd84d7bcd7": "Den här appen är inte ansluten till någon av datorerna du valde.",
+  "7f5540cc6dc245a5": "Agenter här och på varje dator du väljer kan sedan arbeta hos varandra med övervakad åtkomst, via det krypterade reläet. Du kan glömma en länk senare under Länkade miljöer.",
   "c2553b323479499a": "Den här appen känner inte till några andra datorer. Lägg först till dem under Miljöer.",
   "18b1d4d42b945b34": "Datorer",
   "03860d65c4052ab5": "Kontrollerar vilka datorer som redan är länkade…",
@@ -17765,22 +17723,8 @@
   "ee96ebebcfd13a80": "Läser in serverlänkar…",
   "941ec7a3ed067517": "Inga serverlänkar",
   "ad1d7607d0036d60": "Länka en annan dator som kör Quotient, till exempel en VPS, så att agenter här kan starta och styra trådar där.",
-  "193ef0f7d070bed2": [["via"], " kunde inte hämta en parkopplingskod från ", ["target"]],
-  "bd3cdefd7c725f7f": "Ange dess adress och en parkopplingskod därifrån i stället.",
-  "0e731b3862330fb5": "Kunde inte länka miljön",
-  "97f7b4eb0cb13847": ["Länkade ", ["source"], " och ", ["target"], " åt båda håll"],
-  "eb9b861bbe2728a8": ["Länkade ", ["label"]],
-  "f9d267be945341da": ["Kunde inte länka ", ["target"], " tillbaka till ", ["source"]],
-  "e01e1cfb9b6fd380": ["Länka ", ["source"], " till ", ["target"]],
-  "bda91b2c8428f104": [
-    ["via"],
-    " är länkad till ",
-    ["target"],
-    " med full åtkomst och hämtar därför parkopplingskoden. Ingen kod att klistra in."
-  ],
-  "d7417ba9f3a49bf5": "Från Delning och åtkomst där, eller t3 pair",
-  "6cb06b0b48367329": ["Länka även ", ["target"], " tillbaka till ", ["source"]],
-  "0af6c0790a164197": ["Agenter på ", ["target"], " kan då också arbeta på ", ["source"], "."],
+  "8ee06ea9f9839b59": [["source"], " och ", ["target"], " är länkade"],
+  "a6201c1cd80f414d": ["Länka ", ["source"], " och ", ["target"]],
   "390b19792f7b1601": [
     "Glöm ",
     ["label"],
@@ -17796,8 +17740,11 @@
   ],
   "135dc50eb50cd920": "Kunde inte glömma länken",
   "130e51beb6cf5aad": "Länka en miljö",
-  "122c3e355699e69d": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar där. Den visas under Auktoriserade klienter i miljöns Delning och åtkomst, där den kan återkallas.",
-  "dc9a0b68d101e904": "Redan länkad. Om du länkar igen förnyas den med den åtkomst du väljer.",
+  "1b4424b2e9ef07d9": "Agenter på varje dator kan sedan arbeta på den andra med övervakad åtkomst, via det krypterade reläet. Du kan glömma en länk senare under Länkade miljöer.",
+  "1351e386eefacf0b": "Redan länkade. Du kan ändra vad agenter här får göra där.",
+  "36defbfede48be1a": "Parkopplar de två datorerna…",
+  "da9f5b0c47be8762": "Väntar på länken…",
+  "5aa6807f761971e2": "Ställer in åtkomsten…",
   "9920fdb274a59504": "Föredra",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Mer sällan",
@@ -18510,7 +18457,11 @@
   "71464a1bf4045a3d": ["Förbereder den krypterade kopian för ", ["name"], "…"],
   "7451c181dd1d4f1c": ["Väntar på ", ["name"], ". Det skickas när datorn går att nå."],
   "3cd7f6955fa12b19": ["Skickar till ", ["name"], ": ", ["percent"], " %"],
-  "7441a405667a056b": ["Det gick inte att säkerhetskopiera till ", ["name"], ". Quotient försöker igen."],
+  "7441a405667a056b": [
+    "Det gick inte att säkerhetskopiera till ",
+    ["name"],
+    ". Quotient försöker igen."
+  ],
   "8f3558708d311fa7": ["På ", ["name"], ": ", ["time"], ", ", ["size"]],
   "6576b36306077078": "Senaste säkerhetskopia",
   "47efed1574187153": "Ingen säkerhetskopia än.",
@@ -18519,7 +18470,12 @@
   "d915d4b205a848af": "Kopia på en annan dator",
   "7b7f23c2e2b78d65": "Återställningskod",
   "392b466ebb44bb61": "Skriv ner den och förvara den borta från den här servern. Den visas bara nu, och utan den går det inte att öppna kopiorna.",
-  "6e635726257d57a3": ["Säkerhetskopior från den andra datorn som sparas här: ", ["count"], ", ", ["size"]],
+  "6e635726257d57a3": [
+    "Säkerhetskopior från den andra datorn som sparas här: ",
+    ["count"],
+    ", ",
+    ["size"]
+  ],
   "d630b135277c2ffa": ["Acceptera säkerhetskopior från ", ["name"]],
   "a9970dd6edc7816c": "Säkerhetskopieringstjänsten körs inte på den här servern.",
   "3301e9ed963c317e": "Säkerhetskopierar…",
@@ -21518,6 +21474,24 @@
     ["usage"],
     ". macOS kan räkna in detta i minnesanvändningen för Quotient."
   ],
+  "904d32934c0589be": [
+    "Appen är inte ansluten till ",
+    ["name"],
+    ". Lägg till eller återanslut det här och länka dem sedan."
+  ],
+  "bc5068181a3bfc84": [
+    "Appen får inte hantera åtkomst på ",
+    ["name"],
+    ". Anslut till ",
+    ["name"],
+    " igen med en länk som tillåter det och länka dem sedan."
+  ],
+  "7e7d43eb3194b0b7": [
+    "Länkade miljöer är avstängda på ",
+    ["name"],
+    ". Slå på dem där eller fråga den som hanterar den."
+  ],
+  "f5416717675d12c3": "Länkad",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23444,23 +23418,6 @@
   "db00c929f2ff47c0": "Styr om eller starta",
   "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
   "7434809c62781474": "I kö",
-  "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
-  "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
-  "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
-  "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
-  "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
-  "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
-  "20c5acaff240dcfb": [["target"], " är inte online i Quotient."],
-  "22c1a412c9f422d0": "Starta Quotient där och återanslut sedan för att länka utan parkopplingskod.",
-  "fa895ba7c209a3e5": [
-    "Din session på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kan inte skapa parkopplingskoder."
-  ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället",
   "f80e32a081fb3147": "Markera som ej klar",
   "afa99739f00a3690": "Dela med gäst…",
   "7e902de2e09b5afc": "Väck",

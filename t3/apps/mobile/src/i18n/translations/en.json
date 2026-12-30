@@ -122,6 +122,8 @@
   "54dc64ded641cab5": "Use compatible versions of the app and server to connect.",
   "1ae1c265cf9f96a7": "Trace ID:",
   "231ebd12f91c2ba1": "Retry now",
+  "b5c55cf29169e463": ["Link machines to ", ["environment"], "…"],
+  "2f54bc605c17e367": "Link environments",
   "10da7d087cc8511f": "Close",
   "222febaf80bd2401": "Out of date",
   "8f29268b15b0a3c9": "Failed",
@@ -618,7 +620,7 @@
   "e1cdc6dc6cf969d1": "Paste link",
   "cdd3d1b6fddbc2aa": "Connects with a pairing link copied on the computer",
   "491e9ed5347b5df3": "Connecting to the computer through the encrypted relay…",
-  "c95a35c71786f521": "Connect with an address",
+  "9e34245727330291": "Other ways",
   "6709f3d2bb833134": "Reconnecting",
   "fa6b43208084ed2f": "This version of the app cannot pair through the relay. Update the app, or connect with an address instead.",
   "478e63b9e9bea62f": "This QR code is damaged or not meant for this app. Show a new one on the computer and scan it again.",
@@ -3208,10 +3210,10 @@
     ["machine"],
     ". Link it from Settings on a device that can."
   ],
-  "abb2b1c0ab8a69cf": [
+  "32c8553eceed0f8d": [
     "This machine is not linked to ",
     ["machine"],
-    " yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there."
+    " yet. Moving the thread links them first, over the encrypted relay. Choose what agents here may do there; agents there get Supervised access here."
   ],
   "522b0a03d2b2eae6": "What agents here may do there",
   "0f07629ec19e8b16": "No project is available on this machine.",
@@ -3244,10 +3246,43 @@
   "5dd5998c57655c2e": "Decline",
   "d6ea3e6e3cae3dbb": "Link a machine",
   "9244ee7f89e09a0a": ["Link ", ["targetName"]],
-  "3aea27773d2ebc38": "Another address…",
-  "299defa04a3b0fa0": "Link a machine this app does not know, by its https or Tailscale address.",
+  "460d498e7dfff3d8": "Pairing the two computers…",
+  "8e68ea1c07a4a49f": "Waiting for the link…",
+  "4557d8b17075552e": "Setting the access…",
   "d2a1bf41151c3ed6": "Paste the code",
   "39b198b273068df8": "Linking…",
+  "e024f441e5dd2fc0": "The other computer is offline",
+  "0191b5c1b5ce9c32": "Not allowed on the other computer",
+  "0a8437e2b7ffdadf": "Update the other computer first",
+  "a684be1326f71583": "Link removed. Link them again to restore it",
+  "15ece6383751aaaf": "Linked environments are turned off",
+  "75b4feefa7a9e2bd": "Could not link yet. Trying again",
+  "868035b9665da156": ["Could not check ", ["name"], ". Update Quotient there, then try again."],
+  "5723dfff886541a8": ["Pairing computers is turned off by policy on ", ["name"], "."],
+  "b5a905fe55341c97": ["Pairing computers needs sign-in, which is turned off on ", ["name"], "."],
+  "9eb20f6355e16414": [
+    "Set a relay address first: on ",
+    ["first"],
+    " or ",
+    ["second"],
+    ", open Settings → Sharing & access → Devices."
+  ],
+  "99f5ed0f59aa753c": [
+    "Could not link ",
+    ["first"],
+    " and ",
+    ["second"],
+    ". Check that both are online, then try again."
+  ],
+  "63e12abb51dce06f": "The link has not appeared yet. It is still being set up.",
+  "720570ea97b9beeb": [
+    "Paired, but ",
+    ["from"],
+    " is not linked to ",
+    ["to"],
+    " yet. ",
+    ["reason"]
+  ],
   "27c5912abdd81aef": "Use this link",
   "b99a1372e730f8ce": "Link",
   "f5416717675d12c3": "Linked",
@@ -4272,26 +4307,11 @@
   "9cc3c721b0c8d818": "Not known yet whether it is linked",
   "e4a5c813644623b8": "Already linked",
   "925784e5630d12ab": "This app is not connected to it",
-  "e4e3a0e32860a38a": "Your session there cannot create pairing codes",
-  "82410ee7e0b0a43f": "No address another machine can reach",
-  "16dce40186d05bc8": [["target"], " cannot link back: Linked environments is off there."],
-  "84ba1ade86e347d3": [["target"], " cannot link back: your session there cannot create links."],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " cannot link back: your session on ",
-    ["source"],
-    " cannot create pairing codes."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " cannot link back: this app has no address for ",
-    ["source"],
-    " it can reach."
-  ],
+  "7785550d20178fc5": "This app may not manage access there",
   "4cc505ac3795d0e4": "Unreachable",
-  "9734646e5b74dc5a": "Pairing code refused",
+  "edd24a162dc3524f": "The other computer refused the link",
   "b85b2b5b53c9a874": "Another environment answered",
-  "8e4409d2062d8f3d": "Could not get a pairing code there",
+  "5f51929641fc7269": "Could not get permission to link there",
   "123b603bb41f3798": "Could not link",
   "778771cda9fabf61": "a machine",
   "3286abe604774ebb": "Waiting for an answer in the original thread",
@@ -10624,8 +10644,6 @@
   "5aecefdf7630f733": "Tap to scan",
   "230a7de3117292db": "Or use the managed relay",
   "5883004554464d02": "Close environments",
-  "83a931e05f64c696": ["Link several machines to ", ["environment"], "…"],
-  "613383a88d730855": "Link several environments",
   "9a39c49efb0558f8": [
     "Could not check which machines are already linked, so none can be picked: ",
     ["error"]
@@ -10659,11 +10677,11 @@
       }
     ]
   ],
-  "b550d04490078bda": "Agents here can then launch, message and wait on threads on each machine you pick. Each appears under Authorized clients in that machine's Sharing & access, where it can be revoked.",
+  "6f0b816fc982a067": "Agents here and on each computer you pick can then work on each other with Supervised access, over the encrypted relay. You can forget a link later in the web or desktop app.",
   "c2553b323479499a": "This app knows no other machines. Add them under Environments first.",
   "03860d65c4052ab5": "Checking which machines are already linked…",
   "78258a630e2c20fe": ["Linked from ", ["environment"]],
-  "795a90347cecb382": "Expired. Link it again with a new pairing code.",
+  "3b8d27590500be3e": "Expired. Link it again to renew.",
   "5b60debdda719afc": "Not answering right now.",
   "03620c7b7897054d": [
     [
@@ -11864,16 +11882,14 @@
   "d9209e3f3cade31a": ["Reload ", ["title"]],
   "12f0890f800baa7a": "Page unavailable",
   "481373fbd4042755": "Only a session that manages access here can answer this.",
-  "a5df4321e1820773": "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that machine's Sharing & access, where it can be revoked.",
-  "9cab5bd6475291cf": "Check this address",
-  "03ce9bea5f88ddbd": "This app cannot confirm it is one of your machines. The pairing code you paste is sent there.",
-  "890d9af4a3637219": [
-    "This app has no address for ",
+  "319cb05fff25bb44": "Agents here can then launch, message and wait on threads there, with the access you pick. Agents there get Supervised access here. The two connect over the encrypted relay.",
+  "286b40d44e8d55b1": [
+    "This app is not connected to a machine at ",
     {
       "i": 1,
       "v": "v"
     },
-    " that another machine can reach. Enter its https or Tailscale address."
+    ". Add it under Settings → Environments, then ask again."
   ],
   "b45e9badadee2740": [
     "This environment is already linked to ",
@@ -11882,15 +11898,6 @@
       "v": "v"
     },
     ". The agent can use that link as it is; change its access in Settings → Environments."
-  ],
-  "e8235ebb43ad7228": "Create a link on a machine: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
-  "328711cef53afae8": [
-    "Create a link on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ": Settings → Sharing & access → Authorized clients → Create link, then paste its code here."
   ],
   "f4df93b2da86737f": "An agent here never gets more there than its own mode here either. Threads it starts there cannot change that environment's own threads, projects or settings.",
   "b82fac2740308147": [
@@ -13609,14 +13616,6 @@
   "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
   "db00c929f2ff47c0": "Steer or start",
   "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
-  "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
-  "1ea17acfdb86b419": "Use a pairing code instead",
-  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
-  "375a5129f8602c27": [["target"], " is turned off in this app."],
-  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
-  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
-  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
-  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
   "652e3e4292197762": "Only when a thread needs you",
   "c484a6192b725afd": "Approvals, questions and failures. Finished turns stay quiet.",
   "733b1f24386eec96": "Couldn't update notifications",
@@ -13985,6 +13984,23 @@
     ["usage"],
     ". macOS can include this in Quotient’s memory total."
   ],
+  "904d32934c0589be": [
+    "This app is not connected to ",
+    ["name"],
+    ". Add or reconnect it here, then link them."
+  ],
+  "bc5068181a3bfc84": [
+    "This app may not manage access on ",
+    ["name"],
+    ". Connect to ",
+    ["name"],
+    " again with a link that allows it, then link them."
+  ],
+  "7e7d43eb3194b0b7": [
+    "Linked environments are turned off on ",
+    ["name"],
+    ". Turn them on there, or ask whoever manages it."
+  ],
   "6b1e1ad82f6b5ddc": "Update the environment's Quotient server to browse issues.",
   "9af41779502534ed": "Text",
   "bb628d54f9b0aafd": [
@@ -14132,8 +14148,6 @@
   "d53cb947184502ef": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Quotient.",
   "95ae3d7e2c28b6b2": "This is Quotient. Your agent’s response is ready to read aloud.",
   "caca7271c6a2b0ca": "Update Quotient on this environment to pair directly.",
-  "20c5acaff240dcfb": [["target"], " is not online in Quotient."],
-  "22c1a412c9f422d0": "Start Quotient there, then reconnect to link without a pairing code.",
   "ae40da21fb443d95": "Viewed git history",
   "2a77b7bf0132af2c": "View git history",
   "4acd38d1a495e265": "Viewed changes",

@@ -46,11 +46,11 @@ export type PeerLinkName = typeof PeerLinkName.Type;
 
 export const PeerLinkCreateInput = Schema.Struct({
   /**
-   * Where the peer answers: an https, Tailscale, LAN or loopback base URL. Left out with
-   * `expectedEnvironmentId` for a paired computer that is only reached over the encrypted relay.
+   * An address of the peer, from clients that still send one. Environments link over the encrypted
+   * relay only, so with `expectedEnvironmentId` it is not used, and without it the call is refused.
    */
   url: Schema.optionalKey(TrimmedNonEmptyString),
-  /** More addresses for the same peer, tried after `url`. */
+  /** More addresses for the same peer; not used either. */
   alternateUrls: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   /** A pairing code from the peer (`t3 pair` there, or its Connections settings). */
   pairingCode: TrimmedNonEmptyString,

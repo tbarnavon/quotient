@@ -1,21 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import { type IntroduceOutcome, introduceOutcomeText } from "@t3tools/client-runtime/introduce";
 import {
   linkBatchBlockLabel,
   linkBatchCandidates,
-  linkBatchFailureLabel,
-  type LinkBatchOutcome,
   linkBatchSummary,
   linkListState,
   runLinkBatch,
 } from "@t3tools/client-runtime/link-batch";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import * as Result from "effect/Result";
+import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import { T, useGT, useMessages, plural, part, n } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -25,22 +18,19 @@ import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSym
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { useIntroduce } from "../../state/introduce";
 import { peerLinkEnvironment, useLinkableMachines } from "../../state/peerLinks";
-import { mintPairingCodeOn } from "../../state/peerPairingCode";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
-import { LINK_ACCESS_CHOICES } from "../threads/LinkRequestCard";
 
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();
-const NO_OUTCOMES: ReadonlyMap<EnvironmentId, LinkBatchOutcome> = new Map();
+const NO_OUTCOMES: ReadonlyMap<EnvironmentId, IntroduceOutcome> = new Map();
 
-/** Offers a batch link from `environmentId` once this app has two other machines saved. */
+/** Offers to link machines to `environmentId` once this app has another one saved. */
 export function LinkSeveralEnvironmentsAction(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
@@ -50,11 +40,11 @@ export function LinkSeveralEnvironmentsAction(props: {
   const config = useEnvironmentServerConfig(props.environmentId);
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const otherMachines = useEnvironments().environments.length - 1;
-  if (!canLink || !offersLinkedEnvironments(config) || otherMachines < 2) return null;
+  if (!canLink || !offersLinkedEnvironments(config) || otherMachines < 1) return null;
   return (
     <View className="mt-3">
       <Button
-        label={gt`Link several machines to ${{ environment: props.environmentLabel }}…`}
+        label={gt`Link machines to ${{ environment: props.environmentLabel }}…`}
         onPress={() => setOpen(true)}
         fullWidth
       />
@@ -65,10 +55,7 @@ export function LinkSeveralEnvironmentsAction(props: {
   );
 }
 
-/**
- * Each pairing code is minted on its machine and passed straight to the linking
- * environment; none is ever held in state, shown, or logged.
- */
+/** Introduces each picked machine to the environment over the relay, one after another. */
 function LinkSeveralSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly onClose: () => void;
@@ -93,17 +80,11 @@ function LinkSeveralSheet(props: {
   );
   const writable = useEnvironmentsWithScope(scoped, AuthAccessWriteScope);
   const [selected, setSelected] = useState(NO_MACHINES);
-  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const { end, introduce } = useIntroduce();
   const [outcomes, setOutcomes] = useState(NO_OUTCOMES);
   const [linking, setLinking] = useState(NO_MACHINES);
   // Two taps can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-  const link = useAtomCommand(peerLinkEnvironment.linkInBatch, {
-    label: "link several environments",
-    // The failure cause holds the request, and with it the code; keep it out of the console.
-    reportFailure: false,
-    reportDefect: false,
-  });
   const candidates = linkBatchCandidates(machines, writable, linksState);
   const selectable = candidates.flatMap(({ machine, blocked }) =>
     blocked === null && outcomes.get(machine.environmentId)?.kind !== "linked" ? [machine] : [],
@@ -124,16 +105,12 @@ function LinkSeveralSheet(props: {
     inFlight.current = true;
     setLinking(new Set(chosen.map((machine) => machine.environmentId)));
     const results = await runLinkBatch({
-      machines: chosen,
-      access,
-      mint: mintPairingCodeOn,
-      link: async (input) => {
-        const result = await link({ environmentId: props.environmentId, input });
-        return result._tag === "Success"
-          ? Result.succeed(result.value)
-          : Result.fail(squashAtomCommandFailure(result));
-      },
-      refreshLinks: links.refresh,
+      machines: chosen.map((machine) => machine.environmentId),
+      introduce: (id) =>
+        introduce([
+          end(props.environmentId),
+          end(id, chosen.find((machine) => machine.environmentId === id)?.label),
+        ]),
       onOutcome: (id, outcome) => {
         setOutcomes((current) => new Map(current).set(id, outcome));
         setLinking((current) => {
@@ -143,6 +120,7 @@ function LinkSeveralSheet(props: {
         });
       },
     });
+    links.refresh();
     inFlight.current = false;
     setLinking(NO_MACHINES);
     // What failed stays picked, so linking again retries only those.
@@ -151,7 +129,7 @@ function LinkSeveralSheet(props: {
 
   return (
     <Sheet
-      title={gt`Link several environments`}
+      title={gt`Link environments`}
       onClose={props.onClose}
       // A batch that lands after a close would still link.
       dismissDisabled={busy}
@@ -165,9 +143,8 @@ function LinkSeveralSheet(props: {
       >
         <Text className="font-sans text-sm leading-5 text-foreground-muted">
           <T>
-            Agents here can then launch, message and wait on threads on each machine you pick. Each
-            appears under Authorized clients in that machine's Sharing & access, where it can be
-            revoked.
+            Agents here and on each computer you pick can then work on each other with Supervised
+            access, over the encrypted relay. You can forget a link later in the web or desktop app.
           </T>
         </Text>
         {candidates.length === 0 ? (
@@ -205,12 +182,13 @@ function LinkSeveralSheet(props: {
                 const outcome = outcomes.get(id);
                 const available = blocked === null && outcome?.kind !== "linked";
                 const checked = available && selected.has(id);
+                const failure = outcome === undefined ? null : introduceOutcomeText(outcome, m);
                 const status = linking.has(id)
                   ? gt`Linking…`
                   : outcome?.kind === "linked"
                     ? gt({ context: "status of a machine that was just linked" })`Linked`
-                    : outcome?.kind === "failed"
-                      ? `${linkBatchFailureLabel(outcome.failure, m)}${outcome.detail === null ? "" : `: ${outcome.detail}`}`
+                    : outcome !== undefined
+                      ? failure
                       : blocked === null
                         ? null
                         : linkBatchBlockLabel(blocked, m);
@@ -248,7 +226,7 @@ function LinkSeveralSheet(props: {
                       {status === null ? null : (
                         <Text
                           className={
-                            outcome?.kind === "failed"
+                            failure !== null
                               ? "text-sm text-danger-foreground"
                               : "text-sm text-foreground-muted"
                           }
@@ -285,19 +263,6 @@ function LinkSeveralSheet(props: {
             />
           </>
         )}
-        <SettingsSection title={gt`What agents here may do there`}>
-          {LINK_ACCESS_CHOICES.map((choice, index) => (
-            <ListChoiceRow
-              key={choice.access}
-              label={m(choice.label)}
-              description={m(choice.description)}
-              selected={choice.access === access}
-              separated={index > 0}
-              disabled={busy}
-              onPress={() => setAccess(choice.access)}
-            />
-          ))}
-        </SettingsSection>
         {outcomes.size > 0 && !busy ? (
           <Text
             accessibilityLiveRegion="polite"

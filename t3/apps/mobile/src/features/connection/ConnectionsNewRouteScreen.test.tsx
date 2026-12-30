@@ -67,11 +67,16 @@ vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
   NotificationFeedbackType: { Success: "success", Error: "error" },
 }));
-vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
 vi.mock("../../components/ui/Button", () => ({
-  Button: ({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) => (
-    <button aria-label={label} disabled={disabled} onClick={onPress} />
-  ),
+  Button: ({
+    label,
+    onPress,
+    disabled,
+  }: {
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+  }) => <button aria-label={label} disabled={disabled} onClick={onPress} />,
 }));
 vi.mock("expo-clipboard", () => ({ getStringAsync: async () => harness.clipboard }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
@@ -191,7 +196,9 @@ it("connects a pasted computer link at once and returns to the opener", async ()
       link: "quotient-link:eyJ2IjoxfQ",
       token: "secret-code",
     });
-    expect(container.textContent).toContain("Connecting to the computer through the encrypted relay");
+    expect(container.textContent).toContain(
+      "Connecting to the computer through the encrypted relay",
+    );
     // The password never goes into the stored pairing URL.
     expect(harness.changePairingUrl).not.toHaveBeenCalled();
     await act(async () => settle({ ok: true }));
@@ -205,7 +212,10 @@ it("explains a native pairing failure in plain words", async () => {
   vi.stubGlobal("__DEV__", false);
   const { container, root } = render();
   harness.clipboard = DEVICE_TEXT;
-  harness.pairDevice.mockResolvedValue({ ok: false, failure: { kind: "link", code: "ERR_LINK_RELAY" } });
+  harness.pairDevice.mockResolvedValue({
+    ok: false,
+    failure: { kind: "link", code: "ERR_LINK_RELAY" },
+  });
   try {
     act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
     await act(async () => button(container, "Paste link").click());
@@ -263,9 +273,9 @@ it("splits a pasted pairing link and preserves the code during address edits", (
 
   try {
     act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-    // Without a prefilled address, the address form waits behind its disclosure.
+    // Without a prefilled address, the other ways wait behind their disclosure.
     expect(container.querySelector('input[aria-label="Address"]')).toBeNull();
-    act(() => button(container, "Connect with an address").click());
+    act(() => button(container, "Other ways").click());
     const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
     const code = container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
     const enter = (input: HTMLInputElement, value: string) => {

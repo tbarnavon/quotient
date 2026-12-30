@@ -17,7 +17,7 @@ import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
-import { isTunnelPeer } from "../phoneLink/tunnelSockets.ts";
+import { isTunnelPeer, requestSocket } from "../phoneLink/tunnelSockets.ts";
 
 const SESSION_COOKIE_NAME = "t3_session";
 
@@ -165,13 +165,7 @@ function inferOs(userAgent: string | undefined): string | undefined {
 
 /** A paired device behind the encrypted link: it connects from this machine but is remote. */
 function isDeviceLinkRequest(request: HttpServerRequest.HttpServerRequest): boolean {
-  const source = request.source as {
-    readonly socket?: {
-      readonly remoteAddress?: string | undefined;
-      readonly remotePort?: number | undefined;
-    };
-  } | null;
-  return isTunnelPeer(source?.socket?.remoteAddress, source?.socket?.remotePort);
+  return isTunnelPeer(requestSocket(request.source));
 }
 
 function readRemoteAddressFromSource(source: unknown): string | undefined {

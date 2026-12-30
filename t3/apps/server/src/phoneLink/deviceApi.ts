@@ -160,11 +160,17 @@ export function answer(response: NodeHttp.ServerResponse, status: number, value?
   response.end(body);
 }
 
+/** Said with a 403 by a computer that has linked environments off for everyone. */
+export const LINKS_DISABLED = "links-disabled";
+
 export class PeerRequestError extends Error {
   readonly status: number | undefined;
-  constructor(message: string, status?: number) {
+  /** The other computer has linked environments off, rather than this one not allowed. */
+  readonly linksDisabled: boolean;
+  constructor(message: string, status?: number, linksDisabled = false) {
     super(message);
     this.status = status;
+    this.linksDisabled = linksDisabled;
   }
 }
 
@@ -229,13 +235,15 @@ export function peerRequest(
           return done(new PeerRequestError("The other computer sent a malformed answer.", status));
         }
         if (status < 200 || status >= 300) {
+          const refusal: Record<string, unknown> =
+            typeof value === "object" && value !== null ? { ...value } : {};
           const detail =
-            typeof value === "object" &&
-            value !== null &&
-            typeof (value as Record<string, unknown>).error === "string"
-              ? cleanText((value as Record<string, unknown>).error as string, 200)
+            typeof refusal.error === "string"
+              ? cleanText(refusal.error, 200)
               : `The other computer refused (${status}).`;
-          return done(new PeerRequestError(detail, status));
+          return done(
+            new PeerRequestError(detail, status, status === 403 && refusal.code === LINKS_DISABLED),
+          );
         }
         done(undefined, value);
       });

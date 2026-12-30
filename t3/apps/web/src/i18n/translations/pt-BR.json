@@ -242,32 +242,11 @@
   "9cc3c721b0c8d818": "Ainda não se sabe se está vinculada",
   "e4a5c813644623b8": "Já vinculada",
   "925784e5630d12ab": "Este app não está conectado a ela",
-  "e4e3a0e32860a38a": "Sua sessão lá não pode criar códigos de pareamento",
-  "82410ee7e0b0a43f": "Nenhum endereço que outra máquina consiga acessar",
-  "16dce40186d05bc8": [
-    ["target"],
-    " não pode vincular de volta: Ambientes vinculados está desativado lá."
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " não pode vincular de volta: sua sessão lá não pode criar vínculos."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " não pode vincular de volta: sua sessão em ",
-    ["source"],
-    " não pode criar códigos de pareamento."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " não pode vincular de volta: este app não tem um endereço em que ",
-    ["source"],
-    " possa ser alcançado."
-  ],
+  "7785550d20178fc5": "Este app não pode gerenciar o acesso lá",
   "4cc505ac3795d0e4": "Inacessível",
-  "9734646e5b74dc5a": "Código de pareamento recusado",
+  "edd24a162dc3524f": "O outro computador recusou o vínculo",
   "b85b2b5b53c9a874": "Outro ambiente respondeu",
-  "8e4409d2062d8f3d": "Não foi possível obter um código de pareamento lá",
+  "5f51929641fc7269": "Não foi possível obter permissão para vincular lá",
   "123b603bb41f3798": "Não foi possível vincular",
   "778771cda9fabf61": "uma máquina",
   "3286abe604774ebb": "Aguardando uma resposta na thread original",
@@ -9981,10 +9960,10 @@
   "95aa1ee493ef0d9d": "Consultando as máquinas vinculadas…",
   "3142a6397a47397d": "Escolha uma máquina",
   "bd89fcb9c155edd4": [["machine"], " (ainda não vinculada)"],
-  "abb2b1c0ab8a69cf": [
+  "32c8553eceed0f8d": [
     "Esta máquina ainda não está vinculada a ",
     ["machine"],
-    ". Ao mover a conversa, elas são vinculadas primeiro, com um código que este dispositivo cria lá. Escolha o que os agentes daqui podem fazer lá."
+    ". Mover a conversa primeiro vincula as duas pelo relay criptografado. Escolha o que os agentes daqui podem fazer lá; os de lá recebem acesso supervisionado aqui."
   ],
   "0f07629ec19e8b16": "Não há projetos disponíveis nesta máquina.",
   "ecda9fcf706022e0": "Adicionar projeto e mover",
@@ -10033,36 +10012,66 @@
   "426f839dd0edd25a": "Revisar vínculo…",
   "d6ea3e6e3cae3dbb": "Vincular uma máquina",
   "9244ee7f89e09a0a": ["Vincular ", ["targetName"]],
-  "36493e9b3a8ee7a1": "Os agentes daqui poderão iniciar, enviar mensagens e aguardar threads lá. Revogue em Compartilhamento e acesso naquela máquina.",
-  "746aed20f0de2083": "Máquina",
-  "c01870a0f6e931c1": "Acesso",
+  "70e3e0a4e4626563": "Os agentes daqui poderão iniciar conversas lá, enviar mensagens e aguardá-las, com o acesso que você escolher. Os de lá recebem acesso supervisionado aqui. Os dois se conectam pelo relay criptografado.",
+  "460d498e7dfff3d8": "Pareando os dois computadores…",
+  "8e68ea1c07a4a49f": "Aguardando o vínculo…",
+  "4557d8b17075552e": "Definindo o acesso…",
   "d2a1bf41151c3ed6": "Cole o código",
   "39b198b273068df8": "Vinculando…",
+  "e024f441e5dd2fc0": "O outro computador está offline",
+  "0191b5c1b5ce9c32": "Não permitido no outro computador",
+  "0a8437e2b7ffdadf": "Atualize primeiro o outro computador",
+  "a684be1326f71583": "Vínculo removido. Vincule-os novamente para restaurá-lo",
+  "15ece6383751aaaf": "Os ambientes vinculados estão desativados",
+  "75b4feefa7a9e2bd": "Ainda não foi possível vincular. Tentando novamente",
+  "868035b9665da156": [
+    "Não foi possível verificar ",
+    ["name"],
+    ". Atualize o Quotient lá e tente novamente."
+  ],
+  "5723dfff886541a8": [
+    "O pareamento de computadores está desativado por política em ",
+    ["name"],
+    "."
+  ],
+  "b5a905fe55341c97": ["Parear computadores exige login, que está desativado em ", ["name"], "."],
+  "9eb20f6355e16414": [
+    "Defina primeiro um endereço do relay: em ",
+    ["first"],
+    " ou ",
+    ["second"],
+    ", abra Configurações → Compartilhamento e acesso → Dispositivos."
+  ],
+  "99f5ed0f59aa753c": [
+    "Não foi possível vincular ",
+    ["first"],
+    " e ",
+    ["second"],
+    ". Verifique se ambos estão online e tente novamente."
+  ],
+  "63e12abb51dce06f": "O vínculo ainda não apareceu. Ele ainda está sendo configurado.",
+  "720570ea97b9beeb": [
+    "Pareados, mas ",
+    ["from"],
+    " ainda não está vinculado a ",
+    ["to"],
+    ". ",
+    ["reason"]
+  ],
   "27c5912abdd81aef": "Usar este vínculo",
   "2e0d5a4cbdfc4afd": "Vincular",
   "a752a4c8a0a665c4": "Máquina",
   "a5d211c810f56b07": "Recusar",
   "481373fbd4042755": "Só uma sessão que gerencia o acesso aqui pode responder a isto.",
-  "474774458cbb272c": "Endereço",
-  "89a68ae66d9266dc": "Este app não tem um endereço desta máquina que outra máquina consiga acessar. Digite o endereço https ou do Tailscale dela.",
-  "890d9af4a3637219": [
-    "Este app não tem um endereço de ",
+  "286b40d44e8d55b1": [
+    "Este app não está conectado a nenhuma máquina em ",
     {
       "i": 1,
       "v": "v"
     },
-    " que outra máquina consiga acessar. Informe o endereço https ou do Tailscale."
+    ". Adicione-a em Configurações → Ambientes e peça novamente."
   ],
   "7ebb23e6bf9b19e8": "Código de pareamento",
-  "e8235ebb43ad7228": "Crie um link em uma máquina: Configurações → Compartilhamento e acesso → Clientes autorizados → Criar link e cole o código aqui.",
-  "328711cef53afae8": [
-    "Crie um link em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ": Configurações → Compartilhamento → Clientes autorizados → Criar link e cole o código aqui."
-  ],
   "b45e9badadee2740": [
     "Este ambiente já está vinculado a ",
     {
@@ -10071,7 +10080,6 @@
     },
     ". O agente pode usar esse vínculo como está; altere o acesso em Configurações → Ambientes."
   ],
-  "000b0df227182d39": "Outro endereço…",
   "02a9a9ff42e37247": "um ambiente vinculado",
   "4004d4b5a854dac4": ["Em ", ["label"], " via ", ["via"], " · Trabalhando"],
   "bff148052d4f9ff3": ["Em ", ["label"], " via ", ["via"]],
@@ -15890,8 +15898,6 @@
     ", em Configurações → Compartilhamento e acesso ou com `t3 auth pairing create`, e insira-o aqui."
   ],
   "8d25830661d9f6c5": "Adicione outro computador para usá-lo daqui.",
-  "e1cdc6dc6cf969d1": "Colar link",
-  "47eed36b190f1451": "Cole o link que outro computador mostra. Funciona em qualquer rede.",
   "516af95b9d8c63b1": "Endereço e código",
   "6376c778fad07067": "Informe o host do backend e um código de pareamento.",
   "b9ef8b708adba03c": "Usa a configuração SSH local, o agent e túneis para o backend.",
@@ -15899,7 +15905,7 @@
   "5e11277c0af743da": "Cole uma URL de pareamento completa aqui para preencher os dois campos automaticamente.",
   "4573320c3e8ab4b7": "Esta máquina está na sua conta do T3 Connect. Use-a como rota alternativa.",
   "7a790e431eace2aa": "Adicionar T3 Connect",
-  "63e5c8edbc60b9fc": "Colar um link funciona no app de desktop do Quotient ou no Quotient aberto a partir de um computador seu. Aqui, use um endereço e um código.",
+  "63abb23988cf26bc": "Colar um link funciona no app Quotient para computador ou no Quotient aberto a partir de um computador seu. Aqui, use outra forma.",
   "c0086a06ccc75a3a": "Link do outro computador",
   "65d75f5d762d3b46": "No outro computador, abra Configurações → Compartilhamento e acesso → Dispositivos, escolha Adicionar um dispositivo e copie o link.",
   "45b20299d222b793": "Permitir que aquele computador também use este",
@@ -15917,6 +15923,7 @@
   "6498bf7f6fb1554a": "Nome de usuário",
   "f625bc5e4ff61842": "Porta",
   "c062521c475d6cf9": "Adicionar ambiente",
+  "22b785396511539f": "Outras formas",
   "1b623443ebf74d30": "Provedor",
   "f52bb55b43d2db0c": "Identidade",
   "13b83d289879b6f2": "Configuração",
@@ -17193,7 +17200,6 @@
   "62b4e3182bebeb65": "Como ler as linhas",
   "c64204c20545e11c": "Vínculo",
   "4d23b5f990f701dd": "Nos dois sentidos",
-  "5cbab5f9826a2a0b": "Vincular uma com um código…",
   "8b13cec7d974839e": [["label"], ", selecionada"],
   "19dc308cff111a9d": "Mapa das suas máquinas",
   "eecfcadd76f5b188": "As setas movem entre máquinas. Enter abre os detalhes de uma máquina, com suas rotas e vínculos. Espaço seleciona uma máquina para vincular várias de uma vez. Tab a partir de um ambiente chega ao botão de vincular. Mais e menos dão zoom, zero ajusta o mapa.",
@@ -17265,16 +17271,6 @@
   "34592a8c83a457e2": "Em espera",
   "ac1779e153e2402e": "Sem uso",
   "40f2237f3d34185f": "Login recusado",
-  "6cf4ef73b9286a55": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " máquina precisa de um código de pareamento"],
-        "other": [0, " máquinas precisam cada uma de um código de pareamento"]
-      }
-    ]
-  ],
   "d7e8ecca12b8195f": "Máquinas vinculadas",
   "211599bb644d7351": ["Vínculo de ", ["source"], " para ", ["target"], ": ", ["summary"]],
   "69e9a5dbd807cdd4": [
@@ -17343,8 +17339,6 @@
   ],
   "af795bee65c3f591": ["Renovar o vínculo com ", ["target"]],
   "d4ed9b258c52c74c": ["Vincular a ", ["target"]],
-  "85d84266c832b8af": ["Renovar o vínculo com ", ["target"], " com um código de pareamento"],
-  "4200d7a1377a9ab0": ["Vincular a ", ["target"], " com um código de pareamento"],
   "c50d044a5c197a2c": "Dois vínculos, um em cada sentido.",
   "7faa182e9651f8ac": [
     [
@@ -17449,7 +17443,7 @@
   "c1bca9ffd214ed5b": ["Este app não tem permissão para ler os vínculos de ", ["label"], "."],
   "33eebd6e0005965c": ["Não foi possível carregar os vínculos de ", ["label"], ": ", ["error"]],
   "e0817800dcff657b": "Carregando ambientes vinculados…",
-  "795a90347cecb382": "Expirado. Vincule novamente com um novo código de pareamento.",
+  "3b8d27590500be3e": "Expirado. Vincule novamente para renovar.",
   "5b60debdda719afc": "Sem resposta no momento.",
   "8814083b2c0276ea": [
     [
@@ -17805,9 +17799,6 @@
   ],
   "3836976622328d61": "O que os agentes daqui podem fazer lá",
   "b20c269e7ad96f42": "Um agente nunca recebe lá mais acesso do que o próprio modo dele aqui. Abaixo do acesso total, ele só pode alterar threads iniciadas por este vínculo, não as threads, projetos ou configurações daquela máquina.",
-  "3aea27773d2ebc38": "Outro endereço…",
-  "9cab5bd6475291cf": "Verifique este endereço",
-  "03ce9bea5f88ddbd": "Este app não pode confirmar que esta é uma das suas máquinas. O código de pareamento que você colar será enviado para lá.",
   "30b696434167411f": "Vinculado",
   "80bbda74ee500b82": "Máquina",
   "613383a88d730855": "Vincular vários ambientes",
@@ -17818,20 +17809,7 @@
     "Não foi possível verificar quais máquinas já estão vinculadas, então nenhuma pode ser escolhida: ",
     ["error"]
   ],
-  "d62626684b0158f0": "Vinculada nos dois sentidos",
-  "bb486e5e3f188b25": "Vinculada em um sentido",
   "84612fadbee54841": "Vinculada",
-  "aa7197da5137502b": ["Não foi possível vincular de volta: ", ["reason"]],
-  "a9787085b681a2a1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " máquina precisa de um código de pareamento, então não está na lista."],
-        "other": [0, " máquinas precisam de um código de pareamento, então não estão na lista."]
-      }
-    ]
-  ],
   "dbc792cc6573e39b": [
     [
       "linked",
@@ -17848,28 +17826,6 @@
     ["total"],
     " vinculadas. As que falharam continuam selecionadas para você tentar de novo."
   ],
-  "a2d96a546ef79c08": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " máquina não pôde vincular de volta."],
-        "other": [0, " máquinas não puderam vincular de volta."]
-      }
-    ]
-  ],
-  "c604e6989b8bf55c": ["Vincular também cada máquina de volta a ", ["source"]],
-  "5a8ca4ebed2d794c": ["Os agentes de lá poderão trabalhar também em ", ["source"], "."],
-  "54aec45464f14415": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " máquina continua vinculada em um sentido."],
-        "other": [0, " máquinas continuam vinculadas em um sentido."]
-      }
-    ]
-  ],
   "d0b7b6ce548dcd16": [
     [
       "count",
@@ -17881,8 +17837,7 @@
     ]
   ],
   "8e3378b526d615f4": "Vincular vários…",
-  "b550d04490078bda": "Os agentes daqui poderão então iniciar threads em cada máquina escolhida, enviar mensagens e aguardá-las. Cada vínculo aparece em Clientes autorizados em Compartilhamento e acesso da respectiva máquina, onde pode ser revogado.",
-  "e1c2c3bd84d7bcd7": "Este app não está conectado a nenhuma das máquinas que você escolheu.",
+  "7f5540cc6dc245a5": "Os agentes daqui e de cada computador escolhido poderão então trabalhar uns nos outros com acesso supervisionado, pelo relay criptografado. Você pode esquecer um vínculo depois em Ambientes vinculados.",
   "c2553b323479499a": "Este app não conhece outras máquinas. Adicione-as primeiro em Ambientes.",
   "18b1d4d42b945b34": "Máquinas",
   "03860d65c4052ab5": "Verificando quais máquinas já estão vinculadas…",
@@ -17890,28 +17845,8 @@
   "ee96ebebcfd13a80": "Carregando links entre servidores…",
   "941ec7a3ed067517": "Nenhum link entre servidores",
   "ad1d7607d0036d60": "Vincule outra máquina que rode o Quotient, como uma VPS, para que os agentes daqui possam iniciar e conduzir threads lá.",
-  "193ef0f7d070bed2": [["via"], " não conseguiu obter um código de pareamento de ", ["target"]],
-  "bd3cdefd7c725f7f": "Informe o endereço e um código de pareamento dessa máquina.",
-  "0e731b3862330fb5": "Não foi possível vincular o ambiente",
-  "97f7b4eb0cb13847": [["source"], " e ", ["target"], " vinculados nos dois sentidos"],
-  "eb9b861bbe2728a8": [["label"], " vinculado"],
-  "f9d267be945341da": ["Não foi possível vincular ", ["target"], " de volta a ", ["source"]],
-  "e01e1cfb9b6fd380": ["Vincular ", ["source"], " a ", ["target"]],
-  "bda91b2c8428f104": [
-    ["via"],
-    " está vinculado a ",
-    ["target"],
-    " com acesso total, então obtém o código de pareamento. Nenhum código para colar."
-  ],
-  "d7417ba9f3a49bf5": "Em Compartilhamento e acesso de lá, ou t3 pair",
-  "6cb06b0b48367329": ["Vincular também ", ["target"], " de volta a ", ["source"]],
-  "0af6c0790a164197": [
-    "Os agentes de ",
-    ["target"],
-    " poderão trabalhar também em ",
-    ["source"],
-    "."
-  ],
+  "8ee06ea9f9839b59": [["source"], " e ", ["target"], " vinculados"],
+  "a6201c1cd80f414d": ["Vincular ", ["source"], " e ", ["target"]],
   "390b19792f7b1601": [
     "Esquecer ",
     ["label"],
@@ -17927,8 +17862,11 @@
   ],
   "135dc50eb50cd920": "Não foi possível esquecer o vínculo",
   "130e51beb6cf5aad": "Vincular um ambiente",
-  "122c3e355699e69d": "Os agentes daqui poderão então iniciar threads lá, enviar mensagens e aguardá-las. Ele aparece em Clientes autorizados em Compartilhamento e acesso daquele ambiente, onde pode ser revogado.",
-  "dc9a0b68d101e904": "Já vinculado. Vincular novamente renova o vínculo com o acesso escolhido.",
+  "1b4424b2e9ef07d9": "Os agentes de cada computador poderão então trabalhar no outro com acesso supervisionado, pelo relay criptografado. Você pode esquecer um vínculo depois em Ambientes vinculados.",
+  "1351e386eefacf0b": "Já vinculados. Você pode mudar o que os agentes daqui podem fazer lá.",
+  "36defbfede48be1a": "Pareando os dois computadores…",
+  "da9f5b0c47be8762": "Aguardando o vínculo…",
+  "5aa6807f761971e2": "Definindo o acesso…",
   "9920fdb274a59504": "Preferir",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Com menos frequência",
@@ -18640,9 +18578,17 @@
   "ffefaa15959fddc8": "Não foi possível alterar os backups.",
   "30fed856a203e6a8": "Desativado. Os backups ficam apenas no servidor, sem criptografia.",
   "71464a1bf4045a3d": ["Preparando a cópia criptografada para ", ["name"], "…"],
-  "7451c181dd1d4f1c": ["Aguardando ", ["name"], ". É enviado quando esse computador estiver acessível."],
+  "7451c181dd1d4f1c": [
+    "Aguardando ",
+    ["name"],
+    ". É enviado quando esse computador estiver acessível."
+  ],
   "3cd7f6955fa12b19": ["Enviando para ", ["name"], ": ", ["percent"], "%"],
-  "7441a405667a056b": ["Não foi possível fazer backup para ", ["name"], ". O Quotient tenta novamente."],
+  "7441a405667a056b": [
+    "Não foi possível fazer backup para ",
+    ["name"],
+    ". O Quotient tenta novamente."
+  ],
   "8f3558708d311fa7": ["Em ", ["name"], ": ", ["time"], ", ", ["size"]],
   "6576b36306077078": "Último backup",
   "47efed1574187153": "Nenhum backup ainda.",
@@ -21641,6 +21587,24 @@
     ["usage"],
     ". O macOS pode incluir essa memória no total do Quotient."
   ],
+  "904d32934c0589be": [
+    "Este app não está conectado a ",
+    ["name"],
+    ". Adicione ou reconecte aqui e depois vincule-os."
+  ],
+  "bc5068181a3bfc84": [
+    "Este app não pode gerenciar o acesso em ",
+    ["name"],
+    ". Conecte-se novamente a ",
+    ["name"],
+    " com um link que permita isso e depois vincule-os."
+  ],
+  "7e7d43eb3194b0b7": [
+    "Os ambientes vinculados estão desativados em ",
+    ["name"],
+    ". Ative-os lá ou pergunte a quem administra."
+  ],
+  "f5416717675d12c3": "Vinculada",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23606,23 +23570,6 @@
   "db00c929f2ff47c0": "Direcionar ou iniciar",
   "8f978068b714399f": "Direciona o turno atual quando ele pode receber novas instruções. Caso contrário, funciona como “Enfileirar”, que inicia um novo turno quando a thread está ociosa.",
   "7434809c62781474": "Na fila",
-  "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
-  "375a5129f8602c27": [["target"], " está desativado neste app."],
-  "99cddd640ca89e9f": "Ative-o para vincular sem um código de pareamento.",
-  "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
-  "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
-  "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
-  "20c5acaff240dcfb": [["target"], " não está online no Quotient."],
-  "22c1a412c9f422d0": "Inicie o Quotient lá e reconecte para vincular sem um código de pareamento.",
-  "fa895ba7c209a3e5": [
-    "Sua sessão em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " não pode criar códigos de pareamento."
-  ],
-  "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "f80e32a081fb3147": "Reabrir",
   "afa99739f00a3690": "Compartilhar com convidado…",
   "7e902de2e09b5afc": "Despertar",

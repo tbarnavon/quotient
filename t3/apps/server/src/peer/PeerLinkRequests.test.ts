@@ -117,8 +117,8 @@ const scope: McpInvocationContext.McpInvocationScope = {
   issuedAt: 1,
 };
 
-/** A real orchestrator and links. */
-const makeLaptop = Effect.gen(function* () {
+/** A real orchestrator and links; `byAddress` is off on a real server. */
+const laptopWith = Effect.fnUntraced(function* (byAddress: boolean) {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
   // The orchestrator's own database, apart from the one links are kept in.
   const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
@@ -146,6 +146,7 @@ const makeLaptop = Effect.gen(function* () {
   const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(PeerLinkRequests.layer),
+    Layer.provide(Layer.succeed(PeerLinks.AddressLinks, byAddress)),
     Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeedContext(linking)),
@@ -178,6 +179,7 @@ const makeLaptop = Effect.gen(function* () {
         ),
   };
 });
+const makeLaptop = laptopWith(true);
 type Laptop = Effect.Success<typeof makeLaptop>;
 
 /** The laptop's thread, mid-turn when its agent asks, in `runtimeMode`. */
@@ -796,6 +798,21 @@ it.effect("an agent below full access may not ask, and no card is shown", () =>
     expect(errorOf(refused)).toMatchObject({ code: "capability_denied" });
     expect(yield* cardOf(a)).toBeUndefined();
   }),
+);
+
+it.effect("an address is refused with the way that works, and no card is shown", () =>
+  Effect.gen(function* () {
+    const a = yield* laptopWith(false);
+    yield* seedThread(a);
+    const refused = yield* a.call({ url: "https://box.example" });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toContain(PeerLinks.RELAY_ONLY);
+    expect(yield* cardOf(a)).toBeUndefined();
+
+    // A machine named in the user's own words still gets its card.
+    const asked = yield* a.call({ hint: "the box" });
+    expect(asked.structuredContent).toMatchObject({ status: "pending" });
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("work another environment's link started may not ask, and no card is shown", () =>

@@ -122,6 +122,8 @@
   "54dc64ded641cab5": "Użyj zgodnych wersji aplikacji i serwera, aby się połączyć.",
   "1ae1c265cf9f96a7": "Identyfikator trace'a:",
   "231ebd12f91c2ba1": "Ponów teraz",
+  "b5c55cf29169e463": ["Powiąż maszyny z ", ["environment"], "…"],
+  "2f54bc605c17e367": "Powiąż środowiska",
   "10da7d087cc8511f": "Zamknij",
   "222febaf80bd2401": "Nieaktualne",
   "8f29268b15b0a3c9": "Nieudane",
@@ -692,7 +694,7 @@
   "e1cdc6dc6cf969d1": "Wklej link",
   "cdd3d1b6fddbc2aa": "Łączy przy użyciu linku parowania skopiowanego na komputerze",
   "491e9ed5347b5df3": "Łączenie z komputerem przez szyfrowany relay…",
-  "c95a35c71786f521": "Połącz za pomocą adresu",
+  "9e34245727330291": "Inne sposoby",
   "6709f3d2bb833134": "Łączenie ponownie",
   "fa6b43208084ed2f": "Ta wersja aplikacji nie może sparować przez relay. Zaktualizuj aplikację lub połącz się za pomocą adresu.",
   "478e63b9e9bea62f": "Ten kod QR jest uszkodzony lub nie jest przeznaczony dla tej aplikacji. Wyświetl nowy na komputerze i zeskanuj go ponownie.",
@@ -3361,10 +3363,10 @@
     ["machine"],
     ". Powiąż go w Ustawieniach na urządzeniu, które może."
   ],
-  "abb2b1c0ab8a69cf": [
-    "Ten komputer nie jest jeszcze powiązany z ",
+  "32c8553eceed0f8d": [
+    "Ta maszyna nie jest jeszcze powiązana z ",
     ["machine"],
-    ". Przeniesienie wątku najpierw je powiąże, używając kodu, który to urządzenie tam utworzy. Wybierz, co agenci stąd mogą tam robić."
+    ". Przeniesienie wątku najpierw powiąże je przez szyfrowany relay. Wybierz, co agenci stąd mogą tam robić; agenci stamtąd dostaną tutaj dostęp nadzorowany."
   ],
   "522b0a03d2b2eae6": "Co agenci tutaj mogą robić tam",
   "0f07629ec19e8b16": "Na tej maszynie nie ma dostępnego projektu.",
@@ -3397,10 +3399,51 @@
   "5dd5998c57655c2e": "Odrzuć",
   "d6ea3e6e3cae3dbb": "Połącz maszynę",
   "9244ee7f89e09a0a": ["Połącz ", ["targetName"]],
-  "3aea27773d2ebc38": "Inny adres…",
-  "299defa04a3b0fa0": "Połącz maszynę, której ta aplikacja nie zna, podając jej adres https lub Tailscale.",
+  "460d498e7dfff3d8": "Parowanie obu komputerów…",
+  "8e68ea1c07a4a49f": "Oczekiwanie na powiązanie…",
+  "4557d8b17075552e": "Ustawianie dostępu…",
   "d2a1bf41151c3ed6": "Wklej kod",
   "39b198b273068df8": "Łączenie…",
+  "e024f441e5dd2fc0": "Drugi komputer jest offline",
+  "0191b5c1b5ce9c32": "Brak zgody na drugim komputerze",
+  "0a8437e2b7ffdadf": "Najpierw zaktualizuj drugi komputer",
+  "a684be1326f71583": "Powiązanie usunięte. Powiąż je ponownie, aby je przywrócić",
+  "15ece6383751aaaf": "Powiązane środowiska są wyłączone",
+  "75b4feefa7a9e2bd": "Nie udało się jeszcze powiązać. Ponawiamy próbę",
+  "868035b9665da156": [
+    "Nie udało się sprawdzić ",
+    ["name"],
+    ". Zaktualizuj tam Quotient i spróbuj ponownie."
+  ],
+  "5723dfff886541a8": ["Parowanie komputerów na ", ["name"], " wyłączono zasadami."],
+  "b5a905fe55341c97": [
+    "Parowanie komputerów wymaga logowania, które na ",
+    ["name"],
+    " jest wyłączone."
+  ],
+  "9eb20f6355e16414": [
+    "Najpierw ustaw adres relaya: na ",
+    ["first"],
+    " lub ",
+    ["second"],
+    " otwórz Ustawienia → Udostępnianie i dostęp → Urządzenia."
+  ],
+  "99f5ed0f59aa753c": [
+    "Nie udało się powiązać ",
+    ["first"],
+    " i ",
+    ["second"],
+    ". Sprawdź, czy oba są online, i spróbuj ponownie."
+  ],
+  "63e12abb51dce06f": "Powiązanie jeszcze się nie pojawiło. Trwa jego konfigurowanie.",
+  "720570ea97b9beeb": [
+    "Sparowano, ale ",
+    ["from"],
+    " nie jest jeszcze powiązany z ",
+    ["to"],
+    ". ",
+    ["reason"]
+  ],
   "27c5912abdd81aef": "Użyj tego połączenia",
   "b99a1372e730f8ce": "Połącz",
   "f5416717675d12c3": "Połączono",
@@ -4478,32 +4521,11 @@
   "9cc3c721b0c8d818": "Nie wiadomo jeszcze, czy jest powiązane",
   "e4a5c813644623b8": "Już powiązane",
   "925784e5630d12ab": "Ta aplikacja nie jest z tym połączona",
-  "e4e3a0e32860a38a": "Twoja sesja tam nie może tworzyć kodów parowania",
-  "82410ee7e0b0a43f": "Brak adresu, który inna maszyna może osiągnąć",
-  "16dce40186d05bc8": [
-    ["target"],
-    " nie może połączyć z powrotem: Powiązane środowiska są tam wyłączone."
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " nie może połączyć z powrotem: Twoja sesja tam nie może tworzyć linków."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " nie może połączyć z powrotem: Twoja sesja na ",
-    ["source"],
-    " nie może tworzyć kodów parowania."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " nie może połączyć z powrotem: ta aplikacja nie ma osiągalnego adresu dla ",
-    ["source"],
-    "."
-  ],
+  "7785550d20178fc5": "Ta aplikacja nie może tam zarządzać dostępem",
   "4cc505ac3795d0e4": "Nieosiągalny",
-  "9734646e5b74dc5a": "Kod parowania odrzucony",
+  "edd24a162dc3524f": "Drugi komputer odrzucił powiązanie",
   "b85b2b5b53c9a874": "Odpowiedziało inne środowisko",
-  "8e4409d2062d8f3d": "Nie udało się uzyskać tam kodu parowania",
+  "5f51929641fc7269": "Nie udało się uzyskać tam zgody na powiązanie",
   "123b603bb41f3798": "Nie udało się połączyć",
   "778771cda9fabf61": "maszyna",
   "3286abe604774ebb": "Oczekiwanie na odpowiedź w oryginalnym wątku",
@@ -11777,8 +11799,6 @@
   "5aecefdf7630f733": "Dotknij, aby zeskanować",
   "230a7de3117292db": "Albo skorzystaj z zarządzanego Relay",
   "5883004554464d02": "Zamknij środowiska",
-  "83a931e05f64c696": ["Połącz kilka maszyn z ", ["environment"], "…"],
-  "613383a88d730855": "Połącz kilka środowisk",
   "9a39c49efb0558f8": [
     "Nie udało się sprawdzić, jakie maszyny są już połączone, więc żadnej nie można wybrać: ",
     ["error"]
@@ -11816,11 +11836,11 @@
       }
     ]
   ],
-  "b550d04490078bda": "Agenci tutaj będą mogli wtedy uruchamiać, wysyłać wiadomości i czekać na wątki na każdej maszynie, którą wybierzesz. Każdy pojawia się w Autoryzowanych klientach w Udostępnianiu i dostępie tej maszyny, gdzie można go cofnąć.",
+  "6f0b816fc982a067": "Agenci tutaj i na każdym wybranym komputerze będą mogli pracować u siebie nawzajem z dostępem nadzorowanym przez szyfrowany relay. Powiązanie możesz później usunąć w aplikacji webowej lub na komputerze.",
   "c2553b323479499a": "Ta aplikacja nie zna innych maszyn. Najpierw dodaj je w Środowiskach.",
   "03860d65c4052ab5": "Sprawdzanie, jakie maszyny są już połączone…",
   "78258a630e2c20fe": ["Połączono z ", ["environment"]],
-  "795a90347cecb382": "Wygasło. Połącz ją ponownie nowym kodem parowania.",
+  "3b8d27590500be3e": "Wygasło. Powiąż ponownie, aby odnowić.",
   "5b60debdda719afc": "Nie odpowiada w tej chwili.",
   "03620c7b7897054d": [
     [
@@ -13061,16 +13081,14 @@
   "d9209e3f3cade31a": ["Odśwież ", ["title"]],
   "12f0890f800baa7a": "Strona niedostępna",
   "481373fbd4042755": "Tylko sesja zarządzająca dostępem tutaj może na to odpowiedzieć.",
-  "a5df4321e1820773": "Agenci w tym środowisku mogą wtedy uruchamiać wątki tam, wysyłać do nich wiadomości i czekać na wynik. Ta aplikacja pojawi się w sekcji Autoryzowani klienci w Udostępnianiu i dostępie tej maszyny, gdzie można odwołać ten dostęp.",
-  "9cab5bd6475291cf": "Sprawdź ten adres",
-  "03ce9bea5f88ddbd": "Ta aplikacja nie może potwierdzić, że to jedna z Twoich maszyn. Kod parowania, który wkleisz, zostanie tam wysłany.",
-  "890d9af4a3637219": [
-    "Ta aplikacja nie ma adresu dla ",
+  "319cb05fff25bb44": "Agenci stąd będą mogli tam uruchamiać wątki, pisać do nich i czekać na nie z wybranym dostępem. Agenci stamtąd dostaną tutaj dostęp nadzorowany. Oba komputery łączą się przez szyfrowany relay.",
+  "286b40d44e8d55b1": [
+    "Ta aplikacja nie jest połączona z maszyną pod adresem ",
     {
       "i": 1,
       "v": "v"
     },
-    " takiego, aby inne maszyny mogły się z nią połączyć. Podaj jej adres https lub Tailscale."
+    ". Dodaj ją w Ustawienia → Środowiska i poproś ponownie."
   ],
   "b45e9badadee2740": [
     "To środowisko jest już połączone z ",
@@ -13079,15 +13097,6 @@
       "v": "v"
     },
     ". Agent może korzystać z tego połączenia bez zmian; zmień jego dostęp w Ustawienia → Środowiska."
-  ],
-  "e8235ebb43ad7228": "Utwórz połączenie na maszynie: Ustawienia → Udostępnianie i dostęp → Autoryzowani klienci → Utwórz połączenie, a następnie wklej tutaj jego kod.",
-  "328711cef53afae8": [
-    "Utwórz połączenie na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ": Ustawienia → Udostępnianie i dostęp → Autoryzowani klienci → Utwórz połączenie, a następnie wklej tutaj jego kod."
   ],
   "f4df93b2da86737f": "Agent tutaj nie uzyska tam nigdy więcej, niż wynika z jego własnego trybu tutaj. Wątki, które tam uruchomi, nie mogą zmieniać wątków, projektów ani ustawień samego środowiska.",
   "b82fac2740308147": [
@@ -14913,14 +14922,6 @@
   "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
   "db00c929f2ff47c0": "Steruj lub rozpocznij",
   "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
-  "ed38905fcb789a13": ["Twoja sesja na ", ["targetName"], " nie może tworzyć kodów parowania."],
-  "1ea17acfdb86b419": "Użyj zamiast tego kodu parowania",
-  "0f383e3376d7de0b": ["Sprawdzanie dostępu na ", ["target"], "…"],
-  "375a5129f8602c27": [["target"], " jest wyłączone w tej aplikacji."],
-  "99cddd640ca89e9f": "Włącz je, aby połączyć bez kodu parowania.",
-  "36f90da0385c22bf": ["Łączenie z ", ["target"], "…"],
-  "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
-  "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
   "c484a6192b725afd": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
   "733b1f24386eec96": "Nie udało się zaktualizować powiadomień",
@@ -15322,6 +15323,23 @@
     ["usage"],
     ". macOS może wliczać tę pamięć do zużycia Quotient."
   ],
+  "904d32934c0589be": [
+    "Ta aplikacja nie jest połączona z ",
+    ["name"],
+    ". Dodaj go tutaj lub połącz ponownie, a potem powiąż."
+  ],
+  "bc5068181a3bfc84": [
+    "Ta aplikacja nie może zarządzać dostępem na ",
+    ["name"],
+    ". Połącz się ponownie z ",
+    ["name"],
+    " linkiem, który na to pozwala, a potem powiąż."
+  ],
+  "7e7d43eb3194b0b7": [
+    "Powiązane środowiska są wyłączone na ",
+    ["name"],
+    ". Włącz je tam lub zapytaj osobę, która nim zarządza."
+  ],
   "6b1e1ad82f6b5ddc": "Zaktualizuj serwer Quotient środowiska, aby przeglądać zgłoszenia.",
   "9af41779502534ed": "Tekst",
   "bb628d54f9b0aafd": [
@@ -15473,8 +15491,6 @@
   "d53cb947184502ef": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie Quotient.",
   "95ae3d7e2c28b6b2": "To jest Quotient. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
   "caca7271c6a2b0ca": "Zaktualizuj Quotient w tym środowisku, aby sparować bezpośrednio.",
-  "20c5acaff240dcfb": [["target"], " nie jest online w Quotient."],
-  "22c1a412c9f422d0": "Uruchom tam Quotient, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "ae40da21fb443d95": "Przejrzano historię git",
   "2a77b7bf0132af2c": "Przejrzyj historię git",
   "4acd38d1a495e265": "Przejrzano zmiany",

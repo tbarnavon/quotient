@@ -251,32 +251,11 @@
   "9cc3c721b0c8d818": "On ne sait pas encore si elle est associée",
   "e4a5c813644623b8": "Déjà associée",
   "925784e5630d12ab": "Cette app n’y est pas connectée",
-  "e4e3a0e32860a38a": "Votre session là-bas ne peut pas créer de codes d’appairage",
-  "82410ee7e0b0a43f": "Aucune adresse joignable par une autre machine",
-  "16dce40186d05bc8": [
-    ["target"],
-    " ne peut pas s’associer en retour : Environnements associés y est désactivé."
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " ne peut pas s’associer en retour : votre session là-bas ne peut pas créer d’associations."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " ne peut pas s’associer en retour : votre session sur ",
-    ["source"],
-    " ne peut pas créer de codes d’appairage."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " ne peut pas s’associer en retour : cette app n’a aucune adresse à laquelle ",
-    ["source"],
-    " est joignable."
-  ],
+  "7785550d20178fc5": "Cette application ne peut pas gérer les accès là-bas",
   "4cc505ac3795d0e4": "Injoignable",
-  "9734646e5b74dc5a": "Code d’appairage refusé",
+  "edd24a162dc3524f": "L’autre ordinateur a refusé l’association",
   "b85b2b5b53c9a874": "Un autre environnement a répondu",
-  "8e4409d2062d8f3d": "Impossible d’obtenir un code d’appairage là-bas",
+  "5f51929641fc7269": "Impossible d’obtenir l’autorisation d’associer là-bas",
   "123b603bb41f3798": "Association impossible",
   "778771cda9fabf61": "une machine",
   "3286abe604774ebb": "En attente d’une réponse dans le fil d’origine",
@@ -10011,10 +9990,10 @@
   "95aa1ee493ef0d9d": "Interrogation des machines liées…",
   "3142a6397a47397d": "Choisir une machine",
   "bd89fcb9c155edd4": [["machine"], " (pas encore liée)"],
-  "abb2b1c0ab8a69cf": [
-    "Cette machine n’est pas encore liée à ",
+  "32c8553eceed0f8d": [
+    "Cette machine n’est pas encore associée à ",
     ["machine"],
-    ". Le déplacement du fil les lie d’abord, avec un code que cet appareil crée là-bas. Choisissez ce que les agents d’ici peuvent y faire."
+    ". Le déplacement du fil les associe d’abord, via le relais chiffré. Choisissez ce que les agents d’ici peuvent faire là-bas ; ceux de là-bas obtiennent ici un accès supervisé."
   ],
   "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
   "ecda9fcf706022e0": "Ajouter le projet et déplacer",
@@ -10063,36 +10042,66 @@
   "426f839dd0edd25a": "Vérifier l’association…",
   "d6ea3e6e3cae3dbb": "Associer une machine",
   "9244ee7f89e09a0a": ["Associer ", ["targetName"]],
-  "36493e9b3a8ee7a1": "Les agents d’ici pourront alors lancer des fils là-bas, leur envoyer des messages et les attendre. Révoquez l’accès dans Partage et accès sur cette machine.",
-  "746aed20f0de2083": "Machine",
-  "c01870a0f6e931c1": "Accès",
+  "70e3e0a4e4626563": "Les agents d’ici pourront alors lancer des fils là-bas, leur écrire et les attendre, avec l’accès choisi. Ceux de là-bas obtiennent ici un accès supervisé. Les deux se connectent via le relais chiffré.",
+  "460d498e7dfff3d8": "Appairage des deux ordinateurs…",
+  "8e68ea1c07a4a49f": "En attente de l’association…",
+  "4557d8b17075552e": "Réglage de l’accès…",
   "d2a1bf41151c3ed6": "Collez le code",
   "39b198b273068df8": "Association…",
+  "e024f441e5dd2fc0": "L’autre ordinateur est hors ligne",
+  "0191b5c1b5ce9c32": "Non autorisé sur l’autre ordinateur",
+  "0a8437e2b7ffdadf": "Mettez d’abord à jour l’autre ordinateur",
+  "a684be1326f71583": "Association supprimée. Associez-les à nouveau pour la rétablir",
+  "15ece6383751aaaf": "Les environnements associés sont désactivés",
+  "75b4feefa7a9e2bd": "Association pas encore possible. Nouvelle tentative",
+  "868035b9665da156": [
+    "Impossible de vérifier ",
+    ["name"],
+    ". Mettez Quotient à jour sur cette machine, puis réessayez."
+  ],
+  "5723dfff886541a8": ["Une stratégie désactive l’appairage d’ordinateurs sur ", ["name"], "."],
+  "b5a905fe55341c97": [
+    "L’appairage d’ordinateurs nécessite une connexion, désactivée sur ",
+    ["name"],
+    "."
+  ],
+  "9eb20f6355e16414": [
+    "Définissez d’abord une adresse de relais : sur ",
+    ["first"],
+    " ou ",
+    ["second"],
+    ", ouvrez Réglages → Partage et accès → Appareils."
+  ],
+  "99f5ed0f59aa753c": [
+    "Impossible d’associer ",
+    ["first"],
+    " et ",
+    ["second"],
+    ". Vérifiez que les deux sont en ligne, puis réessayez."
+  ],
+  "63e12abb51dce06f": "L’association n’apparaît pas encore. Elle est en cours de configuration.",
+  "720570ea97b9beeb": [
+    "Appairés, mais ",
+    ["from"],
+    " n’est pas encore associé à ",
+    ["to"],
+    ". ",
+    ["reason"]
+  ],
   "27c5912abdd81aef": "Utiliser ce lien",
   "2e0d5a4cbdfc4afd": "Associer",
   "a752a4c8a0a665c4": "Machine",
   "a5d211c810f56b07": "Refuser",
   "481373fbd4042755": "Seule une session qui gère les accès ici peut répondre.",
-  "474774458cbb272c": "Adresse",
-  "89a68ae66d9266dc": "Cette app n’a pas d’adresse de machine joignable par une autre machine. Saisissez son adresse https ou Tailscale.",
-  "890d9af4a3637219": [
-    "Cette app n’a pour ",
+  "286b40d44e8d55b1": [
+    "Cette application n’est connectée à aucune machine à l’adresse ",
     {
       "i": 1,
       "v": "v"
     },
-    " aucune adresse joignable par une autre machine. Saisissez son adresse https ou Tailscale."
+    ". Ajoutez-la dans Réglages → Environnements, puis redemandez."
   ],
   "7ebb23e6bf9b19e8": "Code d’appairage",
-  "e8235ebb43ad7228": "Créez un lien sur une machine : Paramètres → Partage et accès → Clients autorisés → Créer un lien, puis collez son code ici.",
-  "328711cef53afae8": [
-    "Créez un lien sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " : Paramètres → Partage et accès → Clients autorisés → Créer un lien, puis collez son code ici."
-  ],
   "b45e9badadee2740": [
     "Cet environnement est déjà associé à ",
     {
@@ -10101,7 +10110,6 @@
     },
     ". L’agent peut utiliser cette association telle quelle ; modifiez son accès dans Paramètres → Environnements."
   ],
-  "000b0df227182d39": "Autre adresse…",
   "02a9a9ff42e37247": "un environnement associé",
   "4004d4b5a854dac4": ["Sur ", ["label"], " via ", ["via"], " · En cours"],
   "bff148052d4f9ff3": ["Sur ", ["label"], " via ", ["via"]],
@@ -15933,8 +15941,6 @@
     ", dans ses Paramètres → Partage et accès ou avec `t3 auth pairing create`, puis saisissez-le ici."
   ],
   "8d25830661d9f6c5": "Ajoutez un autre ordinateur pour l’utiliser d’ici.",
-  "e1cdc6dc6cf969d1": "Coller le lien",
-  "47eed36b190f1451": "Collez le lien affiché par un autre ordinateur. Fonctionne sur tous les réseaux.",
   "516af95b9d8c63b1": "Adresse et code",
   "6376c778fad07067": "Saisissez un hôte de backend et un code d’appairage.",
   "b9ef8b708adba03c": "Utiliser la configuration SSH locale, l’agent et les tunnels pour le backend.",
@@ -15942,7 +15948,7 @@
   "5e11277c0af743da": "Collez ici une URL d’appairage complète pour remplir automatiquement les deux champs.",
   "4573320c3e8ab4b7": "Cette machine est sur votre compte T3 Connect. Utilisez-la comme route de secours.",
   "7a790e431eace2aa": "Ajouter T3 Connect",
-  "63e5c8edbc60b9fc": "Le collage d’un lien fonctionne dans l’application de bureau Quotient, ou dans Quotient ouvert depuis un de vos ordinateurs. Ici, utilisez plutôt une adresse et un code.",
+  "63abb23988cf26bc": "Coller un lien fonctionne dans l’application de bureau Quotient, ou dans Quotient ouvert depuis l’un de vos ordinateurs. Ici, utilisez une autre méthode.",
   "c0086a06ccc75a3a": "Lien de l’autre ordinateur",
   "65d75f5d762d3b46": "Sur l’autre ordinateur, ouvrez Paramètres → Partage et accès → Appareils, choisissez Ajouter un appareil et copiez le lien.",
   "45b20299d222b793": "Permettre aussi à cet ordinateur d’utiliser celui-ci",
@@ -15960,6 +15966,7 @@
   "6498bf7f6fb1554a": "Nom d’utilisateur",
   "f625bc5e4ff61842": "Port",
   "c062521c475d6cf9": "Ajouter un environnement",
+  "22b785396511539f": "Autres méthodes",
   "1b623443ebf74d30": "Fournisseur",
   "f52bb55b43d2db0c": "Identité",
   "13b83d289879b6f2": "Configuration",
@@ -17248,7 +17255,6 @@
   "62b4e3182bebeb65": "Comment lire les lignes",
   "c64204c20545e11c": "Association",
   "4d23b5f990f701dd": "Dans les deux sens",
-  "5cbab5f9826a2a0b": "Associer une machine avec un code…",
   "8b13cec7d974839e": [["label"], ", sélectionnée"],
   "19dc308cff111a9d": "Carte de vos machines",
   "eecfcadd76f5b188": "Les flèches déplacent entre les machines. Entrée ouvre les détails d'une machine, avec ses routes et ses liens. Espace sélectionne une machine pour en lier plusieurs à la fois. Tab depuis un environnement atteint son bouton de lien. Plus et moins zooment, zéro ajuste la carte.",
@@ -17320,16 +17326,6 @@
   "34592a8c83a457e2": "En attente",
   "ac1779e153e2402e": "Non utilisée",
   "40f2237f3d34185f": "Connexion refusée",
-  "6cf4ef73b9286a55": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " machine nécessite un code d’appairage"],
-        "other": [0, " machines nécessitent chacune un code d’appairage"]
-      }
-    ]
-  ],
   "d7e8ecca12b8195f": "Machines associées",
   "211599bb644d7351": ["Association de ", ["source"], " vers ", ["target"], " : ", ["summary"]],
   "69e9a5dbd807cdd4": [
@@ -17398,8 +17394,6 @@
   ],
   "af795bee65c3f591": ["Renouveler l’association avec ", ["target"]],
   "d4ed9b258c52c74c": ["Associer à ", ["target"]],
-  "85d84266c832b8af": ["Renouveler l’association avec ", ["target"], " avec un code d’appairage"],
-  "4200d7a1377a9ab0": ["Associer à ", ["target"], " avec un code d’appairage"],
   "c50d044a5c197a2c": "Deux associations, une dans chaque sens.",
   "7faa182e9651f8ac": [
     [
@@ -17504,7 +17498,7 @@
   "c1bca9ffd214ed5b": ["Cette app n’est pas autorisée à lire les associations de ", ["label"], "."],
   "33eebd6e0005965c": ["Impossible de charger les associations de ", ["label"], " : ", ["error"]],
   "e0817800dcff657b": "Chargement des environnements associés…",
-  "795a90347cecb382": "Expirée. Associez-la à nouveau avec un nouveau code d’appairage.",
+  "3b8d27590500be3e": "Expirée. Associez à nouveau pour renouveler.",
   "5b60debdda719afc": "Ne répond pas pour le moment.",
   "8814083b2c0276ea": [
     [
@@ -17860,9 +17854,6 @@
   ],
   "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
   "b20c269e7ad96f42": "Un agent n’a jamais plus d’accès là-bas que son propre mode ici. Sans accès complet, il ne peut modifier que les fils lancés par cette association, pas les fils, projets ou paramètres propres à cette machine.",
-  "3aea27773d2ebc38": "Autre adresse…",
-  "9cab5bd6475291cf": "Vérifier cette adresse",
-  "03ce9bea5f88ddbd": "Cette app ne peut pas confirmer qu’il s’agit de l’une de vos machines. Le code d’appairage que vous collez y est envoyé.",
   "30b696434167411f": "Associé",
   "80bbda74ee500b82": "Machine",
   "613383a88d730855": "Associer plusieurs environnements",
@@ -17873,20 +17864,7 @@
     "Impossible de vérifier quelles machines sont déjà associées ; aucune ne peut donc être choisie : ",
     ["error"]
   ],
-  "d62626684b0158f0": "Associée dans les deux sens",
-  "bb486e5e3f188b25": "Associée dans un seul sens",
   "84612fadbee54841": "Associée",
-  "aa7197da5137502b": ["Impossible d’associer en retour : ", ["reason"]],
-  "a9787085b681a2a1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " machine nécessite un code d’appairage, elle n’est donc pas listée."],
-        "other": [0, " machines nécessitent un code d’appairage, elles ne sont donc pas listées."]
-      }
-    ]
-  ],
   "dbc792cc6573e39b": [
     [
       "linked",
@@ -17903,32 +17881,6 @@
     ["total"],
     " associées. Celles qui ont échoué restent sélectionnées pour que vous puissiez réessayer."
   ],
-  "a2d96a546ef79c08": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " machine n’a pas pu s’associer en retour."],
-        "other": [0, " machines n’ont pas pu s’associer en retour."]
-      }
-    ]
-  ],
-  "c604e6989b8bf55c": ["Associer aussi chaque machine en retour à ", ["source"]],
-  "5a8ca4ebed2d794c": [
-    "Les agents de ces machines pourront alors aussi travailler sur ",
-    ["source"],
-    "."
-  ],
-  "54aec45464f14415": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [0, " machine reste associée dans un seul sens."],
-        "other": [0, " machines restent associées dans un seul sens."]
-      }
-    ]
-  ],
   "d0b7b6ce548dcd16": [
     [
       "count",
@@ -17940,8 +17892,7 @@
     ]
   ],
   "8e3378b526d615f4": "Associer plusieurs…",
-  "b550d04490078bda": "Les agents d’ici pourront alors lancer des fils sur chaque machine choisie, leur envoyer des messages et les attendre. Chaque association apparaît sous Clients autorisés dans Partage et accès de la machine concernée, où elle peut être révoquée.",
-  "e1c2c3bd84d7bcd7": "Cette app n’est connectée à aucune des machines choisies.",
+  "7f5540cc6dc245a5": "Les agents d’ici et de chaque ordinateur choisi pourront alors travailler les uns sur les autres avec un accès supervisé, via le relais chiffré. Vous pourrez oublier une association plus tard dans Environnements associés.",
   "c2553b323479499a": "Cette app ne connaît aucune autre machine. Ajoutez-les d’abord dans Environnements.",
   "18b1d4d42b945b34": "Machines",
   "03860d65c4052ab5": "Vérification des machines déjà associées…",
@@ -17949,28 +17900,8 @@
   "ee96ebebcfd13a80": "Chargement des liaisons entre serveurs…",
   "941ec7a3ed067517": "Aucune liaison entre serveurs",
   "ad1d7607d0036d60": "Associez une autre machine qui exécute Quotient, comme un VPS, pour que les agents d’ici puissent y lancer et piloter des fils.",
-  "193ef0f7d070bed2": [["via"], " n’a pas pu obtenir de code d’appairage auprès de ", ["target"]],
-  "bd3cdefd7c725f7f": "Saisissez plutôt son adresse et un code d’appairage fourni par cette machine.",
-  "0e731b3862330fb5": "Impossible d’associer l’environnement",
-  "97f7b4eb0cb13847": [["source"], " et ", ["target"], " associés dans les deux sens"],
-  "eb9b861bbe2728a8": [["label"], " associé"],
-  "f9d267be945341da": ["Impossible d’associer ", ["target"], " en retour à ", ["source"]],
-  "e01e1cfb9b6fd380": ["Associer ", ["source"], " à ", ["target"]],
-  "bda91b2c8428f104": [
-    ["via"],
-    " est lié à ",
-    ["target"],
-    " en accès complet et récupère donc le code d’appairage. Aucun code à coller."
-  ],
-  "d7417ba9f3a49bf5": "Depuis Partage et accès sur cette machine, ou t3 pair",
-  "6cb06b0b48367329": ["Associer aussi ", ["target"], " en retour à ", ["source"]],
-  "0af6c0790a164197": [
-    "Les agents de ",
-    ["target"],
-    " pourront alors aussi travailler sur ",
-    ["source"],
-    "."
-  ],
+  "8ee06ea9f9839b59": [["source"], " et ", ["target"], " associés"],
+  "a6201c1cd80f414d": ["Associer ", ["source"], " et ", ["target"]],
   "390b19792f7b1601": [
     "Oublier ",
     ["label"],
@@ -17986,8 +17917,11 @@
   ],
   "135dc50eb50cd920": "Impossible d’oublier l’association",
   "130e51beb6cf5aad": "Associer un environnement",
-  "122c3e355699e69d": "Les agents d’ici pourront alors lancer des fils là-bas, leur envoyer des messages et les attendre. L’association apparaît sous Clients autorisés dans Partage et accès de cet environnement, où elle peut être révoquée.",
-  "dc9a0b68d101e904": "Déjà associé. Associer à nouveau renouvelle l’association avec l’accès que vous choisissez.",
+  "1b4424b2e9ef07d9": "Les agents de chaque ordinateur pourront alors travailler sur l’autre avec un accès supervisé, via le relais chiffré. Vous pourrez oublier une association plus tard dans Environnements associés.",
+  "1351e386eefacf0b": "Déjà associés. Vous pouvez modifier ce que les agents d’ici peuvent faire là-bas.",
+  "36defbfede48be1a": "Appairage des deux ordinateurs…",
+  "da9f5b0c47be8762": "En attente de l’association…",
+  "5aa6807f761971e2": "Réglage de l’accès…",
   "9920fdb274a59504": "Privilégier",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Moins souvent",
@@ -18710,7 +18644,11 @@
   "ffefaa15959fddc8": "Impossible de modifier les sauvegardes.",
   "30fed856a203e6a8": "Désactivé. Les sauvegardes restent uniquement sur le serveur, non chiffrées.",
   "71464a1bf4045a3d": ["Préparation de la copie chiffrée pour ", ["name"], "…"],
-  "7451c181dd1d4f1c": ["En attente de ", ["name"], ". Elle est envoyée lorsque cet ordinateur est joignable."],
+  "7451c181dd1d4f1c": [
+    "En attente de ",
+    ["name"],
+    ". Elle est envoyée lorsque cet ordinateur est joignable."
+  ],
   "3cd7f6955fa12b19": ["Envoi vers ", ["name"], " : ", ["percent"], " %"],
   "7441a405667a056b": ["Impossible de sauvegarder sur ", ["name"], ". Quotient réessaie."],
   "8f3558708d311fa7": ["Sur ", ["name"], " : ", ["time"], ", ", ["size"]],
@@ -18721,7 +18659,12 @@
   "d915d4b205a848af": "Copie sur un autre ordinateur",
   "7b7f23c2e2b78d65": "Code de récupération",
   "392b466ebb44bb61": "Notez-le et gardez-le à l’écart de ce serveur. Il n’est affiché qu’à ce moment, et sans lui, les copies ne peuvent pas être ouvertes.",
-  "6e635726257d57a3": ["Sauvegardes de cet autre ordinateur conservées ici : ", ["count"], ", ", ["size"]],
+  "6e635726257d57a3": [
+    "Sauvegardes de cet autre ordinateur conservées ici : ",
+    ["count"],
+    ", ",
+    ["size"]
+  ],
   "d630b135277c2ffa": ["Accepter les sauvegardes de ", ["name"]],
   "a9970dd6edc7816c": "Le service de sauvegarde ne fonctionne pas sur ce serveur.",
   "3301e9ed963c317e": "Sauvegarde en cours…",
@@ -21743,6 +21686,24 @@
     ["usage"],
     ". macOS peut inclure cette mémoire dans le total de Quotient."
   ],
+  "904d32934c0589be": [
+    "Cette application n’est pas connectée à ",
+    ["name"],
+    ". Ajoutez-le ou reconnectez-le ici, puis associez-les."
+  ],
+  "bc5068181a3bfc84": [
+    "Cette application ne peut pas gérer les accès sur ",
+    ["name"],
+    ". Reconnectez-vous à ",
+    ["name"],
+    " avec un lien qui l’autorise, puis associez-les."
+  ],
+  "7e7d43eb3194b0b7": [
+    "Les environnements associés sont désactivés sur ",
+    ["name"],
+    ". Activez-les là-bas ou demandez à la personne qui l’administre."
+  ],
+  "f5416717675d12c3": "Associé",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23716,23 +23677,6 @@
   "db00c929f2ff47c0": "Réorienter ou démarrer",
   "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
   "7434809c62781474": "En file d’attente",
-  "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
-  "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
-  "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
-  "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
-  "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
-  "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
-  "20c5acaff240dcfb": [["target"], " n’est pas en ligne dans Quotient."],
-  "22c1a412c9f422d0": "Lancez Quotient dessus, puis reconnectez-vous pour associer sans code d’appairage.",
-  "fa895ba7c209a3e5": [
-    "Votre session sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ne peut pas créer de codes d’appairage."
-  ],
-  "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "f80e32a081fb3147": "Rouvrir",
   "afa99739f00a3690": "Partager avec un invité…",
   "7e902de2e09b5afc": "Réveiller",

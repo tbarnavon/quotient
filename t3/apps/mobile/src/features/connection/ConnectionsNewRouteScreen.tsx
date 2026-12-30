@@ -1,7 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
-import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
@@ -105,7 +104,7 @@ function PairingForm({
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
-  // The address form is the fallback; it starts open only when the screen came with an address.
+  // The relay comes first. The rest start folded, unless the screen came with an address.
   const [addressOpen, setAddressOpen] = useState(() =>
     Boolean(linked?.host || initialPairing.host),
   );
@@ -135,9 +134,8 @@ function PairingForm({
   }, []);
   const [scannerLocked, setScannerLocked] = useState(false);
   const showSignIn = account === "signed-out" || account === "loading";
-  const signInFirst = showSignIn && !routeFor && !routePairingUrl;
-  // Wait for a tap when sign-in comes first, and park the camera after a good scan.
-  const [scannerPaused, setScannerPaused] = useState(signInFirst);
+  // Park the camera after a good scan.
+  const [scannerPaused, setScannerPaused] = useState(false);
   const cameraActive =
     cameraPermission?.granted === true && screenFocused && !scannerPaused && !isPairingDevice;
 
@@ -340,15 +338,13 @@ function PairingForm({
         className="flex-1"
         contentContainerStyle={{
           paddingHorizontal: 16,
-          paddingTop: signInFirst ? 16 : 4,
+          paddingTop: 4,
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
         <View collapsable={false} className="gap-6.5">
-          {signInFirst ? signIn : null}
           <View collapsable={false} className="gap-2">
             <PairingScanCard
-              compact={signInFirst}
               cameraActive={cameraActive}
               connecting={isPairingDevice}
               onScan={handleQrScan}
@@ -387,9 +383,7 @@ function PairingForm({
               onPress={() => setAddressOpen((open) => !open)}
               className="min-h-11 flex-row items-center justify-between gap-2 px-4 active:opacity-70"
             >
-              <Text className="text-sm font-t3-medium text-foreground-muted">
-                {gt`Connect with an address`}
-              </Text>
+              <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Other ways`}</Text>
               <SymbolView
                 name="chevron.down"
                 size={12}
@@ -449,8 +443,8 @@ function PairingForm({
             ) : null}
           </View>
 
-          {account === "signed-in" ? <T3ConnectSection /> : null}
-          {!signInFirst ? signIn : null}
+          {addressOpen && account === "signed-in" ? <T3ConnectSection /> : null}
+          {addressOpen ? signIn : null}
         </View>
       </ScrollView>
     </SettingsScreen>
@@ -463,7 +457,6 @@ const SCAN_RETICLE_TOP = 36;
 const SCAN_RETICLE_RADIUS = 28;
 
 function PairingScanCard(props: {
-  readonly compact: boolean;
   readonly cameraActive: boolean;
   /** A scanned computer QR code is connecting. */
   readonly connecting?: boolean;
@@ -473,18 +466,6 @@ function PairingScanCard(props: {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
   const hint = gt`On the computer, open Settings → Sharing & access → Devices → Add a device, then scan its QR code.`;
-  if (props.compact && !props.cameraActive && !props.connecting) {
-    return (
-      <View className="overflow-hidden rounded-[26px] border-continuous">
-        <ListRow
-          icon="qrcode.viewfinder"
-          label={gt`Scan QR code`}
-          description={hint}
-          onPress={props.onScanPress}
-        />
-      </View>
-    );
-  }
   return (
     <Pressable
       accessibilityRole={props.cameraActive || props.connecting ? undefined : "button"}

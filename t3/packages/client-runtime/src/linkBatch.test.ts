@@ -2,7 +2,13 @@ import { EnvironmentId, PeerLinkError } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
-import { linkBackOffer, linkBatchCandidates, linkBatchSummary, runLinkBatch } from "./linkBatch.ts";
+import type { IntroduceOutcome } from "./introduce.ts";
+import {
+  linkBatchCandidates,
+  linkBatchSummary,
+  linkWithMintedCode,
+  runLinkBatch,
+} from "./linkBatch.ts";
 import type { LinkableMachine } from "./linkRequest.ts";
 
 const machine = (name: string, overrides: Partial<LinkableMachine> = {}): LinkableMachine => ({
@@ -19,7 +25,7 @@ const machine = (name: string, overrides: Partial<LinkableMachine> = {}): Linkab
 const id = (name: string) => EnvironmentId.make(`environment-${name}`);
 
 describe("linkBatchCandidates", () => {
-  it("offers only machines the client can mint a code on and has an address for", () => {
+  it("offers the connected, unlinked machines the app may manage access on", () => {
     const machines = [
       machine("ready"),
       machine("linked", { linked: true, connected: false }),
@@ -27,210 +33,84 @@ describe("linkBatchCandidates", () => {
       machine("connect", { connected: false, connectOnly: true }),
       machine("viewer"),
       machine("loopback", { urls: [] }),
-      machine("paired", { urls: [], overRelay: true }),
     ];
-    const writable = new Set([
-      id("ready"),
-      id("linked"),
-      id("offline"),
-      id("loopback"),
-      id("paired"),
-    ]);
-    expect(
-      linkBatchCandidates(machines, writable, "loaded").map(({ machine, blocked }) => [
+    const writable = new Set([id("ready"), id("linked"), id("offline"), id("loopback")]);
+    const blocked = (state: "loaded" | "loading") =>
+      linkBatchCandidates(machines, writable, state).map(({ machine, blocked }) => [
         machine.label,
         blocked,
-      ]),
-    ).toEqual([
+      ]);
+    expect(blocked("loaded")).toEqual([
       ["ready", null],
       ["linked", "linked"],
       ["offline", "not_connected"],
       ["connect", "not_connected"],
       ["viewer", "no_access"],
-      ["loopback", "no_address"],
-      ["paired", null],
+      ["loopback", null],
     ]);
+    expect(new Set(blocked("loading").map(([, reason]) => reason))).toEqual(
+      new Set(["links_unknown"]),
+    );
   });
 });
 
 describe("runLinkBatch", () => {
-  it("links each machine with its own code, reports each failure, and retries only those", async () => {
-    const machines = ["a", "b", "c", "d", "e"].map((name) => machine(name));
-    const linked: Array<unknown> = [];
-    const failures: Record<string, unknown> = {
-      b: new PeerLinkError({
-        reason: "pairing_rejected",
-        message: "The peer refused the sign-in.",
-      }),
-      c: new PeerLinkError({ reason: "unreachable", message: "c did not answer." }),
-      d: new PeerLinkError({
-        reason: "unreachable",
-        message: "d answered as another environment, Impostor.",
-        answeredAs: "Impostor",
-      }),
-    };
+  it("introduces one machine at a time and reports the ones to retry", async () => {
+    let running = 0;
     const seen: Array<string> = [];
     const outcomes = await runLinkBatch({
-      machines,
-      access: "auto",
-      mint: async (environmentId) =>
-        environmentId === id("e")
-          ? Result.fail(new Error("no session"))
-          : Result.succeed(`code-for-${environmentId}`),
-      link: async (input) => {
-        linked.push(input);
-        const failure = failures[input.expectedLabel ?? ""];
-        return failure === undefined ? Result.succeed(null) : Result.fail(failure);
+      machines: [id("a"), id("b"), id("c")],
+      introduce: async (environmentId): Promise<IntroduceOutcome> => {
+        expect(++running).toBe(1);
+        await Promise.resolve();
+        running -= 1;
+        if (environmentId === id("c")) throw new Error("unexpected");
+        return environmentId === id("a")
+          ? { kind: "linked" }
+          : { kind: "no-relay", labels: ["here", "b"] };
       },
-      refreshLinks: () => {},
       onOutcome: (environmentId) => seen.push(environmentId),
     });
-
-    expect(linked[0]).toEqual({
-      url: "https://a.example.ts.net",
-      alternateUrls: ["http://100.64.0.1:3773"],
-      expectedEnvironmentId: id("a"),
-      expectedLabel: "a",
-      pairingCode: `code-for-${id("a")}`,
-      access: "auto",
-    });
-    // A machine with no code is never linked.
-    expect(linked.length).toBe(4);
-    expect(Object.fromEntries(outcomes)).toEqual({
-      [id("a")]: { kind: "linked" },
-      [id("b")]: {
-        kind: "failed",
-        failure: "code_refused",
-        detail: "The peer refused the sign-in.",
-      },
-      [id("c")]: { kind: "failed", failure: "unreachable", detail: "c did not answer." },
-      [id("d")]: {
-        kind: "failed",
-        failure: "wrong_environment",
-        detail: "d answered as another environment, Impostor.",
-      },
-      [id("e")]: { kind: "failed", failure: "no_code", detail: null },
-    });
-    expect(seen.toSorted()).toEqual(machines.map((entry) => entry.environmentId));
-    expect(linkBatchSummary(outcomes)).toEqual({
-      linked: 1,
-      failed: [id("b"), id("c"), id("d"), id("e")],
-    });
+    expect(seen).toEqual([id("a"), id("b"), id("c")]);
+    expect(linkBatchSummary(outcomes)).toEqual({ linked: 1, failed: [id("b"), id("c")] });
   });
+});
 
-  it("never shows a failure that may carry the request and its pairing code", async () => {
-    const outcomes = await runLinkBatch({
-      machines: [machine("a")],
+describe("linkWithMintedCode", () => {
+  const link = (result: Result.Result<unknown, unknown>, sent: Array<unknown> = []) =>
+    linkWithMintedCode({
+      machine: machine("a"),
       access: "auto",
       mint: async () => Result.succeed("secret-code"),
-      link: async (input) => Result.fail(new Error(`request failed: ${JSON.stringify(input)}`)),
-      refreshLinks: () => {},
-    });
-    expect(outcomes.get(id("a"))).toEqual({ kind: "failed", failure: "other", detail: null });
-  });
-});
-
-describe("linkBackOffer", () => {
-  const source = {
-    environmentId: id("source"),
-    connected: true,
-    writable: true,
-    urls: ["https://source.example.ts.net"],
-  };
-  const target = { connected: true, offersLinks: true, writable: true, links: [] };
-  const offer = (overrides: {
-    readonly source?: Partial<Parameters<typeof linkBackOffer>[0]["source"]>;
-    readonly target?: Partial<Parameters<typeof linkBackOffer>[0]["target"]> | null;
-  }) =>
-    linkBackOffer({
-      source: { ...source, ...overrides.source },
-      target: overrides.target === null ? null : { ...target, ...overrides.target },
-    });
-
-  it("is offered only when the client can make the reverse link with no pasted code", () => {
-    expect(offer({})).toEqual({ kind: "offered" });
-    // An expired reverse link no longer counts: linking back renews it.
-    expect(
-      offer({ target: { links: [{ environmentId: id("source"), status: "expired" }] } }),
-    ).toEqual({ kind: "offered" });
-    expect(
-      offer({ target: { links: [{ environmentId: id("other"), status: "reachable" }] } }),
-    ).toEqual({ kind: "offered" });
-    // Without an address, only a target paired with it over the encrypted relay reaches it.
-    expect(offer({ source: { urls: [] } })).toEqual({
-      kind: "blocked",
-      reason: "source_no_address",
-    });
-    expect(offer({ source: { urls: [], overRelay: true } })).toEqual({ kind: "offered" });
-  });
-
-  it("says nothing where the user would not expect it", () => {
-    for (const hidden of [
-      offer({ target: null }),
-      offer({ target: { connected: false } }),
-      offer({ source: { connected: false } }),
-      // Not known yet, or already linked back: offering could replace a working token.
-      offer({ target: { links: null } }),
-      offer({ target: { links: [{ environmentId: id("source"), status: "reachable" }] } }),
-      offer({ target: { links: [{ environmentId: id("source"), status: "unreachable" }] } }),
-    ]) {
-      expect(hidden).toEqual({ kind: "hidden" });
-    }
-  });
-});
-
-describe("runLinkBatch link back", () => {
-  it("links back from each eligible machine, and a reverse failure keeps the forward link", async () => {
-    const source = machine("source");
-    const reverse: Array<unknown> = [];
-    const minted: Array<string> = [];
-    const outcomes = await runLinkBatch({
-      machines: [machine("a"), machine("b"), machine("c"), machine("d")],
-      access: "full-access",
-      mint: async (environmentId) => {
-        minted.push(environmentId);
-        return Result.succeed(`code-for-${environmentId}`);
+      link: async (input) => {
+        sent.push(input);
+        return result;
       },
-      link: async (input) =>
-        input.expectedLabel === "d" ? Result.fail(new Error("refused")) : Result.succeed(null),
-      back: {
-        source,
-        targets: new Set([id("a"), id("b"), id("d")]),
-        link: async (environmentId, input) => {
-          reverse.push([environmentId, input]);
-          return environmentId === id("b")
-            ? Result.fail(
-                new PeerLinkError({ reason: "unreachable", message: "source did not answer." }),
-              )
-            : Result.succeed(null);
-        },
-      },
-      refreshLinks: () => {},
     });
-    expect(Object.fromEntries(outcomes)).toEqual({
-      [id("a")]: { kind: "linked", back: { kind: "linked" } },
-      [id("b")]: {
-        kind: "linked",
-        back: { kind: "failed", failure: "unreachable", detail: "source did not answer." },
-      },
-      // Not eligible, so not attempted.
-      [id("c")]: { kind: "linked" },
-      // Its own link failed, so nothing links back.
-      [id("d")]: { kind: "failed", failure: "other", detail: null },
-    });
-    // The reverse link is made on the machine, with a code minted on the source for it.
-    expect(reverse[0]).toEqual([
-      id("a"),
+
+  it("links over the relay at the chosen access, with no address", async () => {
+    const sent: Array<unknown> = [];
+    expect(await link(Result.succeed(null), sent)).toEqual({ kind: "linked" });
+    expect(sent).toEqual([
       {
-        url: "https://source.example.ts.net",
-        alternateUrls: ["http://100.64.0.1:3773"],
-        expectedEnvironmentId: id("source"),
-        expectedLabel: "source",
-        pairingCode: `code-for-${id("source")}`,
-        access: "full-access",
+        expectedEnvironmentId: id("a"),
+        expectedLabel: "a",
+        pairingCode: "secret-code",
+        access: "auto",
       },
     ]);
-    expect(minted.filter((environmentId) => environmentId === id("source")).length).toBe(2);
-    expect(linkBatchSummary(outcomes)).toEqual({ linked: 3, failed: [id("d")] });
+  });
+
+  it("shows the server's reason, and nothing that may carry the request", async () => {
+    expect(
+      await link(
+        Result.fail(new PeerLinkError({ reason: "unreachable", message: "a did not answer." })),
+      ),
+    ).toEqual({ kind: "failed", failure: "unreachable", detail: "a did not answer." });
+    expect(await link(Result.fail(new Error("request failed: secret-code")))).toEqual({
+      kind: "failed",
+      failure: "other",
+      detail: null,
+    });
   });
 });

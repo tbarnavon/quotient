@@ -228,12 +228,13 @@ export function isNearbyAddress(httpBaseUrl: string): boolean {
 
 const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   loopback: 0,
-  lan: 1,
-  tailnet: 2,
-  vpn: 2,
-  public: 3,
-  ssh: 4,
-  link: 5,
+  // The encrypted relay works from any network, so it goes before every address.
+  link: 1,
+  lan: 2,
+  tailnet: 3,
+  vpn: 3,
+  public: 4,
+  ssh: 5,
   relay: 6,
 };
 
