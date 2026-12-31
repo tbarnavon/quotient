@@ -298,3 +298,97 @@ test('a session is looked for in the store of its CLI', async t => {
     assert.equal(await holdsSession(home, provider, session), true, provider);
   }
 });
+
+const workerSummary = `SUMMARY of the work on BRIEF-TASK: the parser bug is in the tokenizer, BRIEF-TASK still needs the patch. ${'Detail of what was found. '.repeat(20)}`;
+const asksSummary = (r: RunRequest) => /asks only for the summary/.test(r.prompt);
+const requestOf = (input: number): ProviderEvent => ({ type: 'usage', scope: 'request', usage: { input, output: 1, cacheRead: 0, cacheWrite: 0, estimated: false } });
+
+test('a resume with compact goes on in a new session that starts from the summary', async t => {
+  const s = setup(t);
+  const worker = await cutOff(s);
+  const sent: RunRequest[] = []; let report: any, toolError = '';
+  s.scripts.worker = async function* (engine, r) {
+    sent.push(r);
+    if (asksSummary(r)) {
+      yield { type: 'session', id: 'worker-session' };
+      await engine.tool(r.mcpToken, 'report_progress', { step: 'x', done: 'x', next: 'x' }).catch(error => { toolError = String(error); });
+      yield { type: 'text', text: workerSummary };
+    } else {
+      yield { type: 'session', id: 'compacted-session' };
+      yield requestOf(9_000);
+      yield { type: 'text', text: 'FINAL REPORT' };
+    }
+  };
+  const turn = await next(s, 'Continue', async (engine, r) => {
+    await engine.tool(r.mcpToken, 'resume_worker', { id: worker.id, instruction: 'KEEP-GOING', compact: true });
+    report = await engine.tool(r.mcpToken, 'wait_worker', { id: worker.id });
+  });
+  assert.deepEqual(sent.map(r => r.sessionId), ['worker-session', undefined]);
+  assert.match(toolError, /disabled/);
+  for (const part of ['BRIEF-TASK', 'BRIEF-CONTEXT', 'FIRST-REQUEST', 'SUMMARY of the work', 'KEEP-GOING', 'cut off']) assert.ok(sent[1]!.prompt.includes(part), part);
+  assert.deepEqual([report.status, report.summary, report.compaction, report.contextTokens], ['ok', 'FINAL REPORT', 'done', 9_000]);
+  assert.equal(s.store.workerRecord(worker.id)!.sessionId, 'compacted-session');
+  assert.ok(turn.events.some(event => event.type === 'cache_notice' && /compacted the worker “Fix the parser”/.test(String(event.text))));
+});
+
+test('a worker whose summary fails goes on in its old session', async t => {
+  for (const answer of [{ type: 'text', text: 'Sorry, no.' }, { type: 'error', message: 'overloaded' }] as ProviderEvent[]) {
+    const s = setup(t);
+    const worker = await cutOff(s);
+    const sent: RunRequest[] = []; let report: any;
+    s.scripts.worker = async function* (_engine, r) { sent.push(r); yield asksSummary(r) ? answer : { type: 'text', text: 'FINAL REPORT' }; };
+    await next(s, 'Continue', async (engine, r) => {
+      await engine.tool(r.mcpToken, 'resume_worker', { id: worker.id, compact: true });
+      report = await engine.tool(r.mcpToken, 'wait_worker', { id: worker.id });
+    });
+    assert.deepEqual(sent.map(r => r.sessionId), ['worker-session', 'worker-session']);
+    assert.doesNotMatch(sent[1]!.prompt, /BRIEF-TASK/);
+    assert.deepEqual([report.status, report.summary], ['ok', 'FINAL REPORT']);
+    assert.match(report.compaction, /^not compacted: /);
+  }
+});
+
+test('a quota limit during or right after the summary leaves the old session to resume', async t => {
+  for (const during of [true, false]) {
+    const s = setup(t);
+    const worker = await cutOff(s);
+    let runs = 0;
+    s.scripts.worker = async function* (_engine, r) {
+      runs++;
+      if (asksSummary(r) && !during) { yield { type: 'text', text: workerSummary }; return; }
+      if (!asksSummary(r)) yield { type: 'session', id: 'empty-session' };
+      yield { type: 'error', message: 'limit', rateLimited: true, resetAt: Date.now() + 60_000 };
+    };
+    await next(s, 'Continue', async (engine, r) => {
+      await engine.tool(r.mcpToken, 'resume_worker', { id: worker.id, compact: true });
+      assert.equal((await engine.tool(r.mcpToken, 'wait_worker', { id: worker.id }) as any).status, 'quota_hit');
+    });
+    assert.equal(runs, during ? 1 : 2);
+    const saved = s.store.workerRecord(worker.id)!;
+    assert.deepEqual([saved.sessionId, saved.held, saved.status], ['worker-session', true, 'quota_hit']);
+  }
+});
+
+test('a redirect can compact a finished worker, but not one with a small context', async t => {
+  for (const size of [180_000, 20_000]) {
+    const s = setup(t, { budget: { max_tokens: 5_000_000 } });
+    const sent: RunRequest[] = []; let first: any, last: any;
+    s.scripts.worker = async function* (_engine, r) {
+      sent.push(r);
+      yield { type: 'session', id: r.sessionId ?? `session-${sent.length}` };
+      yield requestOf(size);
+      yield { type: 'text', text: asksSummary(r) ? workerSummary : 'REPORT' };
+    };
+    await next(s, 'First', async (engine, r) => {
+      const { id } = await start(engine, r);
+      first = await engine.tool(r.mcpToken, 'wait_worker', { id });
+      await engine.tool(r.mcpToken, 'redirect_worker', { id, instruction: 'AND-THE-DOCS', compact: true });
+      last = await engine.tool(r.mcpToken, 'wait_worker', { id });
+    });
+    assert.equal(first.contextTokens, size);
+    assert.equal(last.status, 'ok');
+    assert.match(sent.at(-1)!.prompt, /AND-THE-DOCS/);
+    assert.deepEqual(sent.map(r => r.sessionId), size > 50_000 ? [undefined, 'session-1', undefined] : [undefined, 'session-1']);
+    assert.match(last.compaction, size > 50_000 ? /^done$/ : /only about 20k tokens/);
+  }
+});

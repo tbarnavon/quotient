@@ -45,6 +45,7 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
   const message: ToolHandler = async (ctx, args, name) => {
     const t = ctx.turn;
       const w = deps.workers.find(t, args.id);
+      if (args.compact && w.remote) throw new HttpError(400, `This worker runs on ${w.remote.environment}, which keeps its session. Send the instruction without compact.`);
       const open = () => {
         if (w.controller.signal.aborted || !['running', 'ok'].includes(w.snapshot.status)) throw new HttpError(409, 'Worker cannot accept messages after cancellation or failure');
         if (w.messages >= deps.config.workers.max_messages) throw new HttpError(409, 'Worker message limit reached');
@@ -54,7 +55,7 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
       const { images, notSent } = await imagesFor(ctx, w);
       // Asking the user takes a while.
       open();
-      const message: WorkerMessage = { id: randomUUID(), kind: name === 'ask_worker' ? 'question' : 'redirect', text: args.question ?? args.instruction, ...(images.length ? { images, sent: { pieces: 0 } } : {}) };
+      const message: WorkerMessage = { id: randomUUID(), kind: name === 'ask_worker' ? 'question' : 'redirect', text: args.question ?? args.instruction, ...(args.compact ? { compact: true } : {}), ...(images.length ? { images, sent: { pieces: 0 } } : {}) };
       w.queue.push(message); w.messages++;
       deps.log.emit(t, { type: 'worker_message_queued', workerId: w.snapshot.id, messageId: message.id, kind: message.kind, text: message.text });
       if (!t.active.has(w)) { w.snapshot.status = 'ok'; deps.workers.drive(t, w, w.remote ? w.model : deps.models.model(w.snapshot.model)); }
@@ -96,7 +97,7 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
       return { ...w.snapshot, ...running, ...deps.remotes.label(w), ...(others.length ? { other_workers: others } : {}), error: w.error, ...(w.snapshot.status === 'provider_broken' ? { advice: 'This worker’s provider is broken. Give the task to a model of another provider and do not rely on this report.' } : {}), elapsed_ms: Date.now() - w.snapshot.startedAt, idle_ms: Date.now() - w.snapshot.lastProgressAt };
   };
   /** A worker that was cut off goes on in its own session, as a worker of this turn. */
-  const resume = async (ctx: Context, id: string, instruction: string | undefined) => {
+  const resume = async (ctx: Context, id: string, compact: boolean | undefined, instruction: string | undefined) => {
     const t = ctx.turn, previous = t.workers.get(id);
     if (!t.run) throw new HttpError(403, 'Workers can be resumed only in an orchestrator chat');
     const saved = deps.store.workerRecord(id);
@@ -151,10 +152,10 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
     saved.resumes++;
     t.delegations++;
     if (t.quotaBlocks.size && !t.quotaBlocks.has(model.id)) t.run.decision = `Continued with ${model.id} after a quota block.`;
-    const w: Worker = { ...(saved.short ? { short: true } : {}), model: { ...model }, checkpoint, ...(saved.reason ? { reason: saved.reason } : {}), snapshot: { id, model: model.id, status: 'running', step: saved.step, done: saved.done, next: saved.next, summary: saved.summary, tokens: previous?.snapshot.tokens ?? 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: saved.changedFiles, ...(saved.effort ? { effort: saved.effort } : {}) }, original: t.original, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: saved.taskType, budgetThreshold: previous?.budgetThreshold ?? 0, given: { images: [...t.attached.images], omitted: t.attached.omitted }, sessionId: saved.sessionId!, ...(saved.usedTools ? { usedTools: true } : {}), saved, spent: previous ? previous.spent ?? 0 : deps.prompting.briefTokens(id) };
+    const w: Worker = { ...(saved.short ? { short: true } : {}), model: { ...model }, checkpoint, ...(saved.reason ? { reason: saved.reason } : {}), snapshot: { id, model: model.id, status: 'running', step: saved.step, done: saved.done, next: saved.next, summary: saved.summary, tokens: previous?.snapshot.tokens ?? 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: saved.changedFiles, ...(saved.contextTokens ? { contextTokens: saved.contextTokens } : {}), ...(saved.effort ? { effort: saved.effort } : {}) }, original: t.original, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: saved.taskType, budgetThreshold: previous?.budgetThreshold ?? 0, given: { images: [...t.attached.images], omitted: t.attached.omitted }, sessionId: saved.sessionId!, ...(saved.usedTools ? { usedTools: true } : {}), saved, spent: previous ? previous.spent ?? 0 : deps.prompting.briefTokens(id) };
     t.workers.set(id, w);
     deps.log.given(t, w);
-    deps.workers.drive(t, w, model, prompt, attached);
+    deps.workers.drive(t, w, model, prompt, attached, compact);
     deps.log.emit(t, { type: 'worker_started', ...w.snapshot, resumed: saved.resumes, model_name: model.name ?? model.model, ...(saved.title ? { title: saved.title } : {}), brief: { task: saved.task.slice(0, 16000), context: (instruction ? `${saved.context}\n\nResumed with: ${instruction}` : saved.context).slice(0, 16000), ...(saved.reason ? { reason: saved.reason } : {}) } });
     return { ...w.snapshot, summary: '', resumed: true, ...(deps.models.isBroken(subscriptionOf(model)) ? { warning: `${model.id} recently could not use its tools.` } : {}) };
   };
@@ -166,7 +167,7 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
       // Until its run has settled, its CLI may still be writing the session.
       if ((current && t.active.has(current)) || resuming.has(args.id)) throw new HttpError(409, 'That worker is still running or shutting down. Use wait_worker, redirect_worker or stop_worker; it can be resumed only after it ends.');
       resuming.add(args.id);
-      try { return await resume(ctx, args.id, args.instruction); }
+      try { return await resume(ctx, args.id, args.compact, args.instruction); }
       finally { resuming.delete(args.id); }
     },
     start_worker: async (ctx, args) => {

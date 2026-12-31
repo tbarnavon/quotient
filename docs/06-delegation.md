@@ -56,10 +56,10 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 **Waiting for CI.** `wait_github_run` waits for a GitHub Actions run in the core, so following a build or a release costs one model call instead of one per look. It looks about every 20 seconds and returns when the run completes, a job fails (unless `until_complete`), the user sends a message or the turn is cancelled, or after the same longest wait as `wait_worker`. A run that is not there yet is waited for 90 seconds; rate limits and passing errors are retried with backoff. The report holds the jobs, and for a failed one its failed steps, annotations and the end of its log. Workers have it too. For commands, `exec` may run up to 10 minutes (under 5 for Codex, Qoder and Kimi), so a test suite needs no polling.
 
 **Control actions:**
-- `redirect_worker(id, instruction)`: new instruction delivered at the next turn boundary.
+- `redirect_worker(id, instruction, compact?)`: new instruction delivered at the next turn boundary; `compact` shortens the worker's session first (below).
 - **Images added later.** When the user attaches images after a worker started (a message sent while it runs), the next `ask_worker` or `redirect_worker` carries the new ones, and only those: the worker keeps what it already has. One worker session takes at most 20 images and 20 million base64 characters (about 15 MB) in all. The result says how many went (`images_sent`) or why some stayed (`images_not_sent`): the limit, an unsupported file, a model without vision, or a paired computer on an older version. On a paired computer the images go ahead of the message in pieces, and the user is asked, with their number, before images first go to that computer in the chat; refusing sends the text alone.
 - `stop_worker(id)`: stop it; files stay as they are and the snapshot is kept for the report.
-- `resume_worker(id, instruction?)`: continue a worker that was cut off (below).
+- `resume_worker(id, instruction?, compact?)`: continue a worker that was cut off (below).
 
 **What the user sees.** In T3 the chat records each worker launch, question, redirect, stop request and outcome. Each line shows the task, model, action, status and measured tokens (— until reported). The latest line updates while the worker runs. Earlier lines keep their recorded values. Open a line to read the brief, messages, tools and report in the worker’s own thread. Waiting and polling add no lines. The bridge does this only for a client that announces `quotient/workerSessions` in its ACP capabilities; others get the worker's rows in the main chat. A question to a finished worker opens a follow-up card. Codex reports tokens only at the end of a call and Qoder reports none, so their token counts can remain unknown.
 
@@ -76,6 +76,13 @@ A worker outlives the prompt that started it. When it was cut off (the user stop
 - A worker stopped with `stop_worker` can be resumed but is not listed.
 - Claude, Codex and Kimi were checked to resume a session after the CLI was killed mid tool call. Qoder uses its `--resume` and has not been checked that way.
 - Records are kept for 30 days.
+
+**Compacting a worker.** Every step of a worker rereads its whole context, so a worker with a large one is expensive to continue. With `compact: true`, `resume_worker` and `redirect_worker` first ask the worker's own session for a summary, without tools, and then go on in a new session that gets the brief, that summary, the images given to the worker in this prompt and the message. It works the same for every provider. The call counts as the worker's tokens.
+
+- The orchestrator decides. It sees the size of the worker's last request (`contextTokens` in the worker status, `context_tokens` in the note about cut-off workers) when the provider reports each request; this is not the worker's token total, which counts every reread.
+- A context known to be under 50,000 tokens is not compacted. When the summary fails, takes over five minutes or does not match the task, the worker goes on in its old session. `compaction` in the worker status says what happened.
+- When the subscription reaches its limit during the summary, or before the new session answers, the old session stays the one to resume.
+- Workers on a paired computer cannot be compacted from here.
 
 ## Review policy
 

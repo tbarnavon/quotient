@@ -9,6 +9,7 @@ import { maxExecMs, packageList } from '../spawner.js';
 import { efforts, taskTypes } from '../types.js';
 import type { Turn, Context } from './types.js';
 
+const compactHint = 'First have the worker summarise its session and go on in a new one with its brief and that summary. Reads the whole context once and loses detail, so use it for a large context (contextTokens well above 100000) with many steps still to do, not for a short finish. A context under 50000 tokens stays as it is, and so does the session when the summary fails; compaction in the worker status says which';
 export const toolSchemas = {
   show_ui: z.object({ json: z.string().max(16384) }).strict(),
   update_tasks: taskListSchema,
@@ -30,14 +31,14 @@ export const toolSchemas = {
   start_worker: z.object({ model: z.string(), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code'), effort: z.enum(efforts).optional().describe('Reasoning effort, for every call of this worker: low for mechanical, easily checked work; medium for ordinary scoped work; high or unset for hard, risky or ambiguous work. Unset uses the CLI default'), keep_account: z.boolean().optional().describe('Only when the user asked for the account of this model ID; otherwise Quotient picks the account of the same model with the most room'),
     short: z.boolean().optional().describe('Only for a task expected to finish quickly, with no command that runs over five minutes: it then uses a cheaper five-minute prompt cache. Default false'),
   }).strict(),
-  resume_worker: z.object({ id: z.uuid(), instruction: z.string().min(1).max(16000).optional() }).strict(),
+  resume_worker: z.object({ id: z.uuid(), instruction: z.string().min(1).max(16000).optional(), compact: z.boolean().describe(compactHint).optional() }).strict(),
   list_environments: z.object({}).strict(),
   start_remote_worker: z.object({ environment: z.string().min(1).max(200), project: z.string().min(1).max(4096).nullable(), model: z.string().min(1).max(200), title: z.string().trim().min(1).max(80).optional(), reason: z.string().min(1).max(500).optional(), task: z.string().min(1).max(65536), context: z.string().max(65536), task_type: z.enum(taskTypes).default('code'), effort: z.enum(efforts).optional().describe('Reasoning effort, for every call of this worker: low for mechanical, easily checked work; medium for ordinary scoped work; high or unset for hard, risky or ambiguous work. Unset uses the CLI default') }).strict(),
   pause_for_quota: z.object({ model: z.string(), reason: z.string().trim().min(1).max(500) }).strict(),
   record_quota_decision: z.object({ reason: z.string().trim().min(1).max(500) }).strict(),
   get_worker_status: z.object({ id: z.uuid() }).strict(),
   ask_worker: z.object({ id: z.uuid(), question: z.string().min(1).max(16000) }).strict(),
-  redirect_worker: z.object({ id: z.uuid(), instruction: z.string().min(1).max(16000) }).strict(),
+  redirect_worker: z.object({ id: z.uuid(), instruction: z.string().min(1).max(16000), compact: z.boolean().describe(compactHint).optional() }).strict(),
   // The server decides how long to wait; a timeout_ms from an older session is ignored.
   wait_worker: z.object({ id: z.uuid() }),
   stop_worker: z.object({ id: z.uuid() }).strict(),

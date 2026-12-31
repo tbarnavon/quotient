@@ -32,7 +32,7 @@ export class TurnLog {
   record(w: Worker): void {
     if (!w.saved) return;
     const { status, step, done, next, summary, changedFiles } = w.snapshot;
-    Object.assign(w.saved, { status, step, done, next, summary: summary.slice(-6000), changedFiles, error: w.error?.slice(0, 500), sessionId: w.sessionId, usedTools: w.usedTools,
+    Object.assign(w.saved, { status, step, done, next, summary: summary.slice(-6000), changedFiles, error: w.error?.slice(0, 500), sessionId: w.sessionId ?? w.saved.sessionId, contextTokens: w.snapshot.contextTokens, usedTools: w.usedTools,
       pendingEffect: w.checkpoint?.pendingEffect, needsReview: w.checkpoint?.needsReview });
     this.store.saveWorkerRecord(w.saved);
   }

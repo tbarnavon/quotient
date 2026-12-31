@@ -75,7 +75,9 @@ export class ModelCalls {
   }
   async call(t: Turn, model: Model, prompt: string, role: 'orchestrator' | 'worker', signal: AbortSignal, worker?: Worker,
     // A resumed worker session holds what it was given; a message brings only what is new.
-    attached: TurnImages = worker?.sessionId ? { images: [], omitted: 0 } : t.attached): Promise<void> {
+    attached: TurnImages = worker?.sessionId ? { images: [], omitted: 0 } : t.attached,
+    /** The call only asks a worker's session for its summary: no tools, and a cache nobody needs for long. */
+    summaryOnly = false): Promise<void> {
     const interrupt = worker ? undefined : new AbortController();
     if (interrupt) signal = AbortSignal.any([signal, interrupt.signal]);
     const provider = this.providers[model.provider];
@@ -93,7 +95,7 @@ export class ModelCalls {
     const resumed = role === 'orchestrator' ? t.chat.session_id ?? undefined : worker?.sessionId, withheld = await this.withheld(t, resumed);
     const id = this.store.conversation(t.id, model.provider, model.model, role, model.account, worker?.taskType ?? t.taskType, model.id);
     const token = randomBytes(32).toString('hex');
-    const context: Context = { id, uid, turn: t, provider: model.provider, nativeFiles: provider.capabilities.nativeFiles, model, role, signal, ...(interrupt ? { interrupt } : {}), worker, busy: false, failures: new Map(), toolUse: newToolUse(), withheld };
+    const context: Context = { id, uid, turn: t, provider: model.provider, nativeFiles: provider.capabilities.nativeFiles, model, role, signal, ...(interrupt ? { interrupt } : {}), worker, busy: false, failures: new Map(), toolUse: newToolUse(), withheld, ...(summaryOnly ? { summaryOnly } : {}) };
     this.contexts.set(token, context);
     const subscription = model.account ? `${model.provider}/${model.account}` : model.provider;
     let usage: Usage = emptyUsage(), hasUsage = false, credits: number | undefined, session: string | undefined, status = 'ok', output = '';
@@ -123,7 +125,7 @@ export class ModelCalls {
     if (worker) this.workers.usage(t, worker, budgetUsage(usage, model.model));
     try {
       if (t.tokens >= t.budget.max_tokens) await this.budgets.check(t, signal);
-      const request: RunRequest = { model: model.model, prompt, ...(images.length ? { images } : {}), instructions: plan.system, ...(plan.fresh ? { freshPrompt: true } : {}), ...(update === undefined ? {} : { instructionsHeld: true }), ...(worker?.short && model.provider === 'claude' ? { cacheTtl: '5m' } : {}), ...(worker?.snapshot.effort ? { effort: worker.snapshot.effort } : {}), ...(model.provider === 'claude' && tokenFeature(this.config, t, 'repeat_reads') ? { repeatReads: true } : {}), ...(tokenFeature(this.config, t, 'plain_exec') ? { plainExec: true } : {}), cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId: resumed, mcpUrl: this.host.toolUrl, mcpToken: token, toolNames, role, signal };
+      const request: RunRequest = { model: model.model, prompt, ...(images.length ? { images } : {}), instructions: plan.system, ...(plan.fresh ? { freshPrompt: true } : {}), ...(update === undefined ? {} : { instructionsHeld: true }), ...((worker?.short || summaryOnly) && model.provider === 'claude' ? { cacheTtl: '5m' } : {}), ...(worker?.snapshot.effort ? { effort: worker.snapshot.effort } : {}), ...(model.provider === 'claude' && tokenFeature(this.config, t, 'repeat_reads') ? { repeatReads: true } : {}), ...(tokenFeature(this.config, t, 'plain_exec') ? { plainExec: true } : {}), cwd: t.chat.workspace, provider: model.provider, account: model.account, identity, sessionId: resumed, mcpUrl: this.host.toolUrl, mcpToken: token, toolNames, role, signal };
       for await (let event of provider.run(request)) {
         signal.throwIfAborted();
         const use = context.toolUse;
@@ -138,6 +140,7 @@ export class ModelCalls {
         if (event.type === 'usage' && !event.usage.estimated) {
           const size = event.usage.input + event.usage.cacheRead + event.usage.cacheWrite;
           if (event.scope === 'thread') total = size;
+          if (worker && event.scope === 'request' && size) worker.snapshot.contextTokens = size;
           if (event.scope === 'request' && resumed === undefined) first ??= size || undefined;
         }
         reached ||= event.type === 'compacted' || event.type === 'text' || event.type === 'tool' || (event.type === 'usage' && totalUsage(event.usage) > 0);
@@ -249,7 +252,7 @@ export class ModelCalls {
         if (next) this.store.saveSessionInstructions(session, next);
       }
       if (status === 'ok' && worker && worker.snapshot.status === 'running') {
-        const broken = worker.usedTools ? undefined : brokenReason(context, context.toolUse, output);
+        const broken = worker.usedTools || summaryOnly ? undefined : brokenReason(context, context.toolUse, output);
         if (broken) {
           status = 'provider_broken'; worker.snapshot.status = status; worker.error = broken;
           this.models.markBroken(subscription);

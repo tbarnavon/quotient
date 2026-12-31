@@ -1,6 +1,8 @@
 import { Store } from '../store.js';
 
 type Recorded = { type?: string; role?: string; text?: string; name?: string; input?: unknown; exec?: { output?: string }; detail?: string; summary?: unknown; model?: string; status?: string; changedFiles?: unknown; conversationId?: string; compacted?: boolean; carried?: boolean; accepted?: boolean; session?: string; tasks?: { title?: string; content?: string; status?: string }[] };
+/** Below this, rereading the conversation costs less than what a summary loses. */
+export const compactAboveTokens = 50_000;
 export const recordLimit = 160_000;
 
 /** The chat's events up to the last summary, which stands for everything before it. */

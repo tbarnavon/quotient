@@ -7,7 +7,7 @@ import { sessionIdentity } from '../sessions.js';
 import { Store, type Chat } from '../store.js';
 import { budgetUsage, emptyUsage, totalUsage, type Provider, type Usage } from '../types.js';
 import { quotaApplies, subscriptionOf, type Context, type Host, type Turn } from './types.js';
-import { contextTokens, earlierSummary, recordLimit, transcript, workState } from './chat-record.js';
+import { compactAboveTokens, contextTokens, earlierSummary, recordLimit, transcript, workState } from './chat-record.js';
 import { newToolUse } from './provider-health.js';
 import { TurnLog } from './turn-log.js';
 import { Budgets } from './approvals.js';
@@ -15,8 +15,6 @@ import { ModelCatalog } from './catalog.js';
 import { QuotaRouting } from './quota-room.js';
 import { ModelCalls } from './model-call.js';
 
-/** Below this, rereading the conversation costs less than what a summary loses. */
-export const compactAboveTokens = 50_000;
 const summaryMs = 3 * 60_000;
 const request = 'Quotient is moving this conversation to another account, which starts without any of it. Write the handoff summary it needs to carry on. Keep: what the user asked for, every decision and constraint the user gave, the tasks still open, the files changed, questions still waiting for the user’s answer, and where the work stands. Do not call tools and do not continue the work. Reply with the summary only, in at most 1500 words.';
 const compactRequest = 'This is Quotient, the application running this conversation: the user asked to compact it, and a new session without any of it will carry on. Write the summary that session needs. Keep: what the user asked for, every decision and constraint the user gave, the tasks still open, the files changed, the checks run and their results, questions still waiting for the user’s answer, and where the work stands. This message asks only for the summary and is not part of the task: do not call tools and do not continue the work. Reply with the summary only, in at most 1500 words.';
