@@ -1,5 +1,6 @@
 // Runs inside the test stack's orchestrator container, which holds the spawner token and can reach the spawner:
 //   docker compose -f compose.test.yaml exec -T orchestrator node --input-type=module - < scripts/docker-smoke.mjs
+// SMOKE_WORKSPACE is the project folder to use in another stack, such as the local one.
 // It uses a real sandbox and no model, login or subscription.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +8,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SpawnerClient } from '/app/dist/src/spawner.js';
 
-const workspace = '/var/tmp/quotient-test/projects/smoke';
+const workspace = process.env.SMOKE_WORKSPACE ?? '/var/tmp/quotient-test/projects/smoke';
 const spawner = new SpawnerClient('http://spawner:4318/', process.env.QUOTIENT_SPAWNER_TOKEN);
 const id = randomUUID(), uid = 200001;
 const allowed = 'registry.npmjs.org', refused = 'example.com';

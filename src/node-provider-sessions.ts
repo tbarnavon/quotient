@@ -1,4 +1,5 @@
 import { cliToolMs } from './http.js';
+import { requireProviders } from './provider-install.js';
 import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -24,6 +25,7 @@ async function readFileBounded(path: string): Promise<string> {
 }
 
 export async function nodeProviderEntry(provider: NodeProvider, command: string): Promise<{ root: string; entry: string }> {
+  requireProviders();
   const entry = await realpath(command), root = dirname(dirname(entry)), expected = providerPackages[provider];
   if (relative(root, entry) !== expected.entry) throw new Error(`Configure the official ${expected.name} entry`);
   const manifestPath = join(root, 'package.json');

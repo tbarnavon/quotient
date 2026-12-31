@@ -1,0 +1,23 @@
+# Builds the local stack's images from this checkout, under the names the QUOTIENT_IMAGE_* variables give them:
+#   docker compose --file compose.local.yaml --file compose.local.build.yaml --profile "*" build
+services:
+  sandbox-image:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+  gateway:
+    build:
+      context: .
+      target: gateway
+  orchestrator:
+    build:
+      context: .
+      target: orchestrator-local
+  client:
+    build:
+      context: .
+      target: client
+  spawner:
+    build:
+      context: .
+      target: spawner

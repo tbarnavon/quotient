@@ -1,5 +1,6 @@
 .git
 node_modules
+providers/node_modules
 dist
 .quotient
 .quotient-scratch

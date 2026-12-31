@@ -9,7 +9,7 @@ The desktop and Android apps update themselves from this repository's GitHub rel
 
 The Android app needs **Android 9** (API 28) or later, the first that understands a [change of signing key](#android-signing-key).
 
-Pull requests and other branches are built but never published. [publish.yml](../.github/workflows/publish.yml) does all of it; [release.mjs](../scripts/release.mjs) picks the version.
+Pull requests and other branches are built but never published. [publish.yml](../.github/workflows/publish.yml) does all of it, [images](#images-of-the-local-environment) included; [release.mjs](../scripts/release.mjs) picks the version.
 
 The [app test workflow](../.github/workflows/app-tests.yml) runs on pushes to `main` and pull requests that touch `t3/` or the workflow itself. It checks types and translations and runs the web (including Chromium), Android app, desktop, and shared package test suites.
 
@@ -29,9 +29,21 @@ The [app test workflow](../.github/workflows/app-tests.yml) runs on pushes to `m
 - GitHub sometimes has no Mac free. A Preview then comes out without the Mac builds, with a warning naming them, and Macs wait for the next one. A Release needs every build: run the failed jobs again.
 - A phone on Android 7 or 8 that still has an older Quotient is offered new versions but cannot install them. Updating Android, or a newer phone, is the only way on.
 - Until the [private Android key](#android-signing-key) is set up, APKs carry Expo's public development key, so the signature does not prove where an APK comes from. The app only takes APKs from this repository over HTTPS and checks their SHA-256.
-- Preview versions look like `0.1.17-nightly.20261225.42`: the desktop updater knows the channel by that word. The 10 newest are kept.
+- Preview versions look like `0.1.17-nightly.20261225.42`: the desktop updater knows the channel by that word. The 10 newest are kept, with their images: an older one can no longer download the local environment and has to be updated first.
 - The release named `update-feed` tells the apps which Preview is newest. Do not delete it.
 - Tag releases on the newest commit of `main`: a release older than a Preview could lack the Preview's database changes.
+
+## Images of the local environment
+
+The desktop app's [local environment](02-architecture.md#local-environment) runs images that each publish run builds first, natively for amd64 and arm64. They are one package, `ghcr.io/<owner>/<repository>` in lowercase, with the tags `<version>-<service>` for `orchestrator`, `client`, `spawner`, `gateway` and `sandbox`, plus `-amd64` and `-arm64` parts. The desktop builds get them by digest.
+
+**Make the package public once.** GitHub may create it as private, and only the website can change that: open the package from the repository's page, then **Package settings → Change visibility → Public**. Until then the run stops at the **local environment** job, which says so. Change it, then run the failed jobs again.
+
+**Check before publishing.** That job downloads the images without signing in, on both architectures, and runs the app's own commands: install the AI CLIs, start, sign in, use a sandbox with a download, stop, start again. Nothing is published if it fails. Pull requests run it on amd64 with images built in the job.
+
+**Cleanup.** After a Preview is published, the images of removed Previews and of failed runs are deleted, never those of a Release. A failure there is only a warning. Entries without a tag stay, as an installed app may still name one by digest.
+
+Layers are reused from earlier builds, so an update downloads only what changed. The reuse starts over each month, to bring in Debian's security fixes.
 
 ## Android signing key
 

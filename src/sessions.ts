@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Config } from './config.js';
 import { cliToolMs } from './http.js';
 import { capture } from './process.js';
+import { requireProviders } from './provider-install.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { workspace, protectWorkspace } from './spawner.js';
 import type { ClaudeLogins } from './claude-login.js';
@@ -188,6 +189,7 @@ export class LinuxSessions implements SessionRuntime {
   }
   async prepare(r: RunRequest, command: string, args: (request: RunRequest) => string[]): Promise<SessionLaunch> {
     await this.check();
+    requireProviders();
     if (!r.identity || !/^[a-f0-9-]{36}$/.test(r.identity)) throw new Error('Missing stable CLI session identity');
     const provider = r.provider ?? 'claude';
     if (provider !== 'claude' && provider !== 'codex' && provider !== 'qoder' && provider !== 'kimi') throw new Error('No isolated session policy for this provider');

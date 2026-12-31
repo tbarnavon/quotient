@@ -32,8 +32,7 @@ export const maxDirectory = 58;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const maxBlocked = 50;
 
-/** Runs inside each sandbox: pipes a local port to the sandbox's gateway socket, the only way out. */
-export const forwarderScript = `import { createServer, connect } from 'node:net';
+const forwarder = (serve: string) => `import { createServer, connect } from 'node:net';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const socket = process.env.QUOTIENT_PROXY_SOCKET ?? '/run/quotient/proxy.sock';
 const port = Number(process.env.QUOTIENT_PROXY_PORT ?? 3128);
@@ -46,11 +45,27 @@ create(home + '/.config/pnpm/rc', 'store-dir=' + home + '/.pnpm-store\\n');
 const proxy = protocol => '<proxy><id>quotient-' + protocol + '</id><active>true</active><protocol>' + protocol + '</protocol><host>127.0.0.1</host><port>' + port + '</port><nonProxyHosts>localhost|127.0.0.1</nonProxyHosts></proxy>';
 create(home + '/.m2/settings.xml', '<settings><proxies>' + proxy('https') + proxy('http') + '</proxies></settings>\\n');
 createServer(client => {
-  const upstream = connect(socket);
-  client.on('error', () => upstream.destroy()); upstream.on('error', () => client.destroy());
-  client.pipe(upstream).pipe(client);
+${serve}
 }).listen(port, '127.0.0.1');
 `;
+/** Runs inside each sandbox: pipes a local port to the sandbox's gateway socket, the only way out. */
+export const forwarderScript = forwarder(`  const upstream = connect(socket);
+  client.on('error', () => upstream.destroy()); upstream.on('error', () => client.destroy());
+  client.pipe(upstream).pipe(client);`);
+/** The same for a sandbox made while the gateway is not running: until it is, this refuses and logs the host. */
+export const waitingForwarderScript = forwarder(`  let connected = false;
+  const upstream = connect(socket, () => { connected = true; client.pipe(upstream).pipe(client); });
+  client.on('error', () => upstream.destroy());
+  upstream.on('error', error => {
+    if (connected || !['ENOENT', 'ECONNREFUSED'].includes(error.code)) return client.destroy();
+    client.setTimeout(10000, () => client.destroy());
+    client.once('data', head => {
+      const host = /^CONNECT ([a-z0-9._-]+):\\d+ /i.exec(head.toString('latin1'))?.[1].toLowerCase();
+      if (host) console.log('quotient-refused ' + host);
+      const text = 'Quotient: ' + (host ? host + ' is not allowed for this sandbox. Ask for access with the request_network tool, then retry.' : 'plain HTTP is refused. Use an https:// URL.') + '\\n';
+      client.end('HTTP/1.1 403 Forbidden\\r\\nContent-Type: text/plain; charset=utf-8\\r\\nContent-Length: ' + text.length + '\\r\\nConnection: close\\r\\n\\r\\n' + text);
+    });
+  });`);
 
 const hopByHop = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 // Credentials, and headers that would turn a GET into another method on some servers.

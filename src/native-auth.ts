@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { executionProvider, type Config } from './config.js';
 import { HttpError } from './http.js';
 import { kimiSessionConfig, nodeProviderEntry } from './node-provider-sessions.js';
+import { requireProviders } from './provider-install.js';
 import { sessionEnv } from './sessions.js';
 
 type Provider = z.infer<typeof executionProvider>;
@@ -219,6 +220,7 @@ export class NativeAuth {
     }, pendingFor);
     timeout.unref();
     try {
+      try { requireProviders(); } catch (error) { failure = (error as Error).message; throw error; }
       home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-login-'));
       const temp = join(home, 'tmp');
       await mkdir(temp, { mode: 0o700 });

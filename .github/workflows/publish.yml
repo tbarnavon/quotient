@@ -14,7 +14,8 @@ on:
       - 'knowledge/**'
       - '.dockerignore'
       - 'scripts/**'
-      - 'compose.local.yaml'
+      - 'providers/**'
+      - 'compose.local*.yaml'
       - 'Dockerfile*'
       - 'package*.json'
       - '.github/workflows/client-*.yml'
@@ -50,17 +51,106 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' > "$RUNNER_TEMP/tags"
           node scripts/release.mjs version < "$RUNNER_TEMP/tags"
 
-  desktop:
+  # The images of the desktop app's local environment, one package with a tag per version, service and architecture.
+  images:
+    name: images-${{ matrix.arch }}
     needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - id: names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          echo "package=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          # The cached layers hold Debian's packages, so a new cache each month brings their security fixes. Until then
+          # an update of the app downloads only the layers that changed.
+          echo "cache=images-${{ matrix.arch }}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - uses: docker/bake-action@v7
+        env:
+          # They would be artifacts of this run, among the files `publish` downloads.
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+          DOCKER_BUILD_SUMMARY: 'false'
+          TAG: ${{ steps.names.outputs.package }}:${{ needs.version.outputs.version }}
+          CACHE: type=gha,scope=${{ steps.names.outputs.cache }}
+        with:
+          source: .
+          files: compose.local.build.yaml
+          push: true
+          # Attestations would be extra untagged entries of the package that the cleanup cannot recognize.
+          provenance: false
+          sbom: false
+          set: |
+            *.labels.org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            *.labels.org.opencontainers.image.revision=${{ github.sha }}
+            sandbox-image.tags=${{ env.TAG }}-sandbox-${{ matrix.arch }}
+            sandbox-image.cache-from=${{ env.CACHE }}-sandbox
+            sandbox-image.cache-to=${{ env.CACHE }}-sandbox
+            gateway.tags=${{ env.TAG }}-gateway-${{ matrix.arch }}
+            gateway.cache-from=${{ env.CACHE }}-gateway
+            gateway.cache-to=${{ env.CACHE }}-gateway
+            orchestrator.tags=${{ env.TAG }}-orchestrator-${{ matrix.arch }}
+            orchestrator.cache-from=${{ env.CACHE }}-orchestrator
+            orchestrator.cache-to=${{ env.CACHE }}-orchestrator
+            client.tags=${{ env.TAG }}-client-${{ matrix.arch }}
+            client.cache-from=${{ env.CACHE }}-client
+            client.cache-to=${{ env.CACHE }}-client
+            spawner.tags=${{ env.TAG }}-spawner-${{ matrix.arch }}
+            spawner.cache-from=${{ env.CACHE }}-spawner
+            spawner.cache-to=${{ env.CACHE }}-spawner
+
+  # Joins the architectures and names each image by its digest, which no later push can change.
+  manifests:
+    needs: [version, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    outputs:
+      images: ${{ steps.join.outputs.images }}
+    steps:
+      - id: join
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          package="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          images='{}'
+          for service in orchestrator client spawner gateway sandbox; do
+            tag="$package:$VERSION-$service"
+            docker buildx imagetools create --tag "$tag" "$tag-amd64" "$tag-arm64"
+            digest="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq --raw-output .digest)"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            images="$(jq --compact-output --arg service "$service" --arg image "$package@$digest" '.[$service] = $image' <<< "$images")"
+          done
+          echo "images=$images" | tee --append "$GITHUB_OUTPUT"
+
+  desktop:
+    needs: [version, manifests]
     uses: ./.github/workflows/client-desktop.yml
     with:
       version: ${{ needs.version.outputs.version }}
       platforms: ${{ needs.version.outputs.channel == 'preview' && 'no-mac' || 'all' }}
+      images: ${{ needs.manifests.outputs.images }}
 
   # GitHub often has no Mac free, and a job it never starts marks its whole run as failed, whatever the job's
   # settings. So a Preview builds its Macs in a run of their own and only waits for it here.
   mac:
-    needs: version
+    needs: [version, manifests]
     if: needs.version.outputs.channel == 'preview'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -83,10 +173,11 @@ jobs:
         name: Start the Mac builds
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          IMAGES: ${{ needs.manifests.outputs.images }}
         run: |
           run="$(gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/client-desktop.yml/dispatches" \
             --raw-field ref="$GITHUB_REF_NAME" --raw-field "inputs[platforms]=mac" --raw-field "inputs[version]=$VERSION" \
-            --raw-field "inputs[commit]=$GITHUB_SHA" --field return_run_details=true --jq .workflow_run_id)"
+            --raw-field "inputs[commit]=$GITHUB_SHA" --raw-field "inputs[images]=$IMAGES" --field return_run_details=true --jq .workflow_run_id)"
           [ -n "$run" ]
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "Mac builds: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
@@ -114,11 +205,12 @@ jobs:
       QUOTIENT_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.QUOTIENT_ANDROID_KEYSTORE_PASSWORD }}
 
   publish:
-    needs: [version, desktop, mac, android]
-    # mac only ever decides which files a Preview has, so it never holds a publication back.
+    needs: [version, images, manifests, desktop, mac, android]
+    # mac only ever decides which files a Preview has, so it never holds a publication back. desktop includes the check
+    # of the published images.
     if: >-
-      !cancelled() && needs.version.result == 'success' && needs.desktop.result == 'success' &&
-      needs.android.result == 'success'
+      !cancelled() && needs.version.result == 'success' && needs.images.result == 'success' &&
+      needs.manifests.result == 'success' && needs.desktop.result == 'success' && needs.android.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -223,3 +315,27 @@ jobs:
           node scripts/release.mjs outdated < "$RUNNER_TEMP/releases.json" | while read -r tag; do
             gh release delete "$tag" --cleanup-tag --yes || echo "::warning::Could not delete $tag"
           done
+
+  # Its own job for the permission to delete, and only after publish, which removes the Previews themselves.
+  old-images:
+    needs: [version, publish]
+    # Without !cancelled() a missing Mac build would skip this too.
+    if: "!cancelled() && needs.publish.result == 'success' && needs.version.outputs.channel == 'preview'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.14.0
+      - name: Remove the images of old Previews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/release.mjs images "$VERSION"

@@ -1,41 +1,17 @@
 # The whole stack on the user's own computer (Docker Desktop or Docker Engine), working on a folder of that computer.
 # The desktop app runs it as project `quotient-local`; compose.yaml stays the server stack. Only the app's port is
-# published, on loopback, so both can run side by side.
+# published, on loopback, so both can run side by side. The images are published with each version of the app, which
+# names them here; compose.local.build.yaml builds them from a checkout instead.
 services:
+  # Never started: the profile only lets `pull` download the image the spawner makes sandboxes from.
   sandbox-image:
-    image: quotient-sandbox:0.0.1
-    build:
-      context: .
-      dockerfile: Dockerfile.sandbox
-    user: "0:0"
-    restart: "no"
-    environment:
-      QUOTIENT_LOCAL_GID: ${QUOTIENT_LOCAL_GID:-}
-    # Agents run in group 1000, or in the user's own group where the app passes it (Linux). Only then is the projects
-    # folder itself, never what it holds, shared with that group.
-    command:
-      - sh
-      - -c
-      - |
-        set -e
-        gid=1000
-        if [ "$${QUOTIENT_LOCAL_GID:-0}" -ge 100 ]; then gid="$$QUOTIENT_LOCAL_GID"; fi
-        install -d -g "$$gid" -m 2775 /scratch
-        if [ -n "$$QUOTIENT_LOCAL_GID" ]; then
-          { chgrp "$$gid" /projects && chmod g+rwxs /projects; } || echo "Agents may be unable to write in the projects folder" >&2
-        fi
-    volumes:
-      - &projects
-        type: bind
-        source: ${QUOTIENT_LOCAL_PROJECTS:?Set QUOTIENT_LOCAL_PROJECTS to the absolute path of the projects folder}
-        target: /projects
-        bind:
-          create_host_path: false
-      - scratch:/scratch
+    image: ${QUOTIENT_IMAGE_SANDBOX:?Set QUOTIENT_IMAGE_SANDBOX}
+    profiles: [images]
+    network_mode: none
+  # Created but not started: the spawner starts it for the first sandbox that may download something.
   gateway:
-    build:
-      context: .
-      target: gateway
+    image: ${QUOTIENT_IMAGE_GATEWAY:?Set QUOTIENT_IMAGE_GATEWAY}
+    profiles: [downloads]
     init: true
     restart: unless-stopped
     user: "1000:1000"
@@ -48,9 +24,7 @@ services:
     # Its own network: it reaches the internet, but no other Quotient service.
     networks: [egress]
   orchestrator:
-    build:
-      context: .
-      target: orchestrator
+    image: ${QUOTIENT_IMAGE_ORCHESTRATOR:?Set QUOTIENT_IMAGE_ORCHESTRATOR}
     init: true
     restart: unless-stopped
     # Root as usual; the group makes what it creates in the projects folder the user's too.
@@ -65,13 +39,20 @@ services:
       # Backups of paired computers that were allowed to leave theirs here: docs/19-backup.md
       QUOTIENT_BACKUP_INBOX: /received-backups
     volumes:
-      - *projects
+      - &projects
+        type: bind
+        source: ${QUOTIENT_LOCAL_PROJECTS:?Set QUOTIENT_LOCAL_PROJECTS to the absolute path of the projects folder}
+        target: /projects
+        bind:
+          create_host_path: false
       - scratch:/scratch
       - data:/data
       - claude-home:/home/node
       - sessions:/sessions
       - github:/github
       - received-backups:/received-backups
+      # The AI CLIs, which the published image does not hold: `install-providers` downloads them.
+      - providers:/usr/local/lib/quotient-providers
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4317/health',{headers:{authorization:'Bearer '+process.env.QUOTIENT_TOKEN},signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
       interval: 10s
@@ -80,9 +61,7 @@ services:
     depends_on: [spawner]
     networks: [default, client]
   client:
-    build:
-      context: .
-      target: client
+    image: ${QUOTIENT_IMAGE_CLIENT:?Set QUOTIENT_IMAGE_CLIENT}
     init: true
     restart: unless-stopped
     user: "0:${QUOTIENT_LOCAL_GID:-0}"
@@ -105,21 +84,21 @@ services:
         condition: service_healthy
     networks: [client]
   spawner:
-    build:
-      context: .
-      target: spawner
+    image: ${QUOTIENT_IMAGE_SPAWNER:?Set QUOTIENT_IMAGE_SPAWNER}
     init: true
     restart: unless-stopped
-    depends_on:
-      sandbox-image:
-        condition: service_completed_successfully
     environment:
       QUOTIENT_SPAWNER_TOKEN: ${QUOTIENT_SPAWNER_TOKEN:?Set QUOTIENT_SPAWNER_TOKEN}
       QUOTIENT_INSTALLATION: ${COMPOSE_PROJECT_NAME}
       QUOTIENT_VOLUME_WORKSPACES: "1"
       # The one workspace root that may be a folder of this computer instead of a volume.
       QUOTIENT_BIND_WORKSPACE: /projects
+      # Agents run in group 1000, or in the user's own group where the app passes it (Linux). Only then does the spawner
+      # share the projects folder itself, never what it holds, with that group.
       QUOTIENT_WORKSPACE_GID: ${QUOTIENT_LOCAL_GID:-}
+      QUOTIENT_SANDBOX_IMAGE: ${QUOTIENT_IMAGE_SANDBOX:?Set QUOTIENT_IMAGE_SANDBOX}
+      # The project whose gateway it starts when it is needed.
+      QUOTIENT_START_GATEWAY: ${COMPOSE_PROJECT_NAME}
     volumes:
       - *projects
       - scratch:/scratch
@@ -135,6 +114,7 @@ volumes:
   github:
   gateway:
   received-backups:
+  providers:
 networks:
   client:
   egress:

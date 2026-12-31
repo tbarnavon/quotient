@@ -1,13 +1,20 @@
 // The local environment: the Quotient stack of compose.local.yaml, run by the Docker of this computer.
-// The app ships the sources, builds the images here and connects to the published loopback port.
-import { execFile, spawn } from "node:child_process";
+// The app ships the compose file, downloads its ready-made images and connects to the published loopback port.
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir, hostname } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 
 export type Runner = (
   args: string[],
@@ -16,8 +23,9 @@ export type Runner = (
 ) => Promise<string>;
 
 function timeoutFor(args: string[]): number {
-  if (args.includes("build")) return 0;
-  return args.includes("up") ? 300_000 : 60_000;
+  // Downloads take as long as the connection needs; the user can cancel them.
+  if (args.includes("pull") || args.includes("run")) return 0;
+  return args.includes("up") || args.includes("create") ? 300_000 : 60_000;
 }
 
 const run: Runner = (args, env, signal) =>
@@ -40,7 +48,10 @@ const run: Runner = (args, env, signal) =>
     });
     child.once("error", reject);
     child.once("close", (code) =>
-      code === 0 ? resolve(out.trim()) : reject(new Error(err || "Docker did not answer in time")),
+      code === 0
+        ? resolve(out.trim())
+        : // Only the installer may explain itself on stdout; other output can hold a credential.
+          reject(new Error(err || (args.includes("run") && out) || "Docker did not answer in time")),
     );
   });
 
@@ -57,15 +68,31 @@ function probe(port: number): Promise<number> {
   });
 }
 
-/** Every system Docker runs on has tar; on Windows the one of Git may come first on the PATH and misread "C:". */
-async function unpack(archive: string, dir: string, signal: AbortSignal) {
-  const tar =
-    process.platform === "win32"
-      ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
-      : "tar";
-  await mkdir(dir, { recursive: true });
-  await promisify(execFile)(tar, ["-xzf", archive, "-C", dir], { signal, windowsHide: true });
+const IMAGES = ["orchestrator", "client", "spawner", "gateway", "sandbox"];
+
+/** What compose.local.yaml takes its images from. Nothing for a folder without images.json. */
+async function imageVariables(dir: string): Promise<Record<string, string> | undefined> {
+  const raw = await readFile(join(dir, "images.json"), "utf8").catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  if (raw === undefined) return undefined;
+  const images: Record<string, unknown> = JSON.parse(raw);
+  return Object.fromEntries(
+    IMAGES.map((name) => {
+      const ref = images[name];
+      if (typeof ref !== "string" || !ref) throw new Refused("images", `No ${name} image`);
+      return [`QUOTIENT_IMAGE_${name.toUpperCase()}`, ref];
+    }),
+  );
 }
+
+/** `name:tag@sha256:…` is stored as `name@sha256:…`. */
+const storedName = (ref: string) => ref.replace(/:[^:/@]+@/, "@");
+
+// What Docker and the installer print when the registry or package server cannot be reached.
+const OFFLINE =
+  /no such host|dial tcp|i\/o timeout|TLS handshake timeout|network is unreachable|no route to host|request canceled while waiting|name resolution|EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENETUNREACH/i;
 
 /** Apps started from the Dock or a menu do not get the login shell's PATH. */
 function dockerEnvironment(): NodeJS.ProcessEnv {
@@ -99,7 +126,7 @@ function dockerEnvironment(): NodeJS.ProcessEnv {
 interface Options {
   home?: string;
   root: string;
-  /** The folder with `stack.tar.gz` and `stack-version`. */
+  /** The folder with `compose.local.yaml`, `images.json` and `stack-version`. */
   source: string;
   version?: string;
   pick: (folder: string) => Promise<string | null>;
@@ -212,6 +239,8 @@ export class DockerLocal {
     let failure = "storage";
     let secrets: string[] = [];
     let cleanup: (() => Promise<string>) | undefined;
+    // A cancelled download can leave the installer running, or an older stack while switched off.
+    let cancelled: (() => Promise<string>) | undefined;
     try {
       const file = join(options.root, "config.json");
       const raw = await readFile(file, "utf8").catch((error) => {
@@ -224,6 +253,8 @@ export class DockerLocal {
         await options.persist(false);
         return;
       }
+      // A developer build has nothing to download; say so before asking for anything.
+      if (enable && !(await imageVariables(options.source))) throw new Refused("images");
       const env = dockerEnvironment();
       await this.checkOrWait(env, signal, restore);
 
@@ -286,24 +317,42 @@ export class DockerLocal {
           QUOTIENT_LOCAL_GID: String(process.getgid?.()),
         });
       const compose = (...args: string[]) => this.execute([...base, ...args], env, signal);
+      const stop = () => this.execute([...base, "--profile", "*", "stop"], env);
+      const download = (failed: string, ...args: string[]) =>
+        compose(...args).catch((error) => {
+          const message = String(error.message);
+          throw new Refused(OFFLINE.test(message) ? "offline" : failed, message);
+        });
 
       if (!enable) {
         failure = "stop";
-        await compose("stop");
+        // A stack of an older app version has no images.json and needs no image variables.
+        Object.assign(env, await imageVariables(dir));
+        await compose("--profile", "*", "stop");
         this.session = undefined;
         await options.persist(false);
         return;
       }
 
-      const upgraded = config.built !== stackVersion;
-      if (upgraded) {
-        this.phase = "building";
-        await unpack(join(options.source, "stack.tar.gz"), dir, signal);
+      // Installed only after both steps below, so an interrupted download is tried again.
+      if (config.built !== stackVersion) {
+        this.phase = "downloading";
+        await mkdir(dir, { recursive: true });
+        for (const name of ["compose.local.yaml", "images.json"])
+          await copyFile(join(options.source, name), join(dir, name));
+        Object.assign(env, await imageVariables(dir));
         await save();
-        failure = "build";
-        await compose("build");
+        cancelled = stop;
+        await download("download", "--profile", "*", "pull", "--policy", "missing");
+        signal.throwIfAborted();
+        this.phase = "installing";
+        await download(
+          "install",
+          ..."run --rm --no-deps -T orchestrator node dist/src/cli.js install-providers".split(" "),
+        );
+        signal.throwIfAborted();
         config.built = stackVersion;
-      }
+      } else Object.assign(env, await imageVariables(dir));
       await save();
 
       this.phase = "starting";
@@ -316,8 +365,10 @@ export class DockerLocal {
         env.QUOTIENT_LOCAL_PORT = String(config.port);
         await save();
       }
-      cleanup = () => this.execute([...base, "stop"], env);
-      await compose("up", "--detach", "--no-build", "--wait");
+      cleanup = stop;
+      // The spawner starts the gateway when it needs one.
+      await compose("--profile", "downloads", "create", "--pull", "never", "gateway");
+      await compose("up", "--detach", "--no-build", "--pull", "never", "--wait", "--remove-orphans");
       failure = "auth";
       const { credential } = JSON.parse(
         await compose("exec", "-T", "client", "node", "dist/src/cli.js", "local-credential"),
@@ -329,12 +380,13 @@ export class DockerLocal {
       await options.persist(true);
       signal.throwIfAborted();
       this.session = { url, token: bearer };
-      if (upgraded) await this.removeOldVersions(stacks, stackVersion, env);
+      await this.removeOldVersions(stacks, stackVersion, base, env);
     } catch (error) {
       if (!signal.aborted) {
         this.failure = error instanceof Refused ? error.failure : failure;
         await this.report(options.root, error, secrets);
       }
+      if (signal.aborted) cleanup ??= cancelled;
       if (cleanup)
         await cleanup().catch(() => {
           this.failure = "stop";
@@ -359,15 +411,43 @@ export class DockerLocal {
       .catch(() => {});
   }
 
-  /** Each version leaves its sources and untagged images behind. Failing to remove them harms nothing. */
-  private async removeOldVersions(stacks: string, current: string, env: NodeJS.ProcessEnv) {
-    for (const name of await readdir(stacks).catch(() => []))
-      if (name !== current)
-        await rm(join(stacks, name), { recursive: true, force: true }).catch(() => {});
-    await this.execute(
-      ["image", "prune", "--force", "--filter", "label=com.docker.compose.project=quotient-local"],
-      env,
-    ).catch(() => {});
+  /** Each version leaves its folder and images behind. Failing to remove them harms nothing. */
+  private async removeOldVersions(
+    stacks: string,
+    current: string,
+    base: string[],
+    env: NodeJS.ProcessEnv,
+  ) {
+    const old = (await readdir(stacks).catch(() => [])).filter((name) => name !== current);
+    if (!old.length) return;
+    const refs = async (version: string) =>
+      Object.values(
+        (await imageVariables(join(stacks, version)).catch(() => undefined)) ?? {},
+      ).map(storedName);
+    const used = new Set(await refs(current));
+    // Only what this app downloaded, as its own folders name it.
+    const unused = new Set<string>();
+    for (const name of old)
+      for (const ref of await refs(name)) if (!used.has(ref)) unused.add(ref);
+    const docker = (...args: string[]) => this.execute(args, env).catch(() => "");
+    const label = "label=com.docker.compose.project=quotient-local";
+    // The finished one-shot container of an older version would keep its image in use.
+    await docker(...base, "--profile", "*", "rm", "--force", "sandbox-image");
+    // Older versions built these here and tagged them.
+    const built = await docker(
+      "image",
+      "ls",
+      "--filter",
+      label,
+      "--format",
+      "{{.Repository}}:{{.Tag}}",
+    );
+    for (const ref of built.split(/\s+/))
+      if (/^(quotient-local-[^:]+|quotient-sandbox):(?!<none>)/.test(ref)) unused.add(ref);
+    for (const ref of unused) await docker("image", "rm", ref);
+    await docker("image", "prune", "--force", "--filter", label);
+    for (const name of old)
+      await rm(join(stacks, name), { recursive: true, force: true }).catch(() => {});
   }
 }
 

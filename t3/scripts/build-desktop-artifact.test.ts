@@ -45,6 +45,7 @@ import {
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
+  writeLocalStackVersion,
 } from "./build-desktop-artifact.ts";
 import {
   ReleasePackageManifestError,
@@ -1166,5 +1167,30 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ]);
       }),
     ),
+  );
+});
+
+it.layer(NodeServices.layer)("local stack version", (it) => {
+  it.effect("changes when the compose file or the images change", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const version = Effect.fn("test.localStackVersion")(function* (
+        name: string,
+        content: string,
+      ) {
+        yield* fs.writeFileString(path.join(dir, name), content);
+        yield* writeLocalStackVersion(dir);
+        return yield* fs.readFileString(path.join(dir, "stack-version"));
+      });
+      const developer = yield* version("compose.local.yaml", "services: {}\n");
+      const release = yield* version("images.json", "1");
+      const images = yield* version("images.json", "2");
+      const compose = yield* version("compose.local.yaml", "services: {a: {}}\n");
+      assert.match(developer, /^[0-9a-f]{20}$/);
+      assert.strictEqual(new Set([developer, release, images, compose]).size, 4);
+      assert.strictEqual(yield* version("images.json", "2"), compose);
+    }),
   );
 });

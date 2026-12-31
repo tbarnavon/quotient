@@ -7,10 +7,11 @@ import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
 import { loadConfig, secret } from './config.js';
 import { capture } from './process.js';
+import { installProviders, providerInstall, requireProviders } from './provider-install.js';
 import { configureBundledAdapters, providers } from './provider-registry.js';
 import { NativeAuth } from './native-auth.js';
 import { Store } from './store.js';
-import { DockerSpawner, SpawnerClient, spawnerServer } from './spawner.js';
+import { DockerSpawner, shareFolders, SpawnerClient, spawnerReady, spawnerServer } from './spawner.js';
 import { apiServer, listen } from './server.js';
 import { Orchestrator } from './orchestrator.js';
 import { RemoteEnvironments } from './remote.js';
@@ -58,6 +59,7 @@ npm start -- <command> [options]
                           (--fork-home PATH, default /fork-state)
   local-credential        Print a one-time owner pairing credential of the running fork as JSON
                           (--fork-home PATH, default /fork-state)
+  install-providers       Download the AI CLIs of a local stack into their volume, unless they are there
   backup [now|health]     Back up the server's state on a schedule, once, or report whether that works
   restore list            List the backups
   restore FILE --yes      Put a backup back while the other services are stopped (docs/19-backup.md)
@@ -112,6 +114,11 @@ async function main(): Promise<void> {
     // Before the configuration: it needs only the running server's state, and stdout is the credential alone.
     console.log(JSON.stringify({ credential: await localCredential(values['fork-home'] ?? '/fork-state') })); return;
   }
+  if (command === 'install-providers') {
+    const install = providerInstall();
+    if (!install || process.getuid?.() !== 0) throw new Error('install-providers runs as root in the orchestrator container of a local stack; a server has the AI CLIs built in');
+    console.log(await installProviders(install) ? 'The AI CLIs are installed' : 'The AI CLIs are already installed'); return;
+  }
   const config = loadConfig(values.config);
   if (command === 'gateway') {
     if (!config.gateway) throw new Error('Set gateway.directory in the configuration to run the gateway');
@@ -125,6 +132,7 @@ async function main(): Promise<void> {
   if (process.env.QUOTIENT_BUNDLED_ADAPTERS === '1') configureBundledAdapters(config);
   const adapter = providers(config);
   if (command === 'doctor') {
+    try { requireProviders(); } catch (error) { console.log((error as Error).message); }
     console.log(`Config OK; models: ${config.models.map(m => m.id).join(', ')}; workspace roots: ${config.workspace_roots.join(', ')}`);
     for (const provider of new Set(config.models.map(m => m.provider))) {
       const instance = adapter[provider];
@@ -156,6 +164,9 @@ async function main(): Promise<void> {
     const alive = heartbeat(config.data_dir);
     const sessions = new LinuxSessions(config, store, claudeLogins);
     try { await sessions.check(); } catch (error) { console.error(`Native model execution unavailable: ${(error as Error).message}. Usage lookup remains available.`); }
+    try { requireProviders(); } catch (error) { console.error((error as Error).message); }
+    // It sets up the folders of a local stack. Compose waits only at `up`, not when Docker restarts the containers.
+    if (process.env.QUOTIENT_BIND_WORKSPACE && !await spawnerReady(config.spawner.url)) console.error('The spawner does not answer yet; continuing without it');
     const usageLookup = new UsageLookup(store, config.usage_lookup, undefined, undefined, config);
     const engine = new Orchestrator(config, store, providers(config, sessions, usageLookup), new SpawnerClient(config.spawner.url, secret('QUOTIENT_SPAWNER_TOKEN')), `${url}/tools`);
     engine.remote = new RemoteEnvironments(store, join(config.data_dir, 'link'), engine);
@@ -180,6 +191,8 @@ async function main(): Promise<void> {
     return;
   }
   if (command === 'spawner') {
+    // Before the server listens: a local stack's orchestrator waits for that.
+    if (process.env.QUOTIENT_BIND_WORKSPACE) await shareFolders(config, process.env.QUOTIENT_BIND_WORKSPACE);
     const spawner = new DockerSpawner(config); await spawner.recover();
     const server = spawnerServer(spawner, secret('QUOTIENT_SPAWNER_TOKEN'));
     await listen(server, config.spawner.port, config.spawner.host);

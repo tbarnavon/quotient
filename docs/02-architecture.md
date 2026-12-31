@@ -34,7 +34,9 @@ VM (Docker)
 The desktop app can run the same stack on its own computer, on Windows, macOS (Docker Desktop) and Linux (Docker Engine; Docker Desktop and rootless Docker are refused there, see [file ownership](04-execution-model.md)). Docker is required; without it the switch is refused with the reason. The stack keeps running when the app is closed, until the switch is turned off.
 
 - `compose.local.yaml`, project `quotient-local`: the services above, with `projects` being a **folder of that computer** (`QUOTIENT_LOCAL_PROJECTS`, mounted at `/projects`). Everything else stays in volumes. Only the app's port is published, on `127.0.0.1`.
-- Images are built on that computer from sources shipped with the app (`scripts/local-stack.mjs`); nothing is pulled from a registry of ours.
+- The images are ready-made, for amd64 and arm64: each version of the app, Releases and Previews alike, names its own by digest (`images.json`) and downloads them once from GitHub's registry, without an account ([releases](18-releases.md#images-of-the-local-environment)). `compose.local.build.yaml` builds them from a checkout instead.
+- The published orchestrator image holds **no AI CLIs**; the server's image has them built in. `quotient install-providers` downloads them from npm into the volume `providers`, in the versions and with the hashes of [providers/package-lock.json](../providers/package-lock.json), which the server's image uses too. npm runs there as a user of its own, without Quotient's tokens or data. An interrupted installation is never used, and the result belongs to root. Without the CLIs the stack starts, and a chat says what is missing.
+- The spawner prepares the shared folders when it starts, and starts the `gateway` container only when a sandbox may download something ([network access](04-execution-model.md#network-access)).
 - The app pairs with the server through `quotient local-credential`: a one-time owner credential, valid for two minutes, made by T3's own `pair` command inside the client container.
 
 ## Fork scope

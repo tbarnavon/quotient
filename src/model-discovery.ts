@@ -7,6 +7,7 @@ import type { Config, Model } from './config.js';
 import { hasCodexLogin } from './native-auth.js';
 import { kimiSessionConfig, nodeProviderEntry, providerPackages } from './node-provider-sessions.js';
 import { capture, lines } from './process.js';
+import { requireProviders } from './provider-install.js';
 import { sessionEnv, syncClaudeLogin } from './sessions.js';
 import type { Quota } from './types.js';
 
@@ -86,6 +87,7 @@ async function copyState(source: string, home: string, names: string[]) {
 export async function discoverNativeModels(config: Config, provider: Model['provider'], credential_home = config.sessions.credential_home): Promise<DiscoveredModel[]> {
   const { codex_binary, qoder_entry } = config.sessions;
   if (provider === 'kimi') return (await kimiSessionConfig(credential_home)).models;
+  requireProviders();
   if (provider === 'claude') await claudeLogins.fresh(credential_home);
   const home = await mkdtemp(join(await realpath(tmpdir()), 'quotient-models-'));
   // Qoder authenticates the SDK daemon before fetching the live account catalog.

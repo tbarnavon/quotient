@@ -1908,6 +1908,27 @@ export class DesktopBuildAlreadyRunningError extends Schema.TaggedError<DesktopB
   }
 }
 
+/** Names the folder the app installs a stack into, so it must change with any shipped file. */
+export const writeLocalStackVersion = Effect.fn("writeLocalStackVersion")(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const hash = NodeCrypto.createHash("sha256");
+  for (const name of ["compose.local.yaml", "images.json"]) {
+    const file = path.join(dir, name);
+    // Developer builds ship no images.json.
+    if (!(yield* fs.exists(file))) continue;
+    hash
+      .update(name)
+      .update("\0")
+      .update(
+        NodeCrypto.createHash("sha256")
+          .update(yield* fs.readFile(file))
+          .digest(),
+      );
+  }
+  yield* fs.writeFileString(path.join(dir, "stack-version"), hash.digest("hex").slice(0, 20));
+});
+
 const withDesktopBuildLock = Effect.fn("withDesktopBuildLock")(function* <A, E, R>(
   repoRoot: string,
   build: Effect.Effect<A, E, R>,
@@ -4057,51 +4078,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
 
   yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
-  const stackDir = path.join(stageRoot, "quotient-local");
+  // The compose file and the images it downloads; QUOTIENT_LOCAL_IMAGES names them.
+  const stackResourceDir = path.join(stageAppDir, "quotient-local");
   yield* runCommand(
-    ChildProcess.make(process.execPath, ["scripts/local-stack.mjs", stackDir], {
+    ChildProcess.make(process.execPath, ["scripts/local-stack.mjs", stackResourceDir], {
       cwd: path.dirname(repoRoot),
       stdout: "pipe",
       stderr: "pipe",
     }),
     { label: "Package local Docker stack", verbose: options.verbose },
   );
-  const stackHash = NodeCrypto.createHash("sha256");
-  for (const entry of (yield* fs.readDirectory(stackDir, { recursive: true })).toSorted()) {
-    const file = path.join(stackDir, entry);
-    if ((yield* fs.stat(file)).type !== "File") continue;
-    stackHash
-      .update(entry.replaceAll("\\", "/"))
-      .update("\0")
-      .update(
-        NodeCrypto.createHash("sha256")
-          .update(yield* fs.readFile(file))
-          .digest(),
-      );
-  }
-  // One archive instead of thousands of files, which would slow down installing and updating on Windows.
-  const stackResourceDir = path.join(stageAppDir, "quotient-local");
-  yield* fs.makeDirectory(stackResourceDir, { recursive: true });
-  yield* runCommand(
-    ChildProcess.make(
-      // Git Bash puts a tar on the PATH that reads "C:" as the name of another computer.
-      hostPlatform === "win32"
-        ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
-        : "tar",
-      ["-czf", path.join(stackResourceDir, "stack.tar.gz"), "-C", stackDir, "."],
-      {
-        // Keeps macOS from adding "._" files.
-        env: { ...process.env, COPYFILE_DISABLE: "1" },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    ),
-    { label: "Archive local Docker stack", verbose: options.verbose },
-  );
-  yield* fs.writeFileString(
-    path.join(stackResourceDir, "stack-version"),
-    stackHash.digest("hex").slice(0, 20),
-  );
+  yield* writeLocalStackVersion(stackResourceDir);
   if (options.platform !== "win") {
     yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
   }

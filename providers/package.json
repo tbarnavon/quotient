@@ -1,0 +1,18 @@
+{
+  "name": "quotient-providers",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The AI CLIs, installed by `quotient install-providers` on a local stack and built into the server's image.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.354",
+    "@moonshot-ai/kimi-code": "2.9.0",
+    "@openai/codex": "0.174.0",
+    "@qoder-ai/qodercli": "1.2.1"
+  },
+  "allowScripts": {
+    "@anthropic-ai/claude-code@2.1.354": true,
+    "@moonshot-ai/kimi-code": false,
+    "@qoder-ai/qodercli": false,
+    "koffi": false
+  }
+}

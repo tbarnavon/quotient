@@ -68,26 +68,40 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 CMD ["node", "dist/src/cli.js", "spawner"]
 
 FROM node:24.24.0-trixie-slim AS provider-build
-RUN npm install -g @anthropic-ai/claude-code@2.1.354 @openai/codex@0.174.0 @qoder-ai/qodercli@1.2.1 @moonshot-ai/kimi-code@2.9.0
+WORKDIR /providers
+COPY providers ./
+RUN npm ci --no-audit --no-fund
 
-FROM base AS orchestrator
+# Everything of the orchestrator but the AI CLIs.
+FROM base AS orchestrator-base
 COPY --from=build /app/quotient-session /usr/local/bin/quotient-session
 COPY --from=github-cli /usr/local/bin/gh /usr/local/bin/gh
-COPY --from=provider-build /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
-COPY --from=provider-build /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
-COPY --from=provider-build /usr/local/lib/node_modules/@qoder-ai /usr/local/lib/node_modules/@qoder-ai
-COPY --from=provider-build /usr/local/lib/node_modules/@moonshot-ai /usr/local/lib/node_modules/@moonshot-ai
 RUN apt-get update && apt-get install -y --no-install-recommends bsdutils git && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home --shell /bin/bash node \
-    && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude \
+    && mkdir -p /data/quotient /projects /scratch /sessions && chmod 0711 /sessions && install -d -m 0700 /github && chmod 0755 /usr/local/bin/quotient-session
+ENV HOME=/home/node QUOTIENT_BUNDLED_ADAPTERS=1 GH_CONFIG_DIR=/github
+CMD ["node", "dist/src/cli.js", "serve"]
+
+# The server's image, with the AI CLIs built in.
+FROM orchestrator-base AS orchestrator
+COPY --from=provider-build /providers/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
+COPY --from=provider-build /providers/node_modules/@openai /usr/local/lib/node_modules/@openai
+COPY --from=provider-build /providers/node_modules/@qoder-ai /usr/local/lib/node_modules/@qoder-ai
+COPY --from=provider-build /providers/node_modules/@moonshot-ai /usr/local/lib/node_modules/@moonshot-ai
+RUN ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude \
     && ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
     && ln -s /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qoder-npm-dispatcher.cjs /usr/local/bin/qoder \
     && ln -s /usr/local/lib/node_modules/@qoder-ai/qodercli/bundle/qodercli.js /usr/local/bin/qodercli \
-    && ln -s /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs /usr/local/bin/kimi \
-    && mkdir -p /data/quotient /projects /scratch /sessions && chmod 0711 /sessions && install -d -m 0700 /github && chmod 0755 /usr/local/bin/quotient-session
+    && ln -s /usr/local/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs /usr/local/bin/kimi
 RUN codex_binary="$(find /usr/local/lib/node_modules/@openai/codex/node_modules -path '*/vendor/*/bin/codex' -type f -print -quit)" && test -x "$codex_binary" && test -x "$(dirname "$codex_binary")/codex-code-mode-host" && ln -s "$codex_binary" /usr/local/bin/quotient-codex
-ENV HOME=/home/node QUOTIENT_BUNDLED_ADAPTERS=1 GH_CONFIG_DIR=/github
-CMD ["node", "dist/src/cli.js", "serve"]
+
+# The local stack's image. It is published, so it holds none of the AI CLIs, only their lockfile and npm: the
+# install-providers command downloads them into the volume its links point to.
+FROM orchestrator-base AS orchestrator-local
+COPY --from=build /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY providers ./providers
+ENV QUOTIENT_PROVIDERS=/usr/local/lib/quotient-providers
+RUN install -d -m 0755 "$QUOTIENT_PROVIDERS" && node --input-type=module -e 'import { linkProviders, providerInstall } from "/app/dist/src/provider-install.js"; linkProviders(providerInstall())'
 
 FROM node:26.15.1-trixie-slim AS fork-build
 WORKDIR /app

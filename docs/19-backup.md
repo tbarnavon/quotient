@@ -80,7 +80,7 @@ docker compose run --rm --entrypoint node restore dist/src/cli.js decrypt-backup
 
 The desktop app backs up the data folder of its built-in server (`~/.quotient/t3`) into `backups/` inside it: once a day, keeping 7, without Docker. If the computer was off, it catches up a few minutes after the app starts. Databases are copied through SQLite, so the app can stay open.
 
-Left out: `backups`, `caches`, `runtime`, `tools`, logs, speech models, the built-in browser's files, the local environment's build files, and **`worktrees`** (project checkouts, including uncommitted work in them). The files are not encrypted and never leave the computer. It does not show in the app; a failure is written to `backups/status.json` and the app's output.
+Left out: `backups`, `caches`, `runtime`, `tools`, logs, speech models, the built-in browser's files, the local environment's files, and **`worktrees`** (project checkouts, including uncommitted work in them). The files are not encrypted and never leave the computer. It does not show in the app; a failure is written to `backups/status.json` and the app's output.
 
 To restore, quit the app and unpack the archive: `tar -xzf quotient-backup-….tar.gz` gives a `desktop/` folder with the data.
 

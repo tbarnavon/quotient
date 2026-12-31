@@ -27,6 +27,7 @@ export const modelSchema = z.preprocess(value => {
 const explicitCostModels = new WeakSet<z.infer<typeof modelFields>>();
 export const hasExplicitModelCost = (model: Model) => explicitCostModels.has(model);
 
+const imageName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9/_.:@-]*$/);
 export const configSchema = z.object({
   data_dir: absolutePath.default(resolve('.quotient')),
   knowledge_dir: absolutePath.default(resolve('knowledge')),
@@ -104,7 +105,7 @@ export const configSchema = z.object({
     url: z.url().refine(v => ['http:', 'https:'].includes(new URL(v).protocol)),
     host: z.enum(['127.0.0.1', '0.0.0.0']).default('127.0.0.1'),
     port: z.number().int().min(1).max(65535).default(4318),
-    image: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9/_.:@-]*$/).default('quotient-sandbox:0.0.1'),
+    image: imageName.default('quotient-sandbox:0.0.1'),
     network: z.literal('none').default('none'),
     gid: z.number().int().min(1).default(1000),
   }).strict().default({ url: 'http://127.0.0.1:4318', host: '127.0.0.1', port: 4318, image: 'quotient-sandbox:0.0.1', network: 'none', gid: 1000 }),
@@ -143,6 +144,8 @@ export function loadConfig(path = process.env.QUOTIENT_CONFIG ?? 'quotient.yaml'
   }
   const config = configSchema.parse(parse(contents));
   config.spawner.gid = workspaceGid(process.env.QUOTIENT_WORKSPACE_GID, config.spawner.gid);
+  // A local stack runs the sandbox image published with it.
+  if (process.env.QUOTIENT_SANDBOX_IMAGE) config.spawner.image = imageName.parse(process.env.QUOTIENT_SANDBOX_IMAGE);
   return config;
 }
 /**

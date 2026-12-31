@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, chown, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { relative, isAbsolute, resolve, dirname, basename, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -11,6 +11,7 @@ import { authorized, body, failure, HttpError, json, post, postTool } from './ht
 import { killGroup } from './process.js';
 import { boundedOutput, captureBytes } from './output.js';
 import { gatewayControl, type GatewayControl } from './gateway.js';
+import { GatewayOnDemand } from './gateway-on-demand.js';
 import type { NetworkPolicy } from './network-rules.js';
 
 export async function workspace(path: string, roots: string[]): Promise<string> {
@@ -230,6 +231,27 @@ const requestSchema = z.discriminatedUnion('action', [
 ]);
 /** `home` is the volume it mounts, if any. */
 type Container = { path: string; project: string; chatId: string; role: 'orchestrator' | 'worker'; uid: number; ready: boolean; network: boolean; home?: string };
+/** The gateway beside this spawner. QUOTIENT_START_GATEWAY names the Compose project of a stack that only creates it. */
+function stackGateway({ gateway }: Config, run: DockerRunner, installation: string, project = process.env.QUOTIENT_START_GATEWAY): GatewayControl | undefined {
+  if (!gateway) return undefined;
+  const control = gatewayControl(gateway.directory, 5000);
+  return project ? new GatewayOnDemand(control, gateway.directory, project, run, id => containerName(installation, id)) : control;
+}
+/**
+ * A local stack has no container that sets up its folders. Agents write in chats without a project, and in the projects
+ * folder itself, never what it holds, where the stack runs with the user's own group (Linux).
+ */
+export async function shareFolders(config: Config, bindRoot: string, group = process.env.QUOTIENT_WORKSPACE_GID): Promise<void> {
+  const { scratch_root, spawner: { gid } } = config;
+  await mkdir(scratch_root, { recursive: true });
+  await chown(scratch_root, -1, gid); await chmod(scratch_root, 0o2775);
+  if (!group) return;
+  try {
+    const { mode } = await stat(bindRoot);
+    // chmod last: changing the group drops the setgid bit.
+    await chown(bindRoot, -1, gid); await chmod(bindRoot, (mode & 0o7777) | 0o2070);
+  } catch (error) { console.error(`Agents may be unable to write in the projects folder: ${String(error)}`); }
+}
 export class DockerSpawner {
   private containers = new Map<string, Container>();
   /** Held only here and in the gateway: the core sends it again before each new sandbox. */
@@ -248,7 +270,7 @@ export class DockerSpawner {
   private closing = new AbortController();
   constructor(private config: Config, private run: DockerRunner = dockerRun, private installation = installationId(config),
     private volumeContainer = process.env.QUOTIENT_VOLUME_WORKSPACES === '1' ? hostname() : undefined,
-    private gateway: GatewayControl | undefined = config.gateway && gatewayControl(config.gateway.directory, 5000),
+    private gateway: GatewayControl | undefined = stackGateway(config, run, installation),
     private bindRoot = process.env.QUOTIENT_BIND_WORKSPACE || undefined) {}
   /** Sends the gateway everything it should know; false when there is none or it does not answer. */
   private syncGateway(): Promise<boolean> {
@@ -592,6 +614,13 @@ export class SpawnerClient implements Sandbox {
   async stop(id: string): Promise<void> {
     try { await this.send({ action: 'stop', id }, AbortSignal.timeout(90000)); }
     catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
+  }
+}
+/** Waits until the spawner listens, whatever it answers. Below the time after which Compose calls the core unhealthy. */
+export async function spawnerReady(url: string, limitMs = 30_000): Promise<boolean> {
+  for (const deadline = Date.now() + limitMs; ; await delay(200)) {
+    try { await (await fetch(url, { signal: AbortSignal.timeout(2000) })).body?.cancel(); return true; }
+    catch { if (Date.now() > deadline) return false; }
   }
 }
 export function spawnerServer(spawner: DockerSpawner, token: string): Server {

@@ -11,6 +11,10 @@ on:
         description: all, no-mac or mac
         type: string
         default: all
+      images:
+        description: The local environment's published images as JSON; without them the app has no local environment
+        type: string
+        default: ''
   pull_request:
     paths:
       - 't3/**'
@@ -19,7 +23,8 @@ on:
       - 'knowledge/**'
       - '.dockerignore'
       - 'scripts/**'
-      - 'compose.local.yaml'
+      - 'providers/**'
+      - 'compose.local*.yaml'
       - 'Dockerfile*'
       - 'package*.json'
       - '.github/workflows/client-desktop.yml'
@@ -38,6 +43,9 @@ on:
       commit:
         description: Commit to build instead of the branch's newest
         type: string
+      images:
+        description: The local environment's published images as JSON; without them the app has no local environment
+        type: string
 
 permissions:
   contents: read
@@ -47,12 +55,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The only place the stack behind the desktop app's "Local environment" switch runs for real before a release.
+  # The only place the stack behind the desktop app's "Local environment" switch runs for real before a release: with
+  # the published images when there are any, and else with images built here.
   local-stack:
-    name: local environment
+    name: local environment${{ matrix.arch == 'arm64' && ' (arm64)' || '' }}
     if: inputs.platforms != 'mac'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(inputs.images
+          && '[{"arch": "amd64", "runner": "ubuntu-24.04"}, {"arch": "arm64", "runner": "ubuntu-24.04-arm"}]'
+          || '[{"arch": "amd64", "runner": "ubuntu-24.04"}]') }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,9 +80,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 26.14.0
-      - name: Build, start and sign in
+      - name: Pack the stack and choose its settings
+        env:
+          QUOTIENT_LOCAL_IMAGES: ${{ inputs.images }}
         run: |
-          mkdir -p "$RUNNER_TEMP/Quotient projects"
+          node scripts/local-stack.mjs "$RUNNER_TEMP/stack"
+          install -d -m 2775 "$RUNNER_TEMP/Quotient projects/smoke"
           {
             echo "QUOTIENT_TOKEN=$(openssl rand -hex 32)"
             echo "QUOTIENT_SPAWNER_TOKEN=$(openssl rand -hex 32)"
@@ -71,17 +93,56 @@ jobs:
             echo "QUOTIENT_LOCAL_PORT=3773"
             echo "QUOTIENT_LOCAL_UID=$(id -u)"
             echo "QUOTIENT_LOCAL_GID=$(id -g)"
+            for service in orchestrator client spawner gateway sandbox; do
+              image="quotient-local-build:$service"
+              if [ -n "$QUOTIENT_LOCAL_IMAGES" ]; then image="$(jq --raw-output --exit-status ".$service" "$RUNNER_TEMP/stack/images.json")"; fi
+              echo "QUOTIENT_IMAGE_${service^^}=$image"
+            done
           } >> "$GITHUB_ENV"
-          set -a; . <(sed 's/=\(.*\)/="\1"/' "$GITHUB_ENV"); set +a
-          node scripts/local-stack.mjs "$RUNNER_TEMP/stack"
+      - name: Build the images
+        if: "!inputs.images"
+        run: docker compose --file compose.local.yaml --file compose.local.build.yaml --profile "*" build
+      # This job never signs in to the registry, as the users' computers do not.
+      - name: Download the published images
+        if: inputs.images
+        run: |
+          if docker compose --project-name quotient-local --file "$RUNNER_TEMP/stack/compose.local.yaml" --profile "*" pull --policy missing 2>&1 | tee "$RUNNER_TEMP/pull.log"; then exit 0; fi
+          if grep --quiet --ignore-case --extended-regexp 'denied|unauthorized|forbidden' "$RUNNER_TEMP/pull.log"; then
+            echo "::error title=The images are private::Nobody can download ghcr.io/${GITHUB_REPOSITORY,,} without signing in. The owner must open that package on GitHub, set Package settings > Change visibility to Public, and run the failed jobs again (docs/18-releases.md)."
+          fi
+          exit 1
+      - name: The orchestrator image holds no AI CLI
+        run: |
+          docker run --rm "$QUOTIENT_IMAGE_ORCHESTRATOR" sh -ec '
+            test -z "$(ls -A "$QUOTIENT_PROVIDERS")"
+            for cli in claude codex quotient-codex qoder qodercli kimi; do test ! -e "/usr/local/bin/$cli"; done'
+      # The commands of the desktop app (t3/apps/desktop/src/backend/DockerLocal.ts), in its order.
+      - name: Start, use, stop and start it again as the app does
+        run: |
           compose() { docker compose --project-name quotient-local --file "$RUNNER_TEMP/stack/compose.local.yaml" "$@"; }
-          compose build
-          compose up --detach --no-build --wait
-          compose exec -T client node dist/src/cli.js local-credential | jq --exit-status '.credential | length > 0'
-          curl --fail --silent --show-error http://127.0.0.1:3773/.well-known/t3/environment > /dev/null
+          gateway() { compose --profile downloads ps --all --format '{{.State}}' gateway; }
+          compose run --rm --no-deps -T orchestrator node dist/src/cli.js install-providers
+          compose run --rm --no-deps -T orchestrator node dist/src/cli.js install-providers | grep 'already installed'
+          for round in first second; do
+            echo "::group::The $round start"
+            compose --profile downloads create --pull never gateway
+            compose up --detach --no-build --pull never --wait --remove-orphans
+            compose exec -T client node dist/src/cli.js local-credential | jq --exit-status '.credential | length > 0'
+            curl --fail --silent --show-error http://127.0.0.1:3773/.well-known/t3/environment > /dev/null
+            # Only a sandbox that may download something starts it.
+            state="$(gateway)"; echo "gateway: $state"; [ -n "$state" ]; [ "$state" != running ]
+            compose exec -T --env SMOKE_WORKSPACE=/projects/smoke orchestrator node --input-type=module - < scripts/docker-smoke.mjs
+            [ "$(gateway)" = running ]
+            compose --profile "*" stop
+            echo '::endgroup::'
+          done
+      - name: The AI CLIs start
+        run: |
+          docker compose --project-name quotient-local --file "$RUNNER_TEMP/stack/compose.local.yaml" run --rm --no-deps -T orchestrator \
+            sh -ec 'for cli in claude codex quotient-codex qoder qodercli kimi; do echo "$cli:"; "$cli" --version; done'
       - name: Logs
         if: failure()
-        run: docker compose --project-name quotient-local --file "$RUNNER_TEMP/stack/compose.local.yaml" logs --no-color --tail 200
+        run: docker compose --project-name quotient-local --file "$RUNNER_TEMP/stack/compose.local.yaml" --profile "*" logs --no-color --tail 200
   plan:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -163,6 +224,7 @@ jobs:
       - name: Package unsigned installer
         env:
           VERSION: ${{ inputs.version }}
+          QUOTIENT_LOCAL_IMAGES: ${{ inputs.images }}
         run: >-
           pnpm run dist:desktop:artifact --platform '${{ matrix.platform }}'
           --target '${{ matrix.target }}' --arch '${{ matrix.arch }}'

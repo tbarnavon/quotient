@@ -4,7 +4,7 @@
 
 ---
 
-Checked 2026-12-26 for Claude Code 2.1.354 and Codex 0.174.0, the versions in the Dockerfile.
+Checked 2026-12-26 for Claude Code 2.1.354 and Codex 0.174.0, the versions in [providers/package.json](../../providers/package.json).
 
 ## Prices
 

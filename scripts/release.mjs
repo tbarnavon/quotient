@@ -5,6 +5,7 @@
 //            "nightly" identifier because the desktop updater already knows that channel by this name.
 // Usage: release.mjs version | android <apk> <output> | signer | outdated     (tags, manifests or releases are read from stdin)
 //        release.mjs mac <run id>                                             (waits for a Preview's Mac builds)
+//        release.mjs images <version>                                         (deletes the images of old Previews)
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -13,6 +14,8 @@ import { pathToFileURL } from 'node:url';
 
 const stable = /^v(\d+)\.(\d+)\.(\d+)$/;
 const preview = /^v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/;
+/** A Preview's image: <version>-<service>, joined from <version>-<service>-<architecture>. */
+const previewImage = /^(\d+\.\d+\.\d+-nightly\.\d{8}\.(\d+))-(?:orchestrator|client|spawner|gateway|sandbox)(?:-(?:amd64|arm64))?$/;
 const kept = 10;
 const macBuilds = ['mac-arm64', 'mac-x64'];
 
@@ -45,6 +48,24 @@ export function outdatedPreviews(releases, keep = kept) {
   const previews = releases.filter(release => preview.test(release.tagName));
   const published = previews.filter(release => !release.isDraft).slice(0, keep);
   return previews.filter(release => !published.includes(release)).map(release => release.tagName);
+}
+
+/**
+ * Entries of the image package to delete once Preview `version` is out: those of Previews without a release, because
+ * it was removed or their build failed. Everything else stays: Releases, Previews still offered or being built after
+ * this one, and entries without a tag, which an installed app may name by digest.
+ *
+ * @param {{ entries: { id: number, tags: string[] }[], releases: { tagName: string }[], version: string }} input
+ */
+export function outdatedImages({ entries, releases, version }) {
+  const offered = new Set(releases.map(release => release.tagName));
+  if (!preview.test(`v${version}`) || !offered.has(`v${version}`)) throw new Error(`${version} is not a published Preview`);
+  const run = Number(version.split('.').at(-1));
+  const old = tag => {
+    const match = previewImage.exec(tag);
+    return match && !offered.has(`v${match[1]}`) && Number(match[2]) < run;
+  };
+  return entries.filter(({ tags }) => tags.length > 0 && tags.every(old));
 }
 
 /** What the Android app reads to find, download and check its update. */
@@ -98,6 +119,22 @@ function gh(...args) {
   return result.stdout;
 }
 
+function images(version) {
+  const { GITHUB_REPOSITORY, OWNER_TYPE } = process.env;
+  const [owner, name] = GITHUB_REPOSITORY.toLowerCase().split('/');
+  const url = `${OWNER_TYPE === 'Organization' ? 'orgs' : 'users'}/${owner}/packages/container/${name}/versions`;
+  // The release is already out, so nothing here may fail its run.
+  const warn = error => console.log(`::warning title=Old images were not removed::${error.message.replaceAll('\n', ' ')}`);
+  try {
+    const releases = JSON.parse(gh('release', 'list', '--repo', GITHUB_REPOSITORY, '--limit', '200', '--json', 'tagName'));
+    const entries = gh('api', '--paginate', `${url}?per_page=100`, '--jq', '.[] | {id, tags: .metadata.container.tags} | @json')
+      .split('\n').filter(Boolean).map(line => JSON.parse(line));
+    for (const { id, tags } of outdatedImages({ entries, releases, version })) {
+      try { gh('api', '--method', 'DELETE', `${url}/${id}`); console.log(`Removed ${tags.join(', ')}`); } catch (error) { warn(error); }
+    }
+  } catch (error) { warn(error); }
+}
+
 async function mac(runId) {
   const env = process.env;
   const url = `repos/${env.GITHUB_REPOSITORY}/actions/runs/${runId}`;
@@ -132,7 +169,9 @@ async function main([command, ...args]) {
     process.stdout.write(outdatedPreviews(JSON.parse(readFileSync(0, 'utf8'))).map(tag => `${tag}\n`).join(''));
   } else if (command === 'mac' && /^\d+$/.test(args[0] ?? '')) {
     await mac(args[0]);
-  } else throw new Error('Usage: release.mjs version | android <apk> <output> | signer | outdated | mac <run id>');
+  } else if (command === 'images' && args.length === 1) {
+    images(args[0]);
+  } else throw new Error('Usage: release.mjs version | android <apk> <output> | signer | outdated | mac <run id> | images <version>');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
