@@ -7,6 +7,7 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import type { EnvironmentPresentation } from "../../state/environments";
 import { FleetDetails } from "./EnvironmentsMapDetails";
 import {
   buildFleetGraph,
@@ -112,11 +113,69 @@ describe("EnvironmentsMap", () => {
 
     await page.getByRole("button", { name: "Add environment" }).click();
 
+    // A machine this app has no connection to cannot be renamed here.
+    await expect
+      .element(page.getByRole("button", { name: "Rename…" }))
+      .not.toBeInTheDocument();
     // The pairing code goes only to an address that still answers as this machine.
     expect(onAddEnvironment).toHaveBeenCalledWith({
       environmentId: vm,
       label: "vm-1",
       host: "https://vm.example.ts.net",
     });
+  });
+
+  it("renames a machine from its details, and says why when it cannot", async () => {
+    const environmentId = EnvironmentId.make("hub");
+    const environment: EnvironmentPresentation = {
+      environmentId,
+      label: "hub",
+      displayUrl: null,
+      relayManaged: false,
+      pinned: false,
+      entry: {
+        target: new PrimaryConnectionTarget({
+          environmentId,
+          label: "hub",
+          httpBaseUrl: "http://localhost:12345",
+          wsBaseUrl: "ws://localhost:12345/ws",
+        }),
+        profile: Option.none(),
+        enabled: true,
+      },
+      connection: { phase: "offline", error: null, traceId: null },
+      refusedRouteIds: [],
+      serverConfig: null,
+    };
+    const graph = buildFleetGraph({
+      clientLabel: "This browser",
+      environments: [{ ...hub, outgoing: { state: "loaded", links: [] } }],
+      connectMachines: [],
+      now: linkedAt,
+    });
+    await using _screen = await render(
+      <FleetDetails
+        graph={graph}
+        stacks={fleetStacks(graph, new Set())}
+        environments={[environment]}
+        connectProblem={null}
+        selection={{ kind: "node", id: fleetEnvironmentNodeId(environmentId) }}
+        found={null}
+        onSelect={() => {}}
+        onLinkFrom={() => {}}
+        onLinkBack={() => {}}
+        onToggleStack={() => {}}
+        renderSavedEnvironment={() => null}
+        renderConnectMachine={() => null}
+        onAddEnvironment={() => {}}
+      />,
+    );
+
+    await page.getByRole("button", { name: "Rename…" }).click();
+
+    await expect
+      .element(page.getByText("Connect to this environment to rename it."))
+      .toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 });

@@ -11,12 +11,15 @@ export function LinkAccessPicker({
   onChange,
   disabled = false,
   forWriting = false,
+  bothWays = false,
 }: {
   readonly value: AuthMcpClientAccess;
   readonly onChange: (access: AuthMcpClientAccess) => void;
   readonly disabled?: boolean;
   /** The link is being made to send work over it, which read-only cannot take. */
   readonly forWriting?: boolean;
+  /** The choice covers the links in both directions. */
+  readonly bothWays?: boolean;
 }) {
   const labelId = useId();
   const m = useMessages();
@@ -24,7 +27,11 @@ export function LinkAccessPicker({
   return (
     <div className="space-y-1.5">
       <span id={labelId} className="block text-xs font-medium">
-        <T>What agents here may do there</T>
+        {bothWays ? (
+          <T>What agents on each computer may do on the other</T>
+        ) : (
+          <T>What agents here may do there</T>
+        )}
       </span>
       <Select
         value={value}

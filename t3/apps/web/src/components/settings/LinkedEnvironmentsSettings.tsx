@@ -8,7 +8,6 @@ import {
   type UnlinkedComputer,
   unlinkedComputers,
 } from "@t3tools/client-runtime/introduce";
-import { linkBatchFailureLabel, linkWithMintedCode } from "@t3tools/client-runtime/link-batch";
 import {
   type AuthMcpClientAccess,
   type EnvironmentId,
@@ -20,7 +19,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
-import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -29,7 +27,7 @@ import { textDirection } from "../../textDirection";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironment, useEnvironments } from "~/state/environments";
 import { useIntroduce } from "~/state/introduce";
-import { mintPairingCodeOn } from "~/state/peerPairingCode";
+import { useLinkAccessIO } from "~/state/linkAccess";
 import { peerLinkEnvironment, useDeviceLinkStatuses, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -50,6 +48,13 @@ import {
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
+import {
+  applyLinkAccess,
+  type LinkAccessFailure,
+  type LinkDirection,
+  planLinkAccess,
+} from "./linkAccess.logic";
+import { LinkAccessFailures } from "./LinkAccessFailures";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 import { LinkMachineSelect } from "./LinkMachineSelect";
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
@@ -59,9 +64,8 @@ import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useSearchableSetting } from "./settingsSearch";
 
-// Console log labels for the atom commands.
+// Console log label for the atom command.
 const UNLINK_COMMAND_LABEL = "unlink environment";
-const LINK_COMMAND_LABEL = "link environment";
 
 const failureToast = (title: string, description: string) =>
   toastManager.add(stackedThreadToast({ type: "error", title, description }));
@@ -327,12 +331,13 @@ export function LinkEnvironmentDialog({
   const [problem, setProblem] = useState<string | null>(null);
   // Two presses can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-  const link = useAtomCommand(peerLinkEnvironment.link, {
-    label: LINK_COMMAND_LABEL,
-    // The failure cause holds the request, and with it the code; keep it out of the console.
-    reportFailure: false,
-    reportDefect: false,
-  });
+  const accessIO = useLinkAccessIO();
+  // The directions a new link sets, kept while it is retried: by then they are there already.
+  const [pending, setPending] = useState<{
+    readonly target: EnvironmentId;
+    readonly plan: ReadonlyArray<LinkDirection>;
+  } | null>(null);
+  const [accessFailures, setAccessFailures] = useState<ReadonlyArray<LinkAccessFailure>>([]);
   const busy = step !== null;
   const machine = machines.find((candidate) => candidate.environmentId === choice) ?? null;
   const ends =
@@ -340,48 +345,61 @@ export function LinkEnvironmentDialog({
       ? null
       : ([end(environmentId), end(choice, machine?.label ?? targetLabel)] as const);
   const block = ends === null ? null : introduceBlock(ends);
-  const linked = machine?.linked === true;
+  const retried = pending !== null && pending.target === choice ? pending.plan : null;
+  const linked = retried === null && machine?.linked === true;
   const current = linked
     ? (links.data?.links.find((entry) => entry.environmentId === choice)?.access ?? null)
     : null;
+  // The target's own links, to say before linking whether its link back is there already.
+  const targetLinks = useEnvironmentQuery(
+    open && !linked && block === null && choice !== null
+      ? peerLinkEnvironment.list({ environmentId: choice, input: {} })
+      : null,
+  );
+  const keepsLinkBack =
+    retried !== null
+      ? retried.every((direction) => direction.from.environmentId === environmentId)
+      : targetLinks.data?.links.some(
+          (entry) => entry.environmentId === environmentId && entry.status !== "expired",
+        );
   const handleOpenChange = (next: boolean) => {
     onOpenChange(next);
     if (!next) {
       setChoice(preset);
       setAccess(null);
       setProblem(null);
+      setPending(null);
+      setAccessFailures([]);
     }
   };
   const submit = async () => {
     if (inFlight.current || ends === null || block !== null) return;
     inFlight.current = true;
     setProblem(null);
+    setAccessFailures([]);
     setStep("pairing");
     const [from, to] = ends;
+    const plan = linked
+      ? null
+      : (retried ??
+        (await planLinkAccess({ ends, picked: access !== null, read: accessIO.read })));
+    if (plan !== null) setPending({ target: to.environmentId, plan });
     const outcome = await introduce(ends, setStep);
     let failure = introduceOutcomeText(outcome, m);
-    // The two link each other on their own; another level replaces this side's link.
-    if (failure === null && access !== null && access !== current) {
+    let notSet: ReadonlyArray<LinkAccessFailure> = [];
+    // The two link each other on their own; another level replaces a link made that way.
+    if (failure === null && plan !== null) {
       setStep("access");
-      const changed = await linkWithMintedCode({
-        machine: { environmentId: to.environmentId, label: to.label },
-        access,
-        mint: mintPairingCodeOn,
-        link: async (input) => {
-          const result = await link({ environmentId, input });
-          return result._tag === "Success"
-            ? Result.succeed(result.value)
-            : Result.fail(squashAtomCommandFailure(result));
-        },
-      });
-      if (changed.kind === "failed") {
-        failure = changed.detail ?? linkBatchFailureLabel(changed.failure, m);
-      }
+      notSet = await applyLinkAccess({ plan, access: access ?? "approval-required", io: accessIO });
+    } else if (failure === null && access !== null && access !== current) {
+      setStep("access");
+      failure = await accessIO.set(from, to, access);
     }
     inFlight.current = false;
     setStep(null);
-    if (failure !== null) {
+    if (failure !== null || notSet.length > 0) {
       setProblem(failure);
+      setAccessFailures(notSet);
       return;
     }
     toastManager.add({
@@ -412,8 +430,8 @@ export function LinkEnvironmentDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              Agents on each computer can then work on the other with Supervised access, over the
-              encrypted relay. You can forget a link later in Linked environments.
+              Agents on each computer can then work on the other over the encrypted relay, with the
+              access you pick. You can forget a link later in Linked environments.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -428,6 +446,8 @@ export function LinkEnvironmentDialog({
                   setChoice(next);
                   setAccess(null);
                   setProblem(null);
+                  setPending(null);
+                  setAccessFailures([]);
                 }}
               />
             ) : null}
@@ -441,6 +461,27 @@ export function LinkEnvironmentDialog({
                   onChange={setAccess}
                   disabled={busy || block !== null}
                 />
+              </>
+            ) : ends !== null ? (
+              <>
+                <LinkAccessPicker
+                  value={access ?? "approval-required"}
+                  onChange={setAccess}
+                  disabled={busy || block !== null}
+                  bothWays={keepsLinkBack !== true}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {keepsLinkBack === true ? (
+                    gt`${{ target: ends[1].label }} already links to ${{ source: ends[0].label }}. That link keeps its access.`
+                  ) : keepsLinkBack === false ? (
+                    <T>One choice for both directions.</T>
+                  ) : (
+                    <T>
+                      One choice for every link made now. Links that already exist keep their
+                      access.
+                    </T>
+                  )}
+                </p>
               </>
             ) : null}
             {block !== null ? (
@@ -464,6 +505,11 @@ export function LinkEnvironmentDialog({
               <p className="text-xs text-destructive" role="alert">
                 {problem}
               </p>
+            ) : null}
+            {accessFailures.length > 0 ? (
+              <div role="alert">
+                <LinkAccessFailures failures={accessFailures} />
+              </div>
             ) : null}
           </div>
         </DialogPanel>

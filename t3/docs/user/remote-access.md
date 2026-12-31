@@ -134,7 +134,7 @@ The app pairs the two, and each links to the other. One of them needs a relay ad
 
 Computers already paired under **Devices** link by themselves once both are up to date. Each one links to the other only if the other has **Allowed** on for it. When a paired computer is not linked, the map and list say why. To restore a link you removed, or one lost by turning **Allowed** off, link the two again the same way.
 
-Links show **Encrypted relay** in place of an address and use Supervised access. An agent's link card and the move card let you choose the level for that direction. Links do not chain. They expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or with **Forget**. Address links can no longer be made.
+Links show **Encrypted relay** in place of an address. Links the computers make by themselves use Supervised access. When you link computers in the app, you choose the access, preselected to Supervised; one choice covers every direction made then, and a link that already exists keeps its level. An agent's link card and the move card let you choose the level for that direction. Links do not chain. They expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or with **Forget**. Address links can no longer be made.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.

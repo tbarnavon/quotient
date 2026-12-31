@@ -9,7 +9,14 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
-import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ClockAlertIcon,
+  PencilIcon,
+  PlusIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 
@@ -42,6 +49,7 @@ import {
   linkTroubleRank,
 } from "./environmentsMap.logic";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
+import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;
@@ -657,6 +665,28 @@ function UnlinkedList({
   );
 }
 
+function Rename({ environment }: { readonly environment: EnvironmentPresentation }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
+        <PencilIcon className="size-3" />
+        <T>Rename…</T>
+      </Button>
+      <RenameEnvironmentDialog
+        open={open}
+        onOpenChange={setOpen}
+        target={{
+          environmentId: environment.environmentId,
+          label: environment.label,
+          serverConfig:
+            environment.connection.phase === "connected" ? environment.serverConfig : null,
+        }}
+      />
+    </>
+  );
+}
+
 function Reconnect({ environment }: { readonly environment: EnvironmentPresentation }) {
   const gt = useGT();
   const m = useMessages();
@@ -854,6 +884,7 @@ function NodeDetails({
         ) : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
+        {environment ? <Rename environment={environment} /> : null}
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
         <LinkList
           title={

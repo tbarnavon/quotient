@@ -1,4 +1,8 @@
-import { type IntroduceOutcome, introduceOutcomeText } from "@t3tools/client-runtime/introduce";
+import {
+  introduceBlock,
+  type IntroduceOutcome,
+  introduceOutcomeText,
+} from "@t3tools/client-runtime/introduce";
 import {
   linkBatchBlockLabel,
   linkBatchCandidates,
@@ -7,12 +11,17 @@ import {
   runLinkBatch,
 } from "@t3tools/client-runtime/link-batch";
 import type { LinkableMachine } from "@t3tools/client-runtime/link-request";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthAccessWriteScope,
+  type AuthMcpClientAccess,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { useId, useRef, useState } from "react";
 
 import { useEnvironments } from "~/state/environments";
 import { useIntroduce } from "~/state/introduce";
+import { useLinkAccessIO } from "~/state/linkAccess";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentsWithScope } from "~/state/session";
@@ -29,9 +38,18 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import {
+  applyLinkAccess,
+  type LinkAccessFailure,
+  type LinkDirection,
+  planLinkAccess,
+} from "./linkAccess.logic";
+import { LinkAccessFailures } from "./LinkAccessFailures";
+import { LinkAccessPicker } from "./LinkAccessPicker";
 
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();
 const NO_OUTCOMES: ReadonlyMap<EnvironmentId, IntroduceOutcome> = new Map();
+const NO_FAILURES: ReadonlyMap<EnvironmentId, ReadonlyArray<LinkAccessFailure>> = new Map();
 
 export function LinkSeveralEnvironmentsAction({
   environmentId,
@@ -109,6 +127,11 @@ export function LinkSeveralEnvironmentsDialog({
   const [selected, setSelected] = useState<ReadonlySet<EnvironmentId>>(() => new Set(preset));
   const [outcomes, setOutcomes] = useState(NO_OUTCOMES);
   const [linking, setLinking] = useState(NO_MACHINES);
+  const accessIO = useLinkAccessIO();
+  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [accessFailures, setAccessFailures] = useState(NO_FAILURES);
+  // What each machine's link sets, kept for a retry: by then part of it may be there already.
+  const plans = useRef(new Map<EnvironmentId, ReadonlyArray<LinkDirection>>());
   // Enter then a click can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const candidates = linkBatchCandidates(machines, writable, linksState);
@@ -124,6 +147,9 @@ export function LinkSeveralEnvironmentsDialog({
     if (!next) {
       setSelected(NO_MACHINES);
       setOutcomes(NO_OUTCOMES);
+      setAccess("approval-required");
+      setAccessFailures(NO_FAILURES);
+      plans.current.clear();
     }
   };
   const toggle = (id: EnvironmentId, checked: boolean) =>
@@ -139,11 +165,27 @@ export function LinkSeveralEnvironmentsDialog({
     setLinking(new Set(chosen.map((machine) => machine.environmentId)));
     const results = await runLinkBatch({
       machines: chosen.map((machine) => machine.environmentId),
-      introduce: (id) =>
-        introduce([
+      introduce: async (id) => {
+        const ends = [
           end(environmentId),
           end(id, chosen.find((machine) => machine.environmentId === id)?.label),
-        ]),
+        ] as const;
+        // Nothing is read from a machine that cannot be linked anyway.
+        const plan =
+          plans.current.get(id) ??
+          (introduceBlock(ends) === null
+            ? await planLinkAccess({ ends, picked: true, read: accessIO.read })
+            : null);
+        if (plan !== null) plans.current.set(id, plan);
+        const outcome = await introduce(ends);
+        if (outcome.kind === "linked" && plan !== null) {
+          const failures = await applyLinkAccess({ plan, access, io: accessIO });
+          if (failures.length > 0) {
+            setAccessFailures((current) => new Map(current).set(id, failures));
+          }
+        }
+        return outcome;
+      },
       onOutcome: (id, outcome) => {
         setOutcomes((current) => new Map(current).set(id, outcome));
         setLinking((current) => {
@@ -177,8 +219,9 @@ export function LinkSeveralEnvironmentsDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              Agents here and on each computer you pick can then work on each other with Supervised
-              access, over the encrypted relay. You can forget a link later in Linked environments.
+              Agents here and on each computer you pick can then work on each other over the
+              encrypted relay, with the access you pick. You can forget a link later in Linked
+              environments.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -250,6 +293,7 @@ export function LinkSeveralEnvironmentsDialog({
                     const outcome = outcomes.get(id);
                     const available = blocked === null && outcome?.kind !== "linked";
                     const failure = outcome === undefined ? null : introduceOutcomeText(outcome, m);
+                    const notSet = accessFailures.get(id);
                     const status = linking.has(id)
                       ? gt`Linking…`
                       : outcome?.kind === "linked"
@@ -276,6 +320,9 @@ export function LinkSeveralEnvironmentsDialog({
                             {failure === null ? null : (
                               <span className="block text-xs text-destructive">{failure}</span>
                             )}
+                            {notSet === undefined ? null : (
+                              <LinkAccessFailures failures={notSet} />
+                            )}
                           </span>
                           {status === null ? null : (
                             <span
@@ -295,6 +342,21 @@ export function LinkSeveralEnvironmentsDialog({
                 </ul>
               </div>
             )}
+            {candidates.length === 0 ? null : (
+              <>
+                <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} bothWays />
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    One choice for every link made now. Links that already exist keep their access.
+                  </T>
+                </p>
+              </>
+            )}
+            {accessFailures.size > 0 && !busy ? (
+              <p role="alert" className="text-xs text-destructive">
+                <T>Some access levels were not set.</T>
+              </p>
+            ) : null}
             {outcomes.size > 0 && !busy ? (
               <p role="status" className="text-xs text-muted-foreground">
                 {summary.failed.length === 0

@@ -1,5 +1,5 @@
 import type { IntroduceEnd, IntroduceOutcome } from "@t3tools/client-runtime/introduce";
-import { EnvironmentId } from "@t3tools/contracts";
+import { type AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -7,10 +7,38 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
-const mocks = vi.hoisted(() => ({
-  introduce: vi.fn(
-    async (_ends: ReadonlyArray<IntroduceEnd>): Promise<IntroduceOutcome> => ({ kind: "linked" }),
-  ),
+const mocks = vi.hoisted(() => {
+  /** Links by "from>to". */
+  const levels = new Map<string, string>();
+  return {
+    levels,
+    introduce: vi.fn(
+      async (ends: ReadonlyArray<IntroduceEnd>): Promise<IntroduceOutcome> => {
+        const [first, second] = ends.map((end) => end.environmentId);
+        for (const key of [`${first}>${second}`, `${second}>${first}`]) {
+          if (!levels.has(key)) levels.set(key, "approval-required");
+        }
+        return { kind: "linked" };
+      },
+    ),
+    set: vi.fn(
+      async (
+        _from: { readonly environmentId: string },
+        _to: { readonly environmentId: string },
+        _access: string,
+      ): Promise<string | null> => null,
+    ),
+  };
+});
+
+vi.mock(import("~/state/linkAccess"), () => ({
+  useLinkAccessIO: () => ({
+    read: async (from, to) => ({
+      known: true,
+      access: (mocks.levels.get(`${from}>${to}`) ?? null) as AuthMcpClientAccess | null,
+    }),
+    set: mocks.set,
+  }),
 }));
 
 vi.mock(import("~/state/introduce"), () => ({
@@ -54,10 +82,25 @@ function renderDialog(target: string, onOpenChange: (open: boolean) => void = ()
 }
 
 const linkButton = () => page.getByRole("button", { name: "Link", exact: true });
+const accessPicker = () =>
+  page.getByRole("combobox", { name: "What agents on each computer may do on the other" });
+const setDirections = () =>
+  mocks.set.mock.calls.map(
+    ([from, to, access]) => `${from.environmentId}>${to.environmentId} ${access}`,
+  );
+const reset = () => {
+  mocks.levels.clear();
+  mocks.introduce.mockClear();
+  mocks.set.mockClear();
+};
+const pickFullAccess = async () => {
+  await userEvent.click(accessPicker());
+  await userEvent.click(page.getByRole("option", { name: /Full access/ }));
+};
 
 describe("LinkEnvironmentDialog", () => {
   it("links two computers with one press and nothing to type", async () => {
-    mocks.introduce.mockClear();
+    reset();
     const onOpenChange = vi.fn();
     await using _screen = await renderDialog("vm", onOpenChange);
 
@@ -69,9 +112,56 @@ describe("LinkEnvironmentDialog", () => {
       "mac",
       "vm",
     ]);
+    expect(mocks.set).not.toHaveBeenCalled();
+  });
+
+  it("preselects supervised access and applies another choice both ways", async () => {
+    reset();
+    const onOpenChange = vi.fn();
+    await using _screen = await renderDialog("vm", onOpenChange);
+
+    await expect.element(accessPicker()).toHaveTextContent("Supervised");
+    await pickFullAccess();
+    await userEvent.click(linkButton());
+
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(setDirections()).toEqual(["mac>vm full-access", "vm>mac full-access"]);
+  });
+
+  it("keeps the level of a link back that is there already", async () => {
+    reset();
+    mocks.levels.set("vm>mac", "read-only");
+    const onOpenChange = vi.fn();
+    await using _screen = await renderDialog("vm", onOpenChange);
+
+    await pickFullAccess();
+    await userEvent.click(linkButton());
+
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(setDirections()).toEqual(["mac>vm full-access"]);
+  });
+
+  it("stays open and says which level was not set", async () => {
+    reset();
+    mocks.set.mockResolvedValueOnce(null).mockResolvedValueOnce("Unreachable");
+    const onOpenChange = vi.fn();
+    await using _screen = await renderDialog("vm", onOpenChange);
+
+    await pickFullAccess();
+    await userEvent.click(linkButton());
+
+    await expect
+      .element(
+        page.getByText("agents on vm still have this access on mac: Supervised. Unreachable", {
+          exact: false,
+        }),
+      )
+      .toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("stays open and says why the two did not link", async () => {
+    reset();
     mocks.introduce.mockResolvedValueOnce({ kind: "no-relay", labels: ["mac", "vm"] });
     const onOpenChange = vi.fn();
     await using _screen = await renderDialog("vm", onOpenChange);
@@ -87,7 +177,7 @@ describe("LinkEnvironmentDialog", () => {
   });
 
   it("names the computer this app is not connected to", async () => {
-    mocks.introduce.mockClear();
+    reset();
     await using _screen = await renderDialog("gone");
 
     await expect
