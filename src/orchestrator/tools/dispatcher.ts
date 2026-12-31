@@ -5,7 +5,7 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { HttpError } from '../../http.js';
 import { readTextChars, type ReadResult } from '../../read-memory.js';
-import { yieldToSteer, subscriptionOf, SteerInterrupt, type Context, type OpenRead } from '../types.js';
+import { yieldToSteer, subscriptionOf, SteerInterrupt, type Context, type OpenRead, type Waiting } from '../types.js';
 import { toolSchemas, listedWork, ownWorkTools } from '../tool-schemas.js';
 import { isCommandResult, plainResult } from '../../output.js';
 import { tokenFeature } from '../../token-features.js';
@@ -17,7 +17,6 @@ import { recordTools } from './record-tools.js';
 /** These change the turn's own bookkeeping, so they cost no tool call. */
 const uncounted = new Set(['request_budget', 'update_tasks']);
 const nativeWrites = ['Write', 'Edit', 'NotebookEdit'], nativeReads = ['Read', 'Glob', 'Grep'];
-const oneAtATime = 'Only one tool call at a time is allowed';
 const size = z.number().int().nonnegative();
 /** What the hook adds to a finished call. The call is released even when something here is not as expected. */
 const resultFields = {
@@ -52,25 +51,33 @@ export class ToolDispatcher {
   constructor(private readonly deps: ToolDeps, private readonly contexts: Map<string, Context>, private readonly allowed: (ctx: Context) => string[]) {
     this.handlers = { ...recordTools(deps), ...workspaceTools(deps), ...workerToolHandlers(deps) };
   }
-  /** `read` is how long a read waits for a call that runs alone. After `lost`, a read that never reported its end is given up. */
-  readonly waits = { read: 500, lost: 60_000 };
-  /** Whether a call has to wait. The caller reserves its place in the same step in which this says no, before any await. */
-  private taken(ctx: Context, reading: boolean): boolean {
-    if (reading) return ctx.busy;
-    if (ctx.busy) throw new HttpError(409, oneAtATime);
-    return [...ctx.reads?.values() ?? []].some(read => Date.now() - read.at < this.waits.lost);
+  /** After `lost`, a file call that never reported its end is given up. */
+  readonly waits = { lost: 60_000 };
+  /** Whether a call has to wait for one that runs, or for one that came first. Only file reads overlap each other. */
+  private held(ctx: Context, line: Waiting[], place: Waiting): boolean {
+    if (ctx.busy || line.slice(0, line.indexOf(place)).some(earlier => !place.reading || !earlier.reading)) return true;
+    return !place.reading && [...ctx.reads?.values() ?? []].some(read => Date.now() - read.at < this.waits.lost);
   }
   /**
-   * Claude runs reads together and every other call alone, so a conflict is rare and short: waiting settles a mixed
-   * batch in any order, and the limits keep a batch that waits for itself from hanging.
+   * Models send several calls at once, and Codex starts them all together. They run in the order they came, one at a
+   * time. `reserve` takes the place of the call in the same step in which the wait ends, so no other can slip in.
    */
-  private async pause(token: string, ctx: Context, reading: boolean, since: number): Promise<void> {
-    if (Date.now() - since > (reading ? this.waits.read : this.waits.lost + 1000)) {
-      throw new HttpError(409, reading ? `${oneAtATime} beside a write or a command. Read again when it has finished` : 'A file read or search is still running. Call this again when it has finished');
-    }
-    await delay(10, undefined, { signal: ctx.signal }).catch(() => ctx.signal.throwIfAborted());
+  private async inTurn<T>(token: string, ctx: Context, reading: boolean, reserve: () => T): Promise<T> {
+    const line = ctx.line ??= [], place: Waiting = { reading };
+    line.push(place);
+    try {
+      while (this.held(ctx, line, place)) await this.pause(token, ctx);
+      ctx.signal.throwIfAborted();
+      if (ctx.turn.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');
+      yieldToSteer(ctx);
+      return reserve();
+    } finally { line.splice(line.indexOf(place), 1); }
+  }
+  private async pause(token: string, ctx: Context): Promise<void> {
+    // An approved file change takes moments. One whose end was never reported must not hold the others forever.
+    if (ctx.native && Date.now() - (ctx.nativeAt ?? 0) > this.waits.lost) throw new HttpError(409, 'Not run: an earlier file call never reported that it finished. If this happens again, stop and tell the user');
+    await delay(10, undefined, { signal: ctx.signal }).catch(() => { throw refused(ctx, ctx.signal.reason); });
     if (this.contexts.get(token) !== ctx) throw new HttpError(401, 'Expired tool capability');
-    if (ctx.turn.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');
   }
   requireTasks(ctx: Context, tool: string): void {
     const t = ctx.turn;
@@ -157,15 +164,15 @@ export class ToolDispatcher {
       if (r.chars !== undefined) this.record(ctx, r.name, (content?.length ?? r.chars) + note.length, r.chars);
       return { recorded: true, ...(note ? { note } : {}), ...(content === undefined ? {} : { content }) };
     }
-    ctx.signal.throwIfAborted();
-    if (ctx.turn.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');
     const reading = nativeReads.includes(r.name) && tokenFeature(this.deps.config, ctx.turn, 'parallel_reads');
-    for (const since = Date.now(); this.taken(ctx, reading);) await this.pause(token, ctx, reading, since);
-    yieldToSteer(ctx);
-    if (['Write', 'Edit', 'NotebookEdit'].includes(r.name)) this.requireTasks(ctx, r.name);
-    if (!r.path && ['Read', 'Write', 'Edit', 'NotebookEdit'].includes(r.name)) throw new HttpError(400, 'Native file path is required');
-    const read: OpenRead | undefined = reading ? { at: Infinity, failed: new Set() } : undefined;
-    if (read) (ctx.reads ??= new Map()).set(r.id, read); else ctx.busy = true;
+    const read = await this.inTurn(token, ctx, reading, (): OpenRead | undefined => {
+      if (nativeWrites.includes(r.name)) this.requireTasks(ctx, r.name);
+      if (!r.path && ['Read', ...nativeWrites].includes(r.name)) throw new HttpError(400, 'Native file path is required');
+      if (!reading) { ctx.busy = true; return undefined; }
+      const open: OpenRead = { at: Infinity, failed: new Set() };
+      (ctx.reads ??= new Map()).set(r.id, open);
+      return open;
+    });
     try {
       let candidate = resolve(ctx.turn.chat.workspace, r.path ?? '.');
       while (true) {
@@ -190,7 +197,7 @@ export class ToolDispatcher {
       });
       if (writes) this.deps.log.markEffect(ctx, r.name);
       if (read) read.at = Date.now();
-      else { ctx.nativeWrite = writes; ctx.native = r.id; }
+      else { ctx.nativeWrite = writes; ctx.native = r.id; ctx.nativeAt = Date.now(); }
       return { authorized: true };
     } catch (error) { if (read) ctx.reads!.delete(r.id); else ctx.busy = false; throw error; }
   }
@@ -229,17 +236,15 @@ export class ToolDispatcher {
     if (ctx.turn.operation) throw new HttpError(403, 'Tools are disabled during auxiliary generation');
     if (ctx.summaryOnly) throw new HttpError(403, 'Tools are disabled while writing a handoff summary');
     if (name.startsWith('-') || !this.allowed(ctx).includes(name)) throw new HttpError(403, 'Tool is unavailable for this role');
-    for (const since = Date.now(); this.taken(ctx, false);) await this.pause(token, ctx, false, since);
-    ctx.signal.throwIfAborted();
     const t = ctx.turn;
-    if (t.status === 'quota_hit') throw new HttpError(409, 'Turn is waiting for quota');
-    yieldToSteer(ctx);
-    if (listedWork.includes(name)) this.requireTasks(ctx, name);
     let settle!: () => void;
-    // The orchestrator may work beside its workers; its instructions say how to stay out of their way. A pause would drop them.
-    if (name === 'pause_for_quota' && t.active.size) throw new HttpError(409, 'Wait for the running workers before pausing');
-    ctx.busy = true;
-    ctx.settled = new Promise<void>(resolve => { settle = resolve; });
+    await this.inTurn(token, ctx, false, () => {
+      if (listedWork.includes(name)) this.requireTasks(ctx, name);
+      // The orchestrator may work beside its workers; its instructions say how to stay out of their way. A pause would drop them.
+      if (name === 'pause_for_quota' && t.active.size) throw new HttpError(409, 'Wait for the running workers before pausing');
+      ctx.busy = true;
+      ctx.settled = new Promise<void>(resolve => { settle = resolve; });
+    });
     try {
       const args = toolSchemas[name as keyof typeof toolSchemas].parse(raw) as Record<string, any>;
       if (!uncounted.has(name)) {

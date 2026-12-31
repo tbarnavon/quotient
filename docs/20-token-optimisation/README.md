@@ -43,7 +43,7 @@ Added 2026-12-28. Each has a switch in the `token_features` section of the confi
 | Switch | What it does | Limits |
 |---|---|---|
 | `repeat_reads` | Claude: a file read again in a session comes back as "unchanged" or as its differences | Forgotten after 55 minutes, a compaction, a failed call, a large drop in context or a restart; the next read is complete |
-| `parallel_reads` | Native reads and searches run at the same time. Writes and all other tools stay exclusive | A read waits up to half a second for an exclusive call |
+| `parallel_reads` | Native reads and searches run at the same time. Writes and all other tools run one at a time: calls sent together wait in line, in the order they came | A read waits for a write or command that came first |
 | `task_compaction` | A large Claude chat (from 100k tokens) with a warm cache and no open tasks is compacted when a small model says the message starts a new task | The question may add up to 20 seconds, the compaction more. Any doubt or failure leaves the chat as it is |
 | `instructions_once` | Codex and Kimi get their instructions once per session, then only changes | Sent again after 10 messages (Kimi: 3, because it reports neither compactions nor context), and whenever they may have been lost |
 | `task_tools` | GitHub, install and network tools that cannot work are left out. Decided once, when the session starts | Signing in to GitHub later only helps new sessions |

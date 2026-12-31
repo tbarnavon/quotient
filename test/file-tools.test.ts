@@ -34,7 +34,7 @@ function setup(t: TestContext, script: Script, features: Partial<TokenFeatures> 
   t.after(async () => { await engine.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
   return { engine, store, chat: store.createChat(dir, orchestratorSelection) };
 }
-const waits = (engine: Orchestrator) => (engine as unknown as { dispatcher: { waits: { read: number; lost: number } } }).dispatcher.waits;
+const waits = (engine: Orchestrator) => (engine as unknown as { dispatcher: { waits: { lost: number } } }).dispatcher.waits;
 const done: ProviderEvent = { type: 'done' };
 const before = (engine: Orchestrator, r: RunRequest, id: string, name = 'Read', path = 'a.txt') => engine.nativeTool(r.mcpToken, { phase: 'before', id, name, path });
 const after = (engine: Orchestrator, r: RunRequest, id: string, name = 'Read', path = 'a.txt', more: object = {}) => engine.nativeTool(r.mcpToken, { phase: 'after', id, name, path, ...more }) as Promise<{ note?: string; content?: string }>;
@@ -129,32 +129,59 @@ test('reads overlap each other, and a write or command waits for them', async t 
     await delay(50); order.push('read 1'); await after(engine, r, '1');
     await after(engine, r, '3', 'Glob'); await delay(50); order.push('read 2'); await after(engine, r, '2', 'Grep');
     await write;
-    // A read waits for a short write, and is refused with a reason beside a long one.
-    await assert.rejects(before(engine, r, '4'), /beside a write or a command/);
-    await assert.rejects(before(engine, r, 'w2', 'Write'), /Only one tool call at a time is allowed$/);
-    const read = before(engine, r, '5'); await delay(50); await after(engine, r, 'w', 'Write'); await read;
+    // A read waits for a write, however long it takes.
+    const read = before(engine, r, '5').then(() => order.push('read 4'));
+    await delay(700); order.push('write done'); await after(engine, r, 'w', 'Write'); await read;
     const command = engine.tool(r.mcpToken, 'exec', { command: 'ls' }).then(() => order.push('exec'));
     await delay(50); order.push('read 5'); await after(engine, r, '5'); await command;
     await assert.rejects(after(engine, r, '5'), /does not match/);
     yield done;
   });
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
-  assert.deepEqual(order, ['read 1', 'read 2', 'write', 'read 5', 'exec']);
+  assert.deepEqual(order, ['read 1', 'read 2', 'write', 'write done', 'read 4', 'read 5', 'exec']);
 });
 
-test('two writes that waited for the same read do not run together', async t => {
+test('calls sent together run one at a time, in the order they came', async t => {
+  const order: string[] = []; let running = 0;
+  const exec: Sandbox['exec'] = async (_id, command) => {
+    assert.equal(++running, 1); order.push(command); await delay(30); running--;
+    if (command === 'two') throw new Error('broken');
+    return ok;
+  };
   const s = setup(t, async function* (engine, r) {
     await before(engine, r, '1');
-    const both = Promise.allSettled([before(engine, r, 'a', 'Write'), before(engine, r, 'b', 'Edit')]);
-    await delay(30); await after(engine, r, '1');
-    const first = (await both).map(item => item.status);
-    assert.deepEqual([...first].sort(), ['fulfilled', 'rejected']);
-    await (first[0] === 'fulfilled' ? after(engine, r, 'a', 'Write') : after(engine, r, 'b', 'Edit'));
-    // Nor two that start at the same moment.
-    const start = await Promise.allSettled([before(engine, r, 'c', 'Write'), before(engine, r, 'd', 'Write'), engine.tool(r.mcpToken, 'exec', { command: 'ls' })]);
-    assert.deepEqual(start.map(item => item.status), ['fulfilled', 'rejected', 'rejected']);
-    await after(engine, r, 'c', 'Write');
+    const run = (command: string) => engine.tool(r.mcpToken, 'exec', { command });
+    const write = async (id: string) => { await before(engine, r, id, 'Write'); assert.equal(++running, 1); order.push(id); await delay(30); running--; await after(engine, r, id, 'Write'); };
+    // One that fails, or is refused before it runs, does not stop those behind it.
+    const all = Promise.allSettled([write('a'), run('one'), run('two'), before(engine, r, 'bad', 'Write', ''), write('b'), run('three')]);
+    await delay(30); assert.deepEqual(order, []); await after(engine, r, '1');
+    assert.deepEqual((await all).map(item => item.status), ['fulfilled', 'fulfilled', 'rejected', 'rejected', 'fulfilled', 'fulfilled']);
     yield done;
+  }, {}, exec);
+  assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
+  assert.deepEqual(order, ['a', 'one', 'two', 'b', 'three']);
+});
+
+test('stopping the turn drops the calls that wait', async t => {
+  const ran: string[] = []; let started!: () => void; const running = new Promise<void>(resolve => { started = resolve; });
+  const exec: Sandbox['exec'] = async (_id, command) => { ran.push(command); started(); await delay(100); return ok; };
+  let calls: PromiseSettledResult<unknown>[] = [];
+  const s = setup(t, async function* (engine, r) {
+    calls = await Promise.allSettled(['one', 'two', 'three'].map(command => engine.tool(r.mcpToken, 'exec', { command })));
+    yield done;
+  }, {}, exec);
+  const turn = s.engine.turn(s.chat.id, 'go', () => {});
+  await running; s.engine.stop(s.chat.id); await turn; await delay(150);
+  assert.deepEqual(ran, ['one']);
+  for (const call of calls.slice(1)) assert.match(String((call as PromiseRejectedResult).reason), /Not run: this turn or worker is being stopped/);
+});
+
+test('a write that never reports its end is named, and does not hold the others forever', async t => {
+  const s = setup(t, async function* (engine, r) {
+    waits(engine).lost = 100;
+    await before(engine, r, 'w', 'Write');
+    await assert.rejects(engine.tool(r.mcpToken, 'exec', { command: 'ls' }), /never reported that it finished/);
+    await after(engine, r, 'w', 'Write'); await engine.tool(r.mcpToken, 'exec', { command: 'ls' }); yield done;
   });
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });
@@ -172,10 +199,11 @@ test('a read that never reports its end does not block the session', async t => 
 
 test('with parallel reads off, one native call at a time as before', async t => {
   const s = setup(t, async function* (engine, r) {
+    let second = false;
     await before(engine, r, '1');
-    await assert.rejects(before(engine, r, '2'), /Only one tool call at a time is allowed$/);
-    await assert.rejects(engine.tool(r.mcpToken, 'exec', { command: 'ls' }), /Only one tool call/);
-    await after(engine, r, '1'); yield done;
+    const read = before(engine, r, '2').then(() => { second = true; });
+    await delay(50); assert.equal(second, false);
+    await after(engine, r, '1'); await read; await after(engine, r, '2'); yield done;
   }, { parallel_reads: false });
   assert.equal(await s.engine.turn(s.chat.id, 'go', () => {}), 'ok');
 });
