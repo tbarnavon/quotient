@@ -234,8 +234,12 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get install --yes --no-install-recommends ./release/ci/*.deb
-          test "$(readlink --canonicalize "$(command -v quotient)")" = /opt/Quotient/resources/quotient-command
-          xvfb-run --auto-servernum node scripts/smoke-desktop-app.ts --executable /opt/Quotient/quotient \
+          # A pre-release installs to its own folder, "Quotient (Beta)".
+          command="$(readlink --canonicalize "$(command -v quotient)")"
+          echo "quotient runs $command"
+          app="${command%/resources/quotient-command}"
+          test "$app" != "$command"
+          xvfb-run --auto-servernum node scripts/smoke-desktop-app.ts --executable "$app/quotient" \
             --command quotient --artifacts-dir "$RUNNER_TEMP/launch"
       - name: Upload what the failed check left
         if: failure() && matrix.platform == 'linux'
