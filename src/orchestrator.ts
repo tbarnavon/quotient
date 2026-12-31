@@ -34,7 +34,7 @@ import { allowedTools } from './orchestrator/tool-schemas.js';
 import { ToolDispatcher } from './orchestrator/tools/dispatcher.js';
 
 // The Orchestrator wires the collaborators in ./orchestrator/ together and is their public surface.
-export { toolSchemas, researchOrchestratorTools, researchWorkerTools, workerTools, directTools, remoteTools, environmentTools, orchestratorTools } from './orchestrator/tool-schemas.js';
+export { toolSchemas, researchOrchestratorTools, researchWorkerTools, workerTools, directTools, remoteTools, environmentTools, orchestratorTools, offerableTools } from './orchestrator/tool-schemas.js';
 export { ownWorkBeforeDelegating } from './orchestrator/quota-room.js';
 export type { EvaluationTurn, WorkerStatus } from './orchestrator/types.js';
 

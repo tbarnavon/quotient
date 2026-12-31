@@ -67,6 +67,13 @@ export const remoteTools = ['exec', 'read_output', 'report_progress', 'escalate'
 export const environmentTools = ['list_environments', 'start_remote_worker'];
 export const orchestratorTools = [...directTools, 'update_tasks', 'start_worker', 'resume_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'wait_worker', 'stop_worker'];
 export const ownWorkTools = ['exec', 'install_packages', 'github', 'github_git', 'set_github_secret', 'publish_artifact'];
+const imageTools = ['generate_image'];
+const noteTools = ['record_model_note', 'propose_prompt_guide_change'];
+const runTools = ['pause_for_quota', 'record_quota_decision'];
+/** Every tool a role could ever be offered. The tool server drops any other name, so each list `roleTools` uses belongs here. */
+export const offerableTools = (role: 'orchestrator' | 'worker'): string[] => [...new Set(role === 'worker'
+  ? [...workerTools, ...researchWorkerTools, ...remoteTools, ...imageTools]
+  : [...orchestratorTools, ...researchOrchestratorTools, ...environmentTools, ...imageTools, ...noteTools, ...runTools])];
 /** The tools a model call may use. */
 export function allowedTools(ctx: Context, available: { images(): boolean; environments(turn: Turn): boolean }): string[] {
   const names = roleTools(ctx, available);
@@ -81,11 +88,11 @@ function roleTools(ctx: Context, available: { images(): boolean; environments(tu
   if (ctx.turn.operation) return [];
   if (ctx.turn.remote) return remoteTools;
   if (ctx.turn.research) return ctx.role === 'worker' ? researchWorkerTools : researchOrchestratorTools;
-  const images = !ctx.turn.evaluation && available.images() ? ['generate_image'] : [];
+  const images = !ctx.turn.evaluation && available.images() ? imageTools : [];
   if (ctx.role === 'worker') return [...workerTools, ...images];
   if (ctx.turn.evaluation?.mode === 'delegated') return ['start_worker', 'wait_worker', 'get_worker_status', 'stop_worker', 'get_usage'];
   if (!ctx.turn.orchestratorMode || ctx.turn.evaluation?.mode === 'standalone') return [...directTools, ...images];
-  const notes = ctx.turn.evaluation ? [] : ['record_model_note', 'propose_prompt_guide_change'];
+  const notes = ctx.turn.evaluation ? [] : noteTools;
   const names = [...orchestratorTools, ...images, ...(available.environments(ctx.turn) ? environmentTools : []), ...notes];
-  return ctx.turn.run ? [...names, 'pause_for_quota', 'record_quota_decision'] : names;
+  return ctx.turn.run ? [...names, ...runTools] : names;
 }

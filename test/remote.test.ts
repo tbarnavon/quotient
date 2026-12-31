@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -7,6 +8,8 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { configSchema } from '../src/config.js';
 import { Store } from '../src/store.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { environmentTools, Orchestrator, remoteTools } from '../src/orchestrator.js';
 import { RemoteEnvironments, type RemoteTiming } from '../src/remote.js';
 import { apiServer } from '../src/server.js';
@@ -377,6 +380,21 @@ test('a task nobody asks about is cancelled', async t => {
   await allow(b, a);
   await start(a, b);
   await until(() => b.remote.view().tasks[0]!.status === 'cancelled', 'the task to be cancelled');
+});
+
+test('the tool server passes on every tool a chat with a paired environment is offered', async t => {
+  const fake = await relay(t);
+  const a = await machine(t, fake.url, 'Alice'), b = await machine(t, fake.url, 'Bob');
+  await pair(fake, a, b);
+  let names: string[] = [];
+  await orchestrate(a, async request => { names = [...request.toolNames!]; });
+  for (const name of environmentTools) assert.ok(names.includes(name), name);
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL('../src/mcp.js', import.meta.url))],
+    env: { QUOTIENT_MCP_URL: 'http://127.0.0.1:9', QUOTIENT_MCP_TOKEN: 'token', QUOTIENT_MCP_ROLE: 'orchestrator', QUOTIENT_MCP_TOOLS: names.join(',') } }));
+  t.after(() => client.close());
+  const served = (await client.listTools()).tools.map(tool => tool.name);
+  assert.deepEqual(served.sort(), names.filter(name => !name.startsWith('-')).sort());
 });
 
 test('the environment tools need the link on and an environment paired', async t => {
