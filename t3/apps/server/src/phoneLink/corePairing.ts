@@ -10,7 +10,7 @@ import type {
   QuotientLinkedTask,
 } from "@t3tools/contracts";
 
-import type { DeviceRecord } from "./deviceStore.ts";
+import type { DeviceRecord, PeerCore } from "./deviceStore.ts";
 
 /** The Quotient core, through the provider instance that offers its environment settings. */
 export interface CoreEnvironments {
@@ -25,9 +25,20 @@ export interface CoreTiming {
   readonly idle: number;
   /** How long a new pairing may take to show up in the core's list. */
   readonly settle: number;
+  /**
+   * How long the other core must be without a pairing that this one lists before it is dropped
+   * here. Longer than `idle` and `settle` together, so what the other computer says is not old.
+   */
+  readonly gone: number;
 }
 
-const defaults: CoreTiming = { retryMin: 2000, retryMax: 300_000, idle: 15_000, settle: 10_000 };
+const defaults: CoreTiming = {
+  retryMin: 2000,
+  retryMax: 300_000,
+  idle: 15_000,
+  settle: 10_000,
+  gone: 26_000,
+};
 
 export interface CorePairingContext {
   /** Undefined while this server has no Quotient core. */
@@ -42,11 +53,14 @@ export interface CorePairingContext {
   readonly record: (address: string) => DeviceRecord | undefined;
   readonly update: (address: string, change: Partial<DeviceRecord>) => void;
   readonly name: () => string;
+  /** The relay for a core that has none. */
   readonly relay: () => string | null;
   /** Hands an invitation of this core to the other computer, which accepts it. */
   readonly sendInvitation: (address: string, link: string, core: string) => Promise<void>;
   /** Tells the other computer about this one again. */
   readonly announce: (address: string) => void;
+  /** Announces, and gives the core the other computer answers with; undefined without an answer. */
+  readonly ask: (address: string) => Promise<PeerCore | null | undefined>;
   readonly changed: () => void;
   /** Whether anyone watches the status, so the tasks should stay fresh. */
   readonly watched: () => boolean;
@@ -63,6 +77,10 @@ export class CorePairing {
   private closed = false;
   /** The invitation this side made, by its expiry, so another's is never cancelled. */
   private ours: number | undefined;
+  /** The core could not be read last time, so `view` may be old. */
+  private unreadable = false;
+  /** Pairings only this core seems to have, by device, and when to ask about them again. */
+  private readonly doubts = new Map<string, { readonly core: string; readonly until: number }>();
   private readonly timing: CoreTiming;
   private readonly context: CorePairingContext;
 
@@ -88,7 +106,10 @@ export class CorePairing {
     clearTimeout(this.timer);
   }
 
-  /** This core in a hello; null without one, undefined while it is not known or not on yet. */
+  /**
+   * This core in a hello; null without one, undefined while it is not known or not on yet. While it
+   * cannot be read it counts as paired: the other side may drop a pairing that is missing here.
+   */
   coreFor(
     record: DeviceRecord,
   ): { readonly address: string; readonly paired: boolean } | null | undefined {
@@ -98,7 +119,8 @@ export class CorePairing {
     return {
       address: view.address,
       paired:
-        record.core !== null && view.environments.some((env) => env.address === record.core!.address),
+        record.core !== null &&
+        (this.unreadable || view.environments.some((env) => env.address === record.core!.address)),
     };
   }
 
@@ -130,16 +152,19 @@ export class CorePairing {
   /** Undoes what this server set up in the core for a device that is being removed. */
   async forget(address: string, record: DeviceRecord): Promise<void> {
     await this.exclusive(async () => {
+      this.doubts.delete(address);
       const core = await this.context.core();
-      if (core === undefined || record.core === null) return;
+      // The cores may have been paired while this waited for its turn.
+      const { core: other, coreAuto } = this.context.record(address) ?? record;
+      if (core === undefined || other === null) return;
       let view = await core.read();
-      const env = view.environments.find((entry) => entry.address === record.core!.address);
+      const env = view.environments.find((entry) => entry.address === other.address);
       if (env === undefined) return;
       if (env.allowWork) {
         view = await core.update({ action: "allow_work", address: env.address, allowed: false });
       }
       // A pairing made by hand stays, without work from it.
-      if (record.coreAuto) view = await core.update({ action: "forget", address: env.address });
+      if (coreAuto) view = await core.update({ action: "forget", address: env.address });
       this.setView(view);
     });
   }
@@ -197,9 +222,12 @@ export class CorePairing {
     if (this.closed) return;
     const computers = this.context.computers().length > 0;
     if (pending) {
-      this.poke(
-        Math.min(this.timing.retryMax, this.timing.retryMin * 2 ** Math.max(0, this.failures - 1)),
+      const retry = Math.min(
+        this.timing.retryMax,
+        this.timing.retryMin * 2 ** Math.max(0, this.failures - 1),
       );
+      const due = Math.min(...[...this.doubts.values()].map((doubt) => doubt.until)) - Date.now();
+      this.poke(due > 0 ? Math.min(retry, due) : retry);
     } else if (computers || this.context.watched()) {
       this.poke(this.timing.idle);
     }
@@ -213,7 +241,18 @@ export class CorePairing {
       return false;
     }
     const computers = this.context.computers().filter((entry) => !entry.record.removedByPeer);
-    let view = await core.read();
+    for (const address of this.doubts.keys()) {
+      if (!computers.some((entry) => entry.address === address)) this.doubts.delete(address);
+    }
+    const wasUnreadable = this.unreadable;
+    let view: QuotientEnvironmentsView;
+    try {
+      view = await core.read();
+    } catch (error) {
+      this.unreadable = true;
+      throw error;
+    }
+    this.unreadable = false;
     const before = this.view;
     if (computers.length > 0 && !view.enabled) {
       const relay = this.context.relay();
@@ -229,7 +268,7 @@ export class CorePairing {
       before !== undefined &&
       (before === null ? null : before.enabled ? before.address : null) !==
         (view.enabled ? view.address : null);
-    if (before === undefined || addressChanged) {
+    if (before === undefined || addressChanged || wasUnreadable) {
       for (const entry of computers) this.context.announce(entry.address);
     }
     let pending = false;
@@ -242,10 +281,23 @@ export class CorePairing {
       }
       view = await core.read();
       const coreAddress = record.core.address;
-      if (view.environments.some((env) => env.address === coreAddress)) {
+      const listed = view.environments.find((env) => env.address === coreAddress);
+      if (listed !== undefined) {
         await this.syncAllowed(core, view, record);
+        if (!open || listed.open || record.core.paired) {
+          this.doubts.delete(address);
+          continue;
+        }
+        pending = true;
+        if (await this.lostThere(core, address, coreAddress)) {
+          // Forgotten here too, so that the two pair anew. The new pairing is one made here.
+          this.setView(await core.update({ action: "forget", address: coreAddress }));
+          this.context.update(address, { coreAuto: false });
+          this.context.announce(address);
+        }
         continue;
       }
+      this.doubts.delete(address);
       if (!open || view.address === null) {
         pending = true;
         continue;
@@ -265,6 +317,15 @@ export class CorePairing {
         // Someone's own invitation is open; it is not replaced.
         pending = true;
         continue;
+      }
+      if (view.relay === null) {
+        // Turned on without a relay, it cannot invite. Only now: a new relay restarts its link.
+        const relay = this.context.relay();
+        if (relay !== null) view = await core.update({ action: "configure", relay });
+        if (view.relay === null || view.address === null) {
+          pending = true;
+          continue;
+        }
       }
       const invited = await core.update({ action: "invite" });
       const text = invited.invitation?.link;
@@ -288,6 +349,30 @@ export class CorePairing {
       else pending = true;
     }
     return pending;
+  }
+
+  /**
+   * Whether the other core has lost a pairing that this one lists. Only its computer's own answers
+   * count, not what it said before: one now, which also makes it read its core again, and one after
+   * `gone`, with the channel between the cores still closed.
+   */
+  private async lostThere(
+    core: CoreEnvironments,
+    address: string,
+    coreAddress: string,
+  ): Promise<boolean> {
+    const doubt = this.doubts.get(address);
+    const again = doubt?.core === coreAddress;
+    if (again && Date.now() < doubt.until) return false;
+    this.doubts.delete(address);
+    const answer = await this.context.ask(address);
+    if (answer?.address !== coreAddress || answer.paired) return false;
+    if (!again) {
+      this.doubts.set(address, { core: coreAddress, until: Date.now() + this.timing.gone });
+      return false;
+    }
+    const { environments } = await core.read();
+    return environments.some((env) => env.address === coreAddress && !env.open);
   }
 
   /** Waits for a new pairing to be listed, then marks it as made here and sets its permission. */

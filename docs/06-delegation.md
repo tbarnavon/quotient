@@ -105,7 +105,7 @@ With two paired computers (Settings → Devices; see [Devices](10-security.md#de
 - On the other machine it can only run sandboxed commands, edit files of its folder and report. Nothing there waits for an approval. Images attached to the message are sent along; the approval says how many. A computer running an older version gets the task without them.
 - A lost connection does not fail the worker. After 10 minutes without contact it ends here with an error saying that the work may still be running there.
 
-Pairing two computers under Devices pairs their cores automatically, once both have a Quotient core. Receiving work follows the device's **allowed** switch on the machine that does it; received tasks are listed under Devices and can be stopped there. Environments paired by hand in the core's own settings are left as they are.
+Pairing two computers under Devices pairs their cores automatically, once both have a Quotient core. Receiving work follows the device's **allowed** switch on the machine that does it; received tasks are listed under Devices and can be stopped there. Environments paired by hand in the core's own settings are left as they are, unless the core of a computer paired under Devices no longer has the pairing: then the two pair anew, and receiving work follows the switch.
 
 ## Research runs
 

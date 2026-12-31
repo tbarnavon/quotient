@@ -216,8 +216,10 @@ export class DeviceLinkHost implements TunnelHolder {
   private readonly returned = new Set<string>();
   /** How the environment links to the paired computers stand, as `PeerAutoLinks` found them. */
   private readonly linkStates = new Map<string, ReportedLinkState>();
-  private readonly announcing = new Map<string, Promise<void>>();
+  private readonly announcing = new Map<string, Promise<Hello | undefined>>();
   private readonly again = new Set<string>();
+  /** Computers being removed: another hello would tell them that they are still paired. */
+  private readonly removing = new Set<string>();
   /** Devices whose oldest sessions are being signed out. */
   private readonly trimming = new Set<string>();
 
@@ -258,11 +260,23 @@ export class DeviceLinkHost implements TunnelHolder {
           if (this.isPaired(address)) this.store.set(address, change);
         },
         name: () => options.name,
-        relay: () => this.relay().url,
+        // Without one of its own, the relay that a computer is already reached through.
+        relay: () =>
+          this.relay().url ??
+          this.peers().find((peer) => {
+            const record = this.record(peer.address);
+            return record.kind === "computer" && !record.removedByPeer;
+          })?.relay ??
+          null,
         sendInvitation: async (address, link, core) => {
           await this.call(address, "core-pair", { link, address: core }, CORE_PAIRING_TIMEOUT_MS);
         },
         announce: (address) => void this.announce(address).catch(() => undefined),
+        ask: (address) =>
+          this.announce(address).then(
+            (hello) => hello?.core,
+            () => undefined,
+          ),
         changed: () => this.changed(),
         watched: () => this.listeners.size > 0,
       },
@@ -582,6 +596,15 @@ export class DeviceLinkHost implements TunnelHolder {
   /** Ends a pairing: signs the device out, stops its work and tells it, if it is online. */
   async removeDevice(address: string): Promise<void> {
     this.requirePaired(address);
+    this.removing.add(address);
+    try {
+      await this.endPairing(address);
+    } finally {
+      this.removing.delete(address);
+    }
+  }
+
+  private async endPairing(address: string): Promise<void> {
     const record = this.record(address);
     if (record.kind === "computer" && this.isOpen(address)) {
       await this.call(address, "removed", {}, 3000).catch(() => undefined);
@@ -904,7 +927,7 @@ export class DeviceLinkHost implements TunnelHolder {
   }
 
   /** Tells a paired computer about this one, and learns about it from the answer. */
-  private announce(address: string): Promise<void> {
+  private announce(address: string): Promise<Hello | undefined> {
     const running = this.announcing.get(address);
     if (running !== undefined) {
       this.again.add(address);
@@ -913,20 +936,25 @@ export class DeviceLinkHost implements TunnelHolder {
     const run = (async () => {
       // Listed before it starts, so that no caller waits on a run that is already over.
       await Promise.resolve();
+      let hello: Hello | null;
       try {
         do {
           this.again.delete(address);
-          if (!this.isPaired(address) || this.record(address).kind !== "computer") return;
-          if (this.record(address).removedByPeer || !this.isOpen(address)) return;
+          if (!this.isPaired(address) || this.record(address).kind !== "computer") return undefined;
+          if (this.record(address).removedByPeer || !this.isOpen(address)) return undefined;
+          if (this.removing.has(address)) return undefined;
           const answerValue = await this.call(
             address,
             "hello",
             encodeHello(this.hello(address)),
             API_TIMEOUT_MS,
           );
-          const hello = parseHello(answerValue);
+          // It ended the pairing after this answer.
+          if (this.record(address).removedByPeer) return undefined;
+          hello = parseHello(answerValue);
           if (hello !== null) this.applyHello(address, hello);
         } while (this.again.has(address));
+        return hello ?? undefined;
       } finally {
         this.announcing.delete(address);
       }

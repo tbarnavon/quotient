@@ -54,9 +54,29 @@ async function relay(): Promise<TestRelay> {
 const until = (check: () => boolean, timeout = 8000) =>
   vi.waitFor(() => expect(check()).toBe(true), { timeout, interval: 10 });
 
+/** Directories of two computers, the one with the lower device address first. */
+function orderedDirectories(): [string, string] {
+  const [low, high] = [temporaryDirectory(), temporaryDirectory()]
+    .map((directory) => {
+      const link = new Link({ directory, relay: null, name: "x", timing: quick });
+      const { address } = link;
+      link.close();
+      return { directory, address };
+    })
+    .toSorted((a, b) => (a.address < b.address ? -1 : 1));
+  return [low!.directory, high!.directory];
+}
+
 /** A Quotient core, as far as its environment settings go. Pairs with other fakes directly. */
 class FakeCore implements CoreEnvironments {
   static readonly invitations = new Map<string, FakeCore>();
+  static readonly all = new Map<string, FakeCore>();
+  /** The channels between the cores are closed, though the pairings are fine. */
+  static cut = false;
+  /** Holds up the answer to an acceptance until it resolves. */
+  gate: Promise<void> | undefined;
+  /** How long forgetting takes, as over HTTP. */
+  slow = 0;
   view: QuotientEnvironmentsView;
   ready = true;
   readonly changes: Array<QuotientEnvironmentsChange> = [];
@@ -72,6 +92,14 @@ class FakeCore implements CoreEnvironments {
       environments,
       tasks: [],
     };
+    FakeCore.all.set(address, this);
+    FakeCore.cut = false;
+  }
+
+  /** Pairs two cores, as their users would by hand. */
+  static pairByHand(a: FakeCore, b: FakeCore): void {
+    a.add(b.view.address!);
+    b.add(a.view.address!);
   }
 
   read = async (): Promise<QuotientEnvironmentsView> => {
@@ -94,6 +122,9 @@ class FakeCore implements CoreEnvironments {
         this.view = { ...this.view, enabled: change.enabled };
         break;
       case "invite": {
+        if (this.view.relay === null) {
+          throw new Error("Set a relay before inviting another environment");
+        }
         const link = `quotient-link:${Buffer.from(this.view.address! + Math.random()).toString("base64url")}`;
         FakeCore.invitations.set(link, this);
         this.view = { ...this.view, invitation: { expiresAt: Date.now() + 60_000 } };
@@ -107,11 +138,12 @@ class FakeCore implements CoreEnvironments {
         if (inviter === undefined || inviter.view.invitation === null) throw new Error("Expired");
         FakeCore.invitations.delete(change.link);
         inviter.view = { ...inviter.view, invitation: null };
-        inviter.add(this.view.address!);
-        this.add(inviter.view.address!);
+        FakeCore.pairByHand(inviter, this);
+        await this.gate;
         break;
       }
       case "forget":
+        if (this.slow > 0) await new Promise((resolve) => setTimeout(resolve, this.slow));
         this.view = {
           ...this.view,
           environments: this.view.environments.filter((env) => env.address !== change.address),
@@ -135,18 +167,34 @@ class FakeCore implements CoreEnvironments {
     return this.view.environments.find((env) => env.address === address)?.allowWork;
   }
 
-  private add(address: string): void {
+  count(action: QuotientEnvironmentsChange["action"]): number {
+    return this.changes.filter((change) => change.action === action).length;
+  }
+
+  add(address: string, allowWork = false): void {
     this.view = {
       ...this.view,
       environments: [
         ...this.view.environments.filter((env) => env.address !== address),
-        { address, name: "Other", relay: "x", online: true, open: true, allowWork: false },
+        { address, name: "Other", relay: "x", online: true, open: true, allowWork },
       ],
     };
   }
 
   private shown(): QuotientEnvironmentsView {
-    return { ...this.view, address: this.view.enabled ? this.view.address : null };
+    return {
+      ...this.view,
+      address: this.view.enabled ? this.view.address : null,
+      // A channel needs both cores running, each with the other in its list.
+      environments: this.view.environments.map((env) => {
+        const other = FakeCore.all.get(env.address);
+        const open =
+          !FakeCore.cut &&
+          other?.ready === true &&
+          other.view.environments.some((entry) => entry.address === this.view.address);
+        return { ...env, open };
+      }),
+    };
   }
 }
 
@@ -165,12 +213,14 @@ interface Machine {
 }
 
 const SCOPES = ["orchestration:read", "orchestration:operate"];
+/** How long a core pairing is doubted here before it is dropped. */
+const GONE = 400;
 /** A direct client of a server, such as its own browser. */
 const ADMIN = { sessionId: "admin-session", scopes: SCOPES };
 
 async function machine(
   name: string,
-  relayUrl: string,
+  relayUrl: string | undefined,
   options: Omit<Partial<DeviceLinkHostOptions>, "core"> & {
     readonly core?: FakeCore;
     readonly directory?: string;
@@ -248,7 +298,7 @@ async function machine(
       revoked.push(...ids);
     },
     core: async () => core,
-    coreTiming: { retryMin: 20, retryMax: 200, idle: 100, settle: 2000 },
+    coreTiming: { retryMin: 20, retryMax: 200, idle: 100, settle: 2000, gone: GONE },
     channelWait: 4000,
     watchSession: (sessionId, _proof, invalid) => {
       watchers.set(sessionId, invalid);
@@ -715,6 +765,157 @@ describe("the orchestrators of two paired computers", () => {
     await a.host.removeDevice(addressOfB);
     expect(coreA.view.environments).toEqual([manual]);
     expect(addressOfA).toBeTypeOf("string");
+  });
+
+  const ready = (...machines: ReadonlyArray<Machine>) =>
+    until(() => machines.every((m) => m.host.status().devices[0]?.orchestrator === "ready"));
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it.each([
+    { inviter: "lower", first: 0 },
+    { inviter: "higher", first: 1 },
+  ])("pair with a relay on the $inviter computer only", async ({ first }) => {
+    const server = await relay();
+    const directories = orderedDirectories();
+    const coreA = new FakeCore(coreAddress("a"));
+    const coreB = new FakeCore(coreAddress("b"));
+    const a = await machine("Alpha", server.url, { core: coreA, directory: directories[first]! });
+    const b = await machine("Beta", undefined, { core: coreB, directory: directories[1 - first]! });
+    await pair(server, a, b);
+    await ready(a, b);
+    expect(coreA.allowsWorkFrom(coreAddress("b"))).toBe(true);
+    expect(coreB.allowsWorkFrom(coreAddress("a"))).toBe(true);
+  });
+
+  it("gives a core that is on without a relay one, once, and only to invite", async () => {
+    const server = await relay();
+    const [low, high] = orderedDirectories();
+    const cores = [new FakeCore(coreAddress("a")), new FakeCore(coreAddress("b"))] as const;
+    for (const core of cores) core.view = { ...core.view, enabled: true, name: "Chosen" };
+    const a = await machine("Alpha", server.url, { core: cores[0], directory: high });
+    const b = await machine("Beta", undefined, { core: cores[1], directory: low });
+    await pair(server, a, b);
+    await ready(a, b);
+    await pause(300);
+    expect(cores[1].changes.filter((change) => change.action === "configure")).toEqual([
+      { action: "configure", relay: server.url },
+    ]);
+    expect(cores[1].view.name).toBe("Chosen");
+    expect(cores[0].count("configure")).toBe(0);
+  });
+
+  it.each([
+    { remover: "lower", inviter: "remover", low: true, again: true },
+    { remover: "lower", inviter: "other", low: true, again: false },
+    { remover: "higher", inviter: "remover", low: false, again: true },
+    { remover: "higher", inviter: "other", low: false, again: false },
+  ])(
+    "pair again after the $remover computer removed the other, invited by the $inviter",
+    async ({ low, again }) => {
+      const server = await relay();
+      const directories = orderedDirectories();
+      const coreA = new FakeCore(coreAddress("a"));
+      const coreB = new FakeCore(coreAddress("b"));
+      const a = await machine("Alpha", server.url, {
+        core: coreA,
+        directory: directories[low ? 0 : 1],
+      });
+      const b = await machine("Beta", server.url, {
+        core: coreB,
+        directory: directories[low ? 1 : 0],
+      });
+      const { addressOfB } = await pair(server, a, b);
+      await ready(a, b);
+      await a.host.removeDevice(addressOfB);
+      expect(coreA.view.environments).toEqual([]);
+      expect(coreB.view.environments).toHaveLength(1);
+
+      await (again ? pair(server, a, b) : pair(server, b, a));
+      await until(() => coreA.view.environments.length === 1);
+      await ready(a, b);
+      expect(coreA.allowsWorkFrom(coreAddress("b"))).toBe(true);
+      expect(coreB.allowsWorkFrom(coreAddress("a"))).toBe(true);
+      // Once, without a loop.
+      await pause(2 * GONE);
+      expect(coreB.count("forget")).toBe(1);
+      expect(coreA.count("invite") + coreB.count("invite")).toBe(2);
+    },
+  );
+
+  it("replace a hand-made pairing that the other lost, with work as the switch says", async () => {
+    const server = await relay();
+    const coreA = new FakeCore(coreAddress("a"));
+    const coreB = new FakeCore(coreAddress("b"));
+    coreB.add(coreAddress("a"), true);
+    const a = await machine("Alpha", server.url, { core: coreA });
+    const b = await machine("Beta", server.url, { core: coreB });
+    await pair(server, a, b, false);
+    await until(() => coreA.allowsWorkFrom(coreAddress("b")) === true);
+    await until(() => b.host.status().devices[0]?.orchestrator === "ready");
+    expect(coreB.allowsWorkFrom(coreAddress("a"))).toBe(false);
+  });
+
+  it("keep a healthy pairing while its channel is closed", async () => {
+    const server = await relay();
+    const coreA = new FakeCore(coreAddress("a"));
+    const coreB = new FakeCore(coreAddress("b"));
+    // Paired by hand before, so the first hello of a computer wrongly says that they are not.
+    FakeCore.pairByHand(coreA, coreB);
+    FakeCore.cut = true;
+    const a = await machine("Alpha", server.url, { core: coreA });
+    const b = await machine("Beta", server.url, { core: coreB });
+    await pair(server, a, b);
+    await pause(3 * GONE);
+    FakeCore.cut = false;
+    await ready(a, b);
+    for (const core of [coreA, coreB]) {
+      expect(core.count("forget") + core.count("invite")).toBe(0);
+      expect(core.view.environments).toHaveLength(1);
+    }
+  });
+
+  it("keep a new pairing that a computer has not seen, its core having stopped", async () => {
+    const server = await relay();
+    const [low, high] = orderedDirectories();
+    const coreA = new FakeCore(coreAddress("a"));
+    const coreB = new FakeCore(coreAddress("b"));
+    // The user's own invitation keeps the two from being paired automatically.
+    const invitation = { expiresAt: Date.now() + 60_000 };
+    coreA.view = { ...coreA.view, enabled: true, relay: server.url, invitation };
+    const a = await machine("Alpha", server.url, { core: coreA, directory: low });
+    const b = await machine("Beta", server.url, { core: coreB, directory: high });
+    await pair(server, a, b);
+    await until(() => coreB.view.enabled);
+    await pause(100);
+    coreA.ready = false;
+    FakeCore.pairByHand(coreA, coreB);
+    await pause(4 * GONE);
+    expect(coreB.count("forget")).toBe(0);
+    coreA.ready = true;
+    await ready(a, b);
+    expect(coreA.count("forget") + coreB.count("forget") + coreA.count("invite")).toBe(0);
+  });
+
+  it("stay told of a removal that comes while they are being paired", async () => {
+    const server = await relay();
+    const [low, high] = orderedDirectories();
+    const coreA = new FakeCore(coreAddress("a"));
+    const coreB = new FakeCore(coreAddress("b"));
+    let release = () => {};
+    coreB.gate = new Promise((resolve) => (release = resolve));
+    const a = await machine("Alpha", server.url, { core: coreA, directory: low });
+    const b = await machine("Beta", server.url, { core: coreB, directory: high });
+    const { addressOfA, addressOfB } = await pair(server, a, b);
+    await until(() => coreB.view.environments.length === 1);
+    coreA.slow = 100;
+    const removed = a.host.removeDevice(addressOfB);
+    await until(() => b.host.status().devices[0]?.allowsThis === false);
+    release();
+    await removed;
+    await pause(100);
+    await expect(b.host.openDevice(addressOfA, ADMIN)).rejects.toThrow(/ended the pairing/);
+    // The pairing of the cores made meanwhile is undone too.
+    expect(coreA.view.environments).toEqual([]);
   });
 
   it("says unavailable when one side has no orchestrator", async () => {
