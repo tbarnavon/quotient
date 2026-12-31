@@ -11,7 +11,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 const repoEnv = loadRepoEnv();
 const domTests = ["src/preview/PickPreload.test.ts"];
 
-// Install only bundle externals; the server bundle already carries its dependency tree.
+// Packaging installs only what stays external here.
 const isMainProcessExternal = (id: string) =>
   id === "electron" || id.startsWith("electron/") || isDesktopRuntimeExternalDependency(id);
 const shouldLaunchElectronAfterPack = process.env.T3CODE_DESKTOP_DEV === "1";
@@ -142,17 +142,28 @@ export default defineConfig({
       },
     },
     {
-      // boot.cjs requires the other two at runtime, so all three stay separate files.
+      // boot.cjs requires compileCache.cjs at runtime, so both stay separate files.
       format: "cjs",
       outDir: "dist-electron",
       dts: false,
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
+      entry: ["src/boot.ts", "src/compileCache.ts"],
       clean: false,
       deps: {
         neverBundle: (id) => id === "./main.cjs" || id === "./compileCache.cjs",
       },
+    },
+    {
+      // The terminal starts this on its own; one small file keeps the prompt fast.
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/quotientCommand.ts"],
+      clean: false,
+      deps: { alwaysBundle: (id) => !id.startsWith("node:") },
     },
     {
       format: "cjs",

@@ -400,7 +400,7 @@ describe("DesktopBackendConfiguration", () => {
           assert.equal(probeCount, 1);
           assert.equal(
             config.entryPath,
-            path.join(baseDir, "server.asar/apps/server/dist/bin.mjs"),
+            path.join(baseDir, "apps/server/dist/bin.mjs"),
           );
           assert.deepEqual(config.args, [
             "-d",

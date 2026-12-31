@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers -- standalone script with no Effect runtime: spawns the packaged app, prints progress, uses plain deadlines
-// Launches a packaged desktop app against a seeded T3 home, opens a thread, and checks its
-// messages render. Release jobs run it so a build whose backend or bundle cannot start fails
-// before it is published.
+// Launches a packaged desktop app with an empty T3 home, checks its window loads, and runs its
+// terminal command against it. CI runs it so a build that lacks a file it needs fails before it is
+// published.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -10,11 +10,6 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { chromium, type Browser } from "playwright-core";
 
-// A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
-// does for every upgrading user. It holds one project and two threads, nothing else.
-const FIXTURE_DB = NodePath.join(import.meta.dirname, "fixtures/desktop-launch/statev2.sqlite");
-const THREAD_TITLE = "Release launch check";
-const THREAD_MESSAGE = "The release opens and shows this thread.";
 const STEP_TIMEOUT_MS = 60_000;
 
 const { values } = NodeUtil.parseArgs({
@@ -22,20 +17,38 @@ const { values } = NodeUtil.parseArgs({
     executable: { type: "string" },
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
+    // The installed `quotient` command.
+    command: { type: "string" },
     "artifacts-dir": { type: "string" },
   },
 });
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--artifacts-dir <dir>]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--command <quotient>] [--artifacts-dir <dir>]",
   );
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
 
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
 const t3Home = NodePath.join(home, "t3");
-NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
-NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
+const environment = {
+  ...process.env,
+  XDG_CONFIG_HOME: NodePath.join(home, ".config"),
+  XDG_DATA_HOME: NodePath.join(home, ".local/share"),
+  T3CODE_HOME: t3Home,
+  T3CODE_TELEMETRY_ENABLED: "false",
+  T3CODE_DISABLE_AUTO_UPDATE: "true",
+};
+
+const runCommand = (command: string, args: ReadonlyArray<string>) => {
+  const result = NodeChildProcess.spawnSync(command, args, {
+    encoding: "utf8",
+    env: environment,
+    timeout: STEP_TIMEOUT_MS,
+  });
+  if (result.error) throw result.error;
+  return { status: result.status, output: `${result.stdout}${result.stderr}` };
+};
 
 // Packaged builds turn off Electron's Node inspector fuse, so Playwright's `_electron.launch`
 // (which attaches through `--inspect`) never connects. Chromium's DevTools port still works.
@@ -86,32 +99,36 @@ try {
       stdio: ["ignore", "inherit", "pipe"],
       // HOME stays real: on macOS a fake HOME has no login keychain, and safeStorage blocks the
       // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
-      env: {
-        ...process.env,
-        XDG_CONFIG_HOME: NodePath.join(home, ".config"),
-        XDG_DATA_HOME: NodePath.join(home, ".local/share"),
-        T3CODE_HOME: t3Home,
-        T3CODE_TELEMETRY_ENABLED: "false",
-        T3CODE_DISABLE_AUTO_UPDATE: "true",
-      },
+      env: environment,
     },
   );
   const endpoint = await waitForDevToolsEndpoint(child);
   browser = await chromium.connectOverCDP(endpoint, { timeout: STEP_TIMEOUT_MS });
-  // A backend that never starts leaves no window, or only the "could not start" window, so the
-  // thread wait below fails either way and its screenshot shows the startup error.
   step = "waiting for the first window";
   const context = browser.contexts()[0];
   if (!context) throw new Error("The app exposed no browser context over DevTools.");
   const page =
     context.pages()[0] ?? (await context.waitForEvent("page", { timeout: STEP_TIMEOUT_MS }));
   try {
-    step = `finding "${THREAD_TITLE}" in the sidebar`;
-    const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
-    await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
-    step = "opening the thread";
-    await thread.click();
-    await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    // A failed start shows an error page instead, which its screenshot then holds.
+    step = "waiting for the app's layout";
+    await page.locator('[data-slot="sidebar-wrapper"]').first().waitFor({
+      timeout: STEP_TIMEOUT_MS,
+    });
+    if (values.command) {
+      step = "running quotient --version";
+      const version = runCommand(values.command, ["--version"]);
+      if (version.status !== 0 || !/^\S*\d+\.\d+\.\d+/.test(version.output)) {
+        throw new Error(`Exit code ${version.status}: ${version.output}`);
+      }
+      // Without a local environment the app refuses every folder, which still takes the whole way
+      // from the command through the running app and back.
+      step = "opening a folder with quotient";
+      const folder = runCommand(values.command, [home]);
+      if (folder.status !== 1 || !folder.output.includes("The local environment is off.")) {
+        throw new Error(`Exit code ${folder.status}: ${folder.output}`);
+      }
+    }
   } catch (error) {
     try {
       NodeFS.mkdirSync(artifactsDir, { recursive: true });
@@ -121,7 +138,7 @@ try {
     }
     throw error;
   }
-  console.log("Desktop launch check passed: the app opened and showed the seeded thread.");
+  console.log("Desktop launch check passed: the app opened its window.");
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
   console.error(error instanceof Error ? error.message : error);
@@ -130,11 +147,6 @@ try {
     const logs = NodePath.join(t3Home, "userdata/logs");
     if (NodeFS.existsSync(logs)) {
       NodeFS.cpSync(logs, NodePath.join(artifactsDir, "logs"), { recursive: true });
-      const serverLog = NodePath.join(logs, "server-child.log");
-      if (NodeFS.existsSync(serverLog)) {
-        console.error("\nLast backend output (server-child.log):");
-        console.error(NodeFS.readFileSync(serverLog, "utf8").split("\n").slice(-20).join("\n"));
-      }
     }
   } catch (artifactError) {
     console.error("Could not save smoke check artifacts.", artifactError);

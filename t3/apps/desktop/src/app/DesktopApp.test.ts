@@ -62,7 +62,6 @@ import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
-import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.ts";
 import * as DesktopDeviceLink from "./DesktopDeviceLink.ts";
@@ -90,6 +89,7 @@ interface StubbedDesktop {
   readonly environment: Partial<DesktopEnvironment.DesktopEnvironment["Service"]>;
   readonly fileSystem: Layer.Layer<FileSystem.FileSystem>;
   readonly record: (event: string) => Effect.Effect<void>;
+  readonly command?: (event: string) => Effect.Effect<void>;
   readonly windowStarted: Deferred.Deferred<void>;
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
   readonly initializeSnapShot?: Effect.Effect<void>;
@@ -220,7 +220,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(BrowserImport.BrowserImport, {}),
           Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {}),
           Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {}),
-          Layer.mock(DesktopCliCommand.DesktopCliCommand, {}),
+          Layer.mock(DesktopCliCommand.DesktopCliCommand, {
+            refresh: stub.command?.("refresh") ?? Effect.void,
+            installOnFirstLaunch: stub.command?.("first launch") ?? Effect.void,
+          }),
           Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
           Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
           Layer.mock(DesktopDeviceLink.DesktopDeviceLink, {}),
@@ -346,59 +349,26 @@ it.effect.each([false])(
 );
 
 it.effect(
-  "points a stale t3 launcher at the updated AppImage and accepts t3 <dir> with Local environment off",
+  "refreshes the quotient command and accepts quotient <folder> with Local environment off",
   () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
-      const launcher = DesktopCliShim.launcherPath({
-        path,
-        baseDir,
-        platform: "linux",
-      } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const removedAppImage = path.join(baseDir, "T3-Code-0.1.6-x86_64.AppImage");
-      const updatedAppImage = path.join(baseDir, "T3-Code-0.1.7-x86_64.AppImage");
-      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
-      yield* fs.writeFileString(
-        launcher,
-        DesktopCliShim.renderCliShim({
-          target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
-          shimPath: launcher,
-          t3Home: baseDir,
-        }),
-      );
-      yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
       const windowStarted = yield* Deferred.make<void>();
       const activationStarted = yield* Deferred.make<void>();
-
+      const events: Array<string> = [];
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: false,
         activationStarted,
-        environment: {
-          path,
-          baseDir,
-          serverRoot: path.join(baseDir, "resources", "app.asar"),
-          appImagePath: Option.some(updatedAppImage),
-        },
-        fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
+        environment: { path: yield* Path.Path, baseDir: "/isolated" },
+        fileSystem: FileSystem.layerNoop({}),
         record: () => Effect.void,
+        command: (event) => Effect.sync(() => void events.push(event)),
         windowStarted,
         registerLinuxUrlHandler: Effect.void,
       });
       yield* Deferred.await(windowStarted);
       yield* (yield* DesktopShutdown.DesktopShutdown).request;
       yield* Fiber.join(app);
-
-      const content = yield* fs.readFileString(launcher);
-      assert.include(
-        content,
-        `app='${updatedAppImage}'`,
-        "startup left the t3 launcher pointing at the removed AppImage",
-      );
-      assert.isTrue(
-        yield* Deferred.isDone(activationStarted),
-        "startup left the t3 <dir> control socket closed",
-      );
+      assert.isTrue(yield* Deferred.isDone(activationStarted));
+      assert.deepStrictEqual(events, ["refresh", "first launch"]);
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
 );

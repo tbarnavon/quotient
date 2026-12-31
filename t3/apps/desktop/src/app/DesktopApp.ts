@@ -1,11 +1,10 @@
 import { changeDockerLocal } from "../ipc/methods/localEnvironment.ts";
 import { startDesktopBackups } from "../backup/startDesktopBackups.ts";
-import * as DesktopCliShim from "./DesktopCliShim.ts";
+import * as DesktopCliCommand from "./DesktopCliCommand.ts";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -149,15 +148,15 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* () {
   if (!(yield* Ref.get(state.quitting))) yield* desktopWindow.createMainIfBackendReady;
   yield* startAppActivation;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  // An updated AppImage has a new path, and without the local server nothing else would fix the `t3` command.
-  yield* Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    if (yield* fileSystem.exists(DesktopCliShim.launcherPath(environment)))
-      yield* DesktopCliShim.install;
-  }).pipe(
-    Effect.catchCause((cause) =>
-      Effect.logWarning("could not refresh the t3 launcher", Cause.pretty(cause)),
+  const cliCommand = yield* DesktopCliCommand.DesktopCliCommand;
+  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+  // Both look for other commands on the PATH a terminal has; Windows reads it from the registry.
+  yield* shellEnvironment.awaitUserShellDiscovery.pipe(
+    Effect.tap(() => cliCommand.refresh),
+    Effect.flatMap((known) =>
+      known || environment.platform === "win32" ? cliCommand.installOnFirstLaunch : Effect.void,
     ),
+    Effect.forkScoped({ startImmediately: true }),
   );
   yield* Effect.sync(() => startDesktopBackups(environment.baseDir, environment.appVersion));
   const settings = yield* DesktopAppSettings.DesktopAppSettings;

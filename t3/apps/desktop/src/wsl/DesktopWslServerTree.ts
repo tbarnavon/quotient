@@ -9,7 +9,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
-// WSL's plain Node cannot read server.asar. Electron's patched fs also reads its unpacked native siblings.
+// WSL's plain Node cannot read app.asar. Electron's patched fs also reads its unpacked native siblings.
 
 export type WslServerTreeResult =
   | { readonly ok: true; readonly root: string }

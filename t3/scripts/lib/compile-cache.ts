@@ -27,35 +27,22 @@ async function pruneEngines(directory: string, active: string, now: Date) {
   }
 }
 
-async function maintainCompileCache(root: string, active: string, server: boolean) {
+async function maintainCompileCache(root: string, active: string) {
   if (!(await NodeFSP.lstat(root)).isDirectory()) return;
   // oxlint-disable-next-line effecttsgo/global-date -- The Effect clock isn't available during bootstrap.
-  const now = new Date();
-  if (!server) return pruneEngines(root, active, now);
-
-  const installations = NodePath.join(root, "server");
-  if (!(await NodeFSP.lstat(installations)).isDirectory()) return;
-  for (const entry of await NodeFSP.readdir(installations, { withFileTypes: true })) {
-    if (entry.isDirectory() && /^[a-f0-9]{1,8}$/.test(entry.name)) {
-      await pruneEngines(NodePath.join(installations, entry.name), active, now);
-    }
-  }
+  return pruneEngines(root, active, new Date());
 }
 
-export function enableRuntimeCompileCache(root: string, serverDirectory?: string) {
-  const result = NodeModule.enableCompileCache(
-    serverDirectory ? { directory: serverDirectory, portable: true } : root,
-  );
+export function enableRuntimeCompileCache(root: string) {
+  const result = NodeModule.enableCompileCache(root);
   const active = NodeModule.getCompileCacheDir();
   // NODE_COMPILE_CACHE can enable this directory or an unrelated one before startup.
   if (
     active &&
     !process.env.APPIMAGE &&
-    NodePath.dirname(active) === NodePath.resolve(serverDirectory ?? root)
+    NodePath.dirname(active) === NodePath.resolve(root)
   ) {
-    void maintainCompileCache(NodePath.resolve(root), active, serverDirectory !== undefined).catch(
-      () => {},
-    );
+    void maintainCompileCache(NodePath.resolve(root), active).catch(() => {});
   }
   return result.status === NodeModule.constants.compileCacheStatus.ENABLED ? active : undefined;
 }

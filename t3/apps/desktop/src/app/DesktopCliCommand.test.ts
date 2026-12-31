@@ -15,7 +15,14 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const environmentFor = (
   path: Path.Path,
-  input: { home: string; baseDir: string; platform?: NodeJS.Platform; isPackaged?: boolean },
+  input: {
+    home: string;
+    baseDir: string;
+    platform?: NodeJS.Platform;
+    isPackaged?: boolean;
+    resourcesPath?: string;
+    appImage?: string;
+  },
 ) =>
   DesktopEnvironment.DesktopEnvironment.of({
     path,
@@ -25,8 +32,10 @@ const environmentFor = (
     baseDir: input.baseDir,
     stateDir: path.join(input.baseDir, "userdata"),
     desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
-    serverRoot: "/opt/Quotient/resources/app.asar",
-    appImagePath: Option.none(),
+    appRoot: "/opt/Quotient/resources/app.asar",
+    resourcesPath: input.resourcesPath ?? "/opt/Quotient/resources",
+    configuredT3Home: Option.none(),
+    appImagePath: Option.fromUndefinedOr(input.appImage),
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
 const commandIn = (
@@ -35,6 +44,8 @@ const commandIn = (
     baseDir?: string;
     platform?: NodeJS.Platform;
     isPackaged?: boolean;
+    resourcesPath?: string;
+    appImage?: string;
     env?: NodeJS.ProcessEnv;
   },
   spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
@@ -115,7 +126,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const command = yield* commandIn({ home, env });
-      const link = path.join(home, ".local", "bin", "t3");
+      const link = path.join(home, ".local", "bin", "quotient");
 
       expect(yield* command.state).toEqual({
         supported: true,
@@ -127,9 +138,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* command.state).installedPath).toBe(link);
       const installed = yield* command.install;
       expect(installed.installedPath).toBe(link);
-      expect(installed.launcherPath).toBe(path.join(home, ".t3", "bin", "t3"));
+      expect(installed.launcherPath).toBe(path.join(home, ".t3", "bin", "quotient"));
       expect(installed.pathSetup).toEqual({ file: "~/.zshrc", added: false });
-      expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "bin", "t3"));
+      expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "bin", "quotient"));
       expect((yield* command.install).installedPath).toBe(link);
 
       // Add to PATH appends one line, once, and keeps a final line with no newline intact.
@@ -148,7 +159,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
 
       expect((yield* command.uninstall).installedPath).toBeNull();
       expect(yield* fs.exists(link)).toBe(false);
-      expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3"))).toBe(true);
+      expect(yield* fs.exists(path.join(home, ".t3", "bin", "quotient"))).toBe(true);
       // Removed stays removed: first launch never installs again.
       yield* command.installOnFirstLaunch;
       expect(yield* fs.exists(link)).toBe(false);
@@ -159,63 +170,63 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* later.install;
       yield* later.uninstall;
       yield* later.installOnFirstLaunch;
-      expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "t3"))).toBe(false);
+      expect(yield* fs.exists(path.join(laterHome, ".local", "bin", "quotient"))).toBe(false);
 
-      // An app that ran before left its settings or launcher. Its user may have removed t3 or
+      // An app that ran before left its settings or launcher. Its user may have removed quotient or
       // chosen another, so first launch leaves it to Settings, where Install still works.
-      for (const left of ["userdata/desktop-settings.json", "bin/t3"]) {
+      for (const left of ["userdata/desktop-settings.json", "bin/quotient"]) {
         const upgradedHome = yield* fs.makeTempDirectoryScoped();
         const leftFile = path.join(upgradedHome, ".t3", left);
         yield* fs.makeDirectory(path.dirname(leftFile), { recursive: true });
         yield* fs.writeFileString(leftFile, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
         const upgraded = yield* commandIn({ home: upgradedHome, env });
         yield* upgraded.installOnFirstLaunch;
-        const upgradedLink = path.join(upgradedHome, ".local", "bin", "t3");
+        const upgradedLink = path.join(upgradedHome, ".local", "bin", "quotient");
         expect(yield* fs.exists(upgradedLink)).toBe(false);
         expect((yield* upgraded.install).installedPath).toBe(upgradedLink);
       }
     }),
   );
 
-  it.effect("never replaces or removes a t3 it did not create", () =>
+  it.effect("never replaces or removes a quotient it did not create", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const command = yield* commandIn({ home, env });
-      const theirs = path.join(home, ".local", "bin", "t3");
+      const theirs = path.join(home, ".local", "bin", "quotient");
       yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
-      yield* fs.writeFileString(theirs, "npm's t3\n");
+      yield* fs.writeFileString(theirs, "npm's quotient\n");
       yield* fs.makeDirectory(path.join(home, "bin"), { recursive: true });
-      yield* fs.symlink(path.join(home, "gone"), path.join(home, "bin", "t3"));
+      yield* fs.symlink(path.join(home, "gone"), path.join(home, "bin", "quotient"));
 
       const error = yield* Effect.flip(command.install);
-      expect(error.message).toContain("Another t3 command is already in");
+      expect(error.message).toContain("Another quotient command is already in");
       yield* command.uninstall;
-      expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
-      expect(yield* fs.readLink(path.join(home, "bin", "t3"))).toBe(path.join(home, "gone"));
+      expect(yield* fs.readFileString(theirs)).toBe("npm's quotient\n");
+      expect(yield* fs.readLink(path.join(home, "bin", "quotient"))).toBe(path.join(home, "gone"));
 
-      // A fresh install beside someone else's t3 (even off PATH or a dangling link) adds no second
-      // t3 in ~/bin.
+      // A fresh install beside someone else's quotient (even off PATH or a dangling link) adds no second
+      // one in ~/bin.
       for (const dangling of [false, true]) {
         const besideHome = yield* fs.makeTempDirectoryScoped();
-        const other = path.join(besideHome, ".local", "bin", "t3");
+        const other = path.join(besideHome, ".local", "bin", "quotient");
         yield* fs.makeDirectory(path.dirname(other), { recursive: true });
         yield* dangling
           ? fs.symlink(path.join(besideHome, "gone"), other)
-          : fs.writeFileString(other, "npm's t3\n");
+          : fs.writeFileString(other, "npm's quotient\n");
         yield* (yield* commandIn({ home: besideHome })).installOnFirstLaunch;
-        expect(yield* fs.exists(path.join(besideHome, "bin", "t3"))).toBe(false);
+        expect(yield* fs.exists(path.join(besideHome, "bin", "quotient"))).toBe(false);
       }
 
-      const launcher = path.join(home, ".t3", "bin", "t3");
-      yield* fs.writeFileString(launcher, "npm's t3\n");
+      const launcher = path.join(home, ".t3", "bin", "quotient");
+      yield* fs.writeFileString(launcher, "npm's quotient\n");
       env.PATH = path.dirname(launcher);
       expect(yield* command.state).toMatchObject({ onPath: false, shadowedBy: launcher });
       expect((yield* Effect.flip(command.install)).message).toContain("Could not set up");
       yield* command.uninstall;
-      expect(yield* fs.readFileString(launcher)).toBe("npm's t3\n");
+      expect(yield* fs.readFileString(launcher)).toBe("npm's quotient\n");
     }),
   );
 
@@ -235,7 +246,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       registry.failReads = false;
       const launcherDir = DesktopCliShim.launcherPath(
         environmentFor(yield* Path.Path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
-      ).replace(/[\\/]t3\.cmd$/, "");
+      ).replace(/[\\/]quotient\.cmd$/, "");
       yield* command.install;
       expect(registry.path).toBe(`${userPath};${launcherDir}`);
       yield* command.uninstall;
@@ -255,6 +266,114 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const reader = yield* commandIn({ home, platform: "win32" }, inherited.spawner);
       yield* reader.install;
       expect(inherited.registry).toMatchObject({ path: `${userPath};${launcherDir}`, writes: 1 });
+    }),
+  );
+
+  it.effect("replaces the t3 command of older versions, and only that one", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const oldInstall = Effect.fnUntraced(function* (linked: boolean) {
+        const home = yield* fs.makeTempDirectoryScoped();
+        const launcher = path.join(home, ".t3", "bin", "t3");
+        const link = path.join(home, ".local", "bin", "t3");
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        yield* fs.writeFileString(launcher, `#!/bin/sh\n# ${DesktopCliShim.OLD_MARKER}\n`);
+        yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+        if (linked) yield* fs.symlink(launcher, link);
+        const quotient = path.join(home, ".local", "bin", "quotient");
+        return { home, launcher, link, quotient };
+      });
+      const present = (file: string) =>
+        fs.readLink(file).pipe(
+          Effect.as(true),
+          Effect.catch(() => fs.exists(file)),
+        );
+
+      const setUp = yield* oldInstall(true);
+      const command = yield* commandIn(setUp);
+      yield* command.refresh;
+      expect((yield* command.state).installedPath).toBe(setUp.quotient);
+      expect(yield* present(setUp.link)).toBe(false);
+      expect(yield* present(setUp.launcher)).toBe(false);
+      yield* command.uninstall;
+      yield* command.refresh;
+      expect(yield* present(setUp.quotient)).toBe(false);
+
+      // Older versions wrote the launcher on every start, set up or not.
+      const launcherOnly = yield* oldInstall(false);
+      yield* (yield* commandIn(launcherOnly)).refresh;
+      expect(yield* present(launcherOnly.launcher)).toBe(false);
+      expect(yield* present(launcherOnly.quotient)).toBe(false);
+
+      // Someone else's t3 stays, and someone else's quotient keeps its place.
+      const beside = yield* oldInstall(false);
+      yield* fs.writeFileString(beside.link, "npm's t3\n");
+      yield* fs.makeDirectory(path.join(beside.home, "bin"));
+      yield* fs.symlink(beside.launcher, path.join(beside.home, "bin", "t3"));
+      const env = { PATH: path.dirname(beside.quotient), SHELL: "/bin/zsh" };
+      yield* fs.writeFileString(beside.quotient, "npm's quotient\n", { mode: 0o755 });
+      const shadowed = yield* commandIn({ home: beside.home, env });
+      yield* shadowed.refresh;
+      expect(yield* fs.readFileString(beside.link)).toBe("npm's t3\n");
+      expect(yield* fs.readFileString(beside.quotient)).toBe("npm's quotient\n");
+      expect(yield* present(path.join(beside.home, "bin", "t3"))).toBe(false);
+      expect(yield* shadowed.state).toMatchObject({
+        installedPath: null,
+        shadowedBy: beside.quotient,
+      });
+    }),
+  );
+
+  it.effect("moves the Windows command within the folder that is already on PATH", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const bin = path.join(home, ".t3", "bin");
+      const { registry, spawner } = fakePowerShell(`C:\\tools;${bin}`);
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.makeDirectory(path.join(home, ".t3", "userdata"), { recursive: true });
+      yield* fs.writeFileString(path.join(bin, "t3.cmd"), `rem ${DesktopCliShim.OLD_MARKER}\r\n`);
+      yield* fs.writeFileString(path.join(home, ".t3", "userdata", "cli-command-path-entry"), bin);
+      const command = yield* commandIn({ home, platform: "win32" }, spawner);
+      yield* command.refresh;
+      expect(yield* fs.readDirectory(bin)).toEqual(["quotient.cmd"]);
+      expect(registry).toMatchObject({ path: `C:\\tools;${bin}`, writes: 0 });
+      expect((yield* command.state).installedPath).toBe(path.join(bin, "quotient.cmd"));
+    }),
+  );
+
+  it.effect("points the launcher at an updated AppImage", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      yield* (yield* commandIn({ home, appImage: "/apps/Quotient-1.AppImage" })).install;
+      yield* (yield* commandIn({ home, appImage: "/apps/Quotient-2.AppImage" })).refresh;
+      expect(yield* fs.readFileString(path.join(home, ".t3", "bin", "quotient"))).toContain(
+        "app='/apps/Quotient-2.AppImage'",
+      );
+    }),
+  );
+
+  it.effect("leaves the .deb's own command to the package", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const resourcesPath = path.join(home, "opt");
+      const usrBin = path.join(home, "usr-bin");
+      yield* fs.makeDirectory(resourcesPath);
+      yield* fs.makeDirectory(usrBin);
+      const packaged = path.join(resourcesPath, "quotient-command");
+      yield* fs.writeFileString(packaged, "#!/bin/sh\n", { mode: 0o755 });
+      yield* fs.symlink(packaged, path.join(usrBin, "quotient"));
+      const env = { PATH: usrBin, SHELL: "/bin/zsh" };
+      const command = yield* commandIn({ home, resourcesPath, env });
+      yield* command.installOnFirstLaunch;
+      expect(yield* command.state).toMatchObject({ supported: false });
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "quotient"))).toBe(false);
     }),
   );
 });

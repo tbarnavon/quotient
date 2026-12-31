@@ -82,22 +82,22 @@ describe("check:changed", () => {
       }),
   );
 
-  it("opens the built desktop app only for startup, settlement, and sidebar changes", () => {
+  it("opens the built desktop app only for startup changes", () => {
     const packages = readWorkspace();
     const launches = (file: string) => decide([file], packages, false).outputs.desktop_launch;
     for (const file of [
-      "apps/server/src/orchestration-v2/ThreadSettlementService.ts",
-      "apps/server/src/persistence/Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts",
-      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
+      "apps/web/src/bootstrap.ts",
+      "apps/desktop/src/quotientCommand.ts",
       "apps/desktop/src/backend/DesktopBackendManager.ts",
       "apps/desktop/src/electron/ElectronProtocol.ts",
       "packages/contracts/src/settings.ts",
-      "scripts/fixtures/desktop-launch/statev2.sqlite",
+      "scripts/smoke-desktop-app.ts",
     ]) {
       assert.isTrue(launches(file), file);
     }
     for (const file of [
-      "apps/server/src/orchestration-v2/ThreadSettlementService.test.ts",
+      // The app holds no server.
+      "apps/server/src/persistence/Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts",
       "apps/web/src/components/chat/ChatView.tsx",
       "apps/desktop/src/updates/DesktopRemoteUpdates.ts",
       "packages/contracts/src/orchestration.ts",

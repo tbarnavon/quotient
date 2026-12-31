@@ -1,0 +1,8 @@
+#!/bin/sh
+# Written by Quotient: opens the desktop app.
+# The .deb links /usr/bin/quotient here; it runs the app's own command beside this file.
+here=$(dirname "$(readlink -f "$0")")
+QUOTIENT_APP=$(dirname "$here")/quotient
+export QUOTIENT_APP
+export ELECTRON_RUN_AS_NODE=1
+exec "$QUOTIENT_APP" "$here/app.asar/apps/desktop/dist-electron/quotientCommand.cjs" "$@"

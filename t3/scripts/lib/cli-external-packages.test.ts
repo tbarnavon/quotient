@@ -11,7 +11,6 @@ import { findEsmImportsOfExternalPackages } from "./cli-executable-imports.ts";
 
 import {
   isRuntimeExternalCliDependency,
-  findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
   shouldBundleCliDependency,
 } from "./cli-external-packages.ts";
@@ -171,20 +170,6 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
       );
     }),
   );
-});
-
-describe("findInlinedExternalPackages", () => {
-  it("flags an external package that was inlined", () => {
-    const result = findInlinedExternalPackages([
-      "\0rolldown/runtime.js",
-      "../../node_modules/.pnpm/node-addon-api@7.1.1/node_modules/node-addon-api/index.js",
-      "../../node_modules/.pnpm/node-gyp-build-optional-packages@5.2.2/node_modules/node-gyp-build-optional-packages/index.js",
-      "../src/server/main.ts",
-    ]);
-
-    assert.deepStrictEqual(result.inlined, ["node-addon-api", "node-gyp-build-optional-packages"]);
-    assert.strictEqual(result.moduleCount, 4);
-  });
 });
 
 describe("findEsmImportsOfExternalPackages", () => {

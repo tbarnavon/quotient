@@ -9273,8 +9273,8 @@
   "1b97c33e42a717f1": "Die Umgebung des Entwurfs ist für die Transkriptbereinigung nicht verfügbar.",
   "1db011556ef33d67": "Das ursprüngliche Transkript wurde eingefügt.",
   "6efe47ed9a984825": "Transkriptbereinigung fehlgeschlagen",
-  "148bdf408bc16284": "Der t3-Befehl ist nicht verfügbar.",
-  "1fd1fd941607f813": "Der Status des t3-Befehls konnte nicht geladen werden.",
+  "6ad047c25eff840a": "Der quotient-Befehl ist nicht verfügbar.",
+  "7b73ccc1e51dd123": "Der Status des quotient-Befehls konnte nicht geladen werden.",
   "9b0bc9933df21dd0": "Netzwerkzugriff des Desktops ist nicht verfügbar.",
   "cd762e21e23327b2": "Der Freigabestatus des Desktop-Servers konnte nicht geladen werden.",
   "fdc822182cb2f080": "Die angebotenen Desktop-Endpunkte konnten nicht geladen werden.",
@@ -13573,7 +13573,7 @@
     "in diesem Terminal aus."
   ],
   "9d9b9624c7bd95df": "Andere Ordner",
-  "cf0f6af764c149e2": [
+  "add76b092761e872": [
     "Zu ",
     {
       "i": 1,
@@ -13584,16 +13584,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "quotient"
     },
     " zu verwenden."
   ],
-  "aa11fcec9c893353": [
+  "5412ad5d6009754b": [
     "Verwende ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "quotient"
     },
     " in jedem Terminal. Fügt eine Zeile zu",
     " ",
@@ -16466,15 +16466,15 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "t3 konnte nicht installiert werden",
-  "53d25c6a8148e181": "t3 konnte nicht entfernt werden",
-  "c5e4d388ae5d901d": "t3 konnte nicht zu PATH hinzugefügt werden",
-  "c9e522b0ec3d28e1": [
-    "Ein anderes t3 unter ",
+  "4148bbff07daacb2": "quotient konnte nicht installiert werden",
+  "bca5264c1d112b1f": "quotient konnte nicht entfernt werden",
+  "eebf2973a7f15476": "quotient konnte nicht zu PATH hinzugefügt werden",
+  "74c6aeae0ae6f2f4": [
+    "Ein anderes quotient unter ",
     ["path"],
     " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von Quotient zu verwenden."
   ],
-  "9937890111000a19": "Die CLI von Quotient als `t3` in jedem Terminal ausführen.",
+  "30a1f8808ee50833": "Führe `quotient` in einem beliebigen Terminal aus, um die App zu öffnen, oder gib einen Ordner an, um dessen Projekt zu öffnen.",
   "497204e7b2dfae2d": [
     "Installiert unter ",
     ["path"],
@@ -16488,13 +16488,13 @@
     " zu PATH hinzugefügt. Öffne ein neues Terminal, um es zu verwenden."
   ],
   "0f4950bf5da43e32": ["Installiert unter ", ["path"], ", das noch nicht in deinem PATH ist."],
-  "06d1d1d6663b2bf2": [
+  "58fad73ac8feed6b": [
     "Installiert unter ",
     ["path"],
-    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
+    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `quotient` auszuführen."
   ],
-  "9fcba6ab75be131d": "Entfernen",
-  "5a7141d30e272792": "Installieren",
+  "0e01c7d3e8153080": "Entfernen",
+  "38e534d001c9f250": "Installieren",
   "73076e4b1abe7154": "OpenRouter-Modell",
   "3dd684fce2f7fd48": "Transkriptionsmodelle durchsuchen",
   "d6a83a50104ff552": "Diese Änderung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
@@ -21459,7 +21459,7 @@
   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
   "4942bd4782b37ae3": "Release Kanal Update stabil neueste Vorschau Nightly Vorabversion",
-  "57e546f4a6e5972e": "t3-Befehl",
+  "231bba22949a5483": "quotient-Befehl",
   "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
   "91b2507cf21becbe": "Mobile App",
   "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",

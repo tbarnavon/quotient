@@ -31,12 +31,16 @@ import type * as Electron from "electron";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { dockerLocal } from "../backend/DockerLocal.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import { mapActivationRequest } from "./DesktopActivationFolder.ts";
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
-const REQUEST_TIMEOUT_MS = 15_000;
+// Long enough for the window to connect to a local environment that only just started.
+const REQUEST_TIMEOUT_MS = 30_000;
 const isDesktopAppActivationRequest = Schema.is(DesktopAppActivationRequest);
 
 export class DesktopAppActivationStartError extends Schema.TaggedError<DesktopAppActivationStartError>()(
@@ -321,6 +325,7 @@ export const make = Effect.gen(function* () {
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const path = yield* Path.Path;
+  const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const userId = yield* HostProcess.UserId;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const address = resolveDesktopAppControlAddress({
@@ -344,6 +349,30 @@ export const make = Effect.gen(function* () {
     },
   });
 
+  const mapping = new Map<string, AbortController>();
+  const handle = async (request: DesktopAppActivationRequest) => {
+    const controller = new AbortController();
+    mapping.set(request.requestId, controller);
+    try {
+      const mapped = await mapActivationRequest(request, {
+        configFile: path.join(desktopEnvironment.stateDir, "docker-local", "config.json"),
+        defaultProjects: path.join(desktopEnvironment.homeDirectory, "Quotient"),
+        status: async () => ({
+          enabled: (await runPromise(settings.get)).localEnvironmentEnabled,
+          ready: dockerLocal.session !== undefined,
+          phase: dockerLocal.phase,
+          failure: dockerLocal.failure,
+        }),
+        signal: controller.signal,
+      });
+      // The command may have been stopped while its folder was looked up.
+      controller.signal.throwIfAborted();
+      return "ok" in mapped ? mapped : await broker.request(mapped);
+    } finally {
+      mapping.delete(request.requestId);
+    }
+  };
+
   const clearRegisteredRenderer = () => {
     detachRendererListeners?.();
     detachRendererListeners = null;
@@ -359,8 +388,11 @@ export const make = Effect.gen(function* () {
             ...address,
             platform: desktopEnvironment.platform,
             userId,
-            handle: (request) => broker.request(request),
-            cancel: (requestId) => broker.cancel(requestId),
+            handle,
+            cancel: (requestId) => {
+              mapping.get(requestId)?.abort();
+              broker.cancel(requestId);
+            },
             onReclaimError: (cause) =>
               void runPromise(
                 logWarning("failed to restore the desktop app control socket", { cause }),

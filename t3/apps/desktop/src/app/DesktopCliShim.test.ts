@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as Option from "effect/Option";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
@@ -26,9 +27,9 @@ const writeExecutable = (path: string, content: string) => {
   NodeFS.writeFileSync(path, content, { mode: 0o755 });
 };
 
-const writeShim = (root: string, target: CliShimTarget) => {
-  const shim = NodePath.join(root, "bin", "t3");
-  writeExecutable(shim, renderCliShim({ target, shimPath: shim, t3Home: `${root}/home` }));
+const writeShim = (root: string, target: CliShimTarget, t3Home = Option.none<string>()) => {
+  const shim = NodePath.join(root, "bin", "quotient");
+  writeExecutable(shim, renderCliShim({ target, t3Home }));
   return shim;
 };
 
@@ -39,154 +40,92 @@ const run = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv =
   });
 
 const REPORTER =
-  '#!/bin/sh\necho "node=$ELECTRON_RUN_AS_NODE cli=$T3CODE_CLI_PATH home=$T3CODE_HOME appimage=$APPIMAGE"\nprintf "%s\\n" "$@"\nexit 3\n';
-
-const fakeAppImage = (canMount = true, app = REPORTER) => {
-  const root = tempRoot();
-  const image = NodePath.join(root, "image");
-  writeExecutable(NodePath.join(image, "t3code"), app);
-  const appImage = NodePath.join(root, "Quotient.AppImage");
-  writeExecutable(
-    appImage,
-    [
-      "#!/bin/sh",
-      `if [ "$1" = --appimage-extract ]; then cp -R '${image}' squashfs-root; exit 0; fi`,
-      '[ "$1" = --appimage-mount ] || exit 9',
-      '[ -n "$APPIMAGE_EXTRACT_AND_RUN" ] && exit 8',
-      // Like the FUSE runtime, any of these unmounts. fd 3 reports to the test when it is open.
-      // Trapped before the mount is announced, or the test's probe can arrive first and be lost.
-      "trap 'echo unmounted >&3 2>/dev/null; exit 0' TERM HUP INT",
-      "trap 'echo mounted >&3 2>/dev/null' WINCH",
-      `echo $$ >'${root}/mounter.pid'`,
-      canMount ? `echo '${image}'` : 'echo "Cannot mount AppImage"; exit 1',
-      "while :; do sleep 0.05; done",
-      "",
-    ].join("\n"),
-  );
-  const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
-  return { root, image, appImage, shim };
-};
-
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
+  '#!/bin/sh\necho "node=$ELECTRON_RUN_AS_NODE app=$QUOTIENT_APP home=$T3CODE_HOME"\nprintf "%s\\n" "$@"\nexit 3\n';
 
 describe("renderCliShim", () => {
-  // The server skips its compile cache only under APPIMAGE; each mount path is new.
-  it("tells the CLI it runs from the mounted AppImage", () => {
-    const { appImage, shim } = fakeAppImage();
-    const result = run(shim, ["--version"]);
-    expect(result.status).toBe(3);
-    expect(result.stdout).toContain(`appimage=${appImage}`);
-    const closedStdin = NodeChildProcess.spawnSync("sh", ["-c", '"$0" --version <&-', shim]);
-    expect(closedStdin.status).toBe(3);
+  it("keeps the app's own T3 home, unless one is set", () => {
+    const root = tempRoot();
+    const app = NodePath.join(root, "app");
+    writeExecutable(app, REPORTER);
+    const target = { kind: "direct", executable: app, entry: "/command.cjs" } as const;
+    expect(run(writeShim(root, target), []).stdout).toContain("home=\n");
+    const shim = writeShim(root, target, Option.some(`${root}/it's home`));
+    expect(run(shim, []).stdout).toContain(`home=${root}/it's home`);
+    expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
   });
 
-  // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
-  // leaves both ignoring it on top of the TERM the shim ignores.
-  it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
+  it("runs an installed app's command and reports a removed app", () => {
     const root = tempRoot();
-    const image = NodePath.join(root, "image");
-    // The CLI empties the mount, as the server's files leave it once the image is unmounted.
-    writeExecutable(NodePath.join(image, "t3code"), '#!/bin/sh\nrm -f "$0"\nexit 3\n');
-    const runtime = NodePath.join(root, "runtime");
+    const executable = NodePath.join(root, "opt", "Quotient", "quotient");
+    writeExecutable(executable, REPORTER);
+    const entry = "/opt/Quotient's/app.asar/command.cjs";
+    const shim = writeShim(root, { kind: "direct", executable, entry });
+    const result = run(shim, ["my folder", "--help"]);
+    expect(result.status).toBe(3);
+    expect(result.stdout.split("\n")).toEqual([
+      `node=1 app=${executable} home=`,
+      entry,
+      "my folder",
+      "--help",
+      "",
+    ]);
+    NodeFS.rmSync(executable);
+    const removed = run(shim, []);
+    expect(removed.status).toBe(127);
+    expect(removed.stderr).toContain("moved or been removed");
+  });
+
+  // The stand-in does what electron-builder's AppRun does: it puts --no-sandbox, which Node
+  // refuses, in front unless the arguments have one.
+  it("runs the command inside the AppImage in a single mount", () => {
+    const root = tempRoot();
+    const mount = NodePath.join(root, "mount");
+    const entry = "resources/app.asar/apps/desktop/dist-electron/quotientCommand.cjs";
     writeExecutable(
-      runtime,
-      [
-        "#!/bin/sh",
-        "trap '' HUP TERM",
-        `echo $$ >'${root}/runtime.pid'`,
-        `echo '${image}'`,
-        "while :; do sleep 60; done",
-        "",
-      ].join("\n"),
+      NodePath.join(mount, entry),
+      "console.log(JSON.stringify([process.argv.slice(2), process.env.QUOTIENT_APP])); process.exitCode = 4;",
     );
-    const appImage = NodePath.join(root, "Quotient.AppImage");
+    NodeFS.copyFileSync(process.execPath, NodePath.join(mount, "quotient"));
+    const appImage = NodePath.join(root, "Quotient (1).AppImage");
     writeExecutable(
       appImage,
       [
-        "#!/bin/sh",
-        '[ "$1" = --appimage-mount ] || exit 9',
-        "trap '' HUP",
-        `echo $$ >'${root}/wrapper.pid'`,
-        `'${runtime}' &`,
-        "wait",
+        "#!/usr/bin/env bash",
+        "sandbox=(--no-sandbox)",
+        'for arg in "$@"; do [ "$arg" != --no-sandbox ] || sandbox=(); done',
+        `echo mounted >>'${root}/mounts'`,
+        `exec '${mount}/quotient' "\${sandbox[@]}" "$@"`,
         "",
       ].join("\n"),
     );
-    const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
-    const pids: Array<number> = [];
-    try {
-      expect(run(shim, ["--version"]).status).toBe(3);
-      for (const name of ["wrapper.pid", "runtime.pid"]) {
-        pids.push(Number(NodeFS.readFileSync(NodePath.join(root, name), "utf8")));
-      }
-      expect(pids.filter(isAlive)).toEqual([]);
-      expect(NodeFS.existsSync(image)).toBe(false);
-    } finally {
-      for (const pid of pids) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {}
-      }
-    }
-  });
-
-  it("keeps the install's T3 home under sudo, unless one is set", () => {
-    const root = tempRoot();
-    writeExecutable(NodePath.join(root, "app"), REPORTER);
-    const shim = writeShim(root, {
-      kind: "direct",
-      executable: NodePath.join(root, "app"),
-      entry: "/bin.mjs",
-    });
-    expect(run(shim, []).stdout).toContain(`home=${root}/home`);
-    expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
-    const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });
-    expect(relative.stdout).toContain(`cli=${shim}`);
-  });
-
-  it("runs an installed app's server directly", () => {
-    const root = tempRoot();
-    const executable = NodePath.join(root, "opt", "Quotient", "t3code");
-    writeExecutable(executable, REPORTER);
-    const shim = writeShim(root, {
-      kind: "direct",
-      executable,
-      entry: "/opt/T3's/app.asar/bin.mjs",
-    });
-    expect(run(shim, ["browser", "setup"]).stdout.split("\n").slice(1)).toEqual([
-      "/opt/T3's/app.asar/bin.mjs",
-      "browser",
-      "setup",
-      "",
-    ]);
+    const shim = writeShim(root, { kind: "appimage", appImage });
+    const result = run(shim, ["a folder", "--version"]);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toEqual([["a folder", "--version"], appImage]);
+    expect(result.status).toBe(4);
+    expect(NodeFS.readFileSync(NodePath.join(root, "mounts"), "utf8")).toBe("mounted\n");
   });
 
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
-    const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\Quotient.exe";
-    const script = renderCliShim({
-      target: { kind: "windows", executable, entry: "C:\\Apps\\server.asar\\bin.mjs" },
-      shimPath: "C:\\Users\\José\\.t3\\bin\\t3.cmd",
-      t3Home: "C:\\Users\\José\\.t3",
-    });
-    const lines = script.split("\r\n");
+    const executable = "C:\\Program Files (x86)\\R&whoami&X 100%\\!CHANNEL!\\Quotient.exe";
+    const render = (t3Home: Option.Option<string>) =>
+      renderCliShim({
+        target: { kind: "windows", executable, entry: "C:\\Apps\\app.asar\\command.cjs" },
+        t3Home,
+      }).split("\r\n");
+    const lines = render(Option.some("C:\\Users\\José\\100%"));
     expect(lines).toContain("setlocal EnableExtensions DisableDelayedExpansion");
     expect(lines).toContain("chcp 65001 >nul");
     expect(lines).toContain(
-      'if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\Quotient.exe" goto run',
+      'if exist "C:\\Program Files (x86)\\R&whoami&X 100%%\\!CHANNEL!\\Quotient.exe" goto run',
     );
     const bare = lines.filter(
       (line) => line.includes("whoami") && !/"[^"]*whoami[^"]*"/.test(line),
     );
     expect(bare).toEqual([]);
-    expect(lines).toContain('set "T3CODE_CLI_PATH=C:\\Users\\José\\.t3\\bin\\t3.cmd"');
+    expect(lines).toContain(
+      'if not defined T3CODE_HOME set "T3CODE_HOME=C:\\Users\\José\\100%%"',
+    );
+    expect(render(Option.none()).join("\n")).not.toMatch(/T3CODE_HOME|chcp/);
   });
 });

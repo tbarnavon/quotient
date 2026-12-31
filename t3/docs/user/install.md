@@ -61,13 +61,14 @@ If you haven't added the Extras bucket, run `scoop bucket add extras` before ins
 - **Ubuntu and Debian**: Install the `.deb` package. T3 Code asks for your password when it installs an update.
 - **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./T3-Code-*.AppImage && ./T3-Code-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
 - **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
-- **NixOS / Home Manager**: Add `pkgs.t3code` to `environment.systemPackages` or `home.packages` (`t3code-desktop` launches the app; `t3` is included). Update via Nix rather than the in-app updater.
+- **NixOS / Home Manager**: Add `pkgs.t3code` to `environment.systemPackages` or `home.packages` (`t3code-desktop` launches the app). Update via Nix rather than the in-app updater.
 
-### The `t3` command
+### The `quotient` command
 
-The desktop app bundles `t3` and sets it up on first launch (manage anytime under **Settings → About → t3 command**). Use **Add to PATH** if needed, then open a new terminal.
+The desktop app sets up `quotient` on first launch (manage anytime under **Settings → About → quotient command**). Use **Add to PATH** if needed, then open a new terminal. The `.deb` installs the command for everyone on the computer, so Settings has nothing to manage. An older app's `t3` command is replaced.
 
-- **Open a folder in the running desktop app**: Run `t3 app` (or `t3 app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
+- **Open the app**: `quotient` starts it, or brings it to the front.
+- **Open a folder as a project**: `quotient ../my-project` starts the app if needed. The folder must be inside the projects folder of the local environment, which must be on (**Settings → Connections**); otherwise the command says so.
 
 ### Windows Subsystem for Linux
 

@@ -109,18 +109,10 @@ sudo pacman -S base-devel libsecret pkgconf imagemagick gtk3 nss alsa-lib mesa
 
 ### macOS DMG prerequisites
 
-Install Xcode Command Line Tools (`xcode-select --install`) and Rust. For cross-arch/universal builds:
-
-```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-```
+Install Xcode Command Line Tools (`xcode-select --install`).
 
 ### Windows installer prerequisites
 
-Install Rust, Python 3, and Visual Studio Build Tools (**Desktop development with C++**, Windows SDK, MSVC build tools, Spectre-mitigated libraries), then add the Rust target:
+Install Python 3 and Visual Studio Build Tools (**Desktop development with C++**, Windows SDK, MSVC build tools, Spectre-mitigated libraries).
 
-```powershell
-rustup target add x86_64-pc-windows-msvc   # or aarch64-pc-windows-msvc
-```
-
-WSL support also requires passing the Linux CLI archive via `--wsl-runtime`; see [release runbook](./03_release.md#windows-payload-topology-and-update-validation). For signing and macOS passkeys, see [release](./03_release.md) and [Connect setup](./02_connect-setup.md#desktop-passkeys).
+For what the installers hold, see [release runbook](./03_release.md#desktop-payload-and-update-validation). For signing and macOS passkeys, see [release](./03_release.md) and [Connect setup](./02_connect-setup.md#desktop-passkeys).

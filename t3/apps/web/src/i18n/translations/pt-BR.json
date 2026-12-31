@@ -9227,8 +9227,8 @@
   "1b97c33e42a717f1": "O ambiente do rascunho não está disponível para limpar a transcrição.",
   "1db011556ef33d67": "A transcrição original foi adicionada.",
   "6efe47ed9a984825": "Falha ao limpar a transcrição",
-  "148bdf408bc16284": "O comando t3 não está disponível.",
-  "1fd1fd941607f813": "Falha ao carregar o estado do comando t3.",
+  "6ad047c25eff840a": "O comando quotient não está disponível.",
+  "7b73ccc1e51dd123": "Falha ao carregar o estado do comando quotient.",
   "9b0bc9933df21dd0": "O acesso à rede do desktop não está disponível.",
   "cd762e21e23327b2": "Falha ao carregar o estado de exposição do servidor do desktop.",
   "fdc822182cb2f080": "Falha ao carregar os endpoints anunciados do desktop.",
@@ -13468,7 +13468,7 @@
     "neste terminal."
   ],
   "9d9b9624c7bd95df": "Outras pastas",
-  "cf0f6af764c149e2": [
+  "add76b092761e872": [
     "Adicionado a ",
     {
       "i": 1,
@@ -13479,16 +13479,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "quotient"
     },
     "."
   ],
-  "aa11fcec9c893353": [
+  "5412ad5d6009754b": [
     "Use ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "quotient"
     },
     " em qualquer terminal. Adiciona uma linha a",
     " ",
@@ -16432,15 +16432,15 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Não foi possível instalar o t3",
-  "53d25c6a8148e181": "Não foi possível remover o t3",
-  "c5e4d388ae5d901d": "Não foi possível adicionar o t3 ao PATH",
-  "c9e522b0ec3d28e1": [
-    "Outro t3 em ",
+  "4148bbff07daacb2": "Não foi possível instalar o quotient",
+  "bca5264c1d112b1f": "Não foi possível remover o quotient",
+  "eebf2973a7f15476": "Não foi possível adicionar o quotient ao PATH",
+  "74c6aeae0ae6f2f4": [
+    "Outro quotient em ",
     ["path"],
     " roda primeiro em um novo terminal. Remova-o para usar o do Quotient."
   ],
-  "9937890111000a19": "Execute o CLI do Quotient como `t3` em qualquer terminal.",
+  "30a1f8808ee50833": "Execute `quotient` em qualquer terminal para abrir o aplicativo ou adicione uma pasta para abrir o projeto dela.",
   "497204e7b2dfae2d": ["Instalado em ", ["path"], ". Abra um novo terminal para usá-lo."],
   "08a21c563e58a6e1": [
     "Instalado em ",
@@ -16450,13 +16450,13 @@
     ". Abra um novo terminal para usá-lo."
   ],
   "0f4950bf5da43e32": ["Instalado em ", ["path"], ", que ainda não está no seu PATH."],
-  "06d1d1d6663b2bf2": [
+  "58fad73ac8feed6b": [
     "Instalado em ",
     ["path"],
-    ", que ainda não está no seu PATH. Adicione a pasta dele ao PATH para executar `t3`."
+    ", que ainda não está no seu PATH. Adicione a pasta dele ao PATH para executar `quotient`."
   ],
-  "9fcba6ab75be131d": "Remover",
-  "5a7141d30e272792": "Instalar",
+  "0e01c7d3e8153080": "Remover",
+  "38e534d001c9f250": "Instalar",
   "73076e4b1abe7154": "Modelo do OpenRouter",
   "3dd684fce2f7fd48": "Pesquisar modelos de transcrição",
   "d6a83a50104ff552": "Não foi possível salvar esta alteração. Verifique sua conexão e tente novamente.",
@@ -21397,7 +21397,7 @@
   "d503b7b5c884e329": "títulos gerados de threads prompt estilo personalizado nomenclatura renomear gerar novamente",
   "4a586e2689f2d497": "sobre verificar atualizações baixar instalar atualizar versão",
   "4942bd4782b37ae3": "versão final canal atualização estável mais recente pré-visualização nightly pré-lançamento",
-  "57e546f4a6e5972e": "Comando t3",
+  "231bba22949a5483": "Comando quotient",
   "53950e7deed2d40e": "cli terminal shell path instalar linha de comando",
   "91b2507cf21becbe": "App móvel",
   "9fd00997254ee3c0": "celular tablet iPhone iPad iOS Android App Store Google Play QR",

@@ -9,7 +9,7 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopWslServerTree from "./DesktopWslServerTree.ts";
 
-// Electron's asar-aware fs accepts a plain server.asar directory under Node for extraction checks.
+// Electron's asar-aware fs accepts a plain app.asar directory under Node for extraction checks.
 
 const layerEnvironment = (input: {
   readonly baseDir: string;
@@ -23,7 +23,7 @@ const layerEnvironment = (input: {
     platform: "win32",
     processArch: "x64",
     appVersion: input.appVersion ?? "1.2.3",
-    appPath: "/repo",
+    appPath: `${input.resourcesPath}/app.asar`,
     isPackaged: input.isPackaged ?? true,
     resourcesPath: input.resourcesPath,
     runningUnderArm64Translation: false,
@@ -67,7 +67,7 @@ describe("DesktopWslServerTree", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const serverRoot = path.join(tempDir, "resources", "server.asar");
+        const serverRoot = path.join(tempDir, "resources", "app.asar");
         yield* fileSystem.makeDirectory(path.join(serverRoot, "apps/server/dist"), {
           recursive: true,
         });
@@ -108,7 +108,7 @@ describe("DesktopWslServerTree", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const serverRoot = path.join(tempDir, "resources", "server.asar");
+        const serverRoot = path.join(tempDir, "resources", "app.asar");
         yield* fileSystem.makeDirectory(path.join(serverRoot, "apps/server/dist"), {
           recursive: true,
         });

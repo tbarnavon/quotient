@@ -156,9 +156,9 @@ jobs:
           BUILDS: >-
             [
               {"runner": "ubuntu-24.04", "platform": "linux", "arch": "x64", "target": "AppImage", "rust-target": "x86_64-unknown-linux-gnu", "extension": "AppImage"},
-              {"runner": "windows-2022", "platform": "win", "arch": "x64", "target": "nsis", "rust-target": "x86_64-pc-windows-msvc", "extension": "exe"},
-              {"runner": "macos-15", "platform": "mac", "arch": "arm64", "target": "dmg", "rust-target": "aarch64-apple-darwin", "extension": "dmg"},
-              {"runner": "macos-15", "platform": "mac", "arch": "x64", "target": "dmg", "rust-target": "x86_64-apple-darwin", "extension": "dmg"}
+              {"runner": "windows-2022", "platform": "win", "arch": "x64", "target": "nsis", "extension": "exe"},
+              {"runner": "macos-15", "platform": "mac", "arch": "arm64", "target": "dmg", "extension": "dmg"},
+              {"runner": "macos-15", "platform": "mac", "arch": "x64", "target": "dmg", "extension": "dmg"}
             ]
         run: |
           node -e 'const only = process.env.PLATFORMS;
@@ -183,8 +183,6 @@ jobs:
       T3CODE_DESKTOP_SIGNED: 'false'
       T3CODE_TELEMETRY_ENABLED: 'false'
       DO_NOT_TRACK: '1'
-      # Baked into the server as the default relay for "Pair a phone", as the Android build does.
-      QUOTIENT_PUSH_RELAY_URL: ${{ vars.QUOTIENT_PUSH_RELAY_URL }}
 
     steps:
       - uses: actions/checkout@v4
@@ -213,8 +211,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends build-essential libsecret-1-dev pkg-config \
-            imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1
-      - name: Set up Rust native helper target
+            imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1 xauth xvfb
+      - name: Set up Rust for the Linux capture helpers
+        if: matrix.platform == 'linux'
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -230,6 +229,22 @@ jobs:
           --target '${{ matrix.target }}' --arch '${{ matrix.arch }}'
           ${VERSION:+--build-version "$VERSION"}
           --output-dir release/ci --verbose
+      # The other installers hold the same app; only this one can be opened here without a screen.
+      - name: The installed app opens, and so does its command
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get install --yes --no-install-recommends ./release/ci/*.deb
+          test "$(readlink --canonicalize "$(command -v quotient)")" = /opt/Quotient/resources/quotient-command
+          xvfb-run --auto-servernum node scripts/smoke-desktop-app.ts --executable /opt/Quotient/quotient \
+            --command quotient --artifacts-dir "$RUNNER_TEMP/launch"
+      - name: Upload what the failed check left
+        if: failure() && matrix.platform == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: quotient-linux-launch-check
+          path: ${{ runner.temp }}/launch
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload unsigned installer
         uses: actions/upload-artifact@v4
         with:
