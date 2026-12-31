@@ -138,7 +138,7 @@ test('a midway failure hands off completed work and keeps the running worker, bu
       assert.match(r.prompt, /touch a.*succeeded/);
       assert.match(r.prompt, /no result recorded; effect uncertain/);
       assert.ok(r.prompt.includes(`Still running; wait for them and do not start them again: [{"id":"${id}"`));
-      await assert.rejects(s.engine.tool(r.mcpToken, 'exec', { command: 'pwd' }), /Wait for the current worker/);
+      await s.engine.tool(r.mcpToken, 'exec', { command: 'pwd' });
       finish();
       const done = await s.engine.tool(r.mcpToken, 'wait_worker', { id }) as { status: string; summary: string };
       assert.equal(done.status, 'ok'); assert.equal(done.summary, 'worker report');
@@ -147,7 +147,7 @@ test('a midway failure hands off completed work and keeps the running worker, bu
   });
   assert.equal(await s.turn(), 'ok');
   assert.equal(s.ran.filter(r => r.role === 'worker').length, 1);
-  assert.deepEqual(s.commands, ['touch a']);
+  assert.deepEqual(s.commands, ['touch a', 'pwd']);
   const done = s.events.at(-1)!;
   assert.equal(done.tokens, 120 + 13 + 55); assert.equal(done.delegations, 1);
   const usage = s.store.db.prepare("SELECT v.model,v.role,v.status,SUM(c.input_tokens+c.output_tokens) tokens FROM calls c JOIN conversations v ON v.id=c.conversation_id GROUP BY v.model,v.role,v.status ORDER BY v.model").all().map(row => ({ ...row }));

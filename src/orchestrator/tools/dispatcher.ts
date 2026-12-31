@@ -162,7 +162,6 @@ export class ToolDispatcher {
     const reading = nativeReads.includes(r.name) && tokenFeature(this.deps.config, ctx.turn, 'parallel_reads');
     for (const since = Date.now(); this.taken(ctx, reading);) await this.pause(token, ctx, reading, since);
     yieldToSteer(ctx);
-    if (ctx.role === 'orchestrator' && ctx.turn.active.size) throw new HttpError(409, 'Wait for the current worker before doing other work');
     if (['Write', 'Edit', 'NotebookEdit'].includes(r.name)) this.requireTasks(ctx, r.name);
     if (!r.path && ['Read', 'Write', 'Edit', 'NotebookEdit'].includes(r.name)) throw new HttpError(400, 'Native file path is required');
     const read: OpenRead | undefined = reading ? { at: Infinity, failed: new Set() } : undefined;
@@ -237,7 +236,8 @@ export class ToolDispatcher {
     yieldToSteer(ctx);
     if (listedWork.includes(name)) this.requireTasks(ctx, name);
     let settle!: () => void;
-    if (ctx.role === 'orchestrator' && t.active.size && !['read_output', 'wait_worker', 'get_worker_status', 'ask_worker', 'redirect_worker', 'stop_worker', 'update_tasks', 'list_environments', ...(t.maxWorkers > 1 ? ['start_worker', 'resume_worker', 'start_remote_worker', 'get_usage'] : [])].includes(name)) throw new HttpError(409, 'Wait for the current worker before doing other work');
+    // The orchestrator may work beside its workers; its instructions say how to stay out of their way. A pause would drop them.
+    if (name === 'pause_for_quota' && t.active.size) throw new HttpError(409, 'Wait for the running workers before pausing');
     ctx.busy = true;
     ctx.settled = new Promise<void>(resolve => { settle = resolve; });
     try {

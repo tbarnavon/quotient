@@ -106,7 +106,7 @@ test('disconnecting during a native write keeps the pending operation visible fo
   assert.equal(saved?.pendingEffect, 'Write');
 });
 
-test('delegation is serial, scoped, waits without worker tokens and preserves original', async t => {
+test('delegation is scoped, lets the orchestrator work meanwhile, waits without worker tokens and preserves original', async t => {
   let s: ReturnType<typeof setup>; const gate = deferred(), workerReady = deferred(); let workerToken = '';
   s = setup(t, async function* (r) {
     if (r.role === 'worker') {
@@ -119,7 +119,10 @@ test('delegation is serial, scoped, waits without worker tokens and preserves or
     }
     const worker = await s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: 'implement and test', context: 'file x; return tests' }) as { id: string };
     await workerReady.promise;
-    await assert.rejects(s.engine.tool(r.mcpToken, 'exec', { command: 'pwd' }), /Wait for the current worker/);
+    await s.engine.tool(r.mcpToken, 'exec', { command: 'ls' });
+    const read = { id: 'read', name: 'Read', path: 'x' };
+    await s.engine.nativeTool(r.mcpToken, { ...read, phase: 'before' });
+    await s.engine.nativeTool(r.mcpToken, { ...read, phase: 'after' });
     const snapshot = await s.engine.tool(r.mcpToken, 'get_worker_status', { id: worker.id }) as { status: string };
     assert.equal(snapshot.status, 'running');
     gate.resolve();
@@ -130,8 +133,8 @@ test('delegation is serial, scoped, waits without worker tokens and preserves or
   });
   const events: Event[] = [];
   assert.equal(await s.engine.turn(s.chat.id, 'original request', e => events.push(e)), 'ok');
-  assert.deepEqual(s.calls, ['create', 'pwd']);
-  await s.engine.close(); assert.deepEqual(s.calls, ['create', 'pwd', 'stop']);
+  assert.deepEqual(s.calls, ['create', 'ls', 'pwd']);
+  await s.engine.close(); assert.deepEqual(s.calls, ['create', 'ls', 'pwd', 'stop']);
   assert.equal(events.at(-1)?.tokens, 35); assert.equal(events.at(-1)?.delegations, 1);
   assert.equal(s.engine.hasContext(workerToken), false);
   await assert.rejects(s.engine.tool(workerToken, 'get_usage', {}), /Expired/);
@@ -151,7 +154,8 @@ test('opt-in workers run concurrently within their cap and own separate conversa
     const second = await s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-sonnet', task: 'two', context: '' }) as { id: string };
     await ready.promise;
     await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', { model: 'claude-haiku', task: 'three', context: '' }), /worker limit/);
-    await assert.rejects(s.engine.tool(r.mcpToken, 'exec', { command: 'parent-check' }), /Wait/);
+    await s.engine.tool(r.mcpToken, 'exec', { command: 'parent-check' });
+    await assert.rejects(s.engine.tool(r.mcpToken, 'pause_for_quota', { model: 'claude-haiku', reason: 'Too early' }), /Wait for the running workers/);
     gate.resolve();
     for (const w of [first, second]) await s.engine.tool(r.mcpToken, 'wait_worker', { id: w.id });
     await s.engine.tool(r.mcpToken, 'exec', { command: 'parent-check' });
@@ -471,7 +475,7 @@ test('Efficient runs up to three independent workers, one without parallelism, a
         const ids: string[] = [];
         try {
           for (let i = 0; i < cap; i++) ids.push((await s.engine.tool(r.mcpToken, 'start_worker', request) as { id: string }).id);
-          await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', request), cap > 1 ? /worker limit reached/ : /Wait for the current worker/);
+          await assert.rejects(s.engine.tool(r.mcpToken, 'start_worker', request), /worker limit reached/);
         } finally { gate.resolve(); }
         for (const id of ids) await s.engine.tool(r.mcpToken, 'wait_worker', { id });
       }

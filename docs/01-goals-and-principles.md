@@ -58,7 +58,7 @@ orchestrator:
 | Layer | Enforcement |
 |---|---|
 | **Spawner** | Limit **per chat**: at most `max_workers` running workers per orchestrator session (1 when disabled). Requests above the limit are refused. Other chats are unaffected. |
-| **Orchestrator** | Efficient allows up to 3 active workers, or `max_workers` if lower. Fast allows up to the configured cap. Both wait for worker completion before the orchestrator resumes its own workspace work. |
+| **Orchestrator** | Efficient allows up to 3 active workers, or `max_workers` if lower. Fast allows up to the configured cap. The orchestrator may work beside its workers; its instructions, not a lock, keep it out of their files. It waits for them before it reviews, commits or ends its turn. |
 | **Native subagent tools** | Unless `native_subagents: true`, disabled in every CLI session (orchestrator and workers): e.g. Claude Code `--disallowedTools Agent`, Codex `spawn_agent` / multi-agent features off, equivalents in Kimi and Qoder. No CLI may fan out internally. |
 | **Fork** | T3 Code's multiple user chats are kept. Orchestrator-initiated fan-out (several child threads from one chat) is gated by the setting instead of removed. |
 
