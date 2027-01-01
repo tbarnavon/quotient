@@ -34,7 +34,8 @@ const isShared = (workspace: string, bindRoot: string | undefined): boolean => {
   const inside = bindRoot ? relative(bindRoot, workspace) : '..';
   return inside !== '..' && !inside.startsWith('../') && !isAbsolute(inside);
 };
-async function openWorkspace(workspace: string): Promise<FileHandle> {
+/** Opens the folder itself, never what a link in its place points to. */
+export async function openWorkspace(workspace: string): Promise<FileHandle> {
   const root = await open(workspace, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   if (await realpath(`/proc/self/fd/${root.fd}`) === workspace) return root;
   await root.close(); throw new HttpError(403, 'Workspace identity changed');

@@ -47,17 +47,19 @@ export class Artifacts {
     if (data.toString('base64') !== base64) throw new HttpError(400, 'Noncanonical base64 attachment');
     return await this.put(chatId, name, data, 'attachment');
   }
-  async publish(chatId: string, path: string, uid: number): Promise<Artifact> {
+  /** `root` is the folder of a worker that has one of its own. */
+  async publish(chatId: string, path: string, uid: number, root?: string): Promise<Artifact> {
     const chat = this.store.chat(chatId); if (!chat) throw new HttpError(404, 'Unknown chat');
+    root ??= chat.workspace;
     if (/(?:^|[/\\])\.credentials\.json(?:$|[/\\])/.test(path)) throw new HttpError(403, 'Credential files cannot be published');
-    const canonical = await realpath(resolve(chat.workspace, path));
+    const canonical = await realpath(resolve(root, path));
     if (basename(canonical) === '.credentials.json') throw new HttpError(403, 'Credential files cannot be published');
-    const rel = relative(chat.workspace, canonical);
+    const rel = relative(root, canonical);
     if (rel.startsWith('..') || isAbsolute(rel)) throw new HttpError(403, 'Artifact is outside this chat workspace');
     const file = await open(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       if (process.platform !== 'linux') throw new HttpError(503, 'Artifact ownership requires the Linux file-descriptor boundary');
-      const actual = await realpath(`/proc/self/fd/${file.fd}`), owned = relative(chat.workspace, actual);
+      const actual = await realpath(`/proc/self/fd/${file.fd}`), owned = relative(root, actual);
       if (owned.startsWith('..') || isAbsolute(owned)) throw new HttpError(403, 'Artifact ownership changed');
       const stat = await file.stat(); if (!stat.isFile()) throw new HttpError(400, 'Artifact must be a regular file');
       // A file rebuilt in place keeps the user of the session that first made it.

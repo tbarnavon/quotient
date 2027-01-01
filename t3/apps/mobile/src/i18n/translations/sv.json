@@ -14286,5 +14286,46 @@
   "ac79fa70626afbc9": ["Läs ", ["file"]],
   "914616c82a9a4619": "Kontrollerade git-status",
   "6c7e27823f725374": "Kontrollera git-status",
-  "1620ef339d918f5e": "Committade ändringar"
+  "1620ef339d918f5e": "Committade ändringar",
+  "eab145e986f8a983": "Nekade ändringar",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Föreslagna ändringar · ", ["count"], " fil"],
+        "other": ["Föreslagna ändringar · ", ["count"], " filer"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Godkända ändringar · ", ["count"], " fil"],
+        "other": ["Godkända ändringar · ", ["count"], " filer"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ändringar i konflikt · ", ["count"], " fil"],
+        "other": ["Ändringar i konflikt · ", ["count"], " filer"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "Workern blev inte klar.",
+  "7a240ebc2bfc7c7d": "Diffen är avkortad.",
+  "fb52eea64b765068": ["Filer som inte listas: ", ["count"]],
+  "5ada4dd68270c9ff": "Tillagd",
+  "d1358a12d37ed061": "Ändrad",
+  "a994d4e4accede16": "Borttagen",
+  "5796d94c638231e7": "Namnändrad",
+  "e999d9d81090993b": "Binärfil",
+  "9f4fb038dac464e1": "Fler rader visas inte.",
+  "48e382c0708d917d": "Filer i konflikt"
 }

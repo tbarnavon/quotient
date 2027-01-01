@@ -51,6 +51,8 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  itemWorkChanges,
+  workChangesLabel,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -369,6 +371,7 @@ export function workEntryRowLabel(
     return entry.toolLifecycleStatus === "inProgress"
       ? resolve(msg("Thinking"))
       : resolve(msg("Thought"));
+  if (itemWorkChanges(entry.structuredPayload)) return entry.label;
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
   const description = workEntryCommandDescription(entry, resolve);
@@ -737,6 +740,8 @@ function itemSummary(
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
+  const changes = itemWorkChanges(item);
+  if (changes) return workChangesLabel(changes, resolve);
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)

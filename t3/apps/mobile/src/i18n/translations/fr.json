@@ -14480,5 +14480,46 @@
   "ac79fa70626afbc9": ["Lire ", ["file"]],
   "914616c82a9a4619": "État git vérifié",
   "6c7e27823f725374": "Vérifier l’état git",
-  "1620ef339d918f5e": "Modifications validées"
+  "1620ef339d918f5e": "Modifications validées",
+  "eab145e986f8a983": "Modifications refusées",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Modifications proposées · ", ["count"], " fichier"],
+        "other": ["Modifications proposées · ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Modifications acceptées · ", ["count"], " fichier"],
+        "other": ["Modifications acceptées · ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conflit de modifications · ", ["count"], " fichier"],
+        "other": ["Conflit de modifications · ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "Le worker n’a pas terminé.",
+  "7a240ebc2bfc7c7d": "Le diff est tronqué.",
+  "fb52eea64b765068": ["Fichiers non listés : ", ["count"]],
+  "5ada4dd68270c9ff": "Ajouté",
+  "d1358a12d37ed061": "Modifié",
+  "a994d4e4accede16": "Supprimé",
+  "5796d94c638231e7": "Renommé",
+  "e999d9d81090993b": "Fichier binaire",
+  "9f4fb038dac464e1": "Les autres lignes ne sont pas affichées.",
+  "48e382c0708d917d": "Fichiers en conflit"
 }

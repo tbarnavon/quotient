@@ -25,6 +25,7 @@ import { QuotaRouting } from './orchestrator/quota-room.js';
 import { Workers } from './orchestrator/workers.js';
 import { ModelCalls } from './orchestrator/model-call.js';
 import { ImageGeneration } from './orchestrator/image-generation.js';
+import { ProjectCopies } from './copies.js';
 import { RemoteWorkers } from './orchestrator/remote-workers.js';
 import { ModelResearch } from './orchestrator/research.js';
 import { KnowledgeViews } from './orchestrator/knowledge-views.js';
@@ -66,6 +67,8 @@ export class Orchestrator {
   readonly network: NetworkStore;
   readonly memory: MemoryStore;
   readonly idleCompaction: IdleCompaction;
+  /** Copies of projects that workers change, and their diffs. */
+  readonly copies: ProjectCopies;
   private readonly turns = new Map<string, Turn>();
   private readonly contexts = new Map<string, Context>();
   private readonly notes = new Map<string, QuotaNotes>();
@@ -98,10 +101,12 @@ export class Orchestrator {
     this.runtimes.keepHomes(() => [...this.turns.values()].flatMap(t => [t.chat.id, ...[...t.active].map(worker => worker.snapshot.id)]));
     this.models = new ModelCatalog(config, store, providers, this.cheatSheet, this.notes, this);
     this.quota = new QuotaRouting(config, store, this.models, this.turns);
+    this.copies = new ProjectCopies(store.db, dirname(store.path), config, () => this.scratchRoot());
+    void this.copies.start();
     // Workers make model calls, and model calls report to workers, so these two reach each other through the facade.
     this.workers = new Workers(config, this.log, this.runtimes, this.prompting,
-      { call: (...args) => this.calls.call(...args) }, { follow: (...args) => this.remotes.follow(...args) });
-    this.remotes = new RemoteWorkers(config, providers, this.log, this.approvals, budgets, this.workers, this.models, this.quota, this.cheatSheet, this);
+      { call: (...args) => this.calls.call(...args) }, { follow: (...args) => this.remotes.follow(...args), fetchChanges: (...args) => this.remotes.fetchChanges(...args) }, this.copies);
+    this.remotes = new RemoteWorkers(config, providers, this.log, this.approvals, budgets, this.workers, this.models, this.quota, this.cheatSheet, this, store);
     const allowed = (ctx: Context) => allowedTools(ctx, { images: () => this.images.models().length > 0, environments: turn => this.remotes.reachable(turn) });
     this.calls = new ModelCalls(config, store, providers, this.contexts, this.notes, this.log, this.runtimes, budgets, this.models,
       this.workers, this.remotes, this.memory, this.prompting, this.cheatSheet, allowed, this);
@@ -183,6 +188,7 @@ export class Orchestrator {
   private catalogForPrompt(...args: Parameters<ModelCatalog['forPrompt']>) { return this.models.forPrompt(...args); }
 
   // Paired environments
+  copyStore(address: string) { return this.copies.peerStore(address); }
   describeForRemote() { return this.remotes.describe(); }
   runRemote(spec: RemoteSpec, changed: () => void): Promise<RemoteRun> { return this.remotes.run(spec, changed); }
 
@@ -208,6 +214,13 @@ export class Orchestrator {
     const { canonical, kind } = await this.prepareChatWorkspace(path, scratchFolders);
     return this.store.createChat(canonical, modelId, kind, mode);
   }
+  private async scratchRoot(): Promise<string> {
+    const root = this.config.scratch_root;
+    await mkdir(root, { recursive: true, mode: 0o711 });
+    if (await realpath(root) !== root || !(await lstat(root)).isDirectory()) throw new HttpError(403, 'Unsafe scratch root');
+    await protectWorkspace(root, this.config, dirname(this.store.path));
+    return root;
+  }
   async prepareChatWorkspace(path?: string, scratchFolders = true): Promise<{ canonical: string; kind: Chat['workspace_kind'] }> {
     let canonical: string, kind: Chat['workspace_kind'] = 'scratch';
     if (path) {
@@ -217,11 +230,7 @@ export class Orchestrator {
       if (scratchFolders && scratch !== null && target !== scratch && target.startsWith(`${scratch}/`)) canonical = await workspace(target, [scratch]);
       else { canonical = await workspace(target, this.config.workspace_roots); kind = 'project'; }
     } else {
-      const root = this.config.scratch_root;
-      await mkdir(root, { recursive: true, mode: 0o711 });
-      if (await realpath(root) !== root || !(await lstat(root)).isDirectory()) throw new HttpError(403, 'Unsafe scratch root');
-      await protectWorkspace(root, this.config, dirname(this.store.path));
-      canonical = await mkdtemp(join(root, 'chat-'));
+      canonical = await mkdtemp(join(await this.scratchRoot(), 'chat-'));
       await chmod(canonical, 0o770);
       if (process.getuid?.() === 0) await chown(canonical, 0, this.config.spawner.gid);
     }
@@ -310,6 +319,7 @@ export class Orchestrator {
   }
   async close(): Promise<void> {
     this.closing = true;
+    this.copies.close();
     this.research.stopTimer();
     this.models.stopRefresh();
     await this.idleCompaction.close();

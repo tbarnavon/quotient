@@ -14473,5 +14473,46 @@
   "ac79fa70626afbc9": [["file"], " lesen"],
   "914616c82a9a4619": "Git-Status geprüft",
   "6c7e27823f725374": "Git-Status prüfen",
-  "1620ef339d918f5e": "Änderungen committet"
+  "1620ef339d918f5e": "Änderungen committet",
+  "eab145e986f8a983": "Abgelehnte Änderungen",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Vorgeschlagene Änderungen · ", ["count"], " Datei"],
+        "other": ["Vorgeschlagene Änderungen · ", ["count"], " Dateien"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Angenommene Änderungen · ", ["count"], " Datei"],
+        "other": ["Angenommene Änderungen · ", ["count"], " Dateien"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Konflikt bei Änderungen · ", ["count"], " Datei"],
+        "other": ["Konflikt bei Änderungen · ", ["count"], " Dateien"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "Der Worker ist nicht fertig geworden.",
+  "7a240ebc2bfc7c7d": "Der Diff ist abgeschnitten.",
+  "fb52eea64b765068": ["Nicht aufgeführte Dateien: ", ["count"]],
+  "5ada4dd68270c9ff": "Hinzugefügt",
+  "d1358a12d37ed061": "Geändert",
+  "a994d4e4accede16": "Gelöscht",
+  "5796d94c638231e7": "Umbenannt",
+  "e999d9d81090993b": "Binärdatei",
+  "9f4fb038dac464e1": "Weitere Zeilen werden nicht angezeigt.",
+  "48e382c0708d917d": "Kollidierende Dateien"
 }

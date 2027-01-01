@@ -48,6 +48,8 @@ import {
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
+  itemWorkChanges,
+  workChangesLabel,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -175,6 +177,8 @@ export function workEntryDisplayLabel(
     const thought = entry.detail?.trim().replace(/\s+/g, " ");
     return thought || entry.label;
   }
+  const changes = itemWorkChanges(entry.structuredPayload);
+  if (changes) return workChangesLabel(changes, resolve);
   const toolPresentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (toolPresentation) return toolPresentation.displayName;
   const description = workEntryCommandDescription(entry, resolve);

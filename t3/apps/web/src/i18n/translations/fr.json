@@ -24189,5 +24189,44 @@
   "dae8a4b8971e7be1": "Fichiers listés",
   "0f8bb45ad5bf3399": "Lister les fichiers",
   "61187f18e738b1fa": ["Recherche de « ", ["pattern"], " » effectuée"],
-  "5d5c0c5ffa2eceb1": ["Rechercher « ", ["pattern"], " »"]
+  "5d5c0c5ffa2eceb1": ["Rechercher « ", ["pattern"], " »"],
+  "eab145e986f8a983": "Modifications refusées",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Modifications proposées · ", ["count"], " fichier"],
+        "other": ["Modifications proposées · ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Modifications acceptées · ", ["count"], " fichier"],
+        "other": ["Modifications acceptées · ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conflit de modifications · ", ["count"], " fichier"],
+        "other": ["Conflit de modifications · ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "Le worker n’a pas terminé.",
+  "7a240ebc2bfc7c7d": "Le diff est tronqué.",
+  "fb52eea64b765068": ["Fichiers non listés : ", ["count"]],
+  "e999d9d81090993b": "Fichier binaire",
+  "48e382c0708d917d": "Fichiers en conflit",
+  "d1358a12d37ed061": "Modifié",
+  "a994d4e4accede16": "Supprimé",
+  "5796d94c638231e7": "Renommé"
 }

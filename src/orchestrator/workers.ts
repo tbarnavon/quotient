@@ -7,6 +7,8 @@ import { compactAboveTokens } from './chat-record.js';
 import { summaryProblem } from './idle-compaction.js';
 import { compactedStart, compactRequest, serverClosing, workerCard } from './worker-records.js';
 import { TurnLog } from './turn-log.js';
+import type { ProjectCopies } from '../copies.js';
+import { changesInfo } from '../changes.js';
 import { Runtimes } from './runtimes.js';
 import { ModelCalls } from './model-call.js';
 import { RemoteWorkers } from './remote-workers.js';
@@ -15,7 +17,7 @@ const compactMs = 5 * 60_000;
 /** The life of a worker: running it, its messages, its progress and its end. */
 export class Workers {
   constructor(private readonly config: Config, private readonly log: TurnLog, private readonly runtimes: Runtimes, private readonly prompting: PromptingGuides,
-    private readonly calls: Pick<ModelCalls, 'call'>, private readonly remotes: Pick<RemoteWorkers, 'follow'>) {}
+    private readonly calls: Pick<ModelCalls, 'call'>, private readonly remotes: Pick<RemoteWorkers, 'follow' | 'fetchChanges'>, private readonly copies: ProjectCopies) {}
   /** What the provider reported for a worker's finished calls, cache reads included and estimates left out. */
   tokens(t: Turn, w: Worker): number {
     const usage = t.routeUsage.get(w.snapshot.id);
@@ -73,7 +75,7 @@ export class Workers {
     delete w.sessionId; saved.held = false;
     try {
       // The new session has none of the images the old one was given.
-      await this.calls.call(t, model, compactedStart(brief(saved.original, saved.task, saved.context), summary) + prompt, 'worker', signal, w, { images: w.given?.images ?? [], omitted: 0 });
+      await this.calls.call(t, model, compactedStart(brief(saved.original, saved.task, saved.context, saved.copyNote), summary) + prompt, 'worker', signal, w, { images: w.given?.images ?? [], omitted: 0 });
     } finally {
       // The new session never got the summary, so the old one is still the worker's.
       if (!saved.held) { w.sessionId = old; saved.held = true; this.log.saveWorker(t, w); }
@@ -105,9 +107,11 @@ export class Workers {
     const signal = AbortSignal.any([t.controller.signal, w.controller.signal]);
     this.progress(t, w);
     this.log.saveWorker(t, w);
+    if (w.copy || w.remote?.copy) this.copies.working(w.snapshot.id);
     w.done = (w.remote ? this.remotes.follow(t, w, signal) : this.run(t, w, model, signal, initial, attached, compact))
       .catch(error => { if (!w.snapshot.status.startsWith('escalated')) w.snapshot.status = signal.aborted ? 'cancelled' : 'error'; w.error = String(error); })
       .finally(async () => {
+        w.settling = true;
         if (w.idleTimer) clearTimeout(w.idleTimer); w.idleTimer = undefined;
         try { await this.runtimes.close(w.snapshot.id); t.sandboxes.delete(w.snapshot.id); }
         catch (error) { w.snapshot.status = 'error'; w.error = String(error); }
@@ -115,10 +119,29 @@ export class Workers {
         for (const message of t.remote && w.snapshot.status === 'ok' ? [] : w.queue.splice(0)) this.log.emit(t, { type: 'worker_message_cancelled', workerId: w.snapshot.id, messageId: message.id });
         if (w.snapshot.status === 'cancelled' && ['interrupted', 'quota_hit'].includes(t.status)) w.snapshot.status = 'interrupted';
         if (w.saved && ['cancelled', 'interrupted'].includes(w.snapshot.status) && t.controller.signal.reason === serverClosing) w.saved.closed = true;
+        // Part of the work, so the card is still open and the worker still counts as running.
+        await this.collect(t, w);
         t.active.delete(w); w.reported = true; this.log.saveWorker(t, w);
         if (!t.research && !w.remote) this.prompting.finishBrief(w.snapshot.id, w.snapshot.status, w.snapshot.failures, (w.spent ?? 0) + (t.routeUsage.get(w.snapshot.id)?.tokens ?? 0));
         this.log.emit(t, { type: 'worker_done', ...w.snapshot, error: w.error, worker_tokens: w.remote ? w.snapshot.tokens : this.tokens(t, w) });
       });
+  }
+  /** Offers what a worker changed in its copy as a diff, also when it ended badly. */
+  private async collect(t: Turn, w: Worker): Promise<void> {
+    // The next start collects what a closing server leaves behind.
+    if (!w.copy && !w.remote?.copy || t.controller.signal.reason === serverClosing) { w.settling = false; return; }
+    const unfinished = w.snapshot.status !== 'ok', quiet = setInterval(() => t.silence?.refresh(), Math.max(20, Math.min(20_000, t.budget.timeout_ms / 3)));
+    delete w.snapshot.changes; delete w.snapshot.no_changes;
+    try {
+      const record = w.remote ? await this.remotes.fetchChanges(t, w, unfinished) : await this.copies.collect(w.snapshot.id, unfinished);
+      if (record) {
+        w.snapshot.changes = changesInfo(record);
+        this.log.emit(t, { type: 'changes_proposed', workerId: w.snapshot.id, changes: await this.copies.changes.view(record, true) });
+      } else w.snapshot.no_changes = 'It changed no files of its copy since it was last reviewed.';
+    } catch (error) {
+      this.copies.ended(w.snapshot.id);
+      w.snapshot.no_changes = `Its changes could not be read: ${error instanceof Error ? error.message : 'unknown error'}`;
+    } finally { clearInterval(quiet); w.settling = false; }
   }
   find(t: Turn, id: string): Worker {
     const worker = t.workers.get(id);

@@ -228,6 +228,11 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
 
 /** A guest sees that a file changed, never the text of the change, whatever its status. */
 const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+  if (item.type === "dynamic_tool" && item.workChanges !== undefined) {
+    const { patch: _patch, patchOmitted: _omitted, ...workChanges } = item.workChanges;
+    const { output: _output, outputOmitted: _outputOmitted, ...row } = item;
+    return { ...row, input: {}, workChanges };
+  }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;

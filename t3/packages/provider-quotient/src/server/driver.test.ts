@@ -30,6 +30,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { QuotientSettings } from "../settings.ts";
 import {
   extractQuotientWorker,
+  extractQuotientWorkChanges,
   handoffExcerpt,
   makeQuotientFlavor,
   quotientRuntimeInput,
@@ -1027,6 +1028,100 @@ it("reads a worker card and leaves ordinary tools alone", () => {
   expect(extractQuotientWorker({ toolCallId: "tool-1", data: { meta: {} } })).toBeUndefined();
   expect(extractQuotientWorker({ toolCallId: "tool-2", data: {} })).toBeUndefined();
 });
+
+const workChanges = {
+  id: "changes-1",
+  decision: "proposed",
+  files: [{ path: "a.txt", kind: "modified", additions: 1, deletions: 1 }],
+  filesTotal: 1,
+  patch: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n",
+} as const;
+
+it("reads a worker's diff and ignores broken ones", () => {
+  const read = (value: unknown) =>
+    extractQuotientWorkChanges({
+      toolCallId: "tool",
+      data: { meta: { "quotient/changes": value } },
+    });
+  expect(read(workChanges)).toEqual(workChanges);
+  expect(read({ ...workChanges, patchOmitted: true })).toEqual(workChanges);
+  for (const broken of [
+    null,
+    "diff",
+    { ...workChanges, decision: "merged" },
+    { ...workChanges, files: "a.txt" },
+    { ...workChanges, filesTotal: -1 },
+  ]) {
+    expect(read(broken)).toBeUndefined();
+  }
+  expect(extractQuotientWorkChanges({ toolCallId: "tool", data: {} })).toBeUndefined();
+  const { patch: _, ...rest } = workChanges;
+  expect(read({ ...workChanges, patch: "x".repeat(256 * 1024 + 1) })).toEqual({
+    ...rest,
+    truncated: true,
+  });
+});
+
+it.effect("keeps a worker's diff on reloadable tool rows that edit no files", () =>
+  Effect.gen(function* () {
+    const driver = fixtureDriver(
+      Effect.fnUntraced(function* (_, __, controller) {
+        const call = (toolCallId: string, changes: unknown) =>
+          ({
+            sessionUpdate: "tool_call",
+            toolCallId,
+            title: "Changes",
+            kind: "edit",
+            status: "completed",
+            content: [{ type: "diff", path: "a.txt", oldText: "a", newText: "b" }],
+            _meta: { "quotient/changes": changes as never },
+          }) as const;
+        yield* controller.emitSessionUpdate({
+          sessionUpdate: "tool_call",
+          toolCallId: "worker",
+          title: "Check tests",
+          kind: "other",
+          status: "in_progress",
+          _meta: {
+            "quotient/worker": {
+              title: "Check tests",
+              model: "fixture-model",
+              progress: "Checking",
+              status: "running",
+              prompt: "Run tests",
+            },
+          },
+        });
+        yield* controller.emitSessionUpdate(call("proposed", workChanges), "worker");
+        yield* controller.emitSessionUpdate(
+          call("accepted", { ...workChanges, decision: "accepted" }),
+        );
+        yield* controller.emitSessionUpdate(call("broken", { decision: "accepted" }));
+        return { stopReason: "end_turn" as const };
+      }),
+    );
+    const { adapter } = yield* driver.basicTurn({ cwd: process.cwd(), model: driver.defaultModel });
+    const harness = yield* AdapterHarness.open(adapter, { model: driver.defaultModel });
+    const thread = yield* harness.ensureThread();
+    const { turn } = yield* thread.turn("Delegate");
+    const items = harness.eventsOf("turn_item.updated").map((event) => event.turnItem);
+    const latest = [...new Map(items.map((item) => [item.id, item])).values()];
+    const diffs = latest.flatMap((item) =>
+      item.type === "dynamic_tool" && item.workChanges ? [item] : [],
+    );
+    expect(
+      diffs.map((item) => [item.workChanges?.decision, item.threadId === turn.threadId]),
+    ).toEqual([
+      ["proposed", false],
+      ["accepted", true],
+    ]);
+    // Without valid metadata the row is what it always was.
+    expect(latest.filter((item) => item.type === "file_change")).toHaveLength(1);
+    const stored = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+    const reload = Schema.decodeUnknownSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+    expect(diffs.map((row) => reload(stored(row)))).toEqual(diffs);
+  }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+);
 
 it("reads which thread a resumed worker goes on in", () => {
   const continues = (resume?: object) =>

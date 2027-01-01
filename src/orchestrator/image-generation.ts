@@ -12,7 +12,7 @@ import { futureReset } from '../provider-limits.js';
 import { Store } from '../store.js';
 import { budgetUsage, emptyUsage, imageLimits, type PromptImage, type Provider } from '../types.js';
 import { stopReason, unquoted } from '../call-reason.js';
-import type { Context, Host } from './types.js';
+import { workspaceOf, type Context, type Host } from './types.js';
 import { TurnLog } from './turn-log.js';
 import { Approvals, Budgets } from './approvals.js';
 import { QuotaRouting } from './quota-room.js';
@@ -30,7 +30,7 @@ export class ImageGeneration {
       .sort((a, b) => a.relative_cost - b.relative_cost);
   }
   async generate(ctx: Context, args: z.output<typeof toolSchemas.generate_image>) {
-    const t = ctx.turn, root = t.chat.workspace, gid = this.config.spawner.gid;
+    const t = ctx.turn, root = workspaceOf(t, ctx.worker), gid = this.config.spawner.gid;
     const model = this.models().find(candidate => !this.quota.blocking(candidate).length);
     if (!model) throw new HttpError(409, 'The subscription that makes images is at its limit. Tell the user, or try again after it resets');
     const target = args.path === undefined ? undefined : pathInside(root, args.path);
@@ -56,7 +56,7 @@ export class ImageGeneration {
     } finally { this.log.markEffect(ctx, undefined, !saved); }
     if (ctx.worker) this.workers.progress(t, ctx.worker, 'generate_image');
     // A project chat resolves paths from its project folder; a chat without one has no such folder in the client.
-    const shown = t.chat.workspace_kind === 'project' ? path : join(root, path);
+    const shown = t.chat.workspace_kind === 'project' && root === t.chat.workspace ? path : join(root, path);
     return { path, bytes: data.length, ...(note ? { note } : {}), markdown: `![image](${shown.split('/').map(encodeURIComponent).join('/').replace(/[()]/g, c => c === '(' ? '%28' : '%29')})` };
   }
   /** One call of its own, with no tools. Its usage counts towards the turn. */
@@ -68,7 +68,7 @@ export class ImageGeneration {
     const started = Date.now();
     let usage = emptyUsage(), hasUsage = false, session: string | undefined, status = 'error', text = '', failure: string | undefined, data: Buffer | undefined, reason: string | undefined;
     try {
-      for await (const event of this.providers[model.provider].run({ model: model.model, prompt, ...(images.length ? { images } : {}), instructions: imageInstructions, cwd: t.chat.workspace,
+      for await (const event of this.providers[model.provider].run({ model: model.model, prompt, ...(images.length ? { images } : {}), instructions: imageInstructions, cwd: workspaceOf(t, ctx.worker),
         provider: model.provider, account: model.account, identity: sessionIdentity(`${ctx.worker?.snapshot.id ?? t.chat.id}/images`, model.provider, model.account),
         generateImage: true, mcpUrl: this.host.toolUrl, mcpToken: '', role: 'worker', signal })) {
         if (event.type === 'session') session = event.id;

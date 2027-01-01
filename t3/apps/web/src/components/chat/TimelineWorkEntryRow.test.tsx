@@ -26,6 +26,11 @@ vi.mock(import("~/i18n/I18nProvider"), async (original) => ({
   ...(await original()),
   useFormattingLocale: () => "en-US",
 }));
+// The real hook has no server snapshot.
+vi.mock(import("~/lib/diffRendering"), async (original) => ({
+  ...(await original()),
+  useDiffThemeName: () => "pierre-dark",
+}));
 const detail = vi.hoisted(() => ({ item: undefined as unknown }));
 vi.mock(import("~/state/queries"), async (original) => ({
   ...(await original()),
@@ -188,5 +193,70 @@ describe("an opened image Read", () => {
     detail.item = workerRead(PATH, { output });
     render(workerRead(PATH, { outputOmitted: true }), { open: true });
     expect(assets.requests).toEqual([expect.objectContaining({ _tag: "tool-output-image" })]);
+  });
+});
+
+describe("a worker's diff", () => {
+  const patch =
+    "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
+  const diffRow = (decision: string, fields: Record<string, unknown> = {}) =>
+    storedItem({
+      title: "Changes",
+      toolName: "changes",
+      input: {},
+      workChanges: {
+        id: "changes-1",
+        decision,
+        files: [{ path: "src/a.ts", kind: "modified", additions: 1, deletions: 1 }],
+        filesTotal: 1,
+        patch,
+        ...fields,
+      },
+    });
+
+  it.each([
+    ["proposed", "Proposed changes · 1 file"],
+    ["accepted", "Accepted changes · 1 file"],
+    ["denied", "Denied changes"],
+    ["conflict", "Changes conflict · 1 file"],
+  ])("names a %s diff and shows its files once opened", (decision, label) => {
+    const item = diffRow(decision, {
+      unfinished: true,
+      truncated: true,
+      reason: "Tests fail",
+      ...(decision === "conflict" ? { conflicts: ["src/clash.ts"] } : {}),
+    });
+    const closed = render(item, { open: false });
+    expect(closed).toContain(label);
+    expect(closed).not.toContain("data-work-changes");
+    const opened = render(item, { open: true });
+    expect(opened).toContain(`data-work-changes="${decision}"`);
+    for (const text of [
+      "src/a.ts",
+      "Tests fail",
+      "The worker did not finish.",
+      "The diff is cut off.",
+    ]) {
+      expect(opened).toContain(text);
+    }
+    expect(opened.includes("src/clash.ts")).toBe(decision === "conflict");
+    expect(opened).not.toContain("<a ");
+    expect(opened).not.toContain("<img");
+  });
+
+  it("keeps hostile paths and text as text, and asks for no asset", () => {
+    const path = "../../etc/<img src=x>.png";
+    const opened = render(
+      diffRow("proposed", {
+        files: [{ path, kind: "added", additions: 1, deletions: 0 }],
+        patch: undefined,
+        reason: "[link](https://example.com)",
+      }),
+      { open: true },
+    );
+    expect(opened).toContain("&lt;img");
+    expect(opened).not.toContain("<img");
+    expect(opened).not.toContain("<a ");
+    expect(assets.requests).toEqual([]);
   });
 });

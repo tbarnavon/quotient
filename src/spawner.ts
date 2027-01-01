@@ -94,6 +94,25 @@ function workspaceMount(path: string, volumes?: ReadonlyMap<string, WorkspaceSou
   }
   throw new Error('Workspace is outside the configured Docker volumes');
 }
+/** Installed packages of a project, read-only in a copy of it. Only from a named volume, where Docker itself keeps the path inside; a bind mount gets none. */
+function packageMounts(path: string, { project, folders }: { project: string; folders: readonly string[] }, volumes?: ReadonlyMap<string, WorkspaceSource>): string[] {
+  for (const [root, source] of volumes ?? []) {
+    const subpath = relative(root, project);
+    if (subpath === '..' || subpath.startsWith('../') || isAbsolute(subpath)) continue;
+    return typeof source !== 'string' ? [] : folders.flatMap(folder => ['--mount', ['type=volume', `src=${source}`, mountField('dst', join(path, folder)), 'volume-nocopy', mountField('volume-subpath', join(subpath, folder)), 'readonly'].join(',')]);
+  }
+  return [];
+}
+/** Those of the named package folders that exist; a link is none. */
+async function packageFolders(project: string, folders: readonly string[]): Promise<string[]> {
+  const good: string[] = [];
+  for (const folder of folders) {
+    const full = join(project, folder);
+    if (basename(folder) !== 'node_modules' || isAbsolute(folder) || /[\r\n]/.test(folder) || relative(project, full) !== folder || folder.startsWith('..')) throw new HttpError(400, 'Unsafe package folder');
+    if (await realpath(full).catch(() => '') === full && (await stat(full)).isDirectory()) good.push(folder);
+  }
+  return good;
+}
 const cache = '/var/cache/quotient', gatewayMount = '/run/quotient', proxyPort = 3128;
 /** Points common tools at the forwarder and the gateway's CA, without touching project files. */
 function networkEnv(): Record<string, string> {
@@ -133,15 +152,16 @@ function gitTrust(path: string): Record<string, string> {
 export type SandboxResources = { cpus: number; memory_gb: number };
 const defaultResources: SandboxResources = { cpus: 1, memory_gb: 1 };
 /** `renew` replaces a running sandbox, so that it starts from the project's current image. */
-export type SandboxOwner = { chatId: string; role: 'orchestrator' | 'worker'; uid: number; resources?: SandboxResources; renew?: boolean };
-export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, WorkspaceSource>, image = config.spawner.image, gateway?: string, { cpus, memory_gb }: SandboxResources = defaultResources): string[] {
+export type SandboxOwner = { chatId: string; role: 'orchestrator' | 'worker'; uid: number; resources?: SandboxResources; renew?: boolean;
+  /** The project a worker's copy was made of, and its package folders, which the copy gets read-only. */ project?: string; packages?: string[] };
+export function containerArgs(config: Config, id: string, path: string, uid: number, installation = installationId(config), volumes?: ReadonlyMap<string, WorkspaceSource>, image = config.spawner.image, gateway?: string, { cpus, memory_gb }: SandboxResources = defaultResources, packages?: { project: string; folders: readonly string[] }): string[] {
   const env = gateway ? networkEnv() : { HOME: '/tmp/home', NPM_CONFIG_PREFIX: '/tmp/home/.local', PYTHONUSERBASE: '/tmp/home/.local', XDG_CACHE_HOME: '/tmp/home/.cache', PATH: '/tmp/home/.local/bin:/usr/local/bin:/usr/bin:/bin' };
   // --init reaps finished background processes. Left as zombies, they would use up the process limit.
   return ['run', '--detach', '--init', '--name', containerName(installation, id), '--label', 'quotient.managed=true', '--label', `quotient.installation=${installation}`,
     '--network', config.spawner.network, '--cpus', String(cpus), '--memory', `${memory_gb}g`, '--memory-swap', `${memory_gb}g`, '--pids-limit', String(128 * cpus),
     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only',
     '--user', `${uid}:${config.spawner.gid}`, '--tmpfs', `/tmp:rw,nosuid,nodev,size=${256 * memory_gb}m`,
-    '--mount', workspaceMount(path, volumes), '--workdir', path,
+    '--mount', workspaceMount(path, volumes), ...(packages ? packageMounts(path, packages, volumes) : []), '--workdir', path,
     // Docker keeps a named volume, so the spawner deletes it some time after the sandbox. The labels let it find them again after a restart.
     ...(gateway ? ['--mount', gateway, '--mount', `type=volume,src=${homeVolume(installation, id, uid)},dst=${cache},volume-label=quotient.managed=true,volume-label=quotient.installation=${installation}`] : []),
     ...Object.entries({ ...env, ...gitTrust(path) }).flatMap(([name, value]) => ['--env', `${name}=${value}`]), image,
@@ -221,7 +241,8 @@ const samePackages = (a: string[], b: string[]) => a.length === b.length && a.ev
 export const maxExecMs = 10 * 60_000;
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), id: z.uuid(), chat_id: z.uuid(), role: z.enum(['orchestrator', 'worker']), workspace: z.string(), uid: z.number().int().min(200001).max(265535),
-    resources: z.object({ cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict().optional(), renew: z.boolean().optional() }).strict(),
+    resources: z.object({ cpus: z.number().int().min(1).max(64), memory_gb: z.number().int().min(1).max(256) }).strict().optional(), renew: z.boolean().optional(),
+    project: z.string().optional(), packages: z.array(z.string().min(1).max(1024)).max(20).optional() }).strict(),
   z.object({ action: z.literal('exec'), id: z.uuid(), command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(maxExecMs).default(30000) }).strict(),
   z.object({ action: z.literal('stop'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('keep'), ids: z.array(z.uuid()).max(10000) }).strict(),
@@ -437,7 +458,8 @@ export class DockerSpawner {
         await protectWorkspace(path, this.config);
         if (this.volumeContainer && !this.workspaceVolumes) throw new Error('Workspace volumes have not been initialized');
         // Before the checks below: nothing may wait between them and claiming the slot, or two creations could both pass.
-        const project = await this.projectKey(path);
+        const origin = r.project === undefined ? path : await workspace(r.project, [...this.config.workspace_roots, this.config.scratch_root]);
+        const project = await this.projectKey(origin);
         const existing = this.containers.get(r.id);
         if (existing) {
           if (existing.path !== path || existing.chatId !== r.chat_id || existing.role !== r.role || existing.uid !== r.uid) throw new HttpError(409, 'Sandbox belongs to another conversation');
@@ -452,8 +474,9 @@ export class DockerSpawner {
         const container: Container = { path, project, chatId: r.chat_id, role: r.role, uid: r.uid, ready: false, network: false };
         this.containers.set(r.id, container);
         try {
-          const tag = await this.projectImage(path);
+          const tag = await this.projectImage(origin);
           const image = await this.image(tag) ? tag : this.config.spawner.image;
+          const packages = origin === path ? undefined : { project: origin, folders: await packageFolders(origin, r.packages ?? []) };
           const resources = await this.resources(r.resources);
           // Without a gateway that answers, the sandbox starts with no way out at all.
           container.network = await this.syncGateway();
@@ -468,7 +491,7 @@ export class DockerSpawner {
           const marker = this.isBelowBind(path) ? `.quotient-mount-${randomUUID()}` : undefined;
           if (marker) await writeFile(join(path, marker), '', { flag: 'wx' });
           try {
-            const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image, mount, resources), 30000, signal);
+            const result = await this.run(containerArgs(this.config, r.id, path, r.uid, this.installation, this.workspaceVolumes, image, mount, resources, packages), 30000, signal);
             if (result.exitCode !== 0 || result.timedOut) throw new Error(`Sandbox create failed: ${result.stderr}`);
             if (marker) {
               const found = await this.run(['exec', containerName(this.installation, r.id), 'test', '-f', join(path, marker)], 10000, signal);
@@ -604,7 +627,7 @@ export class SpawnerClient implements Sandbox {
       }
     }
   }
-  async create(id: string, path: string, owner: SandboxOwner, signal?: AbortSignal): Promise<void> { await this.send({ action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid, ...(owner.resources ? { resources: owner.resources } : {}), ...(owner.renew ? { renew: true } : {}) }, signal); }
+  async create(id: string, path: string, owner: SandboxOwner, signal?: AbortSignal): Promise<void> { await this.send({ action: 'create', id, workspace: path, chat_id: owner.chatId, role: owner.role, uid: owner.uid, ...(owner.resources ? { resources: owner.resources } : {}), ...(owner.renew ? { renew: true } : {}), ...(owner.project ? { project: owner.project, packages: owner.packages ?? [] } : {}) }, signal); }
   // Two captured streams can grow six times in JSON.
   exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult> { return this.send({ action: 'exec', id, command, timeout_ms: timeout }, signal, 13 * captureBytes); }
   packages(path: string, signal?: AbortSignal): Promise<PackageStatus> { return post(this.url, this.token, { action: 'packages', workspace: path }, signal); }

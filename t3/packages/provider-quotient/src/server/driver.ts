@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
+  WorkChanges,
   WorkerMoment,
   ProviderAuthState,
   ProviderDriverKind,
@@ -189,6 +190,9 @@ const decodeWorkerCard = Schema.decodeUnknownOption(
       result: Schema.optionalKey(Schema.String),
     }),
   }),
+);
+const decodeWorkChanges = Schema.decodeUnknownOption(
+  Schema.Struct({ "quotient/changes": WorkChanges }),
 );
 const decodeCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(Catalog));
 const decodeOrchestratorModel = Schema.decodeUnknownEffect(
@@ -440,6 +444,32 @@ export function extractQuotientWorker(
   };
 }
 
+const WORK_CHANGES_PATCH_MAX = 256 * 1024;
+const WORK_CHANGES_LIST_MAX = 500;
+
+/** A diff on a tool call. It comes from another computer, so its size is bounded here too. */
+export function extractQuotientWorkChanges(tool: AcpToolCallState): WorkChanges | undefined {
+  const decoded = decodeWorkChanges(tool.data.meta);
+  if (Option.isNone(decoded)) return undefined;
+  const {
+    patch,
+    patchOmitted: _,
+    files,
+    reason,
+    conflicts,
+    ...changes
+  } = decoded.value["quotient/changes"];
+  const oversized = patch !== undefined && patch.length > WORK_CHANGES_PATCH_MAX;
+  return {
+    ...changes,
+    files: files.slice(0, WORK_CHANGES_LIST_MAX),
+    ...(patch === undefined || oversized ? {} : { patch }),
+    ...(oversized ? { truncated: true } : {}),
+    ...(reason === undefined ? {} : { reason: reason.slice(0, 4_000) }),
+    ...(conflicts === undefined ? {} : { conflicts: conflicts.slice(0, WORK_CHANGES_LIST_MAX) }),
+  };
+}
+
 // Only forward the worker session flag. A Quotient worker must use the core's sandbox for files and commands.
 export function quotientRuntimeInput(runtime: AcpAdapterRuntimeInput) {
   return {
@@ -480,6 +510,7 @@ export function makeQuotientFlavor(driver = DRIVER): Omit<AcpAdapterFlavor, "mak
     supportsMcpTools: false,
     clientCapabilitiesMeta: { "quotient/workerSessions": true },
     extractSubagentUpdate: extractQuotientWorker,
+    extractWorkChanges: extractQuotientWorkChanges,
     // The core delivers it before the model's next tool call and refuses it once the turn is over;
     // T3 then sends it as the next turn.
     steering: {

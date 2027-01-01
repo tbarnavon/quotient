@@ -15,6 +15,7 @@ const labels: Record<string, readonly [verb: string, ...fields: string[]]> = {
   NotebookEdit: ['Edit', 'notebook_path'], Glob: ['Find files', 'pattern'], Grep: ['Search for', 'pattern'],
   set_github_secret: ['Set GitHub secret', 'name', 'repo'], WebSearch: ['Search the web for', 'query'], WebFetch: ['Open', 'url'], github: ['Run gh', 'args'], wait_github_run: ['Wait for GitHub run', 'repo', 'run_id', 'branch', 'commit', 'workflow'], github_git: ['Git', 'action', 'repo'],
   generate_image: ['Make image:', 'prompt'], install_packages: ['Install', 'packages'], request_network: ['Request network access to', 'sources', 'domains'], start_worker: ['Start worker', 'title'], resume_worker: ['Resume worker'], start_remote_worker: ['Start remote worker', 'title'], list_environments: ['List environments'], get_usage: ['Check usage'], read_sql: ['Query usage'], read_output: ['Read stored output', 'pattern'],
+  read_changes: ['Read changes', 'path'], accept_changes: ['Accept changes'], deny_changes: ['Deny changes'],
 };
 export const ownToolName = (name: string): string => name.replace(/^mcp__quotient__/, '');
 // Edit tools and WebSearch stay 'other': T3's file change and web search rows drop the reason a call failed.
@@ -47,6 +48,8 @@ export function workerTitle(title: unknown, task: unknown): string {
   return firstLine(text(title), 80) || firstLine(text(task).replace(/^[\s#*>-]+/, ''), 72) || 'Worker';
 }
 const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`;
+/** The row of a worker's diff. */
+export const changesTitle = (files: number): string => `Changes: ${count(files, 'file')}`;
 /** One line of totals; zero tokens means that the provider has not reported any. */
 export function workerStats({ tokens, steps, files }: { tokens: number; steps: number; files?: number }): string {
   const short = tokens < 1000 ? String(tokens) : tokens < 999_500 ? `${Math.round(tokens / 1000)}k` : `${(tokens / 1e6).toFixed(1)}M`;
@@ -55,7 +58,7 @@ export function workerStats({ tokens, steps, files }: { tokens: number; steps: n
 const approvalTitles: Record<string, string> = {
   exec: 'Run this command?', github: 'Run this GitHub command?', 'git clone': 'Clone from GitHub?', 'git fetch': 'Fetch from GitHub?', 'git push': 'Push to GitHub?',
   Write: 'Write this file?', Edit: 'Edit this file?', NotebookEdit: 'Edit this notebook?', install_packages: 'Install packages?', generate_image: 'Make this image?', request_network: 'Allow network access?',
-  start_remote_worker: 'Run a worker on another environment?', send_worker_images: 'Send images to another environment?', set_github_secret: 'Set this GitHub secret?',
+  start_remote_worker: 'Run a worker on another environment?', send_worker_images: 'Send images to another environment?', set_github_secret: 'Set this GitHub secret?', accept_changes: 'Apply these changes to the project?',
 };
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const plain = (value: unknown): string => typeof value === 'string' ? value : Array.isArray(value) ? value.map(plain).join(', ')

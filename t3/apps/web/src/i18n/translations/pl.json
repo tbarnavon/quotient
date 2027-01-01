@@ -25747,5 +25747,50 @@
   "dae8a4b8971e7be1": "Wyświetlono listę plików",
   "0f8bb45ad5bf3399": "Wyświetl listę plików",
   "61187f18e738b1fa": ["Wyszukano „", ["pattern"], "”"],
-  "5d5c0c5ffa2eceb1": ["Wyszukaj „", ["pattern"], "”"]
+  "5d5c0c5ffa2eceb1": ["Wyszukaj „", ["pattern"], "”"],
+  "eab145e986f8a983": "Odrzucone zmiany",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Proponowane zmiany · ", ["count"], " plik"],
+        "few": ["Proponowane zmiany · ", ["count"], " pliki"],
+        "many": ["Proponowane zmiany · ", ["count"], " plików"],
+        "other": ["Proponowane zmiany · ", ["count"], " pliku"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przyjęte zmiany · ", ["count"], " plik"],
+        "few": ["Przyjęte zmiany · ", ["count"], " pliki"],
+        "many": ["Przyjęte zmiany · ", ["count"], " plików"],
+        "other": ["Przyjęte zmiany · ", ["count"], " pliku"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Konflikt zmian · ", ["count"], " plik"],
+        "few": ["Konflikt zmian · ", ["count"], " pliki"],
+        "many": ["Konflikt zmian · ", ["count"], " plików"],
+        "other": ["Konflikt zmian · ", ["count"], " pliku"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "Worker nie dokończył pracy.",
+  "7a240ebc2bfc7c7d": "Diff jest ucięty.",
+  "fb52eea64b765068": ["Pliki spoza listy: ", ["count"]],
+  "e999d9d81090993b": "Plik binarny",
+  "48e382c0708d917d": "Kolidujące pliki",
+  "d1358a12d37ed061": "Zmieniony",
+  "a994d4e4accede16": "Usunięty",
+  "5796d94c638231e7": "Przemianowany"
 }

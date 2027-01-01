@@ -14,6 +14,7 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
+  WorkChanges,
 } from "@t3tools/contracts";
 import {
   dedupeSubagentBodies,
@@ -507,8 +508,12 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
       const output = compactDynamicToolOutput(rawOutput, item.toolName);
+      const { patch, ...changes } = item.workChanges ?? {};
       return {
         ...projected,
+        ...(patch === undefined
+          ? {}
+          : { workChanges: { ...(changes as WorkChanges), patchOmitted: true } }),
         input: summarizeDynamicValue(item.input),
         ...(output === undefined ? {} : { output }),
         ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),

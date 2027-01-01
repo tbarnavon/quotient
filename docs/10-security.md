@@ -117,6 +117,8 @@ Two environments can pair and exchange encrypted messages through a relay (proto
 | Someone else gets the pairing link | It pairs once and expires after 10 minutes. Handle it like a password |
 | The identity keys are stolen | Kept in `link.json`, mode 0600. Accepted risk: whoever can read the file can act as this environment until the others forget it |
 | A paired environment turns hostile | Forgetting it ends the channel at once and cancels its tasks. Everything it sends is validated and size-bounded: messages up to 1 MiB, a limited number of requests at a time. Images for a task arrive in pieces before it starts, only from an environment allowed to send work, at most 20 and 20 million base64 characters per task. Their count, size, encoding and real content are checked, and unfinished uploads are dropped |
+| A paired environment sends a harmful copy of a project, or a harmful result | The list of files is checked before anything is written: no absolute paths, `..`, `.git` in any letter case, Windows forms, control characters, or names that are double or differ only in case; links may not lead outside, and nothing is written through one. Number, size and hash are checked for every file, also while unpacking. This side compares the files itself and takes no diff from the other. A result never touches a file that was left out of the copy because it is ignored |
+| It fills the disk with files | 4 uploads at a time, 1 GiB each, 5 GiB kept per environment in a store of its own; old and unfinished ones are removed |
 
 A paired environment is authenticated, not trusted. It may be hostile or compromised:
 
@@ -125,9 +127,25 @@ A paired environment is authenticated, not trusted. It may be hostile or comprom
 | It runs work here that nobody agreed to | Off by default for each paired environment, also after pairing again. Turning it off cancels its running tasks. Received tasks are listed in the settings and can be stopped |
 | With work allowed, it reads or changes files | A task gets one folder inside the projects folder (or an empty one) and only `exec`, `report_progress`, `escalate` and the file and web tools of a worker: no GitHub, package installs, network requests, artifacts, memory or usage data. Accepted risk: allowing work is consent to sandboxed commands and edits **in any project, without approvals**, and what the worker reads can go back in its report |
 | With work allowed, it uses up quota | Budgets, the quota switch threshold, blocked models and timeouts of this environment apply; anything that would ask for approval fails instead. Two tasks at a time per environment; a task nobody asks about for 10 minutes is cancelled. Accepted risk: it can start further tasks while it is allowed to |
-| It touches another environment's task | A task belongs to the environment that started it |
+| It touches another environment's task | A task belongs to the environment that started it, and so do its upload, its files and its changes. Files received from one environment are never offered to another, nor is it told that they exist |
 | Its report or names carry instructions for the orchestrator (prompt injection) | Reports are labelled as another model's output and bounded; names lose control characters and never enter the system instructions. Accepted risk: a model can still be misled, above all with full access |
+| Project files leave this computer | Only with `copy_project`, and only after an approval in every permission mode that names their number and size; an earlier approval without project files does not count. Ignored files and `.git` are never sent, nor are `.env` files in a folder without git. Accepted risk: a secret in a file git does not ignore is sent, and later copies in the same chat are not asked about again |
 | The orchestrator here sends it more than intended | The first remote worker of a chat for each environment asks for approval in every permission mode, naming the number of attached images it sends, and asks again before images are sent for the first time. Accepted risk: later ones do not, images attached later included, and the brief includes the original request. Images attached later go with a message to that worker only once images to that computer were approved in the chat, and the question names their number |
+
+## Changes from workers on a copy
+
+[Workers on a copy of the project](06-delegation.md#workers-on-a-copy-of-the-project) hand in a diff, which the core applies to the project.
+
+| Risk | Mitigation |
+|---|---|
+| The worker reaches the original or another copy | Its sandbox mounts only its copy, its file tools are checked against it, and its Unix user has rights on nothing else. Installed packages of the project are mounted read-only |
+| A diff writes outside the project, into `.git` or to an ignored file | Every path is checked again when it is applied; folders are opened one by one without following links. A path the project ignores or that was not in the copy is a clash |
+| The project's git settings run code or change files | Git always runs with a git folder of Quotient's own, outside the workspace, with fixed settings. To list the files it gets a copy of the project's index and ignore rules, nothing else: the repository's hooks, filters, file monitor, settings and includes never take effect. Comparing and merging do not read the project's attributes |
+| Files change while they are copied or a diff is applied | Each file is read through one open handle and its hash is of what was read. Before a file is replaced it must still be what was merged; otherwise everything is undone and reported as a clash. Accepted risk: an edit in the instant between that check and the replacement can be lost |
+| An agent swaps the `.quotient-apply-…` folder while a diff is applied, to lead the core to files elsewhere | The folder is readable by the core only, checked for its owner, mode and identity, and used through one open handle, so whatever takes its name is never read, changed or deleted |
+| A half-applied diff after a crash | A journal and the old files are written first, and are kept until everything is verified to be back; the next start puts them back before anything works in the project. An added or changed file is only removed while its content is still what was applied; one edited since then stays, and the old version is kept beside it and reported. What cannot be put back is kept, reported and tried again |
+| A diff carries instructions for the orchestrator (prompt injection) | It is labelled as data. Accepted risk: in modes other than Supervised the orchestrator decides alone, as it does for file edits |
+| File contents end up in logs | Only counts and errors without content are logged. The patch is kept in the state folder, readable by the core only |
 
 ---
 

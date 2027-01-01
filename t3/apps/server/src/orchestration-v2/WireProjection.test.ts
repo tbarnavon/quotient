@@ -143,6 +143,23 @@ describe("orchestration V2 wire projection", () => {
     expect(JSON.stringify(shell).length).toBeLessThan(2_000);
   });
 
+  it("withholds a worker diff's patch until the row is opened", () => {
+    const workChanges = {
+      id: "changes-1",
+      decision: "proposed" as const,
+      files: [],
+      filesTotal: 0,
+    };
+    const item = {
+      ...base,
+      workChanges: { ...workChanges, patch: "diff --git a/a b/a" },
+    } satisfies OrchestrationV2TurnItem;
+    expect(projectTurnItemForWire(item)).toEqual({
+      ...base,
+      workChanges: { ...workChanges, patchOmitted: true },
+    });
+  });
+
   it("omits even small dynamic tool results while retaining input", () => {
     const item = { ...base, output: { ok: true } } satisfies OrchestrationV2TurnItem;
     expect(projectTurnItemForWire(item)).toEqual({ ...base, outputOmitted: true });

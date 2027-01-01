@@ -7,6 +7,7 @@ import {
   type ToolActivitySurface,
   type ToolActivityIcon,
   type OrchestrationV2TurnItem,
+  type WorkChanges,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -539,6 +540,59 @@ function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean
   );
 }
 
+export function itemWorkChanges(item: OrchestrationV2TurnItem | undefined) {
+  return item?.type === "dynamic_tool" ? item.workChanges : undefined;
+}
+
+/** The row label of a worker's diff. */
+export function workChangesLabel(changes: WorkChanges, resolve: M): string {
+  if (changes.decision === "denied") return resolve(msg("Denied changes"));
+  const clashes = changes.decision === "conflict" ? (changes.conflicts?.length ?? 0) : 0;
+  const count = clashes || changes.filesTotal;
+  switch (changes.decision) {
+    case "proposed":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Proposed changes · ${{ count }} file`,
+            other: part`Proposed changes · ${{ count }} files`,
+          },
+        )}`,
+      );
+    case "accepted":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Accepted changes · ${{ count }} file`,
+            other: part`Accepted changes · ${{ count }} files`,
+          },
+        )}`,
+      );
+    case "conflict":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Changes conflict · ${{ count }} file`,
+            other: part`Changes conflict · ${{ count }} files`,
+          },
+        )}`,
+      );
+  }
+}
+
+/** Short notes shown above an opened diff. */
+export function workChangesNotes(changes: WorkChanges, resolve: M): string[] {
+  const hidden = changes.filesTotal - changes.files.length;
+  return [
+    changes.unfinished ? resolve(msg("The worker did not finish.")) : null,
+    changes.truncated ? resolve(msg("The diff is cut off.")) : null,
+    hidden > 0 ? resolve(msg`Files not listed: ${{ count: hidden }}`) : null,
+  ].filter((note) => note !== null);
+}
+
 export function workEntryFileAction(entry: WorkLogPresentationEntry) {
   const item = entry.structuredPayload;
   if (item?.type !== "file_change") return undefined;
@@ -577,6 +631,8 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
 
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
+  // A worker's diff is not an edit of this agent, whatever its tool is called.
+  if (itemWorkChanges(entry.structuredPayload)) return "other";
   const presentation = resolveWorkEntryToolPresentation(entry);
   if (presentation?.action !== undefined) return presentation.action;
   if (presentation?.icon === "browser") return "browser";

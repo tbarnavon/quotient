@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { parse } from 'yaml';
 import { readFileSync } from 'node:fs';
-import { backupProblem, backupSettings, createBackup, heartbeat, linkStaysInside, listBackups, restoreBackup, runBackup, verifyArchive, type Volume } from '../src/backup.js';
+import { backupProblem, backupSettings, createBackup, heartbeat, linkStaysInside, listBackups, restoreBackup, runBackup, stateVolumes, verifyArchive, type Volume } from '../src/backup.js';
 
 const quiet = () => {};
 
@@ -244,6 +244,12 @@ test('a restore that fails halfway puts everything back', async t => {
   await writeFile(broken, '');
   await assert.rejects(restoreBackup({ file, directory, volumes: [volumes[0]!, { name: 'sessions', path: broken }], confirmed: true, log: quiet }));
   assert.deepEqual([await tree(data), await tree(sessions)], before);
+});
+
+test('the stored files of project copies stay out of a backup, the text of their diffs does not', () => {
+  const { exclude } = stateVolumes({}).find(volume => volume.name === 'data')!; assert.ok(exclude);
+  for (const name of ['blobs', 'tmp', 'peers']) assert.ok(exclude.includes(`quotient/project-copies/${name}`), name);
+  assert.ok(!exclude.some(path => 'quotient/project-copies/patches'.startsWith(path)));
 });
 
 test('the Compose service backs up by default without network access, and restore never starts by itself', () => {

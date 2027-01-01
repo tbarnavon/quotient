@@ -7,7 +7,7 @@ import { projectKey } from '../../settings.js';
 import { accessDomains, networkSources, patternCovered } from '../../network-rules.js';
 import { Artifacts } from '../../artifacts.js';
 import { type Sandbox } from '../../spawner.js';
-import { yieldToSteer, type Context } from '../types.js';
+import { workspaceOf, yieldToSteer, type Context } from '../types.js';
 import { toolSchemas } from '../tool-schemas.js';
 import { plainResult, readPage, shapeOutput } from '../../output.js';
 import { commandFilter, githubFilter } from '../../output-filters.js';
@@ -114,7 +114,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
     },
     publish_artifact: async (ctx, args) => {
       const t = ctx.turn;
-      const artifact = await new Artifacts(deps.store).publish(t.chat.id, args.path, ctx.uid);
+      const artifact = await new Artifacts(deps.store).publish(t.chat.id, args.path, ctx.uid, workspaceOf(t, ctx.worker));
       deps.log.emit(t, { type: 'artifact', artifact, ...(ctx.worker ? { workerId: ctx.worker.snapshot.id } : {}) });
       return { ...artifact, download: `/artifacts/${artifact.id}` };
     },
@@ -138,7 +138,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
     },
     set_github_secret: async (ctx, args) => {
       const t = ctx.turn, { repo, name, file, random_length: length, environment } = args as z.output<typeof secretSchema>;
-      const value = file === undefined ? randomSecret(length!) : await readSecretFile(t.chat.workspace, file);
+      const value = file === undefined ? randomSecret(length!) : await readSecretFile(workspaceOf(t, ctx.worker), file);
       // The approval and everything kept about the call name the file, never what is in it.
       await deps.approvals.toolPermission(ctx, 'set_github_secret', { repo, secret: name, ...(environment === undefined ? {} : { environment }),
         source: file === undefined ? `Random value, ${length} characters` : basename(file) }, true);
@@ -162,7 +162,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
       deps.log.markEffect(ctx, `git ${args.action}`);
       let completed = false, replaced = false;
       try {
-        const result = await deps.host.github.git(githubGitSchema.parse(args), t.chat.workspace, async (command, timeout) => {
+        const result = await deps.host.github.git(githubGitSchema.parse(args), workspaceOf(t, ctx.worker), async (command, timeout) => {
           const output = await deps.runtimes.exec(ctx, runtimeId, command, args.timeout_ms);
           replaced ||= Boolean(output.sandbox_replaced);
           return output;

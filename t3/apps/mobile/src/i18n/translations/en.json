@@ -14195,5 +14195,46 @@
   "ac79fa70626afbc9": ["Read ", ["file"]],
   "914616c82a9a4619": "Checked git status",
   "6c7e27823f725374": "Check git status",
-  "1620ef339d918f5e": "Committed changes"
+  "1620ef339d918f5e": "Committed changes",
+  "eab145e986f8a983": "Denied changes",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Proposed changes · ", ["count"], " file"],
+        "other": ["Proposed changes · ", ["count"], " files"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Accepted changes · ", ["count"], " file"],
+        "other": ["Accepted changes · ", ["count"], " files"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Changes conflict · ", ["count"], " file"],
+        "other": ["Changes conflict · ", ["count"], " files"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "The worker did not finish.",
+  "7a240ebc2bfc7c7d": "The diff is cut off.",
+  "fb52eea64b765068": ["Files not listed: ", ["count"]],
+  "5ada4dd68270c9ff": "Added",
+  "d1358a12d37ed061": "Modified",
+  "a994d4e4accede16": "Deleted",
+  "5796d94c638231e7": "Renamed",
+  "e999d9d81090993b": "Binary file",
+  "9f4fb038dac464e1": "More lines are not shown.",
+  "48e382c0708d917d": "Clashing files"
 }

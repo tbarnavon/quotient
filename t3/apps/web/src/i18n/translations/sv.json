@@ -23932,5 +23932,44 @@
   "dae8a4b8971e7be1": "Listade filer",
   "0f8bb45ad5bf3399": "Lista filer",
   "61187f18e738b1fa": ["Sökte efter ”", ["pattern"], "”"],
-  "5d5c0c5ffa2eceb1": ["Sök efter ”", ["pattern"], "”"]
+  "5d5c0c5ffa2eceb1": ["Sök efter ”", ["pattern"], "”"],
+  "eab145e986f8a983": "Nekade ändringar",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Föreslagna ändringar · ", ["count"], " fil"],
+        "other": ["Föreslagna ändringar · ", ["count"], " filer"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Godkända ändringar · ", ["count"], " fil"],
+        "other": ["Godkända ändringar · ", ["count"], " filer"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ändringar i konflikt · ", ["count"], " fil"],
+        "other": ["Ändringar i konflikt · ", ["count"], " filer"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "Workern blev inte klar.",
+  "7a240ebc2bfc7c7d": "Diffen är avkortad.",
+  "fb52eea64b765068": ["Filer som inte listas: ", ["count"]],
+  "e999d9d81090993b": "Binärfil",
+  "48e382c0708d917d": "Filer i konflikt",
+  "d1358a12d37ed061": "Ändrad",
+  "a994d4e4accede16": "Borttagen",
+  "5796d94c638231e7": "Namnändrad"
 }

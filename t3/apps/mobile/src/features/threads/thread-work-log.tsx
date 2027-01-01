@@ -9,6 +9,8 @@ import {
   WorkLogIconSlot,
   WorkLogPressable,
 } from "./work-log-layout";
+import { buildReviewParsedDiff, type ReviewRenderableRow } from "../review/reviewModel";
+import { changeTone } from "../review/reviewDiffRendering";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
@@ -55,6 +57,7 @@ import {
   type TurnItemId,
   MessageId,
   type ToolActivityIcon,
+  type WorkChanges,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -108,6 +111,8 @@ import {
   toolGroupAction,
   type ToolGroupSummaryKind,
   workEntryOpenedImagePath,
+  itemWorkChanges,
+  workChangesNotes,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
@@ -1252,10 +1257,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : gt`Loading output…`;
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
+  const workChanges = itemWorkChanges(shownItem);
   const call =
     expanded && !isRead && shownItem.type === "command_execution"
       ? toolCallLines({ command: shownItem.input })
-      : expanded && !isRead && shownItem.type === "dynamic_tool"
+      : expanded && !isRead && !workChanges && shownItem.type === "dynamic_tool"
         ? toolCallLines({ args: shownItem.input })
         : expanded && shownItem.type === "file_search"
           ? toolCallLines({ args: { pattern: shownItem.pattern } })
@@ -1270,6 +1276,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     expanded &&
     !reasoning &&
     !call &&
+    !workChanges &&
     !row.workEntry.questionAnswer &&
     !(shownItem.type === "notification" && row.fetchesDetail)
       ? fetchedItem && !isRead
@@ -1281,7 +1288,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   // A stored result that holds the image shows that one.
   const viewedImagePath = outputImages.length > 0 ? null : openedImagePath;
   const fetchedOutput =
-    !expanded || streamsOutput || reasoning !== null
+    !expanded || streamsOutput || reasoning !== null || workChanges
       ? null
       : shownItem.type === "file_search" || shownItem.type === "web_search"
         ? turnItemOutputText(shownItem)
@@ -1545,6 +1552,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 
       {expanded &&
       (reasoning ||
+        workChanges ||
         fullDetail ||
         call ||
         fetchedOutput ||
@@ -1590,7 +1598,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             className="max-h-60"
             contentContainerStyle={{ paddingRight: 8 }}
           >
-            {reasoningText !== null ? (
+            {workChanges ? (
+              <WorkChangesDetails changes={workChanges} />
+            ) : reasoningText !== null ? (
               <>
                 {reasoningText ? props.renderReasoning(reasoningText) : null}
                 {reasoningStatus ? (
@@ -1704,6 +1714,118 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     </Animated.View>
   );
 };
+
+// A large diff would stall the feed; the rest is left out.
+const WORK_CHANGES_ROWS_PER_FILE = 400;
+const CHANGE_MARKS = { add: "+", delete: "-", context: " " } as const;
+
+function WorkChangesFile(props: {
+  readonly file: WorkChanges["files"][number];
+  readonly rows: ReadonlyArray<ReviewRenderableRow>;
+  readonly initiallyOpen: boolean;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(props.initiallyOpen);
+  const { file } = props;
+  const kind = {
+    added: gt`Added`,
+    modified: gt`Modified`,
+    deleted: gt`Deleted`,
+    renamed: gt`Renamed`,
+  }[file.kind];
+  return (
+    <View>
+      {/* Paths come from another computer: text only, never links. */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+      >
+        <Text className="font-mono text-2xs leading-normal text-foreground">
+          {kind} {file.from === undefined ? file.path : `${file.from} → ${file.path}`} +
+          {file.additions} -{file.deletions}
+        </Text>
+      </Pressable>
+      {!open ? null : file.binary ? (
+        <Text className="text-2xs text-foreground-muted">
+          <T>Binary file</T>
+        </Text>
+      ) : (
+        <>
+          {props.rows.slice(0, WORK_CHANGES_ROWS_PER_FILE).map((line) => (
+            <Text
+              key={line.id}
+              selectable
+              className={cn(
+                "font-mono text-2xs leading-normal",
+                line.kind === "line"
+                  ? cn("text-foreground", changeTone(line.change))
+                  : "text-foreground-muted",
+              )}
+            >
+              {line.kind === "hunk"
+                ? line.header
+                : `${CHANGE_MARKS[line.change]}${line.content}`}
+            </Text>
+          ))}
+          {props.rows.length > WORK_CHANGES_ROWS_PER_FILE ? (
+            <Text className="text-2xs text-foreground-muted">
+              <T>More lines are not shown.</T>
+            </Text>
+          ) : null}
+        </>
+      )}
+    </View>
+  );
+}
+
+export function WorkChangesDetails({ changes }: { readonly changes: WorkChanges }) {
+  const messages = useMessages();
+  const parsed = useMemo(
+    () => buildReviewParsedDiff(changes.patch, `work-changes:${changes.id}`, messages),
+    [changes.patch, changes.id, messages],
+  );
+  const rows = new Map(
+    parsed.kind === "files" ? parsed.files.map((file) => [file.path, file.rows] as const) : [],
+  );
+  return (
+    <View className="gap-1">
+      {workChangesNotes(changes, messages).map((note) => (
+        <Text key={note} className="text-2xs text-foreground-muted">
+          {note}
+        </Text>
+      ))}
+      {changes.reason ? (
+        <Text selectable className="text-2xs text-foreground">
+          {changes.reason}
+        </Text>
+      ) : null}
+      {changes.conflicts?.length ? (
+        <>
+          <Text className="text-2xs text-foreground-muted">
+            <T>Clashing files</T>
+          </Text>
+          <Text selectable className="font-mono text-2xs leading-normal text-foreground">
+            {changes.conflicts.join("\n")}
+          </Text>
+        </>
+      ) : null}
+      {changes.files.map((file) => (
+        <WorkChangesFile
+          key={file.path}
+          file={file}
+          rows={rows.get(file.path) ?? []}
+          initiallyOpen={changes.files.length <= 3}
+        />
+      ))}
+      {parsed.kind === "raw" ? (
+        <Text selectable className="font-mono text-2xs leading-normal text-foreground-muted">
+          {parsed.text}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
 
 export function ThreadWorkGroupToggle(props: {
   readonly detailRef?: ScopedThreadRef | null | undefined;

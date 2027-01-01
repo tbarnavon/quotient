@@ -24159,5 +24159,44 @@
   "dae8a4b8971e7be1": "Dateien aufgelistet",
   "0f8bb45ad5bf3399": "Dateien auflisten",
   "61187f18e738b1fa": ["Nach „", ["pattern"], "“ gesucht"],
-  "5d5c0c5ffa2eceb1": ["Nach „", ["pattern"], "“ suchen"]
+  "5d5c0c5ffa2eceb1": ["Nach „", ["pattern"], "“ suchen"],
+  "eab145e986f8a983": "Abgelehnte Änderungen",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Vorgeschlagene Änderungen · ", ["count"], " Datei"],
+        "other": ["Vorgeschlagene Änderungen · ", ["count"], " Dateien"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Angenommene Änderungen · ", ["count"], " Datei"],
+        "other": ["Angenommene Änderungen · ", ["count"], " Dateien"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Konflikt bei Änderungen · ", ["count"], " Datei"],
+        "other": ["Konflikt bei Änderungen · ", ["count"], " Dateien"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "Der Worker ist nicht fertig geworden.",
+  "7a240ebc2bfc7c7d": "Der Diff ist abgeschnitten.",
+  "fb52eea64b765068": ["Nicht aufgeführte Dateien: ", ["count"]],
+  "e999d9d81090993b": "Binärdatei",
+  "48e382c0708d917d": "Kollidierende Dateien",
+  "d1358a12d37ed061": "Geändert",
+  "a994d4e4accede16": "Gelöscht",
+  "5796d94c638231e7": "Umbenannt"
 }

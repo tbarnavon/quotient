@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
-import { summarizeToolGroup } from "./presentation.ts";
+import { summarizeToolGroup, toolGroupAction } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -3961,3 +3961,47 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+describe("a worker's diff", () => {
+  const diffRow = (decision: "proposed" | "accepted" | "denied" | "conflict") =>
+    ({
+      ...base(`item-${decision}`, "2026-06-20T00:00:02.000Z", 1),
+      title: "Edit files",
+      type: "dynamic_tool",
+      toolName: "Edit",
+      input: { file_path: "/repo/a.ts" },
+      workChanges: {
+        id: "changes-1",
+        decision,
+        files: [{ path: "a.ts", kind: "modified", additions: 1, deletions: 1 }],
+        filesTotal: 3,
+        ...(decision === "conflict" ? { conflicts: ["a.ts", "b.ts"] } : {}),
+      },
+    }) satisfies OrchestrationV2TurnItem;
+
+  it.each([
+    ["proposed", "Proposed changes · 3 files"],
+    ["accepted", "Accepted changes · 3 files"],
+    ["denied", "Denied changes"],
+    ["conflict", "Changes conflict · 2 files"],
+  ] as const)("labels a %s diff and counts no edited file", (decision, label) => {
+    const [activity] = buildThreadFeed([projected(diffRow(decision), 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    );
+    expect(activity?.summary).toBe(label);
+    expect(activity?.canExpand).toBe(true);
+    expect(activity?.workEntry.changedFiles).toBeUndefined();
+    expect(toolGroupAction(activity!.workEntry)).toBe("other");
+    const summary = summarizeToolGroup([activity!.workEntry]).summary;
+    expect(summary).not.toMatch(/edit|changed/i);
+  });
+
+  it("fetches a withheld patch when the row is opened", () => {
+    const row = diffRow("proposed");
+    const withheld = { ...row, input: {}, workChanges: { ...row.workChanges, patchOmitted: true } };
+    const [activity] = buildThreadFeed([projected(withheld, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    );
+    expect(activity?.fetchesDetail).toBe(true);
+  });
+});

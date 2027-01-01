@@ -634,6 +634,34 @@ test('a resumed worker gets a card of its own, apart from the finished one', asy
   assert.equal(updates.some(item => item.update.title?.startsWith('Resume worker')), false, 'the card stands for the call');
 });
 
+test("a worker's changes are shown in its own session, and the decision on the tool row", async t => {
+  const f = await fixture(t), worker = '7b0e6f5e-0000-4000-8000-000000000003';
+  await f.call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } });
+  const changes = { id: worker, decision: 'proposed', files: [{ path: 'a.txt', kind: 'modified', additions: 1, deletions: 0 }], filesTotal: 3, patch: 'diff --git a/a.txt b/a.txt\n' };
+  f.engine.turn = (async (...args: any[]) => {
+    const sink = args.find(arg => typeof arg === 'function') as (event: unknown) => void;
+    sink({ type: 'worker_started', id: worker, model: 'claude-sonnet', title: 'Port it', brief: { task: 'Port it' } });
+    sink({ type: 'changes_proposed', id: worker, changes });
+    sink({ type: 'worker_done', id: worker, status: 'ok' });
+    for (const [name, decided] of [['deny_changes', { decision: 'denied', reason: 'no' }], ['accept_changes', { decision: 'conflict', conflicts: ['a.txt: line 1'] }]] as const) {
+      sink({ type: 'tool', role: 'orchestrator', conversationId: 'c', name: `mcp__quotient__${name}`, input: { change_id: worker }, call: name });
+      sink({ type: 'changes_decided', changes: { ...changes, ...decided } });
+      sink({ type: 'tool_result', role: 'orchestrator', conversationId: 'c', call: name, error: false });
+    }
+    sink({ type: 'done', status: 'ok' });
+  }) as any;
+  const from = f.messages.length, response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'go' }] });
+  assert.equal(response.result?.stopReason, 'end_turn', JSON.stringify(response));
+  const updates = f.messages.slice(from).filter(m => m.method === 'session/update').map(m => m.params);
+  const proposed = updates.findIndex(({ update }) => update._meta?.['quotient/changes']), finished = updates.findIndex(({ update }) => update.toolCallId === worker && update.status === 'completed');
+  assert.equal(updates[proposed].sessionId, worker); assert.equal(updates[proposed].update.sessionUpdate, 'tool_call'); assert.equal(updates[proposed].update.title, 'Changes: 3 files');
+  assert.deepEqual(updates[proposed].update._meta['quotient/changes'], changes); assert.ok(proposed < finished, 'before the card is finished');
+  const rows = updates.filter(item => item.sessionId === f.id && item.update._meta?.['quotient/changes']).map(({ update }) => [update.sessionUpdate, update.status, update._meta['quotient/changes'].decision]);
+  assert.deepEqual(rows, [['tool_call_update', 'completed', 'denied'], ['tool_call_update', 'completed', 'conflict']]);
+  const titles = updates.filter(item => item.sessionId === f.id && item.update.sessionUpdate === 'tool_call').map(({ update }) => update.title);
+  assert.ok(titles.includes('Deny changes') && titles.includes('Accept changes'), titles.join());
+});
+
 test('ACP forwards attached images to the model and counts the ones it cannot send', async t => {
   const f = await fixture(t), seen: unknown[] = [], turn = f.engine.turn.bind(f.engine);
   f.engine.turn = async (...args) => { seen.push(args[9]); return await turn(...args); };

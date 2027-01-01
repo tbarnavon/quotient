@@ -59,6 +59,7 @@ The orchestrator can check on a running worker at three levels, cheapest first:
 - `redirect_worker(id, instruction, compact?)`: new instruction delivered at the next turn boundary; `compact` shortens the worker's session first (below).
 - **Images added later.** When the user attaches images after a worker started (a message sent while it runs), the next `ask_worker` or `redirect_worker` carries the new ones, and only those: the worker keeps what it already has. One worker session takes at most 20 images and 20 million base64 characters (about 15 MB) in all. The result says how many went (`images_sent`) or why some stayed (`images_not_sent`): the limit, an unsupported file, a model without vision, or a paired computer on an older version. On a paired computer the images go ahead of the message in pieces, and the user is asked, with their number, before images first go to that computer in the chat; refusing sends the text alone.
 - `stop_worker(id)`: stop it; files stay as they are and the snapshot is kept for the report.
+- `read_changes`, `accept_changes`, `deny_changes`: review the work of a worker that had [its own copy](#workers-on-a-copy-of-the-project).
 - `resume_worker(id, instruction?, compact?)`: continue a worker that was cut off (below).
 
 **What the user sees.** In T3 the chat records each worker launch, question, redirect, stop request and outcome. Each line shows the task, model, action, status and measured tokens (— until reported). The latest line updates while the worker runs. Earlier lines keep their recorded values. Open a line to read the brief, messages, tools and report in the worker’s own thread. Waiting and polling add no lines. The bridge does this only for a client that announces `quotient/workerSessions` in its ACP capabilities; others get the worker's rows in the main chat. A question to a finished worker opens a follow-up card. A resumed worker gets a new card too, which opens the same thread as before ([below](#resuming-a-cut-off-worker)). Codex reports tokens only at the end of a call and Qoder reports none, so their token counts can remain unknown.
@@ -74,8 +75,9 @@ A worker outlives the prompt that started it. When it was cut off (the user stop
 In T3 the worker goes on in the thread it worked in last: its earlier steps stay, a line such as "Interrupted by a restart, resumed" marks the break, and the orchestrator's instruction and the new steps follow. The line names a reason only when it is certain (a restart or a usage limit). The chat gets a new card at the point of the resume, and the old card keeps its own outcome; both open that thread.
 
 - A resume counts as a delegation and obeys the worker cap, budgets, quota blocks, blocked models and the current permission mode. Earlier approvals do not carry over.
-- Refused: a worker of another chat or workspace, one still running, one that finished or escalated, a broken provider, no saved session or missing session files, a model or account that is gone, logged out or at its limit, and remote workers (the other computer cannot continue a cancelled task). The refusal carries the brief and last progress for a new worker.
+- Refused: a worker of another chat or workspace, one still running, one that finished or escalated, a broken provider, no saved session or missing session files, a model or account that is gone, logged out or at its limit, remote workers (the other computer cannot continue a cancelled task), and a worker whose own copy is no longer kept. The refusal carries the brief and last progress for a new worker.
 - A worker stopped with `stop_worker` can be resumed but is not listed.
+- A worker that had its own copy of the project goes on in that copy.
 - Claude, Codex and Kimi were checked to resume a session after the CLI was killed mid tool call. Qoder uses its `--resume` and has not been checked that way.
 - Records are kept for 30 days.
 
@@ -85,6 +87,40 @@ In T3 the worker goes on in the thread it worked in last: its earlier steps stay
 - A context known to be under 50,000 tokens is not compacted. When the summary fails, takes over five minutes or does not match the task, the worker goes on in its old session. `compaction` in the worker status says what happened.
 - When the subscription reaches its limit during the summary, or before the new session answers, the old session stays the one to resume.
 - Workers on a paired computer cannot be compacted from here.
+
+## Workers on a copy of the project
+
+Workers on this computer normally share the chat's folder, so two that edit at once can overwrite each other, and a worker on a paired computer works on files of that computer. With a copy, the worker gets the project as it is now in a fresh folder of its own, and its work comes back as a diff that the orchestrator accepts or denies.
+
+- `start_worker(…, separate_copy: true)`: a copy on this computer.
+- `start_remote_worker(…, copy_project: true)`, instead of `project`: a copy on the paired computer. `list_environments` shows `copies: true` where that works; an older version is refused clearly.
+
+**What is copied:** the files as they are, with uncommitted and new ones. Left out are `.git`, everything git ignores and, in a folder without git, what its `.gitignore` files name, `.env` and `.env.*` (examples such as `.env.example` are copied) and dependency folders. Links that lead outside the project and names that do not work on every system (a colon, a backslash, control characters, Windows device names, names that differ only in case) are left out too, and the result says how many. The worker is told that it works in a copy without git history, what was left out and whether installed packages are there ([execution model](04-execution-model.md)).
+
+**To a paired computer** the files go over the encrypted link in pieces. After a lost connection the upload goes on where it was. The other side keeps the files it received, so a later copy of the same project sends only what changed.
+
+**Review.** `wait_worker` and `get_worker_status` say that there are changes, with the id, the number of files and lines.
+
+- `read_changes()` lists the diffs of the chat; with `change_id` it gives the files with their line counts; with `page` or `path` the diff itself, 30,000 characters at a time.
+- `accept_changes(change_id)` applies the whole diff or nothing. Edits made meanwhile to other parts of the same files are merged. If something does not fit, nothing is changed and the result names the files and lines that clash; it can be tried again once that is settled. In Supervised mode the user is asked first and sees the files. A file keeps its permissions; only its execute bit changes, if the worker changed it.
+- **When applying is interrupted** by an error or a crash, everything written so far is taken back: at once, or at the next start, and prompts in that project wait up to 2 minutes for it. A file edited since then stays as it is, and its version from before is kept in a `.quotient-apply-…` folder in the project. If something cannot be put back, for instance on a full disk, its original stays in that folder too; Quotient tries again at every start and before the next acceptance there, which is refused until it works. The orchestrator is told in each prompt what is missing and where it is, until it is settled or the folder is deleted.
+- `deny_changes(change_id, reason, send_to_worker?)` records the reason and can send it to the worker, which goes on in its copy while it still takes messages. The result says when it cannot.
+- After a denial the next diff holds all of the worker's work so far; after an acceptance only what is new. A newer diff replaces an older undecided one. A diff cannot be accepted twice or after a denial.
+- A worker that was stopped, failed or hit a limit offers its work too, marked `unfinished`. One cut off by a restart does so at the next start; on a paired computer its work is then lost.
+
+Each diff is kept with its worker, time, decision, reason and clashes, and can be read, and if undecided accepted, in later prompts and after a restart. A later prompt is told once about undecided ones.
+
+| Limit | Value |
+|---|---|
+| One copy | 50,000 files, 1 GiB, 200 MiB per file |
+| Undecided diffs | 180 days |
+| Decided diffs | 90 days; the patch itself only up to 64 MiB |
+| Folder of a copy | 14 days after its last use |
+| Stored files of copies | 10 GiB on this computer, 5 GiB for each paired one; at least 512 MiB of the disk stays free |
+| Unfinished uploads | 4 per paired computer, dropped after 10 minutes without a piece |
+| Merging in one file | 16 MiB; above that, and in binary files, two different edits clash |
+
+Files needed by an undecided diff are not cleaned up early. The stored files are in `project-copies` in the state folder, and [backups](19-backup.md) leave them out: after a restore, an undecided diff can still be read but not accepted. When stored files cannot be read for a moment, nothing is cleaned up that time.
 
 ## Review policy
 
@@ -108,8 +144,8 @@ Models often work around a tool that misbehaves without saying so. With `report_
 
 With two paired computers (Settings → Devices; see [Devices](10-security.md#devices-paired-over-the-relay)), the orchestrator of one can run a worker on the other, with that machine's files and model accounts. The conversation stays where it is, so its prompt cache is untouched; only the brief goes out, and progress and the final report come back.
 
-- `list_environments` shows each paired environment: whether it is online and accepts work, and its projects and models. `start_remote_worker` names the environment, a project (or none, for an empty workspace) and a model. Both tools exist only while the link is on and an environment is paired.
-- The first one of a chat for each environment asks for approval, in every permission mode.
+- `list_environments` shows each paired environment: whether it is online and accepts work, and its projects and models. `start_remote_worker` names the environment, a model and a project there, or `copy_project: true` for [a copy of this chat's project](#workers-on-a-copy-of-the-project), or neither for an empty workspace. Both tools exist only while the link is on and an environment is paired.
+- The first one of a chat for each environment asks for approval, in every permission mode. So does the first that sends a copy of the project, with the number and size of its files, also when a worker without one was approved before.
 - The worker is then handled like a local one: `wait_worker`, `get_worker_status`, `ask_worker`, `redirect_worker`, `stop_worker`, the worker cap and the delegation budget. Its tokens count towards the turn's budget, but the calls are recorded only by the environment that made them.
 - On the other machine it can only run sandboxed commands, edit files of its folder and report. Nothing there waits for an approval. Images attached to the message are sent along; the approval says how many. A computer running an older version gets the task without them.
 - A lost connection does not fail the worker. After 10 minutes without contact it ends here with an error saying that the work may still be running there.

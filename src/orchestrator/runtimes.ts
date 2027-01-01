@@ -2,7 +2,7 @@ import type { Config } from '../config.js';
 import { HttpError } from '../http.js';
 import { NetworkStore } from '../settings.js';
 import type { Sandbox } from '../spawner.js';
-import type { Turn, Context } from './types.js';
+import { workspaceOf, type Turn, type Context } from './types.js';
 import { TurnLog } from './turn-log.js';
 
 /** The sandboxes of chats and workers, and the network policy they run under. */
@@ -49,7 +49,9 @@ export class Runtimes {
     const checkpoint = ctx.worker?.checkpoint ?? t.run;
     if (checkpoint) { checkpoint.sandboxUsed = true; this.log.saveRun(t, false); }
     this.live.set(runtimeId, ctx.uid); t.sandboxes.add(runtimeId);
-    try { await this.pushNetwork(); await this.sandbox.create(runtimeId, t.chat.workspace, { chatId: t.chat.id, role: ctx.role, uid: ctx.uid,
+    try { await this.pushNetwork(); await this.sandbox.create(runtimeId, workspaceOf(t, ctx.worker), { chatId: t.chat.id, role: ctx.role, uid: ctx.uid,
+      // The project decides the image and the network; of its files only the packages are mounted, read-only.
+      ...(ctx.worker?.copy ? { project: ctx.worker.copy.project, packages: ctx.worker.copy.packages } : {}),
       resources: this.resources(ctx.role), ...(renew ? { renew } : {}) }, ctx.signal); }
     catch (error) { await this.close(runtimeId); t.sandboxes.delete(runtimeId); throw error; }
     return runtimeId;

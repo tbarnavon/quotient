@@ -39,6 +39,7 @@ import {
   isRuntimeModeAbove,
   parseGoalCommand,
   type TurnTokenUsage,
+  type WorkChanges,
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
@@ -804,6 +805,8 @@ export interface AcpAdapterFlavor {
     toolCall: AcpToolCallState,
   ) => AcpAdapterSubagentUpdate | undefined;
   readonly isProvisionalSubagentTool?: (toolCall: AcpToolCallState) => boolean;
+  /** A diff another agent made, which this tool call only reports or decides on. */
+  readonly extractWorkChanges?: (toolCall: AcpToolCallState) => WorkChanges | undefined;
   readonly normalizeToolCall?: (toolCall: AcpToolCallState) => AcpToolCallState;
   readonly isCancelledToolCall?: (payload: unknown) => boolean;
   readonly extractProposedPlanMarkdown?: (toolCall: AcpToolCallState) => string | undefined;
@@ -2663,6 +2666,26 @@ function buildAcpStandardToolTurnItem(input: {
         ...(rawOutput === undefined ? {} : { output: rawOutput }),
       };
   }
+}
+
+/** Such a row is never a `file_change`, so it stays out of this agent's changed files. */
+function withWorkChanges(
+  item: OrchestrationV2TurnItem,
+  base: Parameters<typeof buildAcpStandardToolTurnItem>[0]["base"],
+  toolCall: AcpToolCallState,
+  workChanges: WorkChanges | undefined,
+): OrchestrationV2TurnItem {
+  if (workChanges === undefined) return item;
+  if (item.type === "dynamic_tool") return { ...item, workChanges };
+  const output = toolCall.data.rawOutput;
+  return {
+    ...base,
+    type: "dynamic_tool",
+    toolName: toolCall.title ?? toolCall.kind ?? null,
+    input: toolCall.data.rawInput ?? {},
+    ...(output === undefined ? {} : { output }),
+    workChanges,
+  };
 }
 
 // Every child's transcript ends in a reply, so no closing reply is still to come.
@@ -5026,41 +5049,42 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             completedAt: completedAtForStatus(status, now),
             updatedAt: now,
           } as const;
+          const turnItem: OrchestrationV2TurnItem =
+            merged.kind === "execute" && command !== undefined
+              ? {
+                  ...base,
+                  type: "command_execution",
+                  input: command,
+                  ...commandDescription(merged.data.rawInput),
+                  ...(commandOutput === undefined ? {} : { output: commandOutput }),
+                  ...(exitCode === undefined ? {} : { exitCode }),
+                }
+              : {
+                  ...base,
+                  type: "dynamic_tool",
+                  ...(mcpIdentity === undefined
+                    ? {}
+                    : mcpToolPresentation({
+                        serverName: mcpIdentity.server,
+                        toolName: mcpIdentity.tool,
+                        source: unknownRecord(
+                          (
+                            unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
+                            unknownRecord(merged.data.rawOutput)
+                          )?._meta,
+                        )?.source,
+                      })),
+                  toolName:
+                    mcpIdentity === undefined
+                      ? (merged.title ?? merged.kind ?? "Tool")
+                      : `${mcpIdentity.server}.${mcpIdentity.tool}`,
+                  input: merged.data.rawInput ?? null,
+                  output: merged.data.rawOutput ?? merged.data.content ?? null,
+                };
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver,
-            turnItem:
-              merged.kind === "execute" && command !== undefined
-                ? {
-                    ...base,
-                    type: "command_execution",
-                    input: command,
-                    ...commandDescription(merged.data.rawInput),
-                    ...(commandOutput === undefined ? {} : { output: commandOutput }),
-                    ...(exitCode === undefined ? {} : { exitCode }),
-                  }
-                : {
-                    ...base,
-                    type: "dynamic_tool",
-                    ...(mcpIdentity === undefined
-                      ? {}
-                      : mcpToolPresentation({
-                          serverName: mcpIdentity.server,
-                          toolName: mcpIdentity.tool,
-                          source: unknownRecord(
-                            (
-                              unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
-                              unknownRecord(merged.data.rawOutput)
-                            )?._meta,
-                          )?.source,
-                        })),
-                    toolName:
-                      mcpIdentity === undefined
-                        ? (merged.title ?? merged.kind ?? "Tool")
-                        : `${mcpIdentity.server}.${mcpIdentity.tool}`,
-                    input: merged.data.rawInput ?? null,
-                    output: merged.data.rawOutput ?? merged.data.content ?? null,
-                  },
+            turnItem: withWorkChanges(turnItem, base, merged, flavor.extractWorkChanges?.(merged)),
           });
         });
 
@@ -5312,7 +5336,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       projectAsCommandExecution,
                       inputVariant,
                     });
-              yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: withWorkChanges(
+                  turnItem,
+                  base,
+                  toolCall,
+                  flavor.extractWorkChanges?.(toolCall),
+                ),
+              });
               return true;
             }
           }
@@ -7438,7 +7471,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               input,
               ...(output === undefined ? {} : { output }),
             };
-            yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver,
+              turnItem: withWorkChanges(
+                turnItem,
+                base,
+                toolCall,
+                flavor.extractWorkChanges?.(toolCall),
+              ),
+            });
             yield* rearmDeferredFinalize(context);
             return;
           } else {
@@ -7463,7 +7505,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               inputVariant,
             });
           }
-          yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem: withWorkChanges(
+              turnItem,
+              base,
+              toolCall,
+              flavor.extractWorkChanges?.(toolCall),
+            ),
+          });
           if (
             projectedStatus === undefined &&
             flavor.subagentsOutlivingPrompt !== undefined &&

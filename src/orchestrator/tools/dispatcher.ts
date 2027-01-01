@@ -5,12 +5,13 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { HttpError } from '../../http.js';
 import { readTextChars, type ReadResult } from '../../read-memory.js';
-import { yieldToSteer, subscriptionOf, SteerInterrupt, type Context, type OpenRead, type Waiting } from '../types.js';
+import { workspaceOf, yieldToSteer, subscriptionOf, SteerInterrupt, type Context, type OpenRead, type Waiting } from '../types.js';
 import { toolSchemas, listedWork, ownWorkTools } from '../tool-schemas.js';
 import { isCommandResult, plainResult } from '../../output.js';
 import { tokenFeature } from '../../token-features.js';
 import { rawSizes, type ToolHandler, type ToolDeps } from './handler.js';
 import { workspaceTools } from './workspace-tools.js';
+import { changeToolHandlers } from './change-tools.js';
 import { workerToolHandlers } from './worker-tools.js';
 import { recordTools } from './record-tools.js';
 
@@ -49,7 +50,8 @@ function refused(ctx: Context, error: unknown): unknown {
 export class ToolDispatcher {
   private readonly handlers: Record<string, ToolHandler>;
   constructor(private readonly deps: ToolDeps, private readonly contexts: Map<string, Context>, private readonly allowed: (ctx: Context) => string[]) {
-    this.handlers = { ...recordTools(deps), ...workspaceTools(deps), ...workerToolHandlers(deps) };
+    const workerTools = workerToolHandlers(deps);
+    this.handlers = { ...recordTools(deps), ...workspaceTools(deps), ...workerTools, ...changeToolHandlers(deps, workerTools.redirect_worker!) };
   }
   /** After `lost`, a file call that never reported its end is given up. */
   readonly waits = { lost: 60_000 };
@@ -174,7 +176,8 @@ export class ToolDispatcher {
       return open;
     });
     try {
-      let candidate = resolve(ctx.turn.chat.workspace, r.path ?? '.');
+      const root = workspaceOf(ctx.turn, ctx.worker);
+      let candidate = resolve(root, r.path ?? '.');
       while (true) {
         try { candidate = await realpath(candidate); break; }
         catch (error) {
@@ -184,7 +187,7 @@ export class ToolDispatcher {
           throw error;
         }
       }
-      const rel = relative(ctx.turn.chat.workspace, candidate);
+      const rel = relative(root, candidate);
       if (rel.startsWith('..') || isAbsolute(rel)) throw new HttpError(403, 'Native path is outside the workspace');
       if (/(?:^|\/)\.credentials\.json(?:$|\/)/.test(candidate) || (r.path && /(?:^|\/)\.credentials\.json(?:$|\/)/.test(r.path))) throw new HttpError(403, 'Credential files are unavailable to model tools');
       if (++ctx.turn.tools > ctx.turn.budget.max_tool_calls) await this.deps.budgets.check(ctx.turn, ctx.signal, 'max_tool_calls');

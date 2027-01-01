@@ -9,7 +9,8 @@ export class TurnLog {
   emit(t: Turn, event: Event): void {
     // Any work restarts the silence limit. Alerts are Quotient's own, so they are not a sign of life.
     if (event.type !== 'worker_alert') t.silence?.refresh();
-    this.store.event(t.id, event); t.sink(event);
+    // The patch of a diff is kept with the diff.
+    this.store.event(t.id, event.type === 'changes_proposed' ? { ...event, changes: { ...event.changes as object, patch: undefined } } : event); t.sink(event);
   }
   saveRun(t: Turn, notify = true): void {
     if (!t.run) return;
@@ -17,11 +18,11 @@ export class TurnLog {
     if (notify) t.sink({ type: 'orchestrator_run', activity: orchestratorRunActivity(t.run) });
   }
   /** Starts the saved record of a new worker. */
-  remember(t: Turn, w: Worker, brief: { title?: string | undefined; task: string; context: string }): void {
+  remember(t: Turn, w: Worker, brief: { title?: string | undefined; task: string; context: string; copyNote?: string | undefined }): void {
     if (!t.run) return;
     w.saved = { id: w.snapshot.id, chatId: t.chat.id, workspace: t.chat.workspace, promptId: t.id, seen: 0, original: t.original, task: brief.task, context: brief.context,
       modelId: w.model.id, provider: w.model.provider, model: w.model.model, account: w.model.account, title: brief.title, reason: w.reason, effort: w.snapshot.effort, short: w.short, taskType: w.taskType,
-      status: w.snapshot.status, step: w.snapshot.step, done: '', next: '', summary: '', changedFiles: [], resumes: 0, ...(w.remote ? { remote: w.remote.environment } : {}) };
+      status: w.snapshot.status, step: w.snapshot.step, done: '', next: '', summary: '', changedFiles: [], resumes: 0, ...(w.copy || w.remote?.copy ? { copy: true, copyNote: brief.copyNote } : {}), ...(w.remote ? { remote: w.remote.environment } : {}) };
     this.given(t, w);
   }
   noteQuotaBlock(t: Turn, model: string, resetAt?: number): void {

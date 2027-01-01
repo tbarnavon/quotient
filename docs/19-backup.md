@@ -19,7 +19,7 @@ In the settings of the Quotient provider, **Backups** shows the last backup and 
 | `github` | The GitHub sign-in |
 | `projects` | **Only with `QUOTIENT_BACKUP_INCLUDE_PROJECTS=true`.** It can be large, and most of it is on GitHub |
 
-Left out: `scratch`, `gateway`, caches, and backups received from other computers (volume `received-backups`).
+Left out: `scratch`, `gateway`, caches, the stored files of [project copies](06-delegation.md#workers-on-a-copy-of-the-project), and backups received from other computers (volume `received-backups`).
 
 **Android signing key.** While projects are left out, each project's `.git/quotient-android-key` folder ([releases](18-releases.md)) is still added, to the **encrypted copy only**, under `android-keys/<project>/`. A restore does not write it back: unpack it with `tar -xzf <decrypted archive> android-keys` and move it into the project's `.git`. With `QUOTIENT_BACKUP_INCLUDE_PROJECTS=true` the folder is part of the projects like any other file, in the local backups too.
 

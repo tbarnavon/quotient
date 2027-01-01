@@ -30,7 +30,7 @@ export type Volume = {
 
 export function stateVolumes(env: NodeJS.ProcessEnv = process.env): Volume[] {
   return [
-    { name: 'data', path: '/data', critical: true },
+    { name: 'data', path: '/data', exclude: ['quotient/project-copies/blobs', 'quotient/project-copies/tmp', 'quotient/project-copies/peers'], critical: true },
     { name: 'claude-home', path: '/home/node', exclude: ['.cache', '.npm'] },
     { name: 'sessions', path: '/sessions', exclude: ['*/tmp', '*/.cache'] },
     { name: 'fork-state', path: '/fork-state', exclude: ['caches', 'userdata/logs'], critical: true },

@@ -13,7 +13,8 @@ import { emptyUsage, type ExecOutput, imageLimits, imageTypes, loginRejected, to
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
 import type { orchestratorRunActivity } from './orchestrator-run.js';
 import { workerCard, type WorkerResume } from './orchestrator/worker-records.js';
-import { approvalView, ownToolName, toolKind, toolTitle, workerStats, workerTitle } from './worker-view.js';
+import { approvalView, ownToolName, toolKind, toolTitle, workerStats, workerTitle, changesTitle } from './worker-view.js';
+import type { ChangesView } from './changes.js';
 
 // T3 sends up to 80 MiB of images as base64 on one line; promptParts() keeps what fits imageLimits.
 const maxInputLine = 112 * 1024 * 1024;
@@ -363,14 +364,14 @@ export class AcpBridge {
     throw new RpcError(-32601, `Method not supported: ${method}`);
   }
   private async prompt(id: string, prompt: string, signal: AbortSignal, resume?: boolean, images: PromptImage[] = [], omitted = 0, excerpt?: string): Promise<Wire> {
-    const workers = new Map<string, string>(), tools = new Map<string, { row: string | undefined; call: unknown; session: string; exec: boolean; hidden?: { title: string; input: unknown } }[]>();
+    const workers = new Map<string, string>(), tools = new Map<string, { row: string | undefined; call: unknown; session: string; exec: boolean; hidden?: { title: string; input: unknown }; /** The changes it decides on, and then what was decided. */ deciding?: string; changes?: ChangesView }[]>();
     const views = new Map<string, WorkerView>();
     const runs = new Set<string>();
     const mainUsage = new Map<string, { usage: Usage; actual: boolean }>();
     const permissionTasks = new Set<Promise<void>>();
     const toolUpdate = (toolCallId: string, status: string, text?: string) => this.update(id, { sessionUpdate: 'tool_call_update', toolCallId, status, ...(text ? { content: [{ type: 'content', content: { type: 'text', text } }] } : {}) });
     // T3 shows an ordinary tool's rawOutput, not its content.
-    const rowUpdate = (session: string, toolCallId: string, status: string, reason?: string) => this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status, ...(reason ? { rawOutput: reason, content: [{ type: 'content', content: { type: 'text', text: reason } }] } : {}) });
+    const rowUpdate = (session: string, toolCallId: string, status: string, reason?: string, changes?: unknown) => this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status, ...(changes ? { _meta: { 'quotient/changes': changes } } : {}), ...(reason ? { rawOutput: reason, content: [{ type: 'content', content: { type: 'text', text: reason } }] } : {}) });
     // A command's row also carries its exit code, where T3 reads it.
     const execUpdate = (session: string, toolCallId: string, failed: boolean, { output, exitCode }: ExecOutput) => this.update(session, { sessionUpdate: 'tool_call_update', toolCallId, status: failed ? 'failed' : 'completed',
       rawOutput: { output, ...(exitCode === undefined ? {} : { exitCode }) }, ...(output ? { content: [{ type: 'content', content: { type: 'text', text: output } }] } : {}) });
@@ -507,8 +508,18 @@ export class AcpBridge {
           const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks', 'report_bug'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|start_remote|resume|ask|redirect|stop)_worker$/.test(String(e.name)));
           const tool = quiet || /(?:^|__)(?:wait_worker|get_worker_status)$/.test(String(e.name)) ? undefined : randomUUID();
           const named = toolTitle(String(e.name), e.input), title = e.role === 'worker' && !view ? `Worker: ${named}` : named, session = view?.card ?? id;
-          calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(quiet ? { hidden: { title, input: e.input } } : {}) });
+          calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(own === 'accept_changes' || own === 'deny_changes' ? { deciding: String((e.input as { change_id?: unknown } | undefined)?.change_id) } : {}), ...(quiet ? { hidden: { title, input: e.input } } : {}) });
           if (tool) this.update(session, { sessionUpdate: 'tool_call', toolCallId: tool, title, kind: toolKind(String(e.name), e.input), status: 'in_progress', rawInput: e.input });
+        }
+        // Before the card of the worker is finished, as a client ignores later updates of it.
+        if (e.type === 'changes_proposed') {
+          const changes = e.changes as ChangesView;
+          this.update(view?.card ?? id, { sessionUpdate: 'tool_call', toolCallId: `quotient-changes:${changes.id}:${randomUUID().slice(0, 8)}`, title: changesTitle(changes.filesTotal), kind: 'other', status: 'completed', _meta: { 'quotient/changes': changes } });
+        }
+        // The row of the decision ends with what was decided.
+        if (e.type === 'changes_decided') {
+          const open = [...tools.values()].flat().filter(item => item.deciding !== undefined && !item.changes), changes = e.changes as ChangesView;
+          const row = open.find(item => item.deciding === changes.id) ?? open[0]; if (row) row.changes = changes;
         }
         if (e.type === 'tool_result') {
           const calls = tools.get(scope) ?? [], match = calls.findIndex(item => item.call !== undefined && item.call === e.call);
@@ -520,7 +531,7 @@ export class AcpBridge {
           }
           const exec = tool?.exec ? e.exec as ExecOutput | undefined : undefined;
           if (tool?.row && exec) execUpdate(tool.session, tool.row, Boolean(e.error) || exec.failed, exec);
-          else if (tool?.row) rowUpdate(tool.session, tool.row, e.error ? 'failed' : 'completed', typeof e.detail === 'string' ? e.detail : undefined);
+          else if (tool?.row) rowUpdate(tool.session, tool.row, e.error ? 'failed' : 'completed', typeof e.detail === 'string' ? e.detail : undefined, tool.changes);
         }
         if (e.type === 'error' && e.role !== 'worker') {
           diagnostic = String(e.message);

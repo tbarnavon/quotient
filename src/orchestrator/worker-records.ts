@@ -29,6 +29,8 @@ export type SavedWorker = {
   card?: string | undefined;
   /** Its follow-up work since it started or was last resumed. */
   followUps?: number | undefined;
+  /** It works in a copy of the project, and what its brief says about that. */
+  copy?: boolean | undefined; copyNote?: string | undefined;
   resumes: number;
 };
 

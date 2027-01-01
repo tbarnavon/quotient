@@ -2428,6 +2428,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
       outputOmitted: Schema.optional(Schema.Boolean),
+      /** A worker's diff that was proposed, accepted or denied; not an edit of this agent. */
+      workChanges: Schema.optional(WorkChanges),
     }),
   ]);
 }
@@ -2451,6 +2453,31 @@ export const WorkerMoment = Schema.Struct({
   report: Schema.optionalKey(Schema.String),
 });
 export type WorkerMoment = typeof WorkerMoment.Type;
+
+export const WorkChanges = Schema.Struct({
+  id: Schema.String,
+  decision: Schema.Literals(["proposed", "accepted", "denied", "conflict"]),
+  unfinished: Schema.optionalKey(Schema.Boolean),
+  files: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      kind: Schema.Literals(["added", "modified", "deleted", "renamed"]),
+      from: Schema.optionalKey(Schema.String),
+      additions: NonNegativeInt,
+      deletions: NonNegativeInt,
+      binary: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  filesTotal: NonNegativeInt,
+  /** Git-style unified diff over several files. Untrusted text. */
+  patch: Schema.optionalKey(Schema.String),
+  /** Set on the wire when the patch was withheld; fetch it with getTurnItem. */
+  patchOmitted: Schema.optionalKey(Schema.Boolean),
+  truncated: Schema.optionalKey(Schema.Boolean),
+  reason: Schema.optionalKey(Schema.String),
+  conflicts: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type WorkChanges = typeof WorkChanges.Type;
 
 export const OrchestrationV2TurnItem = turnItemSchema(Schema.DateTimeUtc);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;

@@ -24071,5 +24071,44 @@
   "dae8a4b8971e7be1": "Archivos listados",
   "0f8bb45ad5bf3399": "Listar archivos",
   "61187f18e738b1fa": ["Se buscó «", ["pattern"], "»"],
-  "5d5c0c5ffa2eceb1": ["Buscar «", ["pattern"], "»"]
+  "5d5c0c5ffa2eceb1": ["Buscar «", ["pattern"], "»"],
+  "eab145e986f8a983": "Cambios rechazados",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Cambios propuestos · ", ["count"], " archivo"],
+        "other": ["Cambios propuestos · ", ["count"], " archivos"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Cambios aceptados · ", ["count"], " archivo"],
+        "other": ["Cambios aceptados · ", ["count"], " archivos"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conflicto de cambios · ", ["count"], " archivo"],
+        "other": ["Conflicto de cambios · ", ["count"], " archivos"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "El worker no terminó.",
+  "7a240ebc2bfc7c7d": "El diff está recortado.",
+  "fb52eea64b765068": ["Archivos no listados: ", ["count"]],
+  "e999d9d81090993b": "Archivo binario",
+  "48e382c0708d917d": "Archivos en conflicto",
+  "d1358a12d37ed061": "Modificado",
+  "a994d4e4accede16": "Eliminado",
+  "5796d94c638231e7": "Renombrado"
 }

@@ -14402,5 +14402,46 @@
   "ac79fa70626afbc9": ["Ler ", ["file"]],
   "914616c82a9a4619": "Status do git verificado",
   "6c7e27823f725374": "Verificar o status do git",
-  "1620ef339d918f5e": "Alterações commitadas"
+  "1620ef339d918f5e": "Alterações commitadas",
+  "eab145e986f8a983": "Alterações recusadas",
+  "cc1b7b078763c8d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Alterações propostas · ", ["count"], " arquivo"],
+        "other": ["Alterações propostas · ", ["count"], " arquivos"]
+      }
+    ]
+  ],
+  "de08554a48dcb237": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Alterações aceitas · ", ["count"], " arquivo"],
+        "other": ["Alterações aceitas · ", ["count"], " arquivos"]
+      }
+    ]
+  ],
+  "1ae917dbddea0cee": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conflito de alterações · ", ["count"], " arquivo"],
+        "other": ["Conflito de alterações · ", ["count"], " arquivos"]
+      }
+    ]
+  ],
+  "9ba914b3e37c112a": "O worker não terminou.",
+  "7a240ebc2bfc7c7d": "O diff está cortado.",
+  "fb52eea64b765068": ["Arquivos não listados: ", ["count"]],
+  "5ada4dd68270c9ff": "Adicionado",
+  "d1358a12d37ed061": "Modificado",
+  "a994d4e4accede16": "Excluído",
+  "5796d94c638231e7": "Renomeado",
+  "e999d9d81090993b": "Arquivo binário",
+  "9f4fb038dac464e1": "As demais linhas não são exibidas.",
+  "48e382c0708d917d": "Arquivos em conflito"
 }

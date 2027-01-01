@@ -327,7 +327,11 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
     case "command_execution":
       return item.outputOmitted === true;
     case "dynamic_tool":
-      return item.outputOmitted === true || isSummarizedValue(item.input);
+      return (
+        item.outputOmitted === true ||
+        item.workChanges?.patchOmitted === true ||
+        isSummarizedValue(item.input)
+      );
     case "notification":
       return (
         item.detailTruncated === true ||
@@ -671,7 +675,11 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "web_search":
       return (item.results?.length ?? 0) > 0 || (item.patterns?.length ?? 0) > 0;
     case "dynamic_tool":
-      return item.outputOmitted === true || toolCallHasLines(toolCallLines({ args: item.input }));
+      return (
+        item.workChanges !== undefined ||
+        item.outputOmitted === true ||
+        toolCallHasLines(toolCallLines({ args: item.input }))
+      );
     case "approval_request":
       return Boolean(item.prompt?.trim());
     case "user_input_request":

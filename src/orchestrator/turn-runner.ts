@@ -105,13 +105,15 @@ export class TurnRunner {
         : `Stopped after ${limit} without any activity. Send "continue" to pick up where it left off, or raise the turn timeout in Settings → Providers → Quotient.`));
     }, t.budget.timeout_ms);
     if (!unattended) t.silence = timer;
-    let unfinished: string[] = [];
+    let unfinished: string[] = [], undecided: string[] = [];
     try {
       await this.runtimes.closures.get(chatId);
       await this.idle.settled(chatId);
       const canonical = await workspace(chat.workspace, [...this.config.workspace_roots, this.config.scratch_root]);
       if (canonical !== chat.workspace) throw new HttpError(403, 'Workspace identity changed');
       await protectWorkspace(canonical, this.config, dirname(this.store.path));
+      // Nothing works in a project while an interrupted change to it is being taken back.
+      const unrestored = await this.host.copies.ready(canonical, controller.signal);
       controller.signal.throwIfAborted();
       this.log.emit(t, { type: 'start', promptId: t.id, ...(operation ? { operation } : {}) });
       if (run) t.sink({ type: 'orchestrator_run', activity: orchestratorRunActivity(run) });
@@ -172,7 +174,9 @@ export class TurnRunner {
       if (accounts) request += `\n\n[Quotient: ${accounts}]`;
       // Workers an earlier prompt left unfinished. Nothing is resumed without the orchestrator asking.
       const open = tracked && !remote ? unfinishedNote(this.store.workerRecords(chatId), t.chat.session_id ?? undefined) : { text: '', ids: [] };
-      request += open.text; unfinished = open.ids;
+      const waiting = tracked && !remote ? this.host.copies.changes.note(chatId, t.chat.session_id ?? undefined) : { text: '', ids: [] };
+      open.text += waiting.text + (tracked && !remote ? unrestored : '');
+      request += open.text; unfinished = open.ids; undecided = waiting.ids;
       let coordinator = selected;
       t.steerable = !operation && !evaluation && !research && !remote;
       if (switched) this.log.emit(t, { type: 'text', role: 'orchestrator', text: `${switched}\n\n` });
@@ -237,6 +241,7 @@ export class TurnRunner {
       await Promise.all([...t.workers.values()].map(w => w.done));
       // The note is in the session once the model answered; one resumed here has nothing left to be told.
       if (t.work.text || t.work.calls.length || t.status === 'ok') {
+        this.host.copies.changes.noted(chatId, undecided, t.chat.session_id ?? t.id);
         for (const id of unfinished) if (this.store.workerRecord(id)?.promptId !== t.id) this.store.noteWorker(id, t.chat.session_id ?? t.id);
       }
       for (const id of t.sandboxes) {

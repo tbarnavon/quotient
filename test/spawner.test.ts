@@ -53,6 +53,30 @@ test('git in a sandbox trusts the mounted workspace and nothing else', async t =
   assert.notEqual(status(elsewhere), 0);
 });
 
+test('a copy gets the installed packages of its project read-only, and only from a named volume', async t => {
+  const dir = await root(t), projects = join(dir, 'projects'), scratch = join(dir, 'scratch'), project = join(projects, 'app'), copy = join(scratch, 'copy-1');
+  for (const path of [join(project, 'node_modules/dep'), join(project, 'lib'), copy]) await mkdir(path, { recursive: true });
+  await symlink('../node_modules', join(project, 'lib/node_modules'));
+  const config = configSchema.parse({ workspace_roots: [projects], scratch_root: scratch });
+  const run = async (type: string, packages: string[], origin = project) => {
+    const calls: string[][] = [], id = randomUUID();
+    const spawner = new DockerSpawner(config, async args => {
+      calls.push(args);
+      if (args[0] === 'image') return noImage;
+      return args[0] === 'inspect' ? { ...ok, stdout: JSON.stringify([{ Type: type, Source: projects, Destination: projects, Name: 'stack-projects', RW: true }, { Type: 'volume', Destination: scratch, Name: 'stack-scratch', RW: true }]) } : ok;
+    }, 'test', 'abcdef123456');
+    await spawner.recover();
+    try { await spawner.action({ action: 'create', id, chat_id: id, role: 'worker', workspace: copy, uid: 200001, project: origin, packages }); } finally { await spawner.close(); }
+    const args = calls.find(args => args[0] === 'run')!; return args.flatMap((arg, index) => arg === '--mount' ? [args[index + 1]!] : []).filter(mount => mount.includes(copy) || mount.includes(project));
+  };
+  const mounts = await run('volume', ['node_modules', 'lib/node_modules', 'gone/node_modules']);
+  assert.equal(mounts.length, 2, mounts.join('\n'));
+  assert.equal(mounts[1], `type=volume,src=stack-projects,dst=${copy}/node_modules,volume-nocopy,volume-subpath=app/node_modules,readonly`);
+  for (const bad of ['../app/node_modules', '/etc', 'lib', '.git', 'lib/../node_modules']) await assert.rejects(run('volume', [bad]), /Unsafe package folder/);
+  await assert.rejects(run('volume', ['node_modules'], dir));
+  assert.equal((await run('bind', ['node_modules']).catch((error: Error) => { assert.match(error.message, /volume/i); return [0]; })).length, 1);
+});
+
 test('sandboxes get the CPU and memory from Settings, up to what the host has, and nothing else changes', async t => {
   const dir = await root(t), calls: string[][] = [];
   const spawner = new DockerSpawner(configSchema.parse({ workspace_roots: [dir] }), async args => {

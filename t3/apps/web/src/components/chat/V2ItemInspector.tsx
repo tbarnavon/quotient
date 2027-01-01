@@ -1,10 +1,13 @@
-import { T, Var, useGT } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
+import { FileDiff } from "@pierre/diffs/react";
+import { workChangesNotes } from "@t3tools/client-runtime/work-log/presentation";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
   ScopedThreadRef,
+  WorkChanges,
 } from "@t3tools/contracts";
 import {
   fileReadExcerpt,
@@ -19,7 +22,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ExternalLinkIcon } from "lucide-react";
-import { type ComponentProps, memo, type ReactNode, Suspense, use } from "react";
+import { type ComponentProps, memo, type ReactNode, Suspense, use, useState } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
 import { useOpenLink } from "../../browser/useOpenLink";
@@ -27,8 +30,13 @@ import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
-import { useDiffThemeName } from "../../lib/diffRendering";
-import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import {
+  DIFF_SURFACE_THEME_UNSAFE_CSS,
+  getRenderablePatch,
+  resolveFileDiffPath,
+  useDiffThemeName,
+} from "../../lib/diffRendering";
+import { getSyntaxHighlighterPromise, PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { useTurnItemDetail } from "../../state/queries";
 import { Button } from "../ui/button";
 import ChatMarkdown from "../ChatMarkdown";
@@ -380,6 +388,105 @@ function ToolCallBody(
   );
 }
 
+function WorkChangesFile(props: {
+  readonly file: WorkChanges["files"][number];
+  readonly diff: Parameters<typeof FileDiff>[0]["fileDiff"] | undefined;
+  readonly initiallyOpen: boolean;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(props.initiallyOpen);
+  const appearance = useRenderedAppearance();
+  const theme = useDiffThemeName(appearance);
+  const { file, diff } = props;
+  const kind = {
+    added: gt`Added`,
+    modified: gt`Modified`,
+    deleted: gt`Deleted`,
+    renamed: gt`Renamed`,
+  }[file.kind];
+  return (
+    <li>
+      {/* Paths come from another computer: text only, never links. */}
+      <button
+        type="button"
+        aria-expanded={open}
+        className={cn("flex w-full gap-2 text-start", monoClassName)}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="shrink-0 text-muted-foreground">{kind}</span>
+        <span className="min-w-0 flex-1 text-foreground">
+          {file.from === undefined ? file.path : `${file.from} → ${file.path}`}
+        </span>
+        <span className="shrink-0 text-diff-addition">+{file.additions}</span>
+        <span className="shrink-0 text-diff-deletion">-{file.deletions}</span>
+      </button>
+      {!open ? null : file.binary ? (
+        <div className="text-muted-foreground">
+          <T>Binary file</T>
+        </div>
+      ) : diff ? (
+        <div className="max-h-80 overflow-auto">
+          <RenderErrorBoundary fallback={null}>
+            <FileDiff
+              fileDiff={diff}
+              options={{
+                diffStyle: "unified",
+                overflow: "scroll",
+                disableFileHeader: true,
+                theme,
+                themeType: appearance,
+                preferredHighlighter: PREFERRED_HIGHLIGHTER,
+                unsafeCSS: DIFF_SURFACE_THEME_UNSAFE_CSS,
+              }}
+            />
+          </RenderErrorBoundary>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function WorkChangesDetails({ changes }: { readonly changes: WorkChanges }) {
+  const m = useMessages();
+  const parsed = getRenderablePatch(changes.patch, "work-changes", {}, m);
+  const diffs = new Map(
+    parsed?.kind === "files"
+      ? parsed.files.map((diff) => [resolveFileDiffPath(diff), diff] as const)
+      : [],
+  );
+  return (
+    <div className="space-y-1.5" data-work-changes={changes.decision}>
+      {workChangesNotes(changes, m).map((note) => (
+        <p key={note} className="text-muted-foreground">
+          {note}
+        </p>
+      ))}
+      {changes.reason ? <StructuredValue value={changes.reason} /> : null}
+      {changes.conflicts?.length ? (
+        <div>
+          <p className="text-muted-foreground">
+            <T>Clashing files</T>
+          </p>
+          <pre className={cn("max-h-40 overflow-auto text-destructive", monoClassName)}>
+            {changes.conflicts.join("\n")}
+          </pre>
+        </div>
+      ) : null}
+      <ul className="space-y-1">
+        {changes.files.map((file) => (
+          <WorkChangesFile
+            key={file.path}
+            file={file}
+            diff={diffs.get(file.path)}
+            initiallyOpen={changes.files.length <= 3}
+          />
+        ))}
+      </ul>
+      {parsed?.kind === "raw" ? <StructuredValue value={parsed.text} /> : null}
+    </div>
+  );
+}
+
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
   const gt = useGT();
   const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
@@ -560,7 +667,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         </ul>
       ) : null}
 
-      {item.type === "dynamic_tool" ? (
+      {item.type === "dynamic_tool" && item.workChanges ? (
+        <>
+          <WorkChangesDetails changes={item.workChanges} />
+          {outputState.pending || outputState.error ? (
+            <ToolOutput {...outputState} output={null} empty={false} />
+          ) : null}
+        </>
+      ) : item.type === "dynamic_tool" ? (
         <ToolCallBody tool={item} {...outputState} onImageExpand={props.onImageExpand} />
       ) : null}
 

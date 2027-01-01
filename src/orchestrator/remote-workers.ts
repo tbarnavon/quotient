@@ -4,10 +4,16 @@ import { join } from 'node:path';
 import type { Config, Model } from '../config.js';
 import { ModelCheatSheet, modelKeyOf, modelKeyString } from '../cheat-sheet.js';
 import { HttpError } from '../http.js';
-import { brief } from '../prompts.js';
+import { dropFetching, fetchResult, CopyResult, sendCopy, unknownUpload, type Fetching } from '../copy-link.js';
+import { CopyProblem, readManifest, writeManifest } from '../copy-paths.js';
+import type { ChangeRecord } from '../changes.js';
+import { sessionIdentity } from '../sessions.js';
+import type { Store } from '../store.js';
+import { brief, copyNote } from '../prompts.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RemoteRefusal, type RemoteKind, type RemoteReport, type RemoteRun, type RemoteSpec } from '../remote.js';
 import { workerTitle } from '../worker-view.js';
+import type { Taken } from '../copies.js';
 import type { RunWorker } from '../orchestrator-run.js';
 import type { Effort, Event, PromptImage, Provider } from '../types.js';
 import { readsImages } from '../images.js';
@@ -18,11 +24,16 @@ import { ModelCatalog } from './catalog.js';
 import { QuotaRouting } from './quota-room.js';
 import { Workers } from './workers.js';
 
+/** How long a stopped worker's files are fetched for. */
+const stoppedMs = 120_000;
+const megabytes = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+/** What the orchestrator is told about a copy it gave to a worker. */
+export const copyInfo = ({ files, bytes, leftOut }: Taken) => ({ files, size: megabytes(bytes), ...(leftOut.count ? { left_out: leftOut.count, left_out_examples: leftOut.examples } : {}) });
 /** Workers on paired environments, and work received from them. */
 export class RemoteWorkers {
   constructor(private readonly config: Config, private readonly providers: Record<string, Provider>,
     private readonly log: TurnLog, private readonly permissions: Approvals, private readonly budgets: Budgets, private readonly workers: Workers,
-    private readonly models: ModelCatalog, private readonly quota: QuotaRouting, private readonly cheatSheet: ModelCheatSheet, private readonly host: Host) {}
+    private readonly models: ModelCatalog, private readonly quota: QuotaRouting, private readonly cheatSheet: ModelCheatSheet, private readonly host: Host, private readonly store: Store) {}
   /** Chats and environments the user has approved remote work for, until restart. */
   readonly approvals = new Set<string>();
   /** Asks before images first go to an environment in a chat. An approval that named no images does not cover them. */
@@ -64,13 +75,13 @@ export class RemoteWorkers {
     if (!offered) throw new HttpError(400, `${peer.name} does not offer this model; see list_environments`);
     // Taken before the approval, so that what it names is what is sent.
     const { images, omitted } = t.attached, sent = offer.images ? images : [];
-    const approval = `${t.chat.id}\0${peer.address}`, withImages = `${approval}\0images`;
-    // An approval that named no images does not cover sending them.
-    if (!this.approvals.has(sent.length ? withImages : approval)) {
+    const taken = args.copy_project ? await this.takeProject(ctx, peer.name, offer.copies) : undefined;
+    const approval = `${t.chat.id}\0${peer.address}`, needed = [approval, ...(sent.length ? [`${approval}\0images`] : []), ...(taken ? [`${approval}\0project`] : [])];
+    // An approval that named no images or project files does not cover sending them.
+    if (needed.some(entry => !this.approvals.has(entry))) {
       // In every permission mode: this sends the brief to another computer, which works on its own files.
-      await this.permissions.ask(ctx, { operation: 'start_remote_worker', detail: { environment: peer.name, project: args.project ?? 'Scratch workspace', model: offered.name, task: args.task, ...(sent.length ? { images: sent.length } : {}) } });
-      this.approvals.add(approval);
-      if (sent.length) this.approvals.add(withImages);
+      await this.permissions.ask(ctx, { operation: 'start_remote_worker', detail: { environment: peer.name, project: taken ? 'A copy of this project' : args.project ?? 'Scratch workspace', ...(taken ? { project_files_sent: `${taken.files} files, ${megabytes(taken.bytes)}` } : {}), model: offered.name, task: args.task, ...(sent.length ? { images: sent.length } : {}) } });
+      for (const entry of needed) this.approvals.add(entry);
     }
     const unsent = !offer.images && images.length + omitted
       ? `${images.length + omitted} attached image(s) were not sent: ${peer.name} runs a version of Quotient that cannot receive images.` : undefined;
@@ -78,19 +89,21 @@ export class RemoteWorkers {
     const id = randomUUID(), label = `${offered.name} · ${peer.name}`, title = workerTitle(args.title, args.task);
     // The marked ID keeps these workers out of the local models' routing record.
     const model: Model = { id: `${offered.id} · ${peer.name}`, name: label, model: offered.id, provider: offered.provider as Model['provider'], relative_cost: 1 };
+    const note = taken ? copyNote({ leftOut: taken.leftOut }) : undefined;
     const effort = args.effort ? { effort: args.effort as Effort } : {};
     const checkpoint: RunWorker | undefined = t.run ? { id, model: model.id, task: args.task.slice(0, 500), reason: args.reason, ...effort, status: 'queued', step: 'recon', done: '', next: '', summary: '', changedFiles: [] } : undefined;
     if (checkpoint && t.run) { t.run.workers.push(checkpoint); this.log.saveRun(t); }
     t.delegations++;
     const w: Worker = { model, ...(checkpoint ? { checkpoint } : {}), ...(args.reason ? { reason: args.reason } : {}), snapshot: { id, model: offered.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...effort }, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: args.task_type, budgetThreshold: 0,
-      remote: { address: peer.address, environment: peer.name, start: { task: id, project: args.project, model: offered.id, title, ...effort, brief: brief(t.original, args.task, args.context) + (unsent ? `\n\n[Quotient: ${unsent} Do not guess their content.]` : ''),
-        ...(sent.length ? { images: sent.map(image => image.mimeType) } : {}), ...(offer.images && omitted ? { omitted } : {}) }, images: sent, sent: { pieces: 0 }, started: false, revision: 0, tokens: 0, messageImages: Boolean(offer.messageImages), vision: offered.vision !== false },
+      remote: { address: peer.address, environment: peer.name, start: { task: id, project: args.project, model: offered.id, title, ...effort, ...(taken ? { copy: taken.hash } : {}), brief: brief(t.original, args.task, args.context, note) + (unsent ? `\n\n[Quotient: ${unsent} Do not guess their content.]` : ''),
+        ...(sent.length ? { images: sent.map(image => image.mimeType) } : {}), ...(offer.images && omitted ? { omitted } : {}) }, ...(taken ? { copy: { hash: taken.hash, sent: false, tries: 0 } } : {}), images: sent, sent: { pieces: 0 }, started: false, revision: 0, tokens: 0, messageImages: Boolean(offer.messageImages), vision: offered.vision !== false },
       given: { images: [...images], omitted } };
+    if (taken) this.host.copies.sent({ id, chatId: t.chat.id, title }, t.chat.workspace, taken.hash);
     t.workers.set(id, w);
-    this.log.remember(t, w, { title, task: args.task, context: args.context });
+    this.log.remember(t, w, { title, task: args.task, context: args.context, copyNote: note });
     this.workers.drive(t, w, model);
     this.log.emit(t, { type: 'worker_started', ...w.snapshot, model_name: label, title, brief: { task: args.task.slice(0, 16000), context: args.context.slice(0, 16000), ...(args.reason ? { reason: args.reason } : {}) } });
-    return { ...w.snapshot, ...this.label(w), ...(unsent ? { images_not_sent: unsent } : {}) };
+    return { ...w.snapshot, ...this.label(w), ...(unsent ? { images_not_sent: unsent } : {}), ...(taken ? { copy: copyInfo(taken) } : {}) };
   }
   /** Starts the worker on the other environment and mirrors it here until it is finished. */
   async follow(t: Turn, w: Worker, signal: AbortSignal): Promise<void> {
@@ -104,11 +117,17 @@ export class RemoteWorkers {
         signal.throwIfAborted();
         try {
           if (!r.started) {
+            if (r.copy && !r.copy.sent) {
+              this.showProgress(t, w, `Sending the project to ${r.environment}`, '', '');
+              await sendCopy(async (method, params) => { const answer = await remote.request(r.address, method, params, signal); contact = Date.now(); this.workers.progress(t, w); return answer; }, this.host.copies.store, task, r.copy.hash);
+              r.copy.sent = true;
+            }
             const before = r.sent.pieces;
             try { await remote.sendImages(r.address, task, r.images, r.sent, signal); }
             // Pieces that got through are contact too, so a slow link is not taken for a lost one.
             finally { if (r.sent.pieces > before) contact = Date.now(); }
-            await remote.request(r.address, 'start', r.start, signal); r.started = true; r.images = []; contact = Date.now();
+            // Writing a copy of many files takes longer than a usual request.
+            await remote.request(r.address, 'start', r.start, signal, remote.timing.request * (r.copy ? 4 : 1)); r.started = true; r.images = []; contact = Date.now();
           }
           for (let message = w.queue[0]; message; message = w.queue[0]) {
             const { id, kind, text, images, sent } = message;
@@ -134,7 +153,9 @@ export class RemoteWorkers {
         } catch (error) {
           poll = undefined;
           signal.throwIfAborted();
-          if (error instanceof RemoteRefusal) { stop(); throw error; }
+          // The other side restarted or gave up waiting; what it has already is not sent again.
+          if (r.copy && !r.started && error instanceof RemoteRefusal && error.message === unknownUpload && r.copy.tries++ < 3) { r.copy.sent = false; continue; }
+          if (error instanceof RemoteRefusal || error instanceof CopyProblem) { stop(); throw error; }
           if (Date.now() - contact >= remote.timing.lost) throw new Error(`No contact with ${r.environment} for ${Math.round(remote.timing.lost / 60_000)} minutes. The work may still be running there.`);
           this.showProgress(t, w, `${r.environment} is unreachable; trying again`, w.snapshot.done, w.snapshot.next);
           // The next answer must bring the step back.
@@ -143,6 +164,36 @@ export class RemoteWorkers {
         }
       }
     } finally { signal.removeEventListener('abort', stop); release(); r.wake = undefined; }
+  }
+  /** The project as it is now, before the approval names it, so that exactly this is sent. */
+  private async takeProject(ctx: Context, environment: string, accepted: boolean | undefined): Promise<Taken> {
+    if (!accepted) throw new HttpError(409, `${environment} runs a version of Quotient that cannot receive a copy of a project. Update it, or use one of its own projects.`);
+    const alive = this.workers.keepAlive(ctx);
+    try { return await this.host.copies.take(ctx.turn.chat.workspace); } finally { alive(); }
+  }
+  /** Fetches what a worker left in its copy on the other computer and compares it here. */
+  async fetchChanges(t: Turn, w: Worker, unfinished: boolean): Promise<ChangeRecord | undefined> {
+    const r = w.remote!, remote = this.host.remote!, copies = this.host.copies, id = w.snapshot.id;
+    if (!r.started) throw new CopyProblem('the worker never started');
+    const base = await copies.manifest(copies.record(id)!.base), state: Fetching = {}, stop = new AbortController(), began = Date.now();
+    let contact = began, hurry: NodeJS.Timeout | undefined;
+    // Nobody waits long for the rest of a worker that was stopped.
+    const soon = () => { hurry ??= setTimeout(() => stop.abort(new Error(`${r.environment} did not send them in time`)), stoppedMs); };
+    if (unfinished || t.controller.signal.aborted) soon(); else t.controller.signal.addEventListener('abort', soon, { once: true });
+    try {
+      for (;;) {
+        try {
+          const ended = await fetchResult(async (method, params) => { const answer = await remote.request(r.address, method, params, stop.signal, remote.timing.request * 2); contact = Date.now(); return answer; }, copies.store, r.start.task, base, state);
+          if (ended) return await copies.collect(id, unfinished, ended);
+          if (Date.now() - began > Math.max(remote.timing.lost, stoppedMs)) throw new CopyProblem(`${r.environment} did not finish reading them`);
+        } catch (error) {
+          stop.signal.throwIfAborted();
+          if (error instanceof RemoteRefusal || error instanceof CopyProblem) throw error;
+          if (this.host.closing || Date.now() - contact >= (hurry ? Math.min(20_000, remote.timing.lost) : remote.timing.lost)) throw new Error(`no contact with ${r.environment}`);
+        }
+        await delay(Math.min(remote.timing.retry, 1000), undefined, { signal: stop.signal }).catch(() => stop.signal.throwIfAborted());
+      }
+    } finally { clearTimeout(hurry); t.controller.signal.removeEventListener('abort', soon); await dropFetching(state); }
   }
   showProgress(t: Turn, w: Worker, step: string, done: string, next: string): void {
     if (w.snapshot.step === step && w.snapshot.done === done && w.snapshot.next === next) return;
@@ -193,9 +244,15 @@ export class RemoteWorkers {
     if (await this.models.loggedIn(model.provider, false, model.account) === false) throw new HttpError(409, `${model.provider} is not logged in`);
     // Another environment may name a project here, but not the folder of someone's chat.
     const chat = await this.host.createChat(spec.project ?? undefined, model.id, undefined, false);
+    const { copy } = spec, { copies } = this.host, files = copy && copies.filesOf(copy.store), id = randomUUID();
+    if (copy) {
+      copies.received(chat.id, chat.workspace);
+      // The files belong to the user the worker will run as.
+      await files!.restore(copy.manifest.files, chat.workspace, process.getuid?.() === 0 ? this.store.sessionIdentity(sessionIdentity(id, model.provider, model.account), chat.workspace, model.provider, model.account) : 0);
+    }
     // close() has already stopped the running turns, so a new one would outlive it.
     if (this.host.closing) throw new HttpError(503, 'This environment is shutting down');
-    const state: RemoteTurn = { queue: [], started: false, snapshot: { id: randomUUID(), model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...(spec.effort ? { effort: spec.effort } : {}) } };
+    const state: RemoteTurn = { queue: [], started: false, snapshot: { id, model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...(spec.effort ? { effort: spec.effort } : {}) } };
     let controller = new AbortController(), running = false, messages = 0;
     const drive = (prompt: string, attached?: TurnImages) => {
       running = true; controller = new AbortController();
@@ -234,6 +291,11 @@ export class RemoteWorkers {
         if (!running) drive(text);
       },
       stop: (reason: string) => { state.queue.length = 0; controller.abort(new Error(reason)); },
+      ...(copy ? { collect: async () => {
+        const { manifest, leftOut } = await files!.snapshot(chat.workspace, copy.manifest), list = writeManifest(manifest), { hash, size } = await copy.store.put(list);
+        // Read back, as the other side goes through the files in the order of the list.
+        return new CopyResult(copy.store, hash, size, copy.manifest, readManifest(list), leftOut.count);
+      } } : {}),
     };
   }
   async work(t: Turn, state: RemoteTurn, model: Model): Promise<void> {
