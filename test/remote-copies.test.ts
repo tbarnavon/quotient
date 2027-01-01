@@ -24,10 +24,10 @@ type Tool = (name: string, args: object) => Promise<any>;
 const put = (root: string, files: Record<string, string | Buffer>) => { for (const [path, data] of Object.entries(files)) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), data); } };
 const names = (root: string, prefix = ''): string[] => readdirSync(join(root, prefix), { withFileTypes: true }).flatMap(entry => entry.name === '.git' ? [] : entry.isDirectory() ? names(root, `${prefix}${entry.name}/`) : [prefix + entry.name]).sort();
 
-function machine(t: TestContext, relayUrl: string, name: string, run: Run, timing: Partial<RemoteTiming> = {}) {
+function machine(t: TestContext, relayUrl: string, name: string, run: Run, timing: Partial<RemoteTiming> = {}, workers = 3) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'quotient-remote-copy-'))), project = join(root, 'projects', 'app');
   mkdirSync(project, { recursive: true });
-  const store = new Store(join(root, 'state')), config = configSchema.parse({ orchestrator: { parallelism: { enabled: true, max_workers: 3, native_subagents: false } }, workspace_roots: [join(root, 'projects')], scratch_root: join(root, 'scratch'), permissions: { default_mode: 'auto-edits', approval_timeout_ms: 2000 } });
+  const store = new Store(join(root, 'state')), config = configSchema.parse({ orchestrator: { parallelism: { enabled: true, max_workers: workers, native_subagents: false } }, budget: { max_delegations: workers }, workspace_roots: [join(root, 'projects')], scratch_root: join(root, 'scratch'), permissions: { default_mode: 'auto-edits', approval_timeout_ms: 2000 } });
   const sandboxes: { path: string; owner: Parameters<Sandbox['create']>[2] }[] = [];
   const sandbox: Sandbox = { create: async (_id, path, owner) => { sandboxes.push({ path, owner }); }, exec: async () => ({ stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }), stop: async () => {} };
   const self = { run };
@@ -52,9 +52,9 @@ async function pair(fake: FakeRelay, inviter: Machine, other: Machine) {
   await until(() => open(inviter, other) && open(other, inviter), 'an open channel');
   await other.remote.apply({ action: 'allow_work', address: inviter.address, allowed: true });
 }
-async function two(t: TestContext, run: Run) {
+async function two(t: TestContext, run: Run, timing: Partial<RemoteTiming> = {}, workers?: number) {
   const fake = await new FakeRelay().listen(); t.after(() => fake.close());
-  const a = machine(t, fake.url, 'Alice', async function* () { yield { type: 'done' }; }), b = machine(t, fake.url, 'Bob', run);
+  const a = machine(t, fake.url, 'Alice', async function* () { yield { type: 'done' }; }, timing, workers), b = machine(t, fake.url, 'Bob', run, timing, workers);
   await pair(fake, a, b); return { fake, a, b };
 }
 /** A turn of the orchestrator on `a`. */
@@ -161,6 +161,66 @@ test('an upload goes on where a lost connection stopped it', async t => {
   });
   assert.ok(failed); const offsets = calls.filter(call => call.method === 'copyFiles').map(call => call.params.offset);
   assert.equal(new Set(offsets).size, offsets.length - 1, 'only the piece that failed is sent again');
+});
+
+test('a copy that was sent stays there while the task waits for a place, and is not sent again', async t => {
+  const make = edits(folder => { put(folder, { 'made.txt': 'x' }); });
+  const { a, b } = await two(t, async function* (request, self) {
+    if (request.prompt.includes('YOUR TASK')) return yield* make(request, self);
+    await new Promise<void>(resolve => request.signal.addEventListener('abort', () => resolve(), { once: true }));
+    request.signal.throwIfAborted();
+  }, { abandoned: 1000 });
+  prepare(a);
+  const fillers: string[] = [];
+  let filling = false;
+  const calls = spy(a, async method => {
+    // The other computer fills up between the copy and the start.
+    if (method !== 'start' || filling) return;
+    filling = true;
+    for (let index = 0; index < 10; index++) {
+      const task = randomUUID();
+      await a.remote.request(b.address, 'start', { task, project: null, model: 'claude-sonnet', title: 'Filler', brief: 'hold' });
+      fillers.push(task);
+    }
+  });
+  const sent = () => calls.filter(call => call.method === 'copyList' || call.method === 'copyFiles').length;
+  // Asked about, so that they are not taken for abandoned.
+  const keep = setInterval(() => { for (const task of fillers) void a.remote.status(b.address, task, 0, AbortSignal.timeout(3000)).catch(() => undefined); }, 200);
+  t.after(() => clearInterval(keep));
+  await orchestrate(a, async tool => {
+    const worker = await tool('start_remote_worker', args);
+    await until(() => calls.filter(call => call.method === 'copyMissing').length > 3, 'the copy to be kept', 10_000);
+    const before = sent();
+    // Longer than a copy is kept unless it is used.
+    await sleep(2000);
+    await a.remote.request(b.address, 'stop', { task: fillers.pop()! });
+    const done = await tool('wait_worker', { id: worker.id });
+    assert.equal(done.status, 'ok', done.error); assert.equal(done.changes.files, 1);
+    assert.equal(sent(), before, 'nothing of the copy is sent again');
+  });
+});
+
+test('more copies than are received at once wait for their turn', async t => {
+  let round = 0;
+  const { a } = await two(t, edits(folder => { put(folder, { 'made.txt': `${++round}\n` }); }), {}, 6);
+  prepare(a);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const calls = spy(a, method => method === 'start' ? held : undefined);
+  const firsts = () => calls.filter(call => call.method === 'copyList' && call.params.data === '').map(call => call.params.task as string);
+  const events = (await orchestrate(a, async tool => {
+    const workers: string[] = [];
+    for (let index = 0; index < 6; index++) workers.push((await tool('start_remote_worker', args)).id);
+    // Four uploads are held until their tasks start, and the other two are refused and asked again.
+    await until(() => new Set(firsts()).size === 6 && firsts().length >= 10, 'the others to be refused', 15_000);
+    release();
+    for (const id of workers) {
+      let done = await tool('wait_worker', { id });
+      while (done.status === 'running') done = await tool('wait_worker', { id });
+      assert.equal(done.status, 'ok', done.error); assert.equal(done.changes.files, 1);
+    }
+  }, a.store.createChat(a.project, orchestratorSelection, 'project', 'fast'))).events;
+  assert.equal(events.filter(event => event.type === 'progress' && event.step === 'Waiting for a free place on Bob').length, 2);
 });
 
 test('a stopped or failed worker still offers what it did, marked as unfinished; a denial goes back to a worker that can go on', async t => {

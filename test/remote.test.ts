@@ -11,7 +11,7 @@ import { Store } from '../src/store.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { environmentTools, Orchestrator, remoteTools } from '../src/orchestrator.js';
-import { RemoteEnvironments, type RemoteTiming } from '../src/remote.js';
+import { RemoteEnvironments, RemoteFull, type RemoteTiming } from '../src/remote.js';
 import { apiServer } from '../src/server.js';
 import { emptyUsage, imageLimits, orchestratorSelection, type Event, type PromptImage, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
 import type { Sandbox } from '../src/spawner.js';
@@ -37,11 +37,13 @@ const answer: Run = async function* () {
   yield { type: 'done' };
 };
 
-async function machine(t: TestContext, relayUrl: string, name: string, run: Run = idle, options: { timing?: Partial<RemoteTiming>; budget?: object; env?: NodeJS.ProcessEnv; image?: boolean } = {}) {
+async function machine(t: TestContext, relayUrl: string, name: string, run: Run = idle, options: { timing?: Partial<RemoteTiming>; budget?: object; env?: NodeJS.ProcessEnv; image?: boolean; workers?: number; idle?: number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'quotient-remote-'))), projects = join(root, 'projects'), project = join(projects, 'app');
   mkdirSync(project, { recursive: true }); mkdirSync(join(projects, '.hidden')); symlinkSync(project, join(projects, 'linked'));
   const store = new Store(join(root, 'state'));
-  const config = configSchema.parse({ workspace_roots: [projects], scratch_root: join(root, 'scratch'), budget: options.budget ?? {}, permissions: { default_mode: 'supervised', approval_timeout_ms: 2000 } });
+  const config = configSchema.parse({ workspace_roots: [projects], scratch_root: join(root, 'scratch'), budget: options.budget ?? {}, permissions: { default_mode: 'supervised', approval_timeout_ms: 2000 },
+    ...(options.idle ? { workers: { idle_timeout_ms: options.idle } } : {}),
+    ...(options.workers ? { orchestrator: { parallelism: { enabled: true, max_workers: options.workers, native_subagents: false } } } : {}) });
   const commands: string[] = [], requests: RunRequest[] = [];
   const sandbox: Sandbox = { create: async () => {}, exec: async (_id, command) => { commands.push(command); return { stdout: 'ok', stderr: '', exitCode: 0, timedOut: false, truncated: false }; }, stop: async () => {} };
   const self = { run } as { run: Run };
@@ -50,16 +52,33 @@ async function machine(t: TestContext, relayUrl: string, name: string, run: Run 
     auth: async () => ({ loggedIn: true, detail: 'test' }),
     run: request => { requests.push(request); return self.run(request, value); },
   };
-  const engine = new Orchestrator(config, store, { claude: provider }, sandbox, 'http://localhost/tools'); engine.taskListRequired = false;
+  const begin = (kept: Store) => { const made = new Orchestrator(config, kept, { claude: provider }, sandbox, 'http://localhost/tools'); made.taskListRequired = false; return made; };
+  const engine = begin(store);
   const env = options.env ?? { QUOTIENT_ENVIRONMENT_NAME: name, QUOTIENT_LINK_RELAY_URL: relayUrl };
   const timing: Partial<RemoteTiming> = { poll: 100, retry: 30, lost: 8000, abandoned: 8000, request: 500, describe: 500, link: quick, ...options.timing };
   const directory = join(root, 'state', 'link');
   const remote = engine.remote = new RemoteEnvironments(store, directory, engine, env, timing);
-  t.after(async () => { await engine.close(); engine.remote!.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
+  t.after(async () => { await value.engine.close(); value.engine.remote!.close(); value.store.close(); rmSync(root, { recursive: true, force: true }); });
   const value = {
     self, root, projects, project, store, engine, remote, directory, env, timing, commands, requests, config,
-    get address() { return engine.remote!.view().address!; },
-    chats: () => Number(store.db.prepare('SELECT COUNT(*) n FROM chats').get()!.n),
+    get address() { return value.remote.view().address!; },
+    chats: () => Number(value.store.db.prepare('SELECT COUNT(*) n FROM chats').get()!.n),
+    /** The process is gone without a word to anyone, and its database is as it was at that moment. */
+    async die() {
+      const running = value.store.db.prepare("SELECT id FROM prompts WHERE status='running'").all();
+      const runs = value.store.db.prepare('SELECT prompt_id,payload FROM orchestrator_runs').all();
+      value.remote.stopRemote = () => {};
+      await value.engine.close(); value.remote.close();
+      for (const { id } of running) value.store.db.prepare("UPDATE prompts SET status='running' WHERE id=?").run(id!);
+      for (const { prompt_id, payload } of runs) value.store.db.prepare('UPDATE orchestrator_runs SET payload=? WHERE prompt_id=?').run(payload!, prompt_id!);
+      value.store.close();
+    },
+    /** Starts again from the same folders. */
+    reborn() {
+      value.store = new Store(join(root, 'state'));
+      value.engine = begin(value.store);
+      value.remote = value.engine.remote = new RemoteEnvironments(value.store, directory, value.engine, env, timing);
+    },
   };
   return value;
 }
@@ -254,7 +273,7 @@ test('a task belongs to the environment that started it', async t => {
   assert.equal((await status(a, b, task)).status, 'running');
 });
 
-test('a start is idempotent, two tasks run at a time, and a message is delivered once', async t => {
+test('a start is idempotent, ten tasks run at a time, and a message is delivered once', async t => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   const { a, b } = await paired(t, async function* (request) {
@@ -269,8 +288,8 @@ test('a start is idempotent, two tasks run at a time, and a message is delivered
   await Promise.all([a.remote.request(b.address, 'start', value), a.remote.request(b.address, 'start', value)]);
   await a.remote.request(b.address, 'start', value);
   assert.equal(b.chats(), 1);
-  await start(a, b);
-  await assert.rejects(start(a, b), /Only 2 tasks/);
+  for (let more = 1; more < 10; more++) await start(a, b);
+  await assert.rejects(start(a, b), (error: Error) => error instanceof RemoteFull && /Only 10 tasks/.test(error.message));
   const message = { task: value.task, id: randomUUID(), kind: 'redirect', text: 'other way' };
   await a.remote.request(b.address, 'message', message);
   await a.remote.request(b.address, 'message', message);
@@ -282,7 +301,7 @@ test('a start is idempotent, two tasks run at a time, and a message is delivered
   // Finished, so there is room again, and a message starts another turn in the same chat.
   await a.remote.request(b.address, 'message', { ...message, id: randomUUID(), text: 'again' });
   assert.match((await finished(a, b, value.task)).summary, /again$/);
-  assert.equal(b.chats(), 2);
+  assert.equal(b.chats(), 10);
 });
 
 test('a task never waits for a budget approval', async t => {
@@ -704,12 +723,280 @@ test('unfinished uploads are bounded and cleaned up', async t => {
   await allow(b, a);
   const image = png(), send = (task = randomUUID()) => a.remote.request(b.address, 'image', { task, index: 0, offset: 0, size: image.data.length + 4, data: image.data }).then(() => task);
   const first = await send();
-  await send();
-  await assert.rejects(send(), /Only 2 tasks/);
+  for (let more = 1; more < 4; more++) await send();
+  await assert.rejects(send(), (error: Error) => error instanceof RemoteFull && /Too many images/.test(error.message));
   await a.remote.request(b.address, 'stop', { task: first });
-  assert.equal(uploads(b), 1);
+  assert.equal(uploads(b), 3);
   await until(() => uploads(b) === 0, 'the abandoned upload to go');
   await send();
   await allow(b, a, false);
   assert.equal(uploads(b), 0);
+
+  await allow(b, a);
+  // Starting this many takes longer than the short time above, and none may be given up meanwhile.
+  (b.remote as any).timing.abandoned = 60_000;
+  // A task whose images are arriving has a place, beside the running ones.
+  for (let running = 0; running < 9; running++) await start(a, b);
+  await send();
+  await assert.rejects(send(), /Only 10 tasks/);
+  await assert.rejects(start(a, b), /Only 10 tasks/);
+});
+
+const waitingStep = 'Waiting for a free place on Bob';
+const waited = (events: Event[]) => events.filter(event => event.type === 'progress' && event.step === waitingStep).length;
+/** Fillers only end when stopped; what a worker is given is answered. */
+const holding: Run = async function* (request, self) { yield* (request.prompt.includes('YOUR TASK') || request.sessionId ? answer : endless)(request, self); };
+/** Takes places on `b` with tasks that no worker follows. */
+async function fill(a: Machine, b: Machine, count = 10) {
+  const tasks: string[] = [];
+  for (let index = 0; index < count; index++) tasks.push(await start(a, b));
+  await until(() => b.requests.length >= count, 'the fillers to run');
+  return tasks;
+}
+const free = (a: Machine, b: Machine, task: string) => a.remote.request(b.address, 'stop', { task });
+/** Asks about tasks now and then, so that they are not taken for abandoned. */
+function keep(t: TestContext, a: Machine, b: Machine, tasks: string[]) {
+  const timer = setInterval(() => { for (const task of tasks) void status(a, b, task).catch(() => undefined); }, 200);
+  t.after(() => clearInterval(timer));
+  return () => clearInterval(timer);
+}
+const stepOf = (a: Machine, id: string): string => (a.engine as any).turns.values().next().value.workers.get(id).snapshot.step;
+const isWaiting = (a: Machine, id: string) => until(() => stepOf(a, id) === waitingStep, 'the worker to wait');
+const fast = (a: Machine) => ({ chat: a.store.createChat(a.project, orchestratorSelection, 'project', 'fast') });
+
+test('ten workers of a chat run on the paired environment at once, their images a few pieces at a time', async t => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const timing = { request: 5000 };
+  const { a, b } = await paired(t, async function* (request) {
+    yield { type: 'session', id: 's' };
+    await Promise.race([held, aborted(request.signal)]);
+    request.signal.throwIfAborted();
+    yield { type: 'text', text: 'ok' }; yield { type: 'done' };
+  }, { image: true, timing }, { workers: 10, budget: { max_delegations: 10 }, timing });
+  await allow(b, a);
+  const ask = (a.remote as any).ask.bind(a.remote);
+  let open = 0, most = 0;
+  (a.remote as any).ask = (...args: unknown[]) => {
+    const work: Promise<unknown> = ask(...args);
+    if (args[1] === 'image') { most = Math.max(most, ++open); void work.finally(() => open--).catch(() => undefined); }
+    return work;
+  };
+  const images = [png(700_000)];
+  await orchestrate(a, async (_request, tool) => {
+    const workers: string[] = [];
+    for (let index = 0; index < 10; index++) workers.push((await tool('start_remote_worker', startArgs)).id);
+    await until(() => b.requests.length === 10, 'all ten to run', 20_000);
+    release();
+    for (const id of workers) {
+      // It also returns when another worker ends.
+      let done = await tool('wait_worker', { id });
+      while (done.status === 'running') done = await tool('wait_worker', { id });
+      assert.equal(done.status, 'ok', done.error);
+    }
+  }, true, { ...fast(a), images });
+  for (const request of b.requests) assert.deepEqual(request.images, images);
+  assert.ok(most > 1 && most <= 3, `${most} pieces at once`);
+  assert.equal(uploads(b), 0);
+});
+
+test('a full environment makes the worker wait, and it starts by itself', async t => {
+  // Every limit that could end a quiet worker is far shorter than the wait.
+  const { a, b } = await paired(t, holding, { image: true }, { budget: { timeout_ms: 1000 }, idle: 1000, timing: { lost: 700 } });
+  await allow(b, a);
+  const image = png(700_000);
+  const [first] = await fill(a, b);
+  const turn = await orchestrate(a, async (_request, tool) => {
+    const worker = await tool('start_remote_worker', startArgs);
+    await isWaiting(a, worker.id);
+    // Messages wait with it.
+    await tool('redirect_worker', { id: worker.id, instruction: 'also this' });
+    const done = tool('wait_worker', { id: worker.id });
+    await sleep(2500);
+    assert.equal(b.requests.length, 10);
+    await free(a, b, first!);
+    assert.equal((await done).status, 'ok');
+    assert.equal((await tool('wait_worker', { id: worker.id })).summary, 'done there');
+  }, true, { images: [image] });
+  assert.equal(turn.status, 'ok');
+  assert.deepEqual(b.requests[10]!.images, [image]);
+  assert.equal(waited(turn.events), 1, 'said once, not on every try');
+  assert.ok(!turn.events.some(event => event.type === 'worker_alert'), 'it did not look idle');
+  assert.equal(turn.events.filter(event => event.type === 'worker_message_delivered').length, 1);
+  assert.equal(b.requests.length, 12);
+  assert.match(b.requests.at(-1)!.prompt, /also this/);
+});
+
+test('an environment without the full flag, as older ones, makes the worker wait too', async t => {
+  const { a, b } = await paired(t, answer, { image: true });
+  await allow(b, a);
+  const host = b.remote as any, serve = host.serve.bind(host);
+  let full = true, refused = 0;
+  host.serve = async (address: string, method: string, params: any) => {
+    if (method === 'start' && full) {
+      // An older environment used up the images before it counted its tasks.
+      host.uploads.delete(`${address}\0${params.task}`);
+      refused++;
+      throw new Error('Only 2 tasks of one environment run at a time');
+    }
+    return serve(address, method, params);
+  };
+  const images = [png(700_000), png()];
+  const turn = await orchestrate(a, async (_request, tool) => {
+    const worker = await tool('start_remote_worker', startArgs);
+    await isWaiting(a, worker.id);
+    await until(() => refused > 3, 'more tries');
+    full = false;
+    assert.equal((await tool('wait_worker', { id: worker.id })).status, 'ok');
+  }, true, { images });
+  assert.equal(waited(turn.events), 1);
+  assert.deepEqual(b.requests[0]!.images, images);
+});
+
+test('other refusals still fail at once', async t => {
+  const { a, b } = await paired(t, answer);
+  await allow(b, a);
+  const host = b.remote as any, serve = host.serve.bind(host);
+  let starts = 0;
+  host.serve = async (address: string, method: string, params: object) => {
+    if (method === 'start') { starts++; throw new Error('claude is not logged in'); }
+    return serve(address, method, params);
+  };
+  const turn = await orchestrate(a, async (_request, tool) => {
+    const done = await tool('wait_worker', { id: (await tool('start_remote_worker', startArgs)).id });
+    assert.equal(done.status, 'error');
+    assert.match(done.error, /not logged in/);
+  });
+  assert.equal(starts, 1);
+  assert.equal(waited(turn.events), 0);
+});
+
+test('a worker that waits can be stopped, and its turn cancelled or the computer forgotten, and nothing stays on the other side', async t => {
+  const { a, b } = await paired(t, holding, { image: true }, { workers: 3 });
+  await allow(b, a);
+  await fill(a, b);
+  const tasks = () => (b.remote as any).tasks.size as number;
+  await orchestrate(a, async (_request, tool) => {
+    const worker = await tool('start_remote_worker', startArgs);
+    await isWaiting(a, worker.id);
+    assert.equal((await tool('stop_worker', { id: worker.id })).status, 'cancelled');
+  }, true, { images: [png()] });
+  assert.equal(uploads(b), 0);
+
+  const chat = a.store.createChat(a.project, orchestratorSelection);
+  await orchestrate(a, async (_request, tool) => {
+    await isWaiting(a, (await tool('start_remote_worker', startArgs)).id);
+    a.engine.stop(chat.id);
+  }, true, { chat });
+
+  await orchestrate(a, async (_request, tool) => {
+    const worker = await tool('start_remote_worker', startArgs);
+    await isWaiting(a, worker.id);
+    await a.remote.apply({ action: 'forget', address: b.address });
+    const done = await tool('wait_worker', { id: worker.id });
+    assert.equal(done.status, 'cancelled');
+    assert.match(done.error, /forgotten/);
+  });
+  // A place that comes free now is not taken.
+  const [held] = b.remote.view().tasks.filter(entry => entry.status === 'running');
+  await b.remote.apply({ action: 'stop_task', id: held!.id });
+  await sleep(200);
+  assert.equal(tasks(), 10);
+  assert.equal(uploads(b), 0);
+});
+
+test('a follow-up message to a finished worker waits for a place, and its image stays there meanwhile', async t => {
+  const timing = { abandoned: 1000 };
+  const { a, b } = await paired(t, holding, { image: true, timing }, { timing });
+  await allow(b, a);
+  const image = png(700_000), chat = a.store.createChat(a.project, orchestratorSelection);
+  let calls = 0, id = '';
+  const turn = await orchestrate(a, async (_request, tool) => {
+    if (++calls === 1) {
+      id = (await remoteRun(tool)).id;
+      a.engine.steer(chat.id, 'look at this', { images: [image], omitted: 0 });
+    } else if (calls === 2) {
+      const tasks: string[] = [];
+      for (let index = 0; index < 10; index++) tasks.push(await start(a, b));
+      const stop = keep(t, a, b, tasks);
+      await tool('ask_worker', { id, question: 'see?' });
+      await isWaiting(a, id);
+      // Longer than an upload is kept unless it is used.
+      await sleep(2500);
+      assert.equal(uploads(b), 1);
+      await free(a, b, tasks.pop()!);
+      assert.equal((await tool('wait_worker', { id })).status, 'ok');
+      assert.deepEqual(b.requests.at(-1)!.images, [image]);
+
+      tasks.push(await start(a, b));
+      a.engine.steer(chat.id, 'and this', { images: [png()], omitted: 0 });
+      stop(); keep(t, a, b, tasks);
+    } else if (calls === 3) {
+      await tool('ask_worker', { id, question: 'and now?' });
+      await isWaiting(a, id);
+      assert.equal(uploads(b), 1);
+      assert.equal((await tool('stop_worker', { id })).status, 'cancelled');
+      await until(() => uploads(b) === 0, 'the images of the message to go');
+    }
+  }, true, { chat });
+  assert.equal(turn.status, 'ok');
+  assert.equal(calls, 3);
+});
+
+test('images waiting for a place leave room for a message to a running task', async t => {
+  const { a, b } = await paired(t, async function* (request, self) { yield* (request.prompt.includes('quick-one') ? answer : endless)(request, self); }, { image: true });
+  await allow(b, a);
+  const done: string[] = [];
+  for (let index = 0; index < 5; index++) { done.push(await start(a, b, { brief: 'quick-one' })); await finished(a, b, done.at(-1)!); }
+  const [running] = await fill(a, b);
+  const send = (task: string, message: string) => a.remote.sendImages(b.address, task, [png()], { pieces: 0 }, AbortSignal.timeout(3000), message);
+  for (const task of done.slice(0, 4)) await send(task, randomUUID());
+  await assert.rejects(send(done[4]!, randomUUID()), /Too many images/);
+  const id = randomUUID();
+  await send(running!, id);
+  await a.remote.request(b.address, 'message', { task: running!, id, kind: 'redirect', text: 'see this', images: ['image/png'] });
+  assert.equal(uploads(b), 4);
+});
+
+test('after a restart the tasks an interrupted turn followed are stopped, and no others', async t => {
+  const { fake, a, b } = await paired(t, endless);
+  const c = await machine(t, fake.url, 'Carol');
+  await pair(fake, b, c);
+  await allow(b, a); await allow(b, c);
+  const address = a.address, taskOf = (from: string, id: string) => (b.remote as any).statusOf((b.remote as any).tasks.get(`${from}\0${id}`)) as string;
+  const other = await start(c, b), unsaved = await start(a, b);
+  let lost = '';
+  const turn = orchestrate(a, async (request, tool) => {
+    lost = (await tool('start_remote_worker', startArgs)).id;
+    await aborted(request.signal);
+  }).catch(() => undefined);
+  await until(() => b.requests.length === 3, 'the worker to run');
+  await a.die();
+  await turn;
+  assert.equal(taskOf(address, lost), 'running');
+
+  a.reborn();
+  assert.deepEqual(a.store.interruptedRemoteWorkers(Date.now() - 8000).map(worker => [worker.task, worker.address]), [[lost, b.address]]);
+  assert.deepEqual(a.store.interruptedRemoteWorkers(Date.now() + 1000), [], 'an old run is left alone');
+  assert.ok(!isOpen(a, b), 'the other side is not reached yet');
+  a.remote.recover();
+  await until(() => taskOf(address, lost) === 'cancelled', 'the orphaned task to stop');
+  await until(() => !a.store.interruptedRemoteWorkers(0).length, 'it to be crossed off');
+  assert.equal(taskOf(c.address, other), 'running');
+  assert.equal(taskOf(address, unsaved), 'running');
+
+  let followed = '';
+  const chat = a.store.createChat(a.project, orchestratorSelection);
+  await orchestrate(a, async (_request, tool) => {
+    followed = (await tool('start_remote_worker', startArgs)).id;
+    await until(() => b.requests.length === 4, 'the new worker to run');
+    // Even a record that looks interrupted does not stop a task that is followed.
+    a.store.db.prepare("UPDATE prompts SET status='interrupted' WHERE status='running'").run();
+    a.store.db.prepare(`UPDATE orchestrator_runs SET payload=replace(payload,'"status":"running"','"status":"interrupted"')`).run();
+    assert.deepEqual(a.store.interruptedRemoteWorkers(0).map(worker => worker.task), [followed]);
+    a.remote.recover();
+    await sleep(200);
+    assert.equal(taskOf(address, followed), 'running');
+    await tool('stop_worker', { id: followed });
+  }, true, { chat });
 });

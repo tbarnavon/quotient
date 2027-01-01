@@ -150,7 +150,9 @@ With two paired computers (Settings → Devices; see [Devices](10-security.md#de
 - Images attached to the message are sent along. The approval says how many. A computer too old to receive them gets the task without them.
 - Allowing work from a computer also lets its user approve Debian installs and download-only access for that work's sandboxes. The worker asks in the chat that started it, in every permission mode. Both computers need a version that supports these requests. Other approvals, including budget increases, stay unavailable.
 - A project on the other computer uses its own packages and allowed sites. Later copies of the same project from the same computer share theirs. An empty workspace keeps them for that task only.
+- A computer runs at most 10 tasks of each paired computer at once. A worker that finds no place waits, says so, and starts by itself when one is free. Waiting does not count as being idle or out of contact; stopping the worker ends it. A copy that was already sent stays there meanwhile.
 - A lost connection does not fail the worker. After 10 minutes without contact it ends here with an error saying that the work may still be running there.
+- When a computer starts again after its turns were cut off, it tells the others to stop the tasks those turns were following, if less than 10 minutes have passed.
 
 Pairing two computers under Devices pairs their cores automatically, once both have a Quotient core. Receiving work follows the device's **allowed** switch on the machine that does it; received tasks are listed under Devices and can be stopped there. Environments paired by hand in the core's own settings are left as they are, unless the core of a computer paired under Devices no longer has the pairing: then the two pair anew, and receiving work follows the switch.
 

@@ -178,6 +178,8 @@ async function main(): Promise<void> {
     await listen(server, config.server.port, config.server.host);
     claudeLogins.start(config);
     backups.start();
+    // Only once the port is ours, so that a second server cannot stop what the first one follows.
+    engine.remote.recover();
     usageLookup.startQoderRefresh();
     engine.startNativeModelRefresh();
     engine.startAutomaticModelResearch();

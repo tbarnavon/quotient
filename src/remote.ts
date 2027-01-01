@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { BackupInbox, defaultReceiveLimit } from './backup-inbox.js';
 import type { BlobStore } from './blob-store.js';
-import { copyMethods, CopyReceiver, type CopyAnswer, type CopyResult } from './copy-link.js';
+import { copyMethods, CopyReceiver, tooManyCopies, type CopyAnswer, type CopyResult } from './copy-link.js';
 import type { Manifest } from './copy-paths.js';
 import { answers, questions, SandboxApprovals, type SandboxAnswer } from './sandbox-approvals.js';
 import { HttpError } from './http.js';
@@ -15,7 +15,16 @@ import { forgetStoredEnvironment, Link, MAX_PLAINTEXT, relayUrl, storedEnvironme
 import type { Store } from './store.js';
 import { imageLimits, imageTypes, type PromptImage, efforts, type Effort } from './types.js';
 
-const maxMessage = 1024 * 1024, maxRequests = 16, maxRunningPerPeer = 2, keptTasks = 100, shownTasks = 20;
+// A followed task holds one request open, and a message or an answer opens a second one for a moment.
+const maxMessage = 1024 * 1024, maxRequests = 32, maxRunningPerPeer = 10, keptTasks = 100, shownTasks = 20;
+// Tasks and messages whose images are held at a time, which bounds the memory they take. Messages to running
+// tasks have room of their own: they are taken at once, while the others may wait for a place.
+const maxImageUploads = 4;
+// Large pieces go a few at a time, whatever the number of tasks: a relay keeps only 4 MiB waiting.
+const maxLarge = 3, large: ReadonlySet<string> = new Set(['image', 'copyList', 'copyFiles', 'copyRead']);
+const tooManyRequests = 'Too many requests at once';
+/** How an environment without the `full` flag says that it has no place. */
+const fullText = new RegExp(`^(Only \\d{1,3} tasks of one environment run at a time|${tooManyCopies})$`);
 // A message holds 1 MiB and a relay keeps only 4 MiB waiting, so images go ahead of their task in pieces, one at a time.
 const imageChunk = 256 * 1024;
 
@@ -66,7 +75,7 @@ const methods = {
 type Method = keyof typeof methods;
 const envelope = z.discriminatedUnion('type', [
   z.object({ v: z.literal(1), type: z.literal('request'), id: uuid, method: text(40), params: z.unknown() }),
-  z.object({ v: z.literal(1), type: z.literal('response'), id: uuid, ok: z.boolean(), result: z.unknown().optional(), error: text(2000).optional() }),
+  z.object({ v: z.literal(1), type: z.literal('response'), id: uuid, ok: z.boolean(), result: z.unknown().optional(), error: text(2000).optional(), /** Refused only for now: there is no place. Missing from older environments. */ full: z.boolean().optional() }),
 ]);
 const description = z.object({
   name: text(400), acceptsWork: z.boolean(), images: z.boolean().optional(), messageImages: z.boolean().optional(), copies: z.boolean().optional(), backups: z.boolean().optional(),
@@ -85,6 +94,10 @@ export type RemoteReport = z.infer<typeof report>;
 
 /** The peer, or this environment's settings, said no: trying again cannot help. Anything else may pass. */
 export class RemoteRefusal extends Error {}
+/** There is no place now, so asking again later can help. */
+export class RemoteFull extends RemoteRefusal {}
+/** Too many requests are open at once; one of them ends soon. */
+export class RemoteBusy extends Error {}
 
 const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('configure'), name: z.string().trim().min(1).max(100).optional(), relay: text(2048).nullable().optional() }).strict(),
@@ -133,7 +146,12 @@ export class RemoteEnvironments {
   private readonly tasks = new Map<string, Task>();
   private readonly uploads = new Map<string, Upload>();
   /** Workers this environment follows on others, so they can be cancelled with the pairing. */
-  private readonly followers = new Set<{ address: string; cancel(reason: string): void }>();
+  private readonly followers = new Set<{ address: string; task: string; cancel(reason: string): void }>();
+  /** Large pieces under way to each environment, and who waits to send one. */
+  private readonly lanes = new Map<string, { busy: number; waiting: Set<() => void> }>();
+  /** Tasks an earlier run of this server followed and left behind, until the other side is told to stop them. */
+  private orphans: { run: string; task: string; address: string; until: number; asked?: boolean }[] = [];
+  private orphanTimer: NodeJS.Timeout | undefined;
   private readonly copies: CopyReceiver | undefined;
   private readonly sweeper: NodeJS.Timeout;
   /** Backups that paired computers were allowed to leave here. */
@@ -217,7 +235,7 @@ export class RemoteEnvironments {
     this.shut();
   }
   close(): void {
-    clearInterval(this.sweeper);
+    clearInterval(this.sweeper); clearInterval(this.orphanTimer); this.orphans = [];
     this.disable();
   }
 
@@ -361,16 +379,61 @@ export class RemoteEnvironments {
   stopRemote(address: string, task: string): void {
     void this.request(address, 'stop', { task }).catch(() => undefined);
   }
-  follow(address: string, cancel: (reason: string) => void): () => void {
-    const follower = { address, cancel };
+  follow(address: string, task: string, cancel: (reason: string) => void): () => void {
+    const follower = { address, task, cancel };
     this.followers.add(follower);
     return () => { this.followers.delete(follower); };
   }
+  /**
+   * For the start of the server. Tasks that interrupted turns followed still hold places on other environments
+   * until they are abandoned there; they are told to stop as soon as they can be reached.
+   */
+  recover(): void {
+    this.orphans = this.store.interruptedRemoteWorkers(Date.now() - this.timing.abandoned)
+      .map(({ seen, ...worker }) => ({ ...worker, until: seen + this.timing.abandoned }));
+    if (!this.orphans.length) return;
+    clearInterval(this.orphanTimer);
+    this.orphanTimer = setInterval(() => this.stopOrphans(), this.timing.retry).unref();
+    this.stopOrphans();
+  }
+  private stopOrphans(): void {
+    this.orphans = this.orphans.filter(orphan => orphan.until > Date.now() && ![...this.followers].some(follower => follower.task === orphan.task));
+    if (!this.orphans.length) return clearInterval(this.orphanTimer);
+    const open = new Set(this.link?.list().filter(peer => peer.open).map(peer => peer.address));
+    for (const orphan of this.orphans) {
+      if (orphan.asked || !open.has(orphan.address)) continue;
+      orphan.asked = true;
+      const done = () => { this.orphans = this.orphans.filter(other => other !== orphan); this.store.forgetRemoteWorker(orphan.run, orphan.task); };
+      // A refusal, such as an unknown task, is an answer too. Anything else is tried again.
+      void this.request(orphan.address, 'stop', { task: orphan.task })
+        .then(done, error => { if (error instanceof RemoteRefusal) done(); else orphan.asked = false; })
+        .catch(() => undefined);
+    }
+  }
   request(address: string, method: Method, params: object, signal?: AbortSignal, timeout = this.timing.request): Promise<unknown> {
+    if (!large.has(method)) return this.ask(address, method, params, signal, timeout);
+    return this.inLane(address, signal, () => this.ask(address, method, params, signal, timeout));
+  }
+  private async inLane<T>(address: string, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+    const lane = this.lanes.get(address) ?? { busy: 0, waiting: new Set<() => void>() };
+    this.lanes.set(address, lane);
+    while (lane.busy >= maxLarge) {
+      signal?.throwIfAborted();
+      await new Promise<void>(resolve => {
+        const go = () => { lane.waiting.delete(go); signal?.removeEventListener('abort', go); resolve(); };
+        lane.waiting.add(go); signal?.addEventListener('abort', go, { once: true });
+      });
+    }
+    signal?.throwIfAborted();
+    lane.busy++;
+    // All of them look again, in the order they came, so one that was aborted cannot hold up the rest.
+    try { return await work(); } finally { lane.busy--; for (const go of [...lane.waiting]) go(); }
+  }
+  private ask(address: string, method: Method, params: object, signal: AbortSignal | undefined, timeout: number): Promise<unknown> {
     const link = this.link;
     if (!link) return Promise.reject(new RemoteRefusal('Links between environments are off'));
     if (!link.list().some(peer => peer.address === address)) return Promise.reject(new RemoteRefusal('This environment is no longer paired'));
-    if ([...this.pending.values()].filter(entry => entry.address === address).length >= maxRequests) return Promise.reject(new Error('Too many requests are waiting for this environment'));
+    if ([...this.pending.values()].filter(entry => entry.address === address).length >= maxRequests) return Promise.reject(new RemoteBusy('Too many requests are waiting for this environment'));
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const done = () => { this.pending.delete(id); clearTimeout(timer); signal?.removeEventListener('abort', abort); };
@@ -420,7 +483,10 @@ export class RemoteEnvironments {
     const request = this.pending.get(message.id);
     if (request?.address !== address) return;
     if (message.ok) request.resolve(message.result);
-    else request.reject(new RemoteRefusal(printable(message.error ?? '').slice(0, 500) || 'The other environment refused the request'));
+    else {
+      const why = printable(message.error ?? '').slice(0, 500) || 'The other environment refused the request';
+      request.reject(message.full || fullText.test(why) ? new RemoteFull(why) : why === tooManyRequests ? new RemoteBusy(why) : new RemoteRefusal(why));
+    }
   }
 
   // The serving side
@@ -428,7 +494,7 @@ export class RemoteEnvironments {
   private async answer(address: string, id: string, method: string, params: unknown): Promise<void> {
     const reply = (body: object) => this.send(address, { v: 1, type: 'response', id, ...body }).catch(() => undefined);
     const busy = this.incoming.get(address) ?? 0;
-    if (busy >= maxRequests) return void await reply({ ok: false, error: 'Too many requests at once' });
+    if (busy >= maxRequests) return void await reply({ ok: false, error: tooManyRequests });
     this.incoming.set(address, busy + 1);
     try {
       if (!Object.hasOwn(methods, method)) throw new Error('Unknown method');
@@ -436,7 +502,8 @@ export class RemoteEnvironments {
       if (!parsed.success) throw new Error('Invalid request');
       await reply({ ok: true, result: await this.serve(address, method as Method, parsed.data) });
     } catch (error) {
-      await reply({ ok: false, error: (error instanceof Error ? error.message : 'The request failed').slice(0, 500) });
+      const why = (error instanceof Error ? error.message : 'The request failed').slice(0, 500);
+      await reply({ ok: false, error: why, ...(error instanceof RemoteFull || why === tooManyCopies ? { full: true } : {}) });
     } finally {
       const left = this.incoming.get(address)! - 1;
       if (left) this.incoming.set(address, left); else this.incoming.delete(address);
@@ -482,7 +549,13 @@ export class RemoteEnvironments {
     }
     const task = this.tasks.get(key);
     // A task stopped before it started leaves only its images.
-    if (method === 'stop') { const images = this.uploads.delete(key), copy = this.copies?.has(address, id); if (copy) this.dropCopies((from, sent) => from === address && sent === id); if (!task && (images || copy)) return {}; }
+    if (method === 'stop') {
+      const images = this.uploads.delete(key), copy = this.copies?.has(address, id);
+      // Images of a message that never followed go too.
+      for (const other of this.uploads.keys()) if (other.startsWith(`${key}\0`)) this.uploads.delete(other);
+      if (copy) this.dropCopies((from, sent) => from === address && sent === id);
+      if (!task && (images || copy)) return {};
+    }
     if (!task) throw new Error('Unknown task');
     await task.starting;
     if (method === 'stop') { this.cancelTask(task, 'Stopped by the environment that started it'); return {}; }
@@ -548,6 +621,9 @@ export class RemoteEnvironments {
     let upload = this.uploads.get(slot);
     if (!upload) {
       if (!piece.message) this.checkCapacity(address);
+      const held = [...this.uploads].filter(([, other]) => other.address === address), live = this.forRunning(slot);
+      // The second bound holds when tasks end while messages to them are still arriving.
+      if (held.filter(([name]) => this.forRunning(name) === live).length >= maxImageUploads || held.length >= 2 * maxImageUploads) throw new RemoteFull('Too many images are being sent at once');
       upload = { address, images: [], seen: Date.now(), ...(piece.message ? { followUp: true } : {}) };
     }
     const { index, offset, size, data } = piece, image = upload.images[index] ?? { size, data: '' };
@@ -558,6 +634,10 @@ export class RemoteEnvironments {
     upload.images[index] = image;
     upload.seen = Date.now();
     this.uploads.set(slot, upload);
+  }
+  private forRunning(slot: string): boolean {
+    const task = this.tasks.get(slot.split('\0', 2).join('\0'));
+    return !!task && this.running(task);
   }
   /** The uploaded images of a task, once they are all there and are what they claim to be. */
   private takeImages(key: string, types: readonly PromptImage['mimeType'][]): PromptImage[] {
@@ -573,7 +653,7 @@ export class RemoteEnvironments {
   private checkCapacity(address: string): void {
     const running = [...this.tasks.values()].filter(task => task.address === address && this.running(task)).length;
     // Tasks still receiving their images count too, which also bounds what they hold in memory.
-    if (running + [...this.uploads.values()].filter(upload => upload.address === address && !upload.followUp).length >= maxRunningPerPeer) throw new Error(`Only ${maxRunningPerPeer} tasks of one environment run at a time`);
+    if (running + [...this.uploads.values()].filter(upload => upload.address === address && !upload.followUp).length >= maxRunningPerPeer) throw new RemoteFull(`Only ${maxRunningPerPeer} tasks of one environment run at a time`);
   }
   private async startTask(address: string, spec: z.infer<typeof methods.start>): Promise<void> {
     const key = `${address}\0${spec.task}`;

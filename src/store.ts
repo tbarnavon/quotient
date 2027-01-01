@@ -392,6 +392,22 @@ export class Store {
     this.db.prepare(`INSERT INTO orchestrator_runs(prompt_id,root_id,payload) VALUES(?,?,?)
       ON CONFLICT(prompt_id) DO UPDATE SET payload=excluded.payload`).run(run.id, run.rootId, JSON.stringify(run));
   }
+  /** Workers on other environments that interrupted turns were following and had heard from since `since`. */
+  interruptedRemoteWorkers(since: number): { run: string; task: string; address: string; seen: number }[] {
+    return this.db.prepare(`SELECT r.payload FROM orchestrator_runs r JOIN prompts p ON p.id=r.prompt_id
+      WHERE p.status='interrupted' AND instr(r.payload,'"remote":{')`).all().flatMap(row => {
+      const run: OrchestratorRun = JSON.parse(String(row.payload));
+      return run.workers.flatMap(({ id, status, remote }) => remote && status === 'interrupted' && remote.seen >= since ? [{ run: run.id, task: id, ...remote }] : []);
+    });
+  }
+  /** The other environment was told to stop this worker, so it is not told again. */
+  forgetRemoteWorker(id: string, task: string): void {
+    const row = this.db.prepare('SELECT payload FROM orchestrator_runs WHERE prompt_id=?').get(id);
+    if (!row) return;
+    const run: OrchestratorRun = JSON.parse(String(row.payload));
+    for (const worker of run.workers) if (worker.id === task) delete worker.remote;
+    this.saveOrchestratorRun(run);
+  }
   startOrchestratorRun(chat: string, text: string, taskType: string, makeRun: (id: string) => OrchestratorRun): OrchestratorRun {
     this.db.exec('BEGIN');
     try {

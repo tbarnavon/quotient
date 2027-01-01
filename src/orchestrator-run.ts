@@ -21,6 +21,8 @@ export type RunWorker = {
   sandboxUsed?: boolean;
   needsReview?: boolean;
   resetAt?: number;
+  /** For a worker on another environment: where it runs, and when that one was last heard from. */
+  remote?: { address: string; seen: number };
 };
 
 export type OrchestratorRun = {

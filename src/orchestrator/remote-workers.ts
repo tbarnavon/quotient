@@ -11,7 +11,7 @@ import { sessionIdentity } from '../sessions.js';
 import type { Store } from '../store.js';
 import { brief, copyNote } from '../prompts.js';
 import { setTimeout as delay } from 'node:timers/promises';
-import { RemoteRefusal, type RemoteKind, type RemoteReport, type RemoteRun, type RemoteSpec } from '../remote.js';
+import { RemoteBusy, RemoteFull, RemoteRefusal, type RemoteKind, type RemoteReport, type RemoteRun, type RemoteSpec } from '../remote.js';
 import { sandboxDetail, type SandboxAnswer } from '../sandbox-approvals.js';
 import { workerTitle } from '../worker-view.js';
 import type { Taken } from '../copies.js';
@@ -137,7 +137,7 @@ export class RemoteWorkers {
     const model: Model = { id: `${offered.id} · ${peer.name}`, name: label, model: offered.id, provider: offered.provider as Model['provider'], relative_cost: 1 };
     const note = taken ? copyNote({ leftOut: taken.leftOut }) : undefined;
     const effort = args.effort ? { effort: args.effort as Effort } : {};
-    const checkpoint: RunWorker | undefined = t.run ? { id, model: model.id, task: args.task.slice(0, 500), reason: args.reason, ...effort, status: 'queued', step: 'recon', done: '', next: '', summary: '', changedFiles: [] } : undefined;
+    const checkpoint: RunWorker | undefined = t.run ? { id, model: model.id, task: args.task.slice(0, 500), reason: args.reason, ...effort, status: 'queued', step: 'recon', done: '', next: '', summary: '', changedFiles: [], remote: { address: peer.address, seen: Date.now() } } : undefined;
     if (checkpoint && t.run) { t.run.workers.push(checkpoint); this.log.saveRun(t); }
     t.delegations++;
     const w: Worker = { model, ...(checkpoint ? { checkpoint } : {}), ...(args.reason ? { reason: args.reason } : {}), snapshot: { id, model: offered.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...effort }, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: args.task_type, budgetThreshold: 0,
@@ -157,34 +157,55 @@ export class RemoteWorkers {
     const r = w.remote!, remote = this.host.remote!, task = r.start.task;
     const stop = () => remote.stopRemote(r.address, task);
     signal.addEventListener('abort', stop, { once: true });
-    const release = remote.follow(r.address, reason => w.controller.abort(new Error(reason)));
+    const release = remote.follow(r.address, task, reason => w.controller.abort(new Error(reason)));
     let contact = Date.now(), poll: Promise<RemoteReport> | undefined;
+    /** It has no place for this task now; `kept` is when what it holds for the task was last used. */
+    let waiting = false, kept = Date.now();
+    // Saved now and then, so that a restart knows which tasks may still run there.
+    const heard = () => {
+      contact = Date.now();
+      const saved = w.checkpoint?.remote;
+      if (saved && contact - saved.seen >= remote.timing.abandoned / 20) { saved.seen = contact; this.log.saveRun(t, false); }
+    };
     const cards = new ApprovalCards(this.permissions, this.workers, t, w, () => { poll = undefined; r.wake?.(); });
     try {
       for (;;) {
         signal.throwIfAborted();
         try {
+          // A copy or a message's images are already there, and expire unless they are used while waiting.
+          if (waiting && Date.now() - kept >= remote.timing.abandoned / 4) {
+            const images = w.queue[0]?.sent;
+            if (!r.started && r.copy?.sent) await remote.request(r.address, 'copyMissing', { task }, signal);
+            // The last piece once more, which the other side recognises.
+            else if (r.started && images?.pieces) images.pieces--;
+            kept = Date.now();
+          }
           if (!r.started) {
             if (r.copy && !r.copy.sent) {
-              this.showProgress(t, w, `Sending the project to ${r.environment}`, '', '');
-              await sendCopy(async (method, params) => { const answer = await remote.request(r.address, method, params, signal); contact = Date.now(); this.workers.progress(t, w); return answer; }, this.host.copies.store, task, r.copy.hash);
-              r.copy.sent = true;
+              const sending = () => this.showProgress(t, w, `Sending the project to ${r.environment}`, '', '');
+              if (!waiting) sending();
+              await sendCopy(async (method, params) => {
+                const answer = await remote.request(r.address, method, params, signal); heard(); this.workers.progress(t, w);
+                if (waiting) { waiting = false; sending(); }
+                return answer;
+              }, this.host.copies.store, task, r.copy.hash);
+              r.copy.sent = true; kept = Date.now();
             }
             const before = r.sent.pieces;
             try { await remote.sendImages(r.address, task, r.images, r.sent, signal); }
             // Pieces that got through are contact too, so a slow link is not taken for a lost one.
-            finally { if (r.sent.pieces > before) contact = Date.now(); }
+            finally { if (r.sent.pieces > before) heard(); }
             // Writing a copy of many files takes longer than a usual request.
-            await remote.request(r.address, 'start', r.start, signal, remote.timing.request * (r.copy ? 4 : 1)); r.started = true; r.images = []; contact = Date.now();
+            await remote.request(r.address, 'start', r.start, signal, remote.timing.request * (r.copy ? 4 : 1)); r.started = true; r.images = []; waiting = false; heard();
           }
           for (let message = w.queue[0]; message; message = w.queue[0]) {
             const { id, kind, text, images, sent } = message;
             if (images) {
               try { await remote.sendImages(r.address, task, images, sent!, signal, id); }
-              finally { if (sent!.pieces) contact = Date.now(); }
+              finally { if (sent!.pieces) heard(); }
             }
             await remote.request(r.address, 'message', { task, id, kind, text, ...(images ? { images: images.map(image => image.mimeType) } : {}) }, signal);
-            w.queue.shift(); contact = Date.now();
+            w.queue.shift(); waiting = false; heard();
             // An answer asked for before the message arrived would show the work as it was.
             poll = undefined;
             this.log.emit(t, { type: 'worker_message_delivered', workerId: w.snapshot.id, messageId: message.id, kind: message.kind, text: message.text });
@@ -192,7 +213,7 @@ export class RemoteWorkers {
           if (!poll) { poll = remote.status(r.address, task, r.revision, signal, cards.replies()); poll.catch(() => undefined); }
           const report = await Promise.race([poll, new Promise<undefined>(resolve => { r.wake = () => resolve(undefined); })]);
           if (!report) continue;
-          poll = undefined; contact = Date.now();
+          poll = undefined; heard();
           signal.throwIfAborted();
           cards.sync(report, signal);
           this.mirror(t, w, report, signal);
@@ -205,12 +226,23 @@ export class RemoteWorkers {
           signal.throwIfAborted();
           // The other side restarted or gave up waiting; what it has already is not sent again.
           if (r.copy && !r.started && error instanceof RemoteRefusal && error.message === unknownUpload && r.copy.tries++ < 3) { r.copy.sent = false; continue; }
+          const pause = () => delay(remote.timing.retry, undefined, { signal }).catch(() => signal.throwIfAborted());
+          if (error instanceof RemoteBusy) { await pause(); continue; }
+          if (error instanceof RemoteFull) {
+            // It answered, so it is not lost, and neither the worker nor the turn is silent.
+            heard(); t.silence?.refresh(); this.workers.progress(t, w);
+            if (!waiting) { waiting = true; this.showProgress(t, w, `Waiting for a free place on ${r.environment}`, w.snapshot.done, w.snapshot.next); }
+            // A refused start used up the images that were sent for it.
+            if (!r.started) r.sent.pieces = 0;
+            await pause(); continue;
+          }
           if (error instanceof RemoteRefusal || error instanceof CopyProblem) { stop(); throw error; }
+          waiting = false;
           if (Date.now() - contact >= remote.timing.lost) throw new Error(`No contact with ${r.environment} for ${Math.round(remote.timing.lost / 60_000)} minutes. The work may still be running there.`);
           this.showProgress(t, w, `${r.environment} is unreachable; trying again`, w.snapshot.done, w.snapshot.next);
           // The next answer must bring the step back.
           r.revision = 0;
-          await delay(remote.timing.retry, undefined, { signal }).catch(() => signal.throwIfAborted());
+          await pause();
         }
       }
     } finally { cards.close(); signal.removeEventListener('abort', stop); release(); r.wake = undefined; }

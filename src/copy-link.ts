@@ -109,7 +109,7 @@ export class CopyReceiver {
   async list(address: string, { task, hash, size, offset, data }: z.infer<typeof copyMethods.copyList>): Promise<{ received: number }> {
     const key = `${address}\0${task}`; let upload = this.uploads.get(key);
     if (!upload) {
-      if ([...this.uploads.values()].filter(other => other.address === address).length >= 4) throw new CopyProblem('Too many copies are being sent at once');
+      if ([...this.uploads.values()].filter(other => other.address === address).length >= 4) throw new CopyProblem(tooManyCopies);
       upload = { address, hash, store: this.storeOf(address), missing: [], touched: Date.now(), line: Promise.resolve() }; this.uploads.set(key, upload);
     } else if (upload.hash !== hash) throw new CopyProblem('This task already has another copy');
     const own = upload;
@@ -152,6 +152,7 @@ export class CopyReceiver {
   }
 }
 export const unknownUpload = 'This copy is not known here';
+export const tooManyCopies = 'Too many copies are being sent at once';
 
 type Ask = (method: keyof typeof copyMethods, params: Record<string, unknown>) => Promise<unknown>;
 /** Reads what the other computer answered; anything else than expected is its fault, not a reason to try again. */
