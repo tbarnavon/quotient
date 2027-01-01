@@ -336,7 +336,7 @@ test('Qoder native usage view preserves real pools and keeps plan expiration sep
 
 test('Kimi subscription windows use ratios, not token totals or guessed K3 quotas', () => {
   const result = kimiUsage({ code: 0, data: { kind: 'ok', quota: { usages: {
-    limit5h: { usedRatio: 0, resetAt: '2027-01-01T00:00:00Z' },
+    limit5h: { usedRatio: 0, resetAt: '2099-01-01T00:00:00Z' },
     limit7d: { usedRatio: '0.75' }, monthTotal: {}, monthCode: { usedRatio: 1.02 },
   }, extraUsage: { balanceCents: 0, totalCents: '100', currency: 'USD', secret: 'private' } } } });
   assert.equal(result.status, 'ok');
@@ -359,12 +359,12 @@ test('native ready messages reject external origins and credential-bearing URLs'
 
 test('subscription snapshots persist separately from model tokens and expire windows', t => {
   const path = temp(t); let store = new Store(path);
-  const result = kimiUsage({ code: 0, data: { kind: 'ok', quota: { usages: { limit5h: { usedRatio: 1, resetAt: '2027-01-01T00:00:00Z' } } } } });
+  const result = kimiUsage({ code: 0, data: { kind: 'ok', quota: { usages: { limit5h: { usedRatio: 1, resetAt: '2099-01-01T00:00:00Z' } } } } });
   store.subscriptionUsage(result); store.close(); store = new Store(path);
   t.after(() => store.close());
   assert.equal(store.subscriptionUsages().length, 1);
   assert.equal(store.quotas()[0].percent, 100);
-  assert.equal(store.subscriptionUsages(Date.parse('2027-01-02T00:00:00Z'))[0].windows[0].percent, null);
+  assert.equal(store.subscriptionUsages(Date.parse('2099-01-02T00:00:00Z'))[0].windows[0].percent, null);
   assert.equal(store.db.prepare('SELECT COUNT(*) n FROM calls').get()?.n, 0);
 });
 
