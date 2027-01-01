@@ -76,7 +76,7 @@ function spy(from: Machine, change?: (method: string, params: any) => unknown) {
 }
 const args = { environment: 'Bob', project: null, copy_project: true, model: 'claude-sonnet', title: 'Work there', task: 'change it', context: '' };
 const edits = (change: (folder: string, request: RunRequest) => void | Promise<void>): Run => async function* (request) {
-  yield { type: 'session', id: 'session-1' }; await change(request.cwd, request); yield { type: 'text', text: 'done there' }; yield { type: 'done' };
+  yield { type: 'session', id: 'session-1' }; await change(request.cwd, request); for (const call of ['1', '2']) { yield { type: 'tool', name: 'Read', input: {}, call }; yield { type: 'tool_result', error: false, call }; } yield { type: 'text', text: 'done there' }; yield { type: 'done' };
 };
 const files = { '.gitignore': 'secret.txt\nbuild/\n', 'src/a.txt': 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n', 'old name.txt': 'this file moves, and has enough text to be recognised\n', 'gone.txt': 'bye\n', 'run.sh': '#!/bin/sh\n', 'secret.txt': 'TOP SECRET', 'build/out.bin': 'x', 'ünï/ß.txt': 'umlaut\n' };
 function prepare(a: Machine) {
@@ -118,7 +118,9 @@ test('a project goes to the paired computer and the work comes back as a diff th
   assert.ok(!JSON.stringify(calls).includes(deflateRawSync(Buffer.from('TOP SECRET')).toString('base64').slice(0, 12)));
   const asked = events.filter(event => event.type === 'approval_required'); assert.equal(asked.length, 1);
   assert.match(JSON.stringify(asked[0]!.detail), /"project":"A copy of this project","project_files_sent":"7 files, 0\.0 MB"/);
-  const order = events.map(event => event.type); assert.ok(order.indexOf('changes_proposed') > 0 && order.indexOf('changes_proposed') < order.indexOf('worker_done'), 'the diff comes before the card is finished');
+  const order = events.map(event => event.type); assert.ok(order.indexOf('worker_started') < order.indexOf('progress'), 'the worker is announced before it reports that the project is sent');
+  assert.equal(events.filter(event => event.type === 'worker_steps').at(-1)?.steps, 2, 'its tool calls are counted');
+  assert.ok(order.indexOf('changes_proposed') > 0 && order.indexOf('changes_proposed') < order.indexOf('worker_done'), 'the diff comes before the card is finished');
   assert.equal((events.find(event => event.type === 'changes_decided')!.changes as { decision: string }).decision, 'accepted');
   // Not the other computer's own project either.
   assert.deepEqual(names(b.project), []);

@@ -578,7 +578,9 @@ test('each progress report of a worker gets a row of its own in the chat', async
   await f.call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } });
   f.engine.turn = (async (...args: any[]) => {
     const sink = args.find(arg => typeof arg === 'function') as (event: unknown) => void;
+    sink({ type: 'progress', workerId: worker, step: 'Too early', done: '', next: '' });
     sink({ type: 'worker_started', id: worker, model: 'claude-sonnet', title: 'Port the arenas', brief: { task: 'Port them' } });
+    sink({ type: 'worker_steps', workerId: worker, steps: 7 });
     sink({ type: 'progress', workerId: worker, step: 'Testing', done: 'Ported two', next: 'Port the third' });
     sink({ type: 'tool', role: 'worker', workerId: worker, name: 'mcp__quotient__exec', input: { command: 'npm test' }, call: 'x' });
     sink({ type: 'usage_total', tokens: 9, workerId: worker, worker_tokens: 5000 });
@@ -596,6 +598,9 @@ test('each progress report of a worker gets a row of its own in the chat', async
   assert.deepEqual(rows.map(row => [row.sequence, row.action, row.tokens, row.report]), [
     [0, 'started', null, undefined], [1, 'started', 5000, 'Testing\nPorted two\nNext: Port the third'],
     [2, 'started', 5000, `Third\n${'x'.repeat(600)}…`], [3, 'redirect', 5000, undefined], [4, 'finished', 5000, undefined]]);
+  const cards = f.messages.slice(from).filter(m => m.method === 'session/update' && m.params.update.toolCallId === worker).map(m => m.params.update);
+  assert.equal(cards[0].sessionUpdate, 'tool_call', 'progress before the start opens no row');
+  assert.match(cards.at(-1)._meta['quotient/worker'].result, /8 steps/);
 });
 
 test('a resumed worker gets a card of its own, apart from the finished one', async t => {

@@ -468,6 +468,8 @@ export class AcpBridge {
             view.sequence++; view.instruction = undefined; view.report = progressText(e); view.current = String(e.step);
             card(view, 'running');
           }
+          // A worker on another environment sends its count, not its tool calls.
+          if (e.type === 'worker_steps' && typeof e.steps === 'number') { view.steps = e.steps; refreshCard(view); }
           if (e.type === 'usage_total' && typeof e.worker_tokens === 'number') { view.tokens = e.worker_tokens; refreshCard(view); }
           if (e.type === 'tool') { view.steps++; view.current = toolTitle(String(e.name), e.input); view.message++; view.text = ''; refreshCard(view); }
           if (e.type === 'worker_done') {
@@ -498,7 +500,8 @@ export class AcpBridge {
         if (e.type === 'text' && e.role === 'worker' && typeof e.workerId === 'string' && workers.has(e.workerId)) {
           const text = (workers.get(e.workerId)! + e.text).slice(-32000); workers.set(e.workerId, text); workerUpdate(e.workerId, 'in_progress', text);
         }
-        if (e.type === 'progress' && !view && typeof e.workerId === 'string') workerUpdate(e.workerId, 'in_progress', `${e.step}\n${e.done}\nNext: ${e.next}`);
+        // An update for a worker that was not announced would open a row that nothing closes.
+        if (e.type === 'progress' && !view && typeof e.workerId === 'string' && workers.has(e.workerId)) workerUpdate(e.workerId, 'in_progress', `${e.step}\n${e.done}\nNext: ${e.next}`);
         if (e.type === 'worker_done' && !view) { workerUpdate(String(e.id), e.status === 'ok' ? 'completed' : 'failed', String(e.summary ?? e.error ?? e.status)); workers.delete(String(e.id)); briefs.delete(String(e.id)); }
         const scope = String(e.workerId ?? e.conversationId ?? 'orchestrator');
         if (e.type === 'tool') {

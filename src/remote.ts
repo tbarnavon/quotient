@@ -75,7 +75,7 @@ const report = z.object({
   revision: z.number().int().nonnegative(),
   status: z.string().regex(/^(running|ok|error|cancelled|interrupted|timed_out|quota_hit|budget_exhausted|escalated:(blocked|needs_decision|scope_too_large))$/),
   step: text(2000), done: text(4000), next: text(4000), summary: text(100_000),
-  tokens: z.number().int().nonnegative().max(1e9), failures: z.number().int().nonnegative().max(1e6),
+  tokens: z.number().int().nonnegative().max(1e9), /** Missing from older environments. */ steps: z.number().int().nonnegative().max(1e9).optional(), failures: z.number().int().nonnegative().max(1e6),
   recentTools: z.array(text(200)).max(20), changedFiles: z.array(text(500)).max(100), error: text(2000).optional(),
 });
 export type RemoteReport = z.infer<typeof report>;

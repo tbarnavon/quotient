@@ -101,8 +101,9 @@ export class RemoteWorkers {
     if (taken) this.host.copies.sent({ id, chatId: t.chat.id, title }, t.chat.workspace, taken.hash);
     t.workers.set(id, w);
     this.log.remember(t, w, { title, task: args.task, context: args.context, copyNote: note });
-    this.workers.drive(t, w, model);
+    // Announced first: starting reports that the project is being sent.
     this.log.emit(t, { type: 'worker_started', ...w.snapshot, model_name: label, title, brief: { task: args.task.slice(0, 16000), context: args.context.slice(0, 16000), ...(args.reason ? { reason: args.reason } : {}) } });
+    this.workers.drive(t, w, model);
     return { ...w.snapshot, ...this.label(w), ...(unsent ? { images_not_sent: unsent } : {}), ...(taken ? { copy: copyInfo(taken) } : {}) };
   }
   /** Starts the worker on the other environment and mirrors it here until it is finished. */
@@ -208,6 +209,7 @@ export class RemoteWorkers {
     this.showProgress(t, w, report.step, report.done, report.next);
     const { summary, failures, recentTools, changedFiles } = report;
     Object.assign(w.snapshot, { summary, failures, recentTools, changedFiles });
+    if (report.steps !== undefined && report.steps !== (r.steps ?? 0)) { r.steps = report.steps; this.log.emit(t, { type: 'worker_steps', workerId: w.snapshot.id, steps: report.steps }); }
     const delta = report.tokens - r.tokens;
     if (!delta) return;
     r.tokens = report.tokens;
@@ -253,12 +255,13 @@ export class RemoteWorkers {
     // close() has already stopped the running turns, so a new one would outlive it.
     if (this.host.closing) throw new HttpError(503, 'This environment is shutting down');
     const state: RemoteTurn = { queue: [], started: false, snapshot: { id, model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...(spec.effort ? { effort: spec.effort } : {}) } };
-    let controller = new AbortController(), running = false, messages = 0;
+    let controller = new AbortController(), running = false, messages = 0, steps = 0;
     const drive = (prompt: string, attached?: TurnImages) => {
       running = true; controller = new AbortController();
       state.snapshot.status = 'running'; state.error = undefined;
       const sink = (event: Event) => {
         if (event.type === 'error' && event.role !== 'worker') state.error = String(event.message);
+        if (event.type === 'tool') steps++;
         if (['progress', 'tool', 'usage_total', 'worker_message_delivered', 'worker_done'].includes(event.type)) changed();
       };
       void this.host.turn(chat.id, prompt, sink, controller.signal, 'general', undefined, undefined, false, undefined, attached, state)
@@ -279,7 +282,7 @@ export class RemoteWorkers {
       report: () => {
         const { status, step, done, next, summary, tokens, failures, recentTools, changedFiles } = state.snapshot;
         return { status: running ? 'running' : status, step: step.slice(0, 2000), done: done.slice(0, 4000), next: next.slice(0, 4000),
-          summary: running ? summary.slice(-500) : tail(summary), tokens: Math.max(0, Math.round(tokens)), failures,
+          summary: running ? summary.slice(-500) : tail(summary), tokens: Math.max(0, Math.round(tokens)), steps, failures,
           recentTools: recentTools.slice(-20), changedFiles: changedFiles.slice(-100).map(path => path.slice(-500)), ...(state.error ? { error: state.error.slice(0, 2000) } : {}) };
       },
       message: (id: string, kind: RemoteKind, text: string, images?: PromptImage[]) => {
