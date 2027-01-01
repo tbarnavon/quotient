@@ -28,7 +28,7 @@ function world(t: TestContext) {
   };
   const record = (model: string, start: number, end: number, tokens: number, estimated = false, cacheRead = 0) => {
     const conversation = store.conversation(prompt, 'claude', model, 'worker');
-    store.db.prepare('INSERT INTO calls VALUES(?,?,?,?,?,0,?,0,?,?,NULL)')
+    store.db.prepare('INSERT INTO calls VALUES(?,?,?,?,?,0,?,0,?,?,NULL,NULL)')
       .run(`${conversation}`, conversation, base + end * minute, (end - start) * minute, tokens, cacheRead, Number(estimated), 'ok');
     store.db.prepare("UPDATE conversations SET status='ok' WHERE id=?").run(conversation);
   };

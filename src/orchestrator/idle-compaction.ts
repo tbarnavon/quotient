@@ -10,6 +10,7 @@ import { openTasks } from '../task-list.js';
 import { tokenFeature } from '../token-features.js';
 import type { OrchestratorRun } from '../orchestrator-run.js';
 import { emptyUsage, orchestratorSelection, totalUsage, type Event, type Provider, type RunRequest, type Usage } from '../types.js';
+import { unquoted } from '../call-reason.js';
 import { quotaApplies, subscriptionOf, type Host, type LastCall, type Turn } from './types.js';
 import type { ModelCatalog } from './catalog.js';
 import type { QuotaRouting } from './quota-room.js';
@@ -406,7 +407,9 @@ export class IdleCompaction {
       });
     }
     this.store.recordStartCost(model.provider, 'compaction', id, record.instructions.length, toolListChars(record.tools));
-    this.store.finishConversation(id, accepted ? 'ok' : cancelled.aborted ? 'cancelled' : 'error', accepted ? session : undefined, { ...usage, estimated: !measured }, Date.now() - started, measured, credits);
+    this.store.finishConversation(id, accepted ? 'ok' : cancelled.aborted ? 'cancelled' : 'error', accepted ? session : undefined, { ...usage, estimated: !measured }, Date.now() - started, measured, credits,
+      // `reason` is Quotient’s own words unless the CLI failed.
+      failure !== undefined && !cancelled.aborted ? unquoted(failure, requests.join('\n'), summary ?? '') : reason ?? 'the chat moved on');
     if (task) {
       const spent = measured ? task.measuredUsage : task.estimatedUsage;
       for (const key of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) spent[key] += usage[key];

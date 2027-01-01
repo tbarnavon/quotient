@@ -1,4 +1,5 @@
 import { splitSurfaces } from "../t3/packages/shared/src/a2ui.js";
+import { cleanReason } from './call-reason.js';
 import type { Task } from './task-list.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
@@ -167,6 +168,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS start_costs(id INTEGER PRIMARY KEY,ts INTEGER NOT NULL,cli TEXT NOT NULL,role TEXT NOT NULL,conversation_id TEXT NOT NULL,instruction_chars INTEGER NOT NULL,tool_chars INTEGER NOT NULL,first_request_tokens INTEGER);
       CREATE TABLE IF NOT EXISTS workers(id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,ts INTEGER NOT NULL,payload TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS workers_chat ON workers(chat_id);`);
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('calls') WHERE name='reason'").get()) this.db.exec('ALTER TABLE calls ADD COLUMN reason TEXT');
     this.db.exec('CREATE TABLE IF NOT EXISTS session_tools(session TEXT PRIMARY KEY,withheld TEXT NOT NULL)');
     // Apart from evaluation_samples, which routing reads: a run with a feature switched is evidence about the feature only.
     this.db.exec('CREATE TABLE IF NOT EXISTS comparison_samples(chat_id TEXT PRIMARY KEY,run_id TEXT NOT NULL,ts INTEGER NOT NULL,feature TEXT NOT NULL,enabled INTEGER NOT NULL,case_id TEXT NOT NULL,payload TEXT NOT NULL)');
@@ -350,11 +352,11 @@ export class Store {
     this.db.prepare('INSERT INTO conversations(id,prompt_id,cli,model,role,created_at,status,account,task_type,model_id) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id, prompt, cli, model, role, Date.now(), 'running', account, taskType, modelId ?? null);
     return id;
   }
-  finishConversation(id: string, status: string, session: string | undefined, usage: Usage, duration: number, hasUsage: boolean, credits?: number): void {
+  finishConversation(id: string, status: string, session: string | undefined, usage: Usage, duration: number, hasUsage: boolean, credits?: number, reason?: string): void {
     this.db.exec('BEGIN');
     try {
       this.db.prepare('UPDATE conversations SET status=?,closed_at=?,session_id=? WHERE id=?').run(status, Date.now(), session ?? null, id);
-      this.db.prepare('INSERT INTO calls VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), id, Date.now(), duration, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, Number(usage.estimated || !hasUsage), status, credits ?? null);
+      this.db.prepare('INSERT INTO calls(id,conversation_id,ts,duration_ms,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,estimated,outcome,credits,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), id, Date.now(), duration, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, Number(usage.estimated || !hasUsage), status, credits ?? null, status === 'ok' ? null : cleanReason(reason));
       this.db.prepare('UPDATE prompts SET total_tokens=total_tokens+? WHERE id=(SELECT prompt_id FROM conversations WHERE id=?)').run(totalUsage(usage), id);
       this.db.exec('COMMIT');
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }

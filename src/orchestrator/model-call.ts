@@ -16,6 +16,7 @@ import { afterSending, compactedInstructions, blindHeldMessages, heldNote, maxHe
 import { githubTools } from './tool-schemas.js';
 import { unavailableCause, unavailableReasons } from '../failover.js';
 import { Store, QuotaNotes } from '../store.js';
+import { stopReason, unquoted } from '../call-reason.js';
 import { budgetUsage, emptyUsage, loginRejected, totalUsage, type ProviderEvent, type PromptImage, type Usage, type Provider, type RunRequest } from '../types.js';
 import { brokenReason, isQuotientTool, newToolUse } from './provider-health.js';
 import { SteerInterrupt, quotaApplies, evaluationInstructions, type Worker, type CoordinatorWork, type TurnImages, type Turn, type Context, type Host } from './types.js';
@@ -99,7 +100,7 @@ export class ModelCalls {
     this.contexts.set(token, context);
     const subscription = model.account ? `${model.provider}/${model.account}` : model.provider;
     let usage: Usage = emptyUsage(), hasUsage = false, credits: number | undefined, session: string | undefined, status = 'ok', output = '';
-    let rejectedByProvider = false;
+    let rejectedByProvider = false, failure: string | undefined;
     // A worker's report is its final message; what it said between tool calls only shows while it works.
     let message = '', earlier = '';
     let lost = false;
@@ -200,6 +201,7 @@ export class ModelCalls {
           for (const note of this.notes.values()) note.update(quota);
         }
         if (event.type === 'error') {
+          failure = unquoted(event.message, prompt, output);
           const limited = event.rateLimited || rejectedByProvider || status === 'quota_hit';
           const failover = worker ? undefined : t.failover;
           const cause = failover ? (limited ? 'quota' as const : unavailableCause(event)) : undefined;
@@ -254,7 +256,7 @@ export class ModelCalls {
       if (status === 'ok' && worker && worker.snapshot.status === 'running') {
         const broken = worker.usedTools || summaryOnly ? undefined : brokenReason(context, context.toolUse, output);
         if (broken) {
-          status = 'provider_broken'; worker.snapshot.status = status; worker.error = broken;
+          status = 'provider_broken'; worker.snapshot.status = status; worker.error = broken; failure = broken;
           this.models.markBroken(subscription);
         }
       }
@@ -263,6 +265,8 @@ export class ModelCalls {
     } catch (e) {
       if (status === 'ok' && signal.reason instanceof SteerInterrupt) return;
       if (status !== 'quota_hit') status = signal.aborted ? (worker?.snapshot.status.startsWith('escalated') ? 'escalated' : 'cancelled') : 'error';
+      if (status !== 'quota_hit') failure = signal.aborted ? stopReason(signal, worker?.snapshot.status)
+        : unquoted(e instanceof Error ? e.message : String(e), prompt, output) ?? failure;
       if (worker) {
         if (worker.snapshot.status === 'running') worker.snapshot.status = status;
         worker.error = e instanceof Error ? e.message : String(e);
@@ -271,7 +275,8 @@ export class ModelCalls {
       // A backup resumes a lost call, whose unconfirmed native write stays marked as uncertain.
       if (this.contexts.get(token)?.native && status !== 'quota_hit' && !signal.aborted && !lost) {
         status = 'error';
-        if (worker) worker.error = 'Native tool completion was not confirmed';
+        failure = 'Native tool completion was not confirmed';
+        if (worker) worker.error = failure;
         else if (t.status === 'ok') t.status = 'error';
       }
       this.contexts.delete(token);
@@ -279,10 +284,13 @@ export class ModelCalls {
       if (status !== 'ok' || signal.aborted || lost) for (const id of [resumed, session]) if (id) this.reads.forget(role, id);
       // An escalation report is the summary already, whatever the worker wrote around it.
       if (worker && output && !worker.snapshot.status.startsWith('escalated')) worker.snapshot.summary = (message.trim() ? message : earlier || output).slice(-32000);
-      if (t.status === 'budget_exhausted') status = 'budget_exhausted';
+      if (t.status === 'budget_exhausted') {
+        status = 'budget_exhausted';
+        if (signal.aborted) failure = stopReason(signal);
+      }
       if (!hasUsage) this.log.emit(t, { type: 'usage_total', tokens: t.tokens, budget: t.budget, estimated: true });
       this.store.recordStartCost(model.provider, role, id, instructionChars, toolListChars(toolNames), first);
-      this.store.finishConversation(id, status, session, usage, Date.now() - started, hasUsage, credits);
+      this.store.finishConversation(id, status, session, usage, Date.now() - started, hasUsage, credits, failure);
       const routeKey = worker?.snapshot.id ?? 'coordinator';
       const routeUsage = t.routeUsage.get(routeKey) ?? { tokens: 0, estimatedTokens: 0 };
       routeUsage.tokens += totalUsage(usage);

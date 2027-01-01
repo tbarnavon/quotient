@@ -161,7 +161,7 @@ test('migrates a version 13 usage database and groups durable evaluation results
   const oldPrompt = original.prompt(oldChat.id, 'old', 'code');
   for (const [cli, input] of [['qoder', 0], ['claude', 7]] as const) {
     original.db.prepare("INSERT INTO conversations(id,prompt_id,cli,model,role,created_at,status) VALUES(?,?,?,'m','worker',1,'ok')").run(cli, oldPrompt, cli);
-    original.db.prepare("INSERT INTO calls VALUES(?,?,1,1,?,0,0,0,0,'ok',NULL)").run(cli, cli, input);
+    original.db.prepare("INSERT INTO calls VALUES(?,?,1,1,?,0,0,0,0,'ok',NULL,NULL)").run(cli, cli, input);
   }
   original.close();
   const oldDatabase = new DatabaseSync(join(directory, 'usage.db'));

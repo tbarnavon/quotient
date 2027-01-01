@@ -11,6 +11,7 @@ import { imageInstructions, imageName, readWorkspaceImage } from '../images.js';
 import { futureReset } from '../provider-limits.js';
 import { Store } from '../store.js';
 import { budgetUsage, emptyUsage, imageLimits, type PromptImage, type Provider } from '../types.js';
+import { stopReason, unquoted } from '../call-reason.js';
 import type { Context, Host } from './types.js';
 import { TurnLog } from './turn-log.js';
 import { Approvals, Budgets } from './approvals.js';
@@ -65,7 +66,7 @@ export class ImageGeneration {
     const timeout = AbortSignal.timeout(ctx.provider === 'claude' ? this.host.imageMs : Math.min(this.host.imageMs, Math.max(30_000, 285_000 - waited))), signal = AbortSignal.any([ctx.signal, timeout]);
     const id = this.store.conversation(t.id, model.provider, model.model, 'worker', model.account, 'general', model.id);
     const started = Date.now();
-    let usage = emptyUsage(), hasUsage = false, session: string | undefined, status = 'error', text = '', failure: string | undefined, data: Buffer | undefined;
+    let usage = emptyUsage(), hasUsage = false, session: string | undefined, status = 'error', text = '', failure: string | undefined, data: Buffer | undefined, reason: string | undefined;
     try {
       for await (const event of this.providers[model.provider].run({ model: model.model, prompt, ...(images.length ? { images } : {}), instructions: imageInstructions, cwd: t.chat.workspace,
         provider: model.provider, account: model.account, identity: sessionIdentity(`${ctx.worker?.snapshot.id ?? t.chat.id}/images`, model.provider, model.account),
@@ -93,8 +94,11 @@ export class ImageGeneration {
       status = 'ok';
       return data;
     } catch (error) {
-      if (ctx.signal.aborted) { status = 'cancelled'; throw error; }
+      if (ctx.signal.aborted) { status = 'cancelled'; reason = stopReason(ctx.signal, ctx.worker?.snapshot.status); throw error; }
+      // The error thrown for a missing image can quote the model, so only the provider’s own message is kept.
+      reason = timeout.aborted ? 'The image took too long and was stopped' : failure !== undefined ? unquoted(failure, prompt, text)
+        : error instanceof HttpError ? 'No image was made' : unquoted(error instanceof Error ? error.message : String(error), prompt, text);
       throw timeout.aborted ? new HttpError(504, 'The image took too long and was stopped') : error;
-    } finally { this.store.finishConversation(id, status, session, usage, Date.now() - started, hasUsage); }
+    } finally { this.store.finishConversation(id, status, session, usage, Date.now() - started, hasUsage, undefined, reason); }
   }
 }

@@ -6,6 +6,7 @@ import { modelKeyString } from '../cheat-sheet.js';
 import { sessionIdentity } from '../sessions.js';
 import { Store, type Chat } from '../store.js';
 import { budgetUsage, emptyUsage, totalUsage, type Provider, type Usage } from '../types.js';
+import { stopReason, unquoted } from '../call-reason.js';
 import { quotaApplies, subscriptionOf, type Context, type Host, type Turn } from './types.js';
 import { compactAboveTokens, contextTokens, earlierSummary, recordLimit, transcript, workState } from './chat-record.js';
 import { newToolUse } from './provider-health.js';
@@ -153,6 +154,7 @@ export class Handoff {
     const token = randomBytes(32).toString('hex'), started = Date.now();
     const identity = sessionIdentity(chatId, model.provider, model.account);
     let id: string | undefined, usage: Usage = emptyUsage(), measured = false, credits: number | undefined, output = '', session: string | undefined, failed = false, sizes: [number, number] = [0, 0], first: number | undefined;
+    let failure: string | undefined;
     try {
       const uid = this.store.sessionIdentity(identity, t.chat.workspace, model.provider, model.account);
       // The same instructions and tool list as the session's last call, so its cache still counts.
@@ -172,7 +174,7 @@ export class Handoff {
         if (event.type === 'compacted' && sessionId) this.calls.reads.forget('orchestrator', sessionId);
         if (event.type === 'credits') credits = (credits ?? 0) + event.credits;
         if (event.type === 'quota') this.store.quota({ ...event.quota, subscription });
-        if (event.type === 'error') { failed = true; onFailure?.(event.message); }
+        if (event.type === 'error') { failed = true; failure = unquoted(event.message, prompt, output); onFailure?.(event.message); }
         if (event.type === 'usage') {
           const u = event.usage;
           if (!sessionId && event.scope === 'request') first ??= u.input + u.cacheRead + u.cacheWrite || undefined;
@@ -182,16 +184,18 @@ export class Handoff {
         if (combined.aborted) break;
       }
       failed ||= combined.aborted;
+      if (combined.aborted) failure = signal.aborted ? stopReason(signal) : 'timed out';
     } catch (error) {
       console.error(`${role === 'judge' ? 'Could not judge a message' : 'Could not summarise the conversation'} with ${modelKeyString(model)}: ${error instanceof Error ? error.message : String(error)}`);
       failed = true;
+      failure = signal.aborted ? stopReason(signal) : unquoted(error instanceof Error ? error.message : String(error), prompt, output) ?? failure;
       onFailure?.(error instanceof Error ? error.message : String(error));
     } finally {
       this.contexts.delete(token);
       if (id) {
         if (!measured) usage = { input: Math.ceil(prompt.length / 4), output: Math.ceil(output.length / 4), cacheRead: 0, cacheWrite: 0, estimated: true };
         this.store.recordStartCost(model.provider, role, id, ...sizes, first);
-        this.store.finishConversation(id, !failed ? 'ok' : own && signal.aborted ? 'cancelled' : 'error', session, usage, Date.now() - started, measured, credits);
+        this.store.finishConversation(id, !failed ? 'ok' : own && signal.aborted ? 'cancelled' : 'error', session, usage, Date.now() - started, measured, credits, failure);
         // A /compact is no prompt of the user's, so no budget of one counts it.
         if (role !== 'compaction') this.budgets.account(t, budgetUsage(usage, model.model));
         const total = usage.estimated ? t.estimatedUsage : t.measuredUsage;
