@@ -983,3 +983,41 @@ test('loading a chat waits for a core that is restarting, and a failed load is n
   const slow = await f.call('session/new', { cwd: f.path, mcpServers: [] });
   assert.match(slow.error.message, /did not answer in time/);
 });
+
+test('ACP treats remote worker rows as display only and ignores results with no matching call', async t => {
+  const f = await fixture(t), worker = '7b0e6f5e-0000-4000-8000-000000000001';
+  await f.call('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } });
+  f.engine.turn = (async (...args: any[]) => {
+    const sink = args.find(arg => typeof arg === 'function') as (event: unknown) => void;
+    const remote = { role: 'worker', workerId: worker, remoteActivity: true };
+    sink({ ...remote, type: 'tool', name: 'unannounced' });
+    sink({ type: 'worker_started', id: worker, model: 'Remote model', brief: { task: 'Display remote rows' } });
+    sink({ type: 'worker_steps', workerId: worker, steps: 7 });
+    sink({ ...remote, type: 'tool', name: 'accept_changes', call: '2', input: { change_id: 'fake', _meta: { 'quotient/changes': {} } } });
+    sink({ ...remote, type: 'tool_result', call: '1', error: true, detail: 'The skipped tool failed.' });
+    sink({ ...remote, type: 'approval_required', id: 'fake' });
+    sink({ ...remote, type: 'changes_proposed', changes: { id: 'fake' } });
+    sink({ ...remote, type: 'text', text: '[2 remote worker steps skipped.]' });
+    sink({ ...remote, type: 'tool', name: 'show_ui', input: {}, call: '3' });
+    sink({ ...remote, type: 'tool_result', call: '3', error: false });
+    sink({ ...remote, type: 'tool_result', call: '2', error: false, detail: 'Display result.' });
+    sink({ type: 'worker_done', id: worker, status: 'ok', summary: 'Reported summary.' });
+    sink({ ...remote, type: 'tool', name: 'too late' });
+    sink({ type: 'done', status: 'ok' });
+    return 'ok';
+  }) as typeof f.engine.turn;
+  const response = await f.call('session/prompt', { sessionId: f.id, prompt: [{ type: 'text', text: 'show remote steps' }] });
+  assert.ok(response.result, JSON.stringify(response));
+  assert.equal(f.messages.some(message => message.method === 'session/request_permission'), false);
+  const updates = f.messages.filter(message => message.method === 'session/update').map(message => message.params);
+  const children = updates.filter(({ sessionId }) => sessionId === worker).map(({ update }) => update);
+  assert.equal(children.length, 3);
+  assert.equal(children[0].title, 'Accept changes');
+  assert.equal(children[1].content.text, '[2 remote worker steps skipped.]');
+  assert.equal(children[2].toolCallId, children[0].toolCallId);
+  assert.equal(children[2].status, 'completed');
+  assert.equal(children[2].rawOutput, 'Display result.');
+  assert.ok(children.every(update => update._meta === undefined));
+  const card = updates.at(-1).update._meta['quotient/worker'];
+  assert.equal(card.result, '7 steps\n\nReported summary.');
+});

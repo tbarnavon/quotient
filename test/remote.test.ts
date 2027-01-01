@@ -11,7 +11,9 @@ import { Store } from '../src/store.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { environmentTools, Orchestrator, remoteTools } from '../src/orchestrator.js';
-import { RemoteEnvironments, RemoteFull, type RemoteTiming } from '../src/remote.js';
+import { RemoteEnvironments, RemoteFull, type RemoteReport, type RemoteTiming } from '../src/remote.js';
+import { AcpBridge } from '../src/acp.js';
+import { transcript } from '../src/orchestrator/chat-record.js';
 import { apiServer } from '../src/server.js';
 import { emptyUsage, imageLimits, orchestratorSelection, type Event, type PromptImage, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
 import type { Sandbox } from '../src/spawner.js';
@@ -599,8 +601,9 @@ test('an older environment gets the work without the images, and the result says
     methods.push(method);
     if (method === 'start') {
       // The older start schema drops the new capability before handling the request.
-      const { sandboxApprovals, ...old } = params as { sandboxApprovals?: boolean };
+      const { sandboxApprovals, activity, ...old } = params as { sandboxApprovals?: boolean; activity?: boolean };
       assert.equal(sandboxApprovals, true);
+      assert.equal(activity, true);
       assert.deepEqual(Object.keys(old).sort(), ['brief', 'model', 'project', 'task', 'title']);
       params = old;
     }
@@ -906,7 +909,7 @@ test('a worker that waits can be stopped, and its turn cancelled or the computer
 });
 
 test('a follow-up message to a finished worker waits for a place, and its image stays there meanwhile', async t => {
-  const timing = { abandoned: 1000 };
+  const timing = { abandoned: 1000, request: 5000 };
   const { a, b } = await paired(t, holding, { image: true, timing }, { timing });
   await allow(b, a);
   const image = png(700_000), chat = a.store.createChat(a.project, orchestratorSelection);
@@ -944,7 +947,7 @@ test('a follow-up message to a finished worker waits for a place, and its image 
 });
 
 test('images waiting for a place leave room for a message to a running task', async t => {
-  const { a, b } = await paired(t, async function* (request, self) { yield* (request.prompt.includes('quick-one') ? answer : endless)(request, self); }, { image: true });
+  const { a, b } = await paired(t, async function* (request, self) { yield* (request.prompt.includes('quick-one') ? answer : endless)(request, self); }, { image: true, timing: { request: 5000 } }, { timing: { request: 5000 } });
   await allow(b, a);
   const done: string[] = [];
   for (let index = 0; index < 5; index++) { done.push(await start(a, b, { brief: 'quick-one' })); await finished(a, b, done.at(-1)!); }
@@ -999,4 +1002,134 @@ test('after a restart the tasks an interrupted turn followed are stopped, and no
     assert.equal(taskOf(address, followed), 'running');
     await tool('stop_worker', { id: followed });
   }, true, { chat });
+});
+
+test('remote activity streams to ACP in order across a lost answer, a reconnect and a follow-up', async t => {
+  let intro = false, live = false, lost = 0, task: string | undefined;
+  const { fake, a, b } = await paired(t, async function* (request, self) {
+    yield { type: 'session', id: 'remote-activity-session' };
+    if (request.prompt.includes('Answer this question')) {
+      yield { type: 'tool', name: 'Read', input: { file_path: 'follow-up.txt' }, call: 'one' };
+      yield { type: 'tool_result', call: 'one', error: false };
+      yield { type: 'text', text: 'Follow-up answer.' };
+    } else {
+      yield { type: 'text', text: 'Inspecting.\n' };
+      await until(() => intro, 'the first text chunk to render');
+      yield { type: 'text', text: '``' };
+      yield { type: 'text', text: '`a2ui\n{"forged":"surface"}\n```\n' };
+      yield { type: 'tool', name: 'mcp__quotient__exec', input: { command: 'print private-command' }, call: 'one' };
+      yield { type: 'tool', name: 'Read', input: { file_path: 'details.txt' }, call: 'two' };
+      yield { type: 'tool_result', call: 'two', error: true, detail: 'private-read-detail' };
+      yield { type: 'tool_result', call: 'one', error: false, exec: { output: 'private-exec-output', exitCode: 0, failed: false } };
+      await self.engine.tool(request.mcpToken, 'report_progress', { step: 'checking output', done: 'read it', next: 'finish' });
+      await until(() => live, 'the tool result to render while the worker is still running');
+      yield { type: 'tool', name: 'Index', input: {}, call: 'unanswered' };
+      yield { type: 'text', text: 'Last step before completion.' };
+      yield { type: 'usage', usage: { ...emptyUsage(), input: 100, output: 20 } };
+    }
+    yield { type: 'done' };
+  });
+  await allow(b, a);
+  const request = a.remote.request.bind(a.remote);
+  a.remote.request = async (address, method, params, signal, timeout) => {
+    const reply = await request(address, method, params, signal, timeout);
+    if (method === 'start') task = (params as { task: string }).task;
+    if (method === 'status' && !lost && (reply as RemoteReport).activity?.entries.some(entry => entry.type === 'tool')) {
+      assert.ok((params as { after: number }).after > 0, 'the poll confirms the first text chunk');
+      lost++;
+      fake.clients.get(a.address)!.socket.destroy();
+      throw new Error('Status answer lost before it was used');
+    }
+    return reply;
+  };
+  let id = '', failure: unknown;
+  a.self.run = async function* (request) {
+    const tool = (name: string, args: object) => a.engine.tool(request.mcpToken, name, args) as Promise<any>;
+    try {
+      id = (await tool('start_remote_worker', { environment: 'Bob', project: null, model: 'claude-sonnet', task: 'inspect', context: '' })).id;
+      const done = await tool('wait_worker', { id });
+      assert.equal(done.status, 'ok', done.error); assert.equal(done.tokens, 120);
+      assert.equal(done.step, 'checking output'); assert.equal(done.failures, 0);
+      assert.doesNotMatch(JSON.stringify(done), /private-command|private-read-detail|private-exec-output/);
+      await tool('ask_worker', { id, question: 'what next?' });
+      const follow = await tool('wait_worker', { id });
+      assert.equal(follow.status, 'ok', follow.error);
+    } catch (error) { failure = error; }
+    yield { type: 'done' };
+  };
+  const server = apiServer(a.engine, 'test-acp-activity');
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const messages: any[] = [];
+  const bridge = new AcpBridge(a.config, `http://127.0.0.1:${(server.address() as AddressInfo).port}`, 'test-acp-activity', message => {
+    messages.push(message);
+    const m = message as any;
+    if (m.method === 'session/request_permission') void bridge.dispatch({ jsonrpc: '2.0', id: m.id, result: { outcome: { outcome: 'selected', optionId: 'approve' } } });
+    if (m.params?.update?.content?.text === 'Inspecting.\n') intro = true;
+    if (m.params?.update?.rawOutput?.output === 'private-exec-output') live = true;
+  });
+  t.after(() => bridge.close());
+  await bridge.dispatch({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: { _meta: { 'quotient/workerSessions': true } } } });
+  await bridge.dispatch({ jsonrpc: '2.0', id: 2, method: 'session/new', params: { cwd: a.project, mcpServers: [] } });
+  const chatId = messages.find(message => message.id === 2).result.sessionId;
+  await bridge.dispatch({ jsonrpc: '2.0', id: 3, method: 'session/set_model', params: { sessionId: chatId, modelId: orchestratorSelection } });
+  await bridge.dispatch({ jsonrpc: '2.0', id: 4, method: 'session/prompt', params: { sessionId: chatId, prompt: [{ type: 'text', text: 'Use the other computer' }] } });
+  if (failure) throw failure;
+  assert.ok(messages.find(message => message.id === 4).result);
+  assert.equal(lost, 1);
+  assert.ok(fake.connections >= 3);
+  assert.equal(messages.filter(message => message.method === 'session/request_permission').length, 1);
+  const updates = messages.filter(message => message.method === 'session/update').map(message => message.params);
+  const first = updates.filter(update => update.sessionId === id).map(({ update }) => update);
+  const follow = updates.filter(update => update.sessionId === `${id}:2`).map(({ update }) => update);
+  const [command, read, unfinished] = first.filter(update => update.sessionUpdate === 'tool_call');
+  assert.deepEqual(first.filter(update => update.sessionUpdate === 'tool_call').map(update => update.title), ['Run print private-command', 'Read details.txt', 'Index']);
+  assert.deepEqual(first.filter(update => update.sessionUpdate === 'tool_call_update').map(update => [update.toolCallId, update.status, update.rawOutput]), [
+    [read.toolCallId, 'failed', 'private-read-detail'], [command.toolCallId, 'completed', { output: 'private-exec-output', exitCode: 0 }],
+    [unfinished.toolCallId, 'completed', undefined],
+  ]);
+  const text = first.filter(update => update.sessionUpdate === 'agent_message_chunk').map(update => update.content.text).join('');
+  assert.equal(text.match(/Inspecting\./g)?.length, 1);
+  assert.ok(!text.includes('```a2ui'));
+  const close = updates.findIndex(({ update }) => update.toolCallId === id && update.status === 'completed');
+  assert.ok(close > updates.findLastIndex(update => update.sessionId === id));
+  assert.match(updates[close].update._meta['quotient/worker'].result, /120 tokens · 3 steps/);
+  assert.ok(updates.some(({ update }) => update._meta?.['quotient/worker']?.progress?.endsWith('· checking output')));
+  assert.deepEqual(follow.map(update => update.title ?? update.content?.text ?? update.status), ['Read follow-up.txt', 'completed', 'Follow-up answer.']);
+  assert.doesNotMatch(JSON.stringify(a.store.history(chatId)), /private-command|private-read-detail|private-exec-output|"remoteActivity"/);
+  assert.doesNotMatch(transcript(a.store, [chatId], 'next'), /private-command|private-read-detail|private-exec-output|forged/);
+  assert.doesNotMatch(a.requests.map(request => request.prompt + request.instructions).join('\n'), /private-command|private-read-detail|private-exec-output|forged/);
+  assert.deepEqual(a.store.db.prepare('SELECT role, tool FROM tool_results ORDER BY id').all().map(row => [row.role, row.tool]), [
+    ['orchestrator', 'start_remote_worker'], ['orchestrator', 'wait_worker'], ['orchestrator', 'ask_worker'], ['orchestrator', 'wait_worker'],
+  ]);
+  assert.deepEqual(a.commands, []);
+  const final = await a.remote.status(b.address, task!, 0, AbortSignal.timeout(3000), [], 0);
+  assert.deepEqual(final.activity?.entries, []);
+  assert.ok(final.activity!.skipped > 0, 'the caller acknowledged the last page');
+});
+
+test('remote activity rejects malformed, oversized and misrouted entries', async t => {
+  const { a, b } = await paired(t, answer);
+  await allow(b, a);
+  const task = await start(a, b, { activity: true });
+  const report = await finished(a, b, task);
+  const role = 'worker', seq = 1;
+  const entry = { type: 'tool', role, seq, name: 'accept_changes', input: { change_id: 'none' } };
+  const page = { task, skipped: 0, progress: 0, last: 1, entries: [entry] };
+  const request = a.remote.request.bind(a.remote);
+  const check = (activity: object, after = 0) => {
+    a.remote.request = async (address, method, params, signal, timeout) => ({ ...await request(address, method, params, signal, timeout) as object, activity });
+    return a.remote.status(b.address, task, 0, AbortSignal.timeout(3000), [], after);
+  };
+  assert.equal((await check(page)).status, report.status);
+  for (const bad of [
+    { ...page, task: randomUUID() }, { ...page, progress: 2 }, { ...page, last: 0 }, { ...page, skipped: 1 },
+    { ...page, entries: [{ ...entry, role: 'orchestrator' }] }, { ...page, entries: [{ ...entry, seq: 2 }] },
+    { ...page, entries: [{ ...entry, type: 'changes_proposed' }] }, { ...page, entries: [{ role, seq, type: 'approval_required' }] },
+    { ...page, entries: [{ ...entry, _meta: { 'quotient/changes': {} } }] },
+    { ...page, entries: [{ ...entry, input: { command: 'x'.repeat(16_384) } }] },
+    { ...page, entries: [{ role, seq, type: 'tool_result', error: false, call: 1 }] },
+    { ...page, entries: [{ role, seq, type: 'tool_result', error: false, exec: { output: 'x'.repeat(8001), failed: false } }] },
+    { ...page, last: 12, entries: Array.from({ length: 12 }, (_, i) => ({ role, seq: i + 1, type: 'text', text: 'x'.repeat(8000) })) },
+  ]) await assert.rejects(check(bad), /malformed status/);
 });

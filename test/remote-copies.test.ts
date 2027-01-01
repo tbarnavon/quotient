@@ -12,7 +12,7 @@ import { configSchema } from '../src/config.js';
 import { Store } from '../src/store.js';
 import { Orchestrator } from '../src/orchestrator.js';
 import type { SandboxApprovals } from '../src/sandbox-approvals.js';
-import { RemoteEnvironments, type RemoteTiming } from '../src/remote.js';
+import { RemoteEnvironments, type RemoteReport, type RemoteTiming } from '../src/remote.js';
 import { orchestratorSelection, type Event, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
 import { projectKey, type Sandbox } from '../src/spawner.js';
 import { FakeRelay, quick, sleep, until } from './link-helpers.js';
@@ -663,7 +663,6 @@ test('two simultaneous questions keep separate cards and can be answered in reve
 test('permanent loss of contact cancels the card and the abandoned task', async t => {
   const { fake, a, b } = await two(t, needsSoftware);
   const { installs } = software(b);
-  a.remote.timing.lost = 400; a.remote.timing.request = 200;
   a.config.permissions.approval_timeout_ms = 10_000;
   let inbox!: SandboxApprovals;
   const run = b.engine.runRemote.bind(b.engine);
@@ -672,9 +671,120 @@ test('permanent loss of contact cancels the card and the abandoned task', async 
     const { id } = await tool('start_remote_worker', emptyTask);
     const done = await tool('wait_worker', { id });
     assert.equal(done.status, 'error'); assert.match(done.error, /No contact/);
-  }, undefined, () => { b.remote.timing.abandoned = 500; fake.intercept = () => []; });
+  }, undefined, () => {
+    // Only once the card is there, so that a busy machine does not lose contact before it.
+    a.remote.timing.lost = 400; a.remote.timing.request = 200;
+    b.remote.timing.abandoned = 500; fake.intercept = () => [];
+  });
   const [card] = requests(events);
   assert.equal(events.find(event => event.type === 'approval_resolved' && event.id === card!.id)?.status, 'cancelled');
   await until(() => b.remote.view().tasks[0]?.status === 'cancelled', 'the orphaned task to stop');
   assert.equal(inbox.waiting, false); assert.deepEqual(installs, []);
+});
+
+test('remote activity drops the oldest entries during a gap and drains the tail before collecting a copy', async t => {
+  const { a, b } = await two(t, async function* () {
+    yield { type: 'session', id: 'overflow' };
+    for (let i = 0; i < 300; i++) yield { type: 'tool', name: 'Read', input: { file_path: `file-${i}` }, call: String(i) };
+    yield { type: 'tool', name: 'mcp__quotient__exec', input: { command: 'print ' + '😀'.repeat(10_000) }, call: 'large' };
+    yield { type: 'tool_result', call: '0', error: true, detail: 'result for skipped row' };
+    yield { type: 'tool_result', call: 'large', error: false, exec: { output: 'START' + '😀'.repeat(20_000) + 'END', exitCode: 0, failed: false } };
+    yield { type: 'text', text: 'All done.' };
+    yield { type: 'done' };
+  });
+  const calls = spy(a, async method => {
+    if (method === 'status') await until(() => b.remote.view().tasks[0]?.status === 'ok', 'the copy worker to finish while no pages are read');
+  });
+  const { events } = await orchestrate(a, async tool => {
+    const worker = await tool('start_remote_worker', args);
+    const done = await tool('wait_worker', { id: worker.id });
+    assert.equal(done.status, 'ok', done.error);
+  });
+  const activity = events.filter(event => event.remoteActivity === true);
+  assert.equal(activity.length, 257);
+  assert.equal(activity[0]!.text, '\n\n[48 remote worker steps skipped.]\n\n');
+  assert.equal((activity[1]!.input as { file_path: string }).file_path, 'file-48');
+  const large = activity.find(event => event.type === 'tool' && event.name === 'mcp__quotient__exec')!;
+  assert.match(String(large.input), /print.*shortened/s);
+  assert.doesNotMatch(String(large.input), /\p{Surrogate}/u);
+  const output = activity.find(event => event.exec)?.exec as { output: string; exitCode: number };
+  assert.match(output.output, /^START.*characters not shown.*END$/s);
+  assert.ok(output.output.length < 8000);
+  assert.doesNotMatch(output.output, /\p{Surrogate}/u);
+  assert.equal(output.exitCode, 0);
+  const skippedResult = activity.find(event => event.detail === 'result for skipped row')!;
+  assert.ok(!activity.some(event => event.type === 'tool' && event.call === skippedResult.call));
+  assert.equal(events.findLast(event => event.type === 'worker_steps')?.steps, 301);
+  assert.equal(activity.at(-1)?.text, 'All done.');
+  assert.ok(events.indexOf(activity.at(-1)!) < events.findIndex(event => event.type === 'worker_done'));
+  assert.ok(calls.filter(call => call.method === 'status').length >= 5, 'multiple pages and a final acknowledgement');
+  assert.ok(calls.some(call => call.method === 'copyResult'));
+});
+
+test('remote activity is optional for both sides of the link', async t => {
+  const { a, b } = await two(t, async function* () {
+    yield { type: 'tool', name: 'Read', input: { file_path: 'older.txt' }, call: 'read' };
+    yield { type: 'tool_result', call: 'read', error: false };
+    yield { type: 'text', text: 'Finished on the older protocol.' };
+    yield { type: 'done' };
+  });
+  const task = randomUUID();
+  await a.remote.request(b.address, 'start', { task, project: null, model: args.model, title: 'Older caller', brief: 'read' });
+  let report = await a.remote.status(b.address, task, 0, AbortSignal.timeout(3000));
+  while (report.status === 'running') report = await a.remote.status(b.address, task, report.revision, AbortSignal.timeout(3000));
+  assert.equal(report.status, 'ok'); assert.equal(report.steps, 1); assert.equal(report.activity, undefined);
+  const request = a.remote.request.bind(a.remote);
+  let advertised = false, asked = false;
+  a.remote.request = (address, method, params, signal, timeout) => {
+    const { activity, after, ...olderParams } = params as { activity?: boolean; after?: number };
+    if (method === 'start') advertised = activity === true;
+    if (method === 'status') asked ||= after === 0;
+    return request(address, method, olderParams, signal, timeout);
+  };
+  const { events } = await orchestrate(a, async tool => {
+    const worker = await tool('start_remote_worker', { ...args, copy_project: false });
+    const done = await tool('wait_worker', { id: worker.id });
+    assert.equal(done.status, 'ok');
+    assert.equal(done.summary, 'Finished on the older protocol.');
+  });
+  assert.equal(advertised, true); assert.equal(asked, true);
+  assert.equal(events.some(event => event.remoteActivity), false);
+  assert.equal(events.findLast(event => event.type === 'worker_steps')?.steps, 1);
+});
+
+test('remote activity bounds retained bytes and a lost final drain does not hold the turn', async t => {
+  const { a, b } = await two(t, async function* () {
+    yield { type: 'session', id: 'large-tail' };
+    for (let i = 0; i < 80; i++) {
+      const call = String(i);
+      yield { type: 'tool', name: 'exec', input: { command: `print ${i}` }, call };
+      yield { type: 'tool_result', call, error: false, exec: { output: 'x'.repeat(7800), failed: false } };
+    }
+    yield { type: 'text', text: 'finished' };
+    yield { type: 'done' };
+  }, { lost: 350 });
+  let first: RemoteReport['activity'];
+  const request = a.remote.request.bind(a.remote);
+  a.remote.request = async (address, method, params, signal, timeout) => {
+    if (method !== 'status') return request(address, method, params, signal, timeout);
+    if (first) throw new Error('No more status answers');
+    await until(() => b.remote.view().tasks[0]?.status === 'ok', 'the bounded activity tail');
+    const reply = await request(address, method, params, signal, timeout) as RemoteReport;
+    first = reply.activity;
+    return reply;
+  };
+  const { events } = await orchestrate(a, async tool => {
+    const worker = await tool('start_remote_worker', { ...args, copy_project: false });
+    const done = await tool('wait_worker', { id: worker.id });
+    assert.equal(done.status, 'ok', done.error);
+  });
+  assert.ok(first!.skipped > 0, 'the byte cap evicts old entries below the entry limit');
+  assert.equal(first!.last, 161);
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) <= 64 * 1024);
+  const notices = events.filter(event => event.remoteActivity && event.type === 'text').map(event => String(event.text).trim());
+  assert.deepEqual(notices, [
+    `[${first!.skipped} remote worker steps skipped.]`,
+    `[${first!.last - first!.skipped - first!.entries.length} remote worker steps skipped.]`,
+  ]);
+  assert.equal(events.findLast(event => event.type === 'worker_steps')?.steps, 80);
 });

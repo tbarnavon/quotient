@@ -1,6 +1,6 @@
 const field = (input: unknown, name: string): string => {
   const value = input && typeof input === 'object' ? (input as Record<string, unknown>)[name] : undefined;
-  return Array.isArray(value) ? value.map(String).join(['packages', 'sources', 'domains'].includes(name) ? ', ' : ' ') : typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
+  return Array.isArray(value) ? value.map(item => item && typeof item === 'object' ? JSON.stringify(item) : String(item)).join(['packages', 'sources', 'domains'].includes(name) ? ', ' : ' ') : typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
 };
 const firstLine = (text: string, limit: number): string => {
   const line = text.trim().split('\n', 1)[0]!.trim();

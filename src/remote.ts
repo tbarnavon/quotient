@@ -9,6 +9,7 @@ import type { BlobStore } from './blob-store.js';
 import { copyMethods, CopyReceiver, tooManyCopies, type CopyAnswer, type CopyResult } from './copy-link.js';
 import type { Manifest } from './copy-paths.js';
 import { answers, questions, SandboxApprovals, type SandboxAnswer } from './sandbox-approvals.js';
+import { activityCursor, activityMatches, activityPage, RemoteActivity } from './remote-activity.js';
 import { HttpError } from './http.js';
 import { imageType } from './images.js';
 import { forgetStoredEnvironment, Link, MAX_PLAINTEXT, relayUrl, storedEnvironments, type LinkTiming, type PairedEnvironment } from './link.js';
@@ -28,14 +29,14 @@ const fullText = new RegExp(`^(Only \\d{1,3} tasks of one environment run at a t
 // A message holds 1 MiB and a relay keeps only 4 MiB waiting, so images go ahead of their task in pieces, one at a time.
 const imageChunk = 256 * 1024;
 
-export type RemoteSpec = { approvals?: SandboxApprovals; remoteKey?: string; project: string | null; model: string; title: string; brief: string; images?: PromptImage[]; omitted?: number; effort?: Effort; /** The project that was sent, for a folder of its own. */ copy?: { manifest: Manifest; store: BlobStore } };
+export type RemoteSpec = { activity?: RemoteActivity; approvals?: SandboxApprovals; remoteKey?: string; project: string | null; model: string; title: string; brief: string; images?: PromptImage[]; omitted?: number; effort?: Effort; /** The project that was sent, for a folder of its own. */ copy?: { manifest: Manifest; store: BlobStore } };
 export type RemoteKind = 'question' | 'redirect';
 /** `images` is missing from environments that cannot receive them, `messageImages` from those that only take them at the start. */
 export type RemoteDescription = { name: string; acceptsWork: boolean; images?: boolean | undefined; messageImages?: boolean | undefined; /** It takes a copy of a project. */ copies?: boolean | undefined; backups?: boolean | undefined; projects: { path: string; name: string }[]; models: { id: string; name: string; provider: string; vision?: boolean | undefined }[] };
 /** A received task as the machine that runs it sees it. */
 export interface RemoteRun {
   readonly running: boolean;
-  report(): Omit<RemoteReport, 'revision'>;
+  report(): Omit<RemoteReport, 'revision' | 'activity'>;
   /** Steers the running work, or starts another turn when it is finished. Throws when the task cannot take it. */
   message(id: string, kind: RemoteKind, text: string, images?: PromptImage[]): void;
   stop(reason: string): void;
@@ -63,9 +64,9 @@ const methods = {
   start: z.object({ task: uuid, project: text(4096).min(1).nullable(), model: text(200).min(1), title: text(80), brief: text(600_000).min(1),
     images: z.array(z.enum(imageTypes)).max(imageLimits.count).optional(), omitted: z.number().int().min(0).max(1_000_000).optional(),
     // Older environments drop fields they do not know, so they run at their default.
-    sandboxApprovals: z.boolean().optional(), copyProject: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+    activity: z.literal(true).optional(), sandboxApprovals: z.boolean().optional(), copyProject: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     effort: z.enum(efforts).optional(), copy: z.string().regex(/^[0-9a-f]{64}$/).optional() }),
-  status: z.object({ task: uuid, answers: answers.optional(), since: z.number().int().nonnegative() }),
+  status: z.object({ task: uuid, after: activityCursor.optional(), answers: answers.optional(), since: z.number().int().nonnegative() }),
   message: z.object({ task: uuid, id: uuid, kind: z.enum(['question', 'redirect']), text: text(16_000).min(1), images: z.array(z.enum(imageTypes)).max(imageLimits.count).optional() }),
   stop: z.object({ task: uuid }),
   backup_begin: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }),
@@ -83,6 +84,7 @@ const description = z.object({
   models: z.array(z.object({ id: text(200), name: text(200), provider: z.enum(['claude', 'codex', 'qoder', 'kimi']), vision: z.boolean().optional() })).max(256),
 });
 const report = z.object({
+  activity: activityPage.optional(),
   approvals: questions.optional(),
   revision: z.number().int().nonnegative(),
   status: z.string().regex(/^(running|ok|error|cancelled|interrupted|timed_out|quota_hit|budget_exhausted|escalated:(blocked|needs_decision|scope_too_large))$/),
@@ -129,7 +131,7 @@ const defaults: RemoteTiming = { poll: 25_000, retry: 3000, lost: 600_000, aband
 
 type Task = {
   id: string; address: string; remoteId: string; title: string; project: string | null; model: string; startedAt: number; finishedAt: number | null;
-  approvals?: SandboxApprovals; run?: RemoteRun; starting?: Promise<void>; stopped?: string; revision: number; seen: number; waiters: Set<() => void>; messages: Set<string>;
+  activity?: RemoteActivity; approvals?: SandboxApprovals; run?: RemoteRun; starting?: Promise<void>; stopped?: string; revision: number; seen: number; waiters: Set<() => void>; messages: Set<string>;
   /** What it left in its copy, from the first question about it until it works again. */
   result?: Promise<CopyResult>;
 };
@@ -165,7 +167,11 @@ export class RemoteEnvironments {
     this.copies = host.copyStore && new CopyReceiver(address => host.copyStore!(address));
     this.sweeper = setInterval(() => {
       this.dropCopies((_address, _task, touched) => Date.now() - touched > this.timing.abandoned);
-      for (const task of this.tasks.values()) if (this.running(task) && Date.now() - task.seen > this.timing.abandoned) this.cancelTask(task, 'The environment that started this task stopped asking about it');
+      for (const task of this.tasks.values()) {
+        if (Date.now() - task.seen <= this.timing.abandoned) continue;
+        if (this.running(task)) this.cancelTask(task, 'The environment that started this task stopped asking about it');
+        else task.activity?.discard();
+      }
       for (const [key, upload] of this.uploads) if (Date.now() - upload.seen > this.timing.abandoned) this.uploads.delete(key);
     }, Math.min(this.timing.abandoned / 4, 30_000)).unref();
     if (this.settings().enabled) {
@@ -356,9 +362,13 @@ export class RemoteEnvironments {
       models: value.data.models.filter(model => !/\p{Cc}/u.test(model.id)).map(model => ({ ...model, name: line(model.name) })),
     };
   }
-  async status(address: string, task: string, since: number, signal: AbortSignal, replies: SandboxAnswer[] = []): Promise<RemoteReport> {
-    const value = report.safeParse(await this.request(address, 'status', { task, since, ...(replies.length ? { answers: replies } : {}) }, signal, this.timing.poll + this.timing.request));
-    if (!value.success || (value.data.approvals && (value.data.approvals.task !== task || value.data.status !== 'running'))) throw new RemoteRefusal('The other environment sent a malformed status');
+  async status(address: string, task: string, since: number, signal: AbortSignal, replies: SandboxAnswer[] = [], after?: number): Promise<RemoteReport> {
+    const value = report.safeParse(await this.request(address, 'status', { task, since, ...(after === undefined ? {} : { after }), ...(replies.length ? { answers: replies } : {}) }, signal, this.timing.poll + this.timing.request));
+    if (!value.success || (value.data.approvals && (value.data.approvals.task !== task || value.data.status !== 'running'))
+      || (value.data.activity && (after === undefined || !activityMatches(value.data.activity, task, after)
+        || (value.data.status !== 'running' && value.data.activity.last > after && !value.data.activity.skipped && !value.data.activity.entries.length)))) {
+      throw new RemoteRefusal('The other environment sent a malformed status');
+    }
     return value.data;
   }
   /**
@@ -578,19 +588,24 @@ export class RemoteEnvironments {
       this.bump(task);
       return {};
     }
-    const { since, answers } = params as z.infer<typeof methods.status>;
+    const { since, answers, after } = params as z.infer<typeof methods.status>;
     // The lookup above binds the task to the authenticated caller. Late and repeated answers do nothing.
     if (answers && task.approvals && !task.stopped && this.running(task)) {
       for (const answer of answers) task.approvals.answer(answer);
     }
-    if (task.revision <= since) {
+    const activity = after === undefined ? undefined : task.activity;
+    if (activity && after !== undefined) activity.acknowledge(after);
+    const wait = activity && after !== undefined ? activity.wait(after, this.running(task)) : undefined;
+    if (task.revision <= since && wait !== 0) {
       const stop = new AbortController(), wake = () => stop.abort();
       task.waiters.add(wake);
-      await delay(this.timing.poll, undefined, { signal: stop.signal, ref: false }).catch(() => undefined);
+      await delay(Math.min(wait ?? this.timing.poll, this.timing.poll), undefined, { signal: stop.signal, ref: false }).catch(() => undefined);
       task.waiters.delete(wake);
       task.seen = Date.now();
     }
+    // Another status may have acknowledged entries while this poll was held.
     return { revision: task.revision, ...task.run!.report(),
+      ...(activity && after !== undefined ? { activity: activity.page(after, this.running(task)) } : {}),
       ...(task.approvals?.waiting && this.running(task) ? { approvals: task.approvals.report() } : {}) };
   }
   /** Comparing a large copy takes longer than a request may, so the other side asks again. */
@@ -600,7 +615,10 @@ export class RemoteEnvironments {
     const result = task.result ??= task.run.collect(); result.catch(() => undefined);
     const wait = new AbortController();
     return await Promise.race([
-      result.then(({ hash, size, leftOut }): CopyAnswer => ({ state: 'ready', hash, size, ...(leftOut ? { left_out: leftOut } : {}) }), (error): CopyAnswer => {
+      result.then(({ hash, size, leftOut }): CopyAnswer => {
+        if (task.result === result) task.activity?.discard();
+        return { state: 'ready', hash, size, ...(leftOut ? { left_out: leftOut } : {}) };
+      }, (error): CopyAnswer => {
         if (task.result === result) delete task.result;
         return { state: 'failed', problem: (error instanceof Error ? error.message : 'The copy could not be read').slice(0, 500) };
       }),
@@ -673,9 +691,10 @@ export class RemoteEnvironments {
     const remoteKey = spec.project !== null ? undefined : copy && spec.copyProject
       ? 'remote-copy-' + createHash('sha256').update(JSON.stringify([address, spec.copyProject])).digest('hex')
       : 'remote-task-' + createHash('sha256').update(task.id).digest('hex');
+    if (spec.activity) task.activity = new RemoteActivity(spec.task, () => this.bump(task));
     if (spec.sandboxApprovals) task.approvals = new SandboxApprovals(spec.task, () => this.bump(task));
     task.starting = this.host.runRemote({ ...(remoteKey ? { remoteKey } : {}), ...(task.approvals ? { approvals: task.approvals } : {}),
-      project: spec.project, model: spec.model, title: task.title, brief: spec.brief,
+      ...(task.activity ? { activity: task.activity } : {}), project: spec.project, model: spec.model, title: task.title, brief: spec.brief,
       ...(images.length ? { images } : {}), ...(spec.omitted ? { omitted: spec.omitted } : {}), ...(spec.effort ? { effort: spec.effort } : {}), ...(copy ? { copy } : {}) }, () => this.bump(task)).then(run => {
       task.run = run;
       // Consent can be withdrawn while the task is being prepared.
@@ -697,7 +716,8 @@ export class RemoteEnvironments {
     for (const wake of task.waiters) wake();
   }
   private cancelTask(task: Task, reason: string): void {
-    if (!this.running(task)) return;
+    if (!this.running(task)) { task.activity?.discard(); return; }
+    task.activity?.close();
     task.stopped = reason;
     task.approvals?.cancel();
     task.run?.stop(reason);

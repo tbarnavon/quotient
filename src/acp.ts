@@ -402,9 +402,13 @@ export class AcpBridge {
       const wait = view.sentAt + workerCardMs - Date.now();
       if (wait <= 0) card(view, 'running'); else view.timer = setTimeout(() => card(view, 'running'), wait);
     };
+    const closeTools = (scope: string, status: string, reason?: string) => {
+      for (const { row, session } of tools.get(scope) ?? []) if (row) rowUpdate(session, row, status, reason);
+      tools.delete(scope);
+    };
     const settle = (status: string, reason?: string) => {
       for (const worker of workers.keys()) toolUpdate(worker, status);
-      for (const calls of tools.values()) for (const { row, session } of calls) if (row) rowUpdate(session, row, status, reason);
+      for (const scope of tools.keys()) closeTools(scope, status, reason);
       for (const view of views.values()) if (!view.done) card(view, status === 'completed' ? 'completed' : 'cancelled', { result: workerStats(view) });
       workers.clear(); tools.clear(); views.clear();
     };
@@ -424,6 +428,9 @@ export class AcpBridge {
       if (!response.body) throw new Error('Missing Quotient event stream');
       let buffer = '', bytes = 0, terminal: string | undefined, diagnostic = '', resetAt: number | undefined;
       const event = (e: Event) => {
+        const view = views.get(String(e.workerId ?? e.id)), remoteActivity = e.remoteActivity === true;
+        if (remoteActivity && (e.role !== 'worker' || !['text', 'tool', 'tool_result'].includes(e.type)
+          || (this.workerSessions ? !view || view.done : !workers.has(String(e.workerId))))) return;
         if (e.type === 'orchestrator_summary') this.showOrchestratorSummary(id, e);
         if (e.type === 'cache_notice' || e.type === 'bug_report') this.showNotice(id, String(e.text));
         if (e.type === 'orchestrator_run') {
@@ -441,7 +448,6 @@ export class AcpBridge {
         if (e.type === 'text' && e.role === 'orchestrator') this.update(id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: e.text } });
         if (e.type === 'tasks') this.update(id, { sessionUpdate: 'plan', entries: planEntries(e.tasks as Task[]) });
         if (e.type === 'quota_note') this.update(id, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: e.text } });
-        const view = views.get(String(e.workerId ?? e.id));
         if (view) {
           if (!view.done && (e.type === 'worker_message_queued' || e.type === 'worker_stop_requested')) {
             // Flush throttled usage into the previous row before opening another one.
@@ -459,7 +465,7 @@ export class AcpBridge {
             card(view, 'running', { initial: true });
           }
           if (e.type === 'text' && e.role === 'worker') {
-            view.text += e.text;
+            if (!remoteActivity) view.text += e.text;
             this.update(view.card, { sessionUpdate: 'agent_message_chunk', messageId: `${view.card}:${view.message}`, content: { type: 'text', text: e.text } });
           }
           if (e.type === 'progress' && !view.done) {
@@ -468,12 +474,13 @@ export class AcpBridge {
             view.sequence++; view.instruction = undefined; view.report = progressText(e); view.current = String(e.step);
             card(view, 'running');
           }
-          // A worker on another environment sends its count, not its tool calls.
+          // A remote worker's total includes calls that could not be displayed.
           if (e.type === 'worker_steps' && typeof e.steps === 'number') { view.steps = e.steps; refreshCard(view); }
           if (e.type === 'usage_total' && typeof e.worker_tokens === 'number') { view.tokens = e.worker_tokens; refreshCard(view); }
-          if (e.type === 'tool') { view.steps++; view.current = toolTitle(String(e.name), e.input); view.message++; view.text = ''; refreshCard(view); }
+          if (e.type === 'tool') { if (!remoteActivity) view.steps++; view.current = toolTitle(String(e.name), e.input); view.message++; view.text = ''; refreshCard(view); }
           if (e.type === 'worker_done') {
             const status = String(e.status), ok = status === 'ok';
+            closeTools(String(e.id), ok ? 'completed' : 'failed', ok ? undefined : unfinished);
             if (typeof e.worker_tokens === 'number') view.tokens = e.worker_tokens;
             view.current = '';
             if (status === 'quota_hit') view.action = 'quota_hit';
@@ -502,7 +509,12 @@ export class AcpBridge {
         }
         // An update for a worker that was not announced would open a row that nothing closes.
         if (e.type === 'progress' && !view && typeof e.workerId === 'string' && workers.has(e.workerId)) workerUpdate(e.workerId, 'in_progress', `${e.step}\n${e.done}\nNext: ${e.next}`);
-        if (e.type === 'worker_done' && !view) { workerUpdate(String(e.id), e.status === 'ok' ? 'completed' : 'failed', String(e.summary ?? e.error ?? e.status)); workers.delete(String(e.id)); briefs.delete(String(e.id)); }
+        if (e.type === 'worker_done' && !view && workers.has(String(e.id))) {
+          const worker = String(e.id), ok = e.status === 'ok';
+          closeTools(worker, ok ? 'completed' : 'failed', ok ? undefined : unfinished);
+          workerUpdate(worker, ok ? 'completed' : 'failed', String(e.summary ?? e.error ?? e.status));
+          workers.delete(worker); briefs.delete(worker);
+        }
         const scope = String(e.workerId ?? e.conversationId ?? 'orchestrator');
         if (e.type === 'tool') {
           const calls = tools.get(scope) ?? []; tools.set(scope, calls);
@@ -511,7 +523,7 @@ export class AcpBridge {
           const own = ownToolName(String(e.name)), quiet = ['record_task', 'show_ui', 'update_tasks', 'report_bug'].includes(own) || (this.workerSessions && /(?:^|__)(?:start|start_remote|resume|ask|redirect|stop)_worker$/.test(String(e.name)));
           const tool = quiet || /(?:^|__)(?:wait_worker|get_worker_status)$/.test(String(e.name)) ? undefined : randomUUID();
           const named = toolTitle(String(e.name), e.input), title = e.role === 'worker' && !view ? `Worker: ${named}` : named, session = view?.card ?? id;
-          calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(own === 'accept_changes' || own === 'deny_changes' ? { deciding: String((e.input as { change_id?: unknown } | undefined)?.change_id) } : {}), ...(quiet ? { hidden: { title, input: e.input } } : {}) });
+          calls.push({ row: tool, call: e.call, session, exec: own === 'exec', ...(!remoteActivity && (own === 'accept_changes' || own === 'deny_changes') ? { deciding: String((e.input as { change_id?: unknown } | undefined)?.change_id) } : {}), ...(quiet ? { hidden: { title, input: e.input } } : {}) });
           if (tool) this.update(session, { sessionUpdate: 'tool_call', toolCallId: tool, title, kind: toolKind(String(e.name), e.input), status: 'in_progress', rawInput: e.input });
         }
         // Before the card of the worker is finished, as a client ignores later updates of it.
@@ -526,7 +538,8 @@ export class AcpBridge {
         }
         if (e.type === 'tool_result') {
           const calls = tools.get(scope) ?? [], match = calls.findIndex(item => item.call !== undefined && item.call === e.call);
-          const [tool] = calls.splice(Math.max(0, match), 1);
+          // A remote call may have fallen out of the log. Its result has no row in that case.
+          const [tool] = match < 0 && remoteActivity ? [] : calls.splice(Math.max(0, match), 1);
           // A refused start has no card, so its row appears with the reason.
           if (tool?.hidden && e.error) {
             tool.row = randomUUID();

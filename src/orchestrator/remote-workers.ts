@@ -27,6 +27,8 @@ import { Workers } from './workers.js';
 
 /** How long a stopped worker's files are fetched for. */
 const stoppedMs = 120_000;
+/** A final report is already here, so a failed activity poll need not hold up the worker. */
+const drainMs = 5000;
 const megabytes = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 /** What the orchestrator is told about a copy it gave to a worker. */
 export const copyInfo = ({ files, bytes, leftOut }: Taken) => ({ files, size: megabytes(bytes), ...(leftOut.count ? { left_out: leftOut.count, left_out_examples: leftOut.examples } : {}) });
@@ -141,7 +143,7 @@ export class RemoteWorkers {
     if (checkpoint && t.run) { t.run.workers.push(checkpoint); this.log.saveRun(t); }
     t.delegations++;
     const w: Worker = { model, ...(checkpoint ? { checkpoint } : {}), ...(args.reason ? { reason: args.reason } : {}), snapshot: { id, model: offered.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...effort }, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: args.task_type, budgetThreshold: 0,
-      remote: { address: peer.address, environment: peer.name, start: { task: id, sandboxApprovals: true, project: args.project, model: offered.id, title, ...effort, ...(taken ? { copy: taken.hash, copyProject: createHash('sha256').update(t.chat.workspace).digest('hex') } : {}), brief: brief(t.original, args.task, args.context, note) + (unsent ? `\n\n[Quotient: ${unsent} Do not guess their content.]` : ''),
+      remote: { address: peer.address, environment: peer.name, start: { task: id, activity: true, sandboxApprovals: true, project: args.project, model: offered.id, title, ...effort, ...(taken ? { copy: taken.hash, copyProject: createHash('sha256').update(t.chat.workspace).digest('hex') } : {}), brief: brief(t.original, args.task, args.context, note) + (unsent ? `\n\n[Quotient: ${unsent} Do not guess their content.]` : ''),
         ...(sent.length ? { images: sent.map(image => image.mimeType) } : {}), ...(offer.images && omitted ? { omitted } : {}) }, ...(taken ? { copy: { hash: taken.hash, sent: false, tries: 0 } } : {}), images: sent, sent: { pieces: 0 }, started: false, revision: 0, tokens: 0, messageImages: Boolean(offer.messageImages), vision: offered.vision !== false },
       given: { images: [...images], omitted } };
     if (taken) this.host.copies.sent({ id, chatId: t.chat.id, title }, t.chat.workspace, taken.hash);
@@ -159,6 +161,21 @@ export class RemoteWorkers {
     signal.addEventListener('abort', stop, { once: true });
     const release = remote.follow(r.address, task, reason => w.controller.abort(new Error(reason)));
     let contact = Date.now(), poll: Promise<RemoteReport> | undefined;
+    let final: RemoteReport | undefined, drain: AbortSignal | undefined;
+    const finishActivity = (report: RemoteReport) => {
+      if (report.activity) {
+        const after = r.activityCursor ?? 0;
+        this.skipActivity(t, w, report.activity.last - after);
+        r.activityCursor = report.activity.last;
+        this.showProgress(t, w, report.step, report.done, report.next);
+        // A follow-up may start right away. This acknowledgement only covers the entries already displayed.
+        void remote.status(r.address, task, 0, AbortSignal.timeout(drainMs), [], r.activityCursor).catch(() => undefined);
+      }
+    };
+    const finish = (report: RemoteReport) => {
+      finishActivity(report);
+      w.snapshot.status = report.status; w.error = report.error;
+    };
     /** It has no place for this task now; `kept` is when what it holds for the task was last used. */
     let waiting = false, kept = Date.now();
     // Saved now and then, so that a restart knows which tasks may still run there.
@@ -198,7 +215,7 @@ export class RemoteWorkers {
             // Writing a copy of many files takes longer than a usual request.
             await remote.request(r.address, 'start', r.start, signal, remote.timing.request * (r.copy ? 4 : 1)); r.started = true; r.images = []; waiting = false; heard();
           }
-          for (let message = w.queue[0]; message; message = w.queue[0]) {
+          for (let message = final ? undefined : w.queue[0]; message; message = w.queue[0]) {
             const { id, kind, text, images, sent } = message;
             if (images) {
               try { await remote.sendImages(r.address, task, images, sent!, signal, id); }
@@ -210,16 +227,28 @@ export class RemoteWorkers {
             poll = undefined;
             this.log.emit(t, { type: 'worker_message_delivered', workerId: w.snapshot.id, messageId: message.id, kind: message.kind, text: message.text });
           }
-          if (!poll) { poll = remote.status(r.address, task, r.revision, signal, cards.replies()); poll.catch(() => undefined); }
+          if (!poll) {
+            const pollSignal = drain ? AbortSignal.any([signal, drain]) : signal;
+            poll = remote.status(r.address, task, r.revision, pollSignal, cards.replies(), r.activityCursor ?? 0);
+            poll.catch(() => undefined);
+          }
           const report = await Promise.race([poll, new Promise<undefined>(resolve => { r.wake = () => resolve(undefined); })]);
           if (!report) continue;
           poll = undefined; heard();
           signal.throwIfAborted();
+          if (r.activityLast !== undefined && (!report.activity || report.activity.last < r.activityLast)) {
+            throw new RemoteRefusal('The other environment sent a malformed status');
+          }
           cards.sync(report, signal);
           this.mirror(t, w, report, signal);
-          if (report.status !== 'running' && (!w.queue.length || report.status !== 'ok')) {
-            w.snapshot.status = report.status; w.error = report.error;
-            return;
+          if (report.status !== 'running') {
+            if (report.activity && report.activity.last > (r.activityCursor ?? 0)) {
+              final = report;
+              drain ??= AbortSignal.timeout(Math.min(drainMs, remote.timing.lost));
+              continue;
+            }
+            final = undefined; drain = undefined;
+            if (!w.queue.length || report.status !== 'ok') { finish(report); return; }
           }
         } catch (error) {
           poll = undefined;
@@ -227,6 +256,16 @@ export class RemoteWorkers {
           // The other side restarted or gave up waiting; what it has already is not sent again.
           if (r.copy && !r.started && error instanceof RemoteRefusal && error.message === unknownUpload && r.copy.tries++ < 3) { r.copy.sent = false; continue; }
           const pause = () => delay(remote.timing.retry, undefined, { signal }).catch(() => signal.throwIfAborted());
+          if (final && drain) {
+            if (error instanceof RemoteRefusal && !(error instanceof RemoteBusy)) { stop(); throw error; }
+            await delay(remote.timing.retry, undefined, { signal: AbortSignal.any([signal, drain]) }).catch(() => undefined);
+            signal.throwIfAborted();
+            if (drain.aborted) {
+              if (!w.queue.length || final.status !== 'ok') { finish(final); return; }
+              finishActivity(final); final = undefined; drain = undefined;
+            }
+            continue;
+          }
           if (error instanceof RemoteBusy) { await pause(); continue; }
           if (error instanceof RemoteFull) {
             // It answered, so it is not lost, and neither the worker nor the turn is silent.
@@ -283,14 +322,45 @@ export class RemoteWorkers {
     this.log.saveWorker(t, w);
     this.log.emit(t, { type: 'progress', workerId: w.snapshot.id, step, done, next });
   }
+  private skipActivity(t: Turn, w: Worker, skipped: number): void {
+    if (!skipped) return;
+    w.remote!.activityTextTail = '';
+    t.sink({ type: 'text', role: 'worker', workerId: w.snapshot.id, remoteActivity: true,
+      text: `\n\n[${skipped} remote worker ${skipped === 1 ? 'step' : 'steps'} skipped.]\n\n` });
+  }
+  private mirrorActivity(t: Turn, w: Worker, report: RemoteReport): void {
+    const activity = report.activity!, r = w.remote!, workerId = w.snapshot.id;
+    r.activityLast = activity.last;
+    let cursor = (r.activityCursor ?? 0) + activity.skipped;
+    const progress = () => this.showProgress(t, w, report.step, report.done, report.next);
+    if (activity.skipped || activity.entries.length) t.silence?.refresh();
+    this.skipActivity(t, w, activity.skipped);
+    if (activity.progress <= cursor) progress();
+    // Go straight to the client stream. Transcript rows are not turn history or model input.
+    for (const { seq, ...entry } of activity.entries) {
+      if (entry.type === 'text') {
+        const previous = r.activityTextTail ?? '';
+        // Break active surface fences, including ones split across text chunks.
+        const text = previous + entry.text;
+        r.activityTextTail = text.slice(-6);
+        entry.text = text.replace(/(```a2u)(?=i)/g, '$1\u200b').slice(previous.length);
+      }
+      const call = entry.type === 'tool' ? seq : entry.type === 'tool_result' ? entry.call : undefined;
+      t.sink({ ...entry, workerId, remoteActivity: true, ...(call === undefined ? {} : { call: String(call) }) });
+      cursor = seq;
+      if (activity.progress === cursor) progress();
+    }
+    r.activityCursor = cursor;
+  }
   mirror(t: Turn, w: Worker, report: RemoteReport, signal: AbortSignal): void {
     const r = w.remote!;
     if (report.revision !== r.revision) this.workers.progress(t, w);
     r.revision = report.revision;
-    this.showProgress(t, w, report.step, report.done, report.next);
+    if (report.steps !== undefined && report.steps !== (r.steps ?? 0)) { r.steps = report.steps; this.log.emit(t, { type: 'worker_steps', workerId: w.snapshot.id, steps: report.steps }); }
+    if (report.activity) this.mirrorActivity(t, w, report);
+    else this.showProgress(t, w, report.step, report.done, report.next);
     const { summary, failures, recentTools, changedFiles } = report;
     Object.assign(w.snapshot, { summary, failures, recentTools, changedFiles });
-    if (report.steps !== undefined && report.steps !== (r.steps ?? 0)) { r.steps = report.steps; this.log.emit(t, { type: 'worker_steps', workerId: w.snapshot.id, steps: report.steps }); }
     const delta = report.tokens - r.tokens;
     if (!delta) return;
     r.tokens = report.tokens;
@@ -344,8 +414,12 @@ export class RemoteWorkers {
       state.snapshot.status = 'running'; state.error = undefined;
       const sink = (event: Event) => {
         if (event.type === 'error' && event.role !== 'worker') state.error = String(event.message);
-        if (event.type === 'tool') steps++;
-        if (['progress', 'tool', 'usage_total', 'worker_message_delivered', 'worker_done'].includes(event.type)) changed();
+        if (event.workerId === id) {
+          if (event.type === 'tool') steps++;
+          if (event.type === 'progress') spec.activity?.progress();
+          spec.activity?.record(event);
+        }
+        if (['progress', 'usage_total', 'worker_message_delivered', 'worker_done'].includes(event.type) || (event.type === 'tool' && !spec.activity)) changed();
       };
       void this.host.turn(chat.id, prompt, sink, controller.signal, 'general', undefined, undefined, false, undefined, attached, state)
         .then(status => {
@@ -353,7 +427,7 @@ export class RemoteWorkers {
           else if (!state.snapshot.status.startsWith('escalated')) state.snapshot.status = status;
         }, error => { state.snapshot.status = 'error'; state.error = (error as Error).message; })
         .finally(() => {
-          state.approvals?.cancel();
+          state.approvals?.cancel(); spec.activity?.finishRound();
           if (state.queue.length && state.snapshot.status === 'ok' && !this.host.closing && !controller.signal.aborted) return drive(state.queue[0]!.text);
           state.queue.length = 0; running = false; changed();
         });
