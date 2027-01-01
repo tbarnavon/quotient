@@ -147,12 +147,12 @@ test('other ports, IP literals and plain HTTP are refused', async t => {
   assert.equal(s.connected.length, 0);
 });
 
-test('a refused domain is named with the way to ask for it, recorded per sandbox, and never looked up', async t => {
+test('a refused domain is named, recorded per sandbox, and never looked up', async t => {
   const s = await setup(t, (_req, res) => res.end('yes'));
   await s.state([], { '/projects/one': ['allowed.test'] });
   assert.equal((await get(s, s.one, 'allowed.test')).status, 200);
   const other = await get(s, s.two, 'allowed.test');
-  assert.equal(other.status, 403); assert.match(other.text, /allowed\.test is not allowed.*request_network/);
+  assert.equal(other.status, 403); assert.match(other.text, /allowed\.test is not allowed/); assert.doesNotMatch(other.text, /request_network/);
   await get(s, s.two, 'allowed.test');
   assert.deepEqual(s.gateway.takeBlocked(s.one), []);
   assert.deepEqual(await gatewayControl(s.directory).takeBlocked(s.two), ['allowed.test']);
@@ -258,7 +258,7 @@ test('curl downloads through the forwarder and the sandbox socket, and nothing e
   assert.equal(readFileSync(join(home, '.config/pnpm/rc'), 'utf8'), `store-dir=${home}/.pnpm-store\n`);
   const curl = (...args: string[]) => run('curl', ['-sS', '--noproxy', '', '--proxy', proxy, '--cacert', join(folder, 'bundle.pem'), '-w', ' %{http_code}', ...args]).then(r => r.stdout);
   assert.equal(await curl('https://allowed.test/file'), 'through the gateway 200');
-  assert.match(await curl('https://other.test/'), /other\.test is not allowed.*request_network.*\n 403$/);
+  assert.match(await curl('https://other.test/'), /other\.test is not allowed.*\n 403$/);
   assert.match(await curl('--data', 'code', 'https://allowed.test/'), /download-only.*\n 405$/);
   assert.match(await curl('--upload-file', join(folder, 'ca.pem'), 'https://allowed.test/'), /405$/);
   assert.deepEqual(s.gateway.takeBlocked(s.one), ['other.test']);

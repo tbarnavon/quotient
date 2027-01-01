@@ -3,7 +3,7 @@ import { BlockList, isIP } from 'node:net';
 
 export type NetworkSource = { id: string; name: string; domains: string[] };
 export type NetworkAccess = { sources: string[]; domains: string[] };
-/** What the gateway enforces: domain patterns for everyone, and more per project key (workspace path or "scratch"). */
+/** What the gateway enforces: domain patterns for everyone, and more per project key (workspace path, received copy or task, or "scratch"). */
 export type NetworkPolicy = { global: string[]; projects: Record<string, string[]> };
 
 export const networkSources: readonly NetworkSource[] = [

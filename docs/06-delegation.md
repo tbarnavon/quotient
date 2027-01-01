@@ -142,12 +142,14 @@ Models often work around a tool that misbehaves without saying so. With `report_
 
 ## Remote workers
 
-With two paired computers (Settings → Devices; see [Devices](10-security.md#devices-paired-over-the-relay)), the orchestrator of one can run a worker on the other, with that machine's files and model accounts. The conversation stays where it is, so its prompt cache is untouched; only the brief goes out, and progress and the final report come back.
+With two paired computers (Settings → Devices; see [Devices](10-security.md#devices-paired-over-the-relay)), the orchestrator of one can run a worker on the other, with that machine's files and model accounts. The conversation stays where it is, so its prompt cache is untouched; the brief goes out, and progress, approval requests and the final report come back.
 
 - `list_environments` shows each paired environment: whether it is online and accepts work, and its projects and models. `start_remote_worker` names the environment, a model and a project there, or `copy_project: true` for [a copy of this chat's project](#workers-on-a-copy-of-the-project), or neither for an empty workspace. Both tools exist only while the link is on and an environment is paired.
 - The first one of a chat for each environment asks for approval, in every permission mode. So does the first that sends a copy of the project, with the number and size of its files, also when a worker without one was approved before.
 - The worker is then handled like a local one: `wait_worker`, `get_worker_status`, `ask_worker`, `redirect_worker`, `stop_worker`, the worker cap and the delegation budget. Its tokens count towards the turn's budget, but the calls are recorded only by the environment that made them.
-- On the other machine it can only run sandboxed commands, edit files of its folder and report. Nothing there waits for an approval. Images attached to the message are sent along; the approval says how many. A computer running an older version gets the task without them.
+- Images attached to the message are sent along. The approval says how many. A computer too old to receive them gets the task without them.
+- Allowing work from a computer also lets its user approve Debian installs and download-only access for that work's sandboxes. The worker asks in the chat that started it, in every permission mode. Both computers need a version that supports these requests. Other approvals, including budget increases, stay unavailable.
+- A project on the other computer uses its own packages and allowed sites. Later copies of the same project from the same computer share theirs. An empty workspace keeps them for that task only.
 - A lost connection does not fail the worker. After 10 minutes without contact it ends here with an error saying that the work may still be running there.
 
 Pairing two computers under Devices pairs their cores automatically, once both have a Quotient core. Receiving work follows the device's **allowed** switch on the machine that does it; received tasks are listed under Devices and can be stopped there. Environments paired by hand in the core's own settings are left as they are, unless the core of a computer paired under Devices no longer has the pairing: then the two pair anew, and receiving work follows the switch.

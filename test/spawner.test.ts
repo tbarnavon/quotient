@@ -516,6 +516,16 @@ test('packages install without workspace access and later sandboxes use the save
   assert.equal(installs().length, before + 1);
   assert.deepEqual(await packages(join(scratch, 'a')), { installed: ['jq'] });
 
+  // The random suffix changes with each received copy. Ordinary scratch and other senders stay separate.
+  const copy = join(scratch, 'remote-copy-' + 'a'.repeat(64) + '-ABC123'), later = copy.replace('ABC123', 'XYZ789');
+  const unrelated = join(scratch, 'remote-copy-' + 'b'.repeat(64) + '-ABC123');
+  for (const path of [copy, later, unrelated]) await mkdir(path);
+  assert.deepEqual(await packages(copy), { installed: [] });
+  assert.deepEqual(await install(copy, ['tree']), { status: 'installed', packages: ['tree'] });
+  assert.deepEqual(await packages(later), { installed: ['tree'] });
+  assert.deepEqual(await packages(unrelated), { installed: [] });
+  assert.deepEqual(await packages(join(scratch, 'a')), { installed: ['jq'] });
+
   // A failure nobody was waiting for is reported once to the next identical request.
   installExit = 1; gate = new Promise(resolve => { release = resolve; });
   assert.deepEqual(await install(other, ['nope'], 0), { status: 'installing' });

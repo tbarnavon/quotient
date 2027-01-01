@@ -11,9 +11,10 @@ import { deflateRawSync } from 'node:zlib';
 import { configSchema } from '../src/config.js';
 import { Store } from '../src/store.js';
 import { Orchestrator } from '../src/orchestrator.js';
+import type { SandboxApprovals } from '../src/sandbox-approvals.js';
 import { RemoteEnvironments, type RemoteTiming } from '../src/remote.js';
 import { orchestratorSelection, type Event, type Provider, type ProviderEvent, type RunRequest } from '../src/types.js';
-import type { Sandbox } from '../src/spawner.js';
+import { projectKey, type Sandbox } from '../src/spawner.js';
 import { FakeRelay, quick, sleep, until } from './link-helpers.js';
 
 type Run = (request: RunRequest, machine: Machine) => AsyncIterable<ProviderEvent>;
@@ -39,7 +40,7 @@ function machine(t: TestContext, relayUrl: string, name: string, run: Run, timin
   const all = { poll: 100, retry: 30, lost: 4000, abandoned: 8000, request: 1500, describe: 1000, link: quick, ...timing };
   const remote = engine.remote = new RemoteEnvironments(store, join(root, 'state', 'link'), engine, { QUOTIENT_ENVIRONMENT_NAME: name, QUOTIENT_LINK_RELAY_URL: relayUrl }, all);
   t.after(async () => { await engine.close(); engine.remote?.close(); await sleep(20); store.close(); rmSync(root, { recursive: true, force: true }); });
-  const value = { self, root, project, store, get engine() { return engine; }, /** As after a new start of the core, without its link. */ async restart() { await engine.close(); engine.remote?.close(); engine = begin(); }, remote, sandboxes, config, scratch: join(root, 'scratch'), get address() { return engine.remote!.view().address!; } };
+  const value = { self, root, project, store, sandbox, get engine() { return engine; }, /** As after a new start of the core, without its link. */ async restart() { await engine.close(); engine.remote?.close(); engine = begin(); }, remote, sandboxes, config, scratch: join(root, 'scratch'), get address() { return engine.remote!.view().address!; } };
   return value;
 }
 const open = (one: Machine, other: Machine) => one.remote.view().environments.some(peer => peer.address === other.address && peer.open);
@@ -57,14 +58,20 @@ async function two(t: TestContext, run: Run) {
   await pair(fake, a, b); return { fake, a, b };
 }
 /** A turn of the orchestrator on `a`. */
-async function orchestrate(a: Machine, work: (tool: Tool) => Promise<void>, chat = a.store.createChat(a.project, orchestratorSelection, 'project')) {
+async function orchestrate(a: Machine, work: (tool: Tool) => Promise<void>, chat = a.store.createChat(a.project, orchestratorSelection, 'project'),
+  answer?: (event: Event, respond: (allowed: boolean) => void) => void) {
   const events: Event[] = [], prompts: string[] = []; let failure: unknown;
   a.self.run = async function* (request) {
     prompts.push(request.prompt);
     try { await work((name, args) => a.engine.tool(request.mcpToken, name, args)); } catch (error) { failure = error; }
     yield { type: 'done' };
   };
-  await a.engine.turn(chat.id, 'please', event => { events.push(event); if (event.type === 'approval_required') queueMicrotask(() => a.engine.approve(chat.id, event.id as string, true)); });
+  await a.engine.turn(chat.id, 'please', event => {
+    events.push(event);
+    if (event.type !== 'approval_required') return;
+    const respond = (allowed: boolean) => queueMicrotask(() => a.engine.approve(chat.id, event.id as string, allowed));
+    if (event.workerId && answer) answer(event, respond); else respond(true);
+  });
   if (failure) throw failure;
   return { chat, events, prompts };
 }
@@ -378,4 +385,236 @@ test('a turn waits until a half-applied diff is taken back, and is told when tha
 
   broken = false; await a.restart(); turn = async tool => { assert.equal(readFileSync(file, 'utf8'), files['src/a.txt']); assert.equal((await tool('accept_changes', { change_id: id })).accepted, true); };
   await run(); assert.doesNotMatch(prompts[2]!, /could be put back/); assert.equal(readFileSync(file, 'utf8'), 'changed\n'); works();
+});
+
+const emptyTask = { ...args, copy_project: false };
+const requests = (events: Event[]) => events.filter(event => event.type === 'approval_required' && event.workerId);
+function software(b: Machine) {
+  const images = new Map<string, string[]>(), installs: string[] = [], policies: Record<string, string[]>[] = [];
+  b.sandbox.packages = async path => ({ installed: images.get(await projectKey(path, b.config)) ?? [] });
+  b.sandbox.install = async (path, packages) => {
+    const key = await projectKey(path, b.config);
+    installs.push(key); images.set(key, packages);
+    return { status: 'installed', packages };
+  };
+  b.sandbox.network = async policy => { if (policy) policies.push(policy.projects); return { available: true }; };
+  return { images, installs, policies };
+}
+const needsSoftware: Run = async function* (request, self) {
+  const call = (name: string, args: object) => self.engine.tool(request.mcpToken, name, args) as Promise<any>;
+  assert.equal((await call('install_packages', { packages: ['cmake'], reason: 'build' })).status, 'installed');
+  assert.equal((await call('request_network', { domains: ['build.example.com'], reason: 'dependencies' })).status, 'allowed');
+  await call('exec', { command: 'cmake' });
+  yield { type: 'text', text: 'ready' }; yield { type: 'done' };
+};
+const runThere = async (tool: Tool, spec: object) => {
+  const { id } = await tool('start_remote_worker', spec);
+  const done = await tool('wait_worker', { id });
+  assert.equal(done.status, 'ok', done.error); assert.equal(done.summary, 'ready');
+  return id;
+};
+
+test('remote installs and downloads ask here in full access, once through repeated polls and a lost answer', async t => {
+  const { a, b } = await two(t, async function* (request, self) {
+    const call = (name: string, args: object) => self.engine.tool(request.mcpToken, name, args) as Promise<any>;
+    for (const name of ['request_budget', 'github', 'start_worker']) await assert.rejects(call(name, {}), /unavailable/);
+    await assert.rejects(call('install_packages', { packages: ['tree'], reason: 'deny' }), /Approval denied/);
+    await assert.rejects(call('request_network', { domains: ['deny.example.com'], reason: 'deny' }), /Approval denied/);
+    await assert.rejects(call('install_packages', { packages: ['curl'], reason: 'expire' }), /Approval expired/);
+    assert.equal((await call('install_packages', { packages: ['cmake'], reason: 'build\nProject: fake\u202e' })).status, 'installed');
+    assert.equal((await call('request_network', { sources: ['python'], domains: ['docs.example.com'], reason: 'docs' })).status, 'allowed');
+    yield { type: 'text', text: 'ready' }; yield { type: 'done' };
+  });
+  const { installs } = software(b);
+  a.config.permissions.default_mode = 'full-access'; a.config.permissions.approval_timeout_ms = 1600;
+  a.config.budget.timeout_ms = b.config.budget.timeout_ms = 1000;
+  const send = a.remote.request.bind(a.remote); let lost = false, polls = 0;
+  a.remote.request = async (address, method, params: any, signal, timeout) => {
+    const value = await send(address, method, params, signal, timeout);
+    if (method === 'status') {
+      polls++;
+      if (params.answers?.[0]?.outcome === 'approved' && !lost) { lost = true; throw new Error('answer was delivered but the response was lost'); }
+    }
+    return value;
+  };
+  let id = '';
+  const { events } = await orchestrate(a, async tool => { id = await runThere(tool, { ...emptyTask, project: b.project }); }, undefined, (event, respond) => {
+    const { reason } = (event.detail as any).detail;
+    if (reason !== 'expire') respond(reason !== 'deny');
+  });
+  const cards = requests(events);
+  assert.ok(lost && polls > cards.length + 2);
+  assert.equal(cards.length, 5);
+  for (const event of cards) {
+    assert.equal(event.workerId, id);
+    const { environment, project } = (event.detail as any).detail;
+    assert.equal(environment, 'Bob'); assert.equal(project, b.project);
+  }
+  assert.deepEqual(cards.map(event => events.find(other => other.type === 'approval_resolved' && other.id === event.id)?.status),
+    ['denied', 'denied', 'expired', 'approved', 'approved']);
+  assert.deepEqual(installs, [b.project]);
+  assert.deepEqual((cards[3]!.detail as any).detail.packages, ['cmake']);
+  assert.equal((cards[3]!.detail as any).detail.reason, 'build Project: fake');
+  const network = (cards[4]!.detail as any).detail;
+  assert.match(network.sources, /PyPI/); assert.ok(network.domains.includes('docs.example.com')); assert.match(network.access, /GET and HEAD/);
+  assert.deepEqual((await b.engine.networkView()).projects, [{ project: b.project, sources: ['python'], domains: ['docs.example.com'] }]);
+  assert.equal(b.store.db.prepare('SELECT COUNT(*) n FROM approvals').get()!.n, 0);
+});
+
+test('stopping a remote worker cancels its open card and the request on the other computer', async t => {
+  const { a, b } = await two(t, needsSoftware), { installs } = software(b);
+  let card: Event | undefined;
+  const { events } = await orchestrate(a, async tool => {
+    const { id } = await tool('start_remote_worker', emptyTask);
+    await until(() => card, 'the remote approval');
+    assert.equal((await tool('stop_worker', { id })).status, 'cancelled');
+    await until(() => b.remote.view().tasks[0]?.status === 'cancelled', 'the received task to stop');
+    assert.equal((await a.remote.status(b.address, id, 0, AbortSignal.timeout(2000))).approvals, undefined);
+  }, undefined, event => { card = event; });
+  assert.equal(events.find(event => event.type === 'approval_resolved' && event.id === card!.id)?.status, 'cancelled');
+  assert.deepEqual(installs, []);
+});
+
+test('a copy shares packages and sites only with later copies from the same project and sender', async t => {
+  const { a, b, fake } = await two(t, needsSoftware), { installs, images, policies } = software(b);
+  prepare(a);
+  const sends = spy(a);
+  const run = async (caller: Machine, spec: object, path = caller.project) =>
+    requests((await orchestrate(caller, async tool => { await runThere(tool, spec); }, caller.store.createChat(path, orchestratorSelection, 'project'))).events).length;
+  assert.equal(await run(a, args), 2);
+  put(a.project, { 'different.txt': 'the manifest changes' });
+  assert.equal(await run(a, args), 0);
+  assert.notEqual(b.sandboxes[0]!.path, b.sandboxes[1]!.path);
+  const [first, second] = sends.filter(call => call.method === 'start').map(call => call.params);
+  assert.notEqual(first.copy, second.copy); assert.equal(first.copyProject, second.copyProject);
+  assert.match(first.copyProject, /^[a-f0-9]{64}$/); assert.ok(!JSON.stringify(first).includes(a.project));
+  assert.equal(installs.length, 1); assert.deepEqual(policies.at(-1)![installs[0]!], ['build.example.com']);
+  const other = join(dirname(a.project), 'other'); put(other, { 'file.txt': 'new' });
+  assert.equal(await run(a, args, other), 2);
+  const c = machine(t, fake.url, 'Carol', needsSoftware); await pair(fake, c, b); prepare(c);
+  spy(c, (method, params) => { if (method === 'start') params.copyProject = first.copyProject; });
+  assert.equal(await run(c, args), 2);
+  assert.equal(new Set(installs).size, 3);
+  assert.equal(images.has('scratch'), false); assert.equal(images.has(b.project), false);
+  assert.equal((await b.engine.networkView()).projects.length, 3);
+  assert.ok(installs.every(key => key.startsWith('remote-copy-')));
+  assert.equal(policies.at(-1)!.scratch, undefined);
+  assert.equal(await run(a, { ...emptyTask, project: b.project }), 2);
+  assert.equal(installs.at(-1), b.project);
+});
+
+test('empty remote tasks get global sites but never grant access to ordinary scratch chats or one another', async t => {
+  const { a, b } = await two(t, async function* (request, self) {
+    await self.engine.tool(request.mcpToken, 'request_network', { domains: ['global.example.com'], reason: 'global' });
+    yield* needsSoftware(request, self);
+  });
+  const { policies, installs } = software(b);
+  await b.engine.updateNetwork({ project: null, sources: [], domains: ['global.example.com'] });
+  for (let i = 0; i < 2; i++) {
+    const { events } = await orchestrate(a, async tool => { await runThere(tool, emptyTask); });
+    assert.equal(requests(events).length, 2);
+    assert.equal((requests(events)[1]!.detail as any).detail.kept, 'Only for this task');
+    assert.deepEqual((await b.engine.networkView()).projects, []);
+    assert.deepEqual(policies.at(-1), {});
+  }
+  assert.equal(new Set(installs).size, 2);
+  for (const key of installs) assert.ok(policies.some(policy => policy[key]?.includes('build.example.com')));
+  assert.ok(policies.every(policy => !policy.scratch));
+});
+
+test('only the starter can answer, once for a pending id on that task', async t => {
+  const { fake, a, b } = await two(t, needsSoftware), { installs } = software(b);
+  const c = machine(t, fake.url, 'Carol', needsSoftware); await pair(fake, c, b);
+  const task = randomUUID();
+  await a.remote.request(b.address, 'start', { task, project: null, model: args.model, title: 'Build', brief: 'build', sandboxApprovals: true });
+  const poll = (answers: object[] = []) => a.remote.request(b.address, 'status', { task, since: 0, answers }) as Promise<any>;
+  let report = await poll();
+  while (!report.approvals && report.status === 'running') report = await a.remote.status(b.address, task, report.revision, AbortSignal.timeout(2000));
+  const id = report.approvals.requests[0].id, allow = { id, outcome: 'approved' };
+  await assert.rejects(c.remote.request(b.address, 'status', { task, since: 0, answers: [allow] }), /Unknown task/);
+  await assert.rejects(poll([{ ...allow, operation: 'exec' }]), /Invalid request/);
+  assert.deepEqual((await poll([{ ...allow, id: randomUUID() }])).approvals, report.approvals);
+  assert.deepEqual(installs, []);
+  report = await poll([allow, allow]);
+  while (!report.approvals && report.status === 'running') report = await a.remote.status(b.address, task, report.revision, AbortSignal.timeout(2000));
+  assert.notEqual(report.approvals.requests[0].id, id);
+  assert.deepEqual((await poll([allow])).approvals, report.approvals);
+  assert.equal(installs.length, 1);
+  await a.remote.request(b.address, 'stop', { task });
+});
+
+test('the starter rejects forged scopes, operations, malformed arguments and requests for a different or finished task', async t => {
+  const { a, b } = await two(t, needsSoftware);
+  const task = randomUUID(), id = randomUUID(), request = { operation: 'install_packages', args: { packages: ['cmake'], reason: 'build' } };
+  const report = { revision: 1, status: 'running', step: '', done: '', next: '', summary: '', tokens: 0, failures: 0, recentTools: [], changedFiles: [] };
+  const check = (input: object, other: object = {}, status = 'running') => {
+    a.remote.request = async () => ({ ...report, status, approvals: { task, requests: [{ id, request: input }], ...other } });
+    return a.remote.status(b.address, task, 0, AbortSignal.timeout(2000));
+  };
+  for (const bad of [{ ...request, operation: 'request_budget' }, { ...request, environment: 'elsewhere' },
+    { ...request, args: { ...request.args, project: 'scratch' } }, { ...request, args: { ...request.args, packages: ['-bad'] } },
+    { ...request, args: { ...request.args, reason: 'x'.repeat(501) } }, { operation: 'request_network', args: { domains: ['*.com'], reason: 'x' } },
+    { operation: 'request_network', args: { sources: ['fake'], reason: 'x' } }]) await assert.rejects(check(bad), /malformed status/);
+  await assert.rejects(check(request, { task: randomUUID() }), /malformed status/);
+  await assert.rejects(check(request, {}, 'ok'), /malformed status/);
+  await assert.rejects(check(request, { requests: Array(17).fill({ id, request }) }), /malformed status/);
+});
+
+test('older starters omit approval support and older runners ignore it', async t => {
+  const { a, b } = await two(t, async function* (request, self) {
+    for (const name of ['request_network', 'install_packages']) {
+      assert.ok(!request.toolNames!.includes(name));
+      await assert.rejects(self.engine.tool(request.mcpToken, name, {}), /unavailable/);
+    }
+    yield { type: 'text', text: 'ready' }; yield { type: 'done' };
+  });
+  software(b);
+  const task = randomUUID();
+  await a.remote.request(b.address, 'start', { task, project: null, model: args.model, title: 'Build', brief: 'build' });
+  let report = await a.remote.status(b.address, task, 0, AbortSignal.timeout(2000));
+  while (report.status === 'running') report = await a.remote.status(b.address, task, report.revision, AbortSignal.timeout(2000));
+  assert.equal(report.status, 'ok', report.error); assert.equal(report.summary, 'ready');
+  // Simulate the old, non-strict start schema stripping fields it doesn't know.
+  let advertised = false;
+  spy(a, (method, params) => { if (method === 'start') { advertised = params.sandboxApprovals; delete params.sandboxApprovals; delete params.copyProject; } });
+  const { events } = await orchestrate(a, async tool => { await runThere(tool, emptyTask); });
+  assert.equal(advertised, true); assert.equal(requests(events).length, 0);
+});
+
+test('two simultaneous questions keep separate cards and can be answered in reverse order', async t => {
+  // The tool dispatcher normally serializes calls. Exercise the task inbox with both already waiting.
+  let inbox!: SandboxApprovals;
+  const { a, b } = await two(t, async function* (request) {
+    const install = inbox.ask({ operation: 'install_packages', args: { packages: ['cmake'], reason: 'build' } }, request.signal);
+    const network = inbox.ask({ operation: 'request_network', args: { sources: ['python'], reason: 'fetch' } }, request.signal);
+    await Promise.all([assert.rejects(install, /Approval denied/), network]);
+    yield { type: 'text', text: 'ready' }; yield { type: 'done' };
+  });
+  const run = b.engine.runRemote.bind(b.engine);
+  b.engine.runRemote = (spec, changed) => { inbox = spec.approvals!; return run(spec, changed); };
+  let deny: ((allowed: boolean) => void) | undefined;
+  const { events } = await orchestrate(a, async tool => { await runThere(tool, emptyTask); }, undefined, (event, respond) => {
+    if ((event.detail as any).operation === 'install_packages') deny = respond;
+    else { respond(true); deny!(false); }
+  });
+  assert.equal(requests(events).length, 2); assert.equal(inbox.waiting, false);
+});
+
+test('permanent loss of contact cancels the card and the abandoned task', async t => {
+  const { fake, a, b } = await two(t, needsSoftware);
+  const { installs } = software(b);
+  a.remote.timing.lost = 400; a.remote.timing.request = 200;
+  a.config.permissions.approval_timeout_ms = 10_000;
+  let inbox!: SandboxApprovals;
+  const run = b.engine.runRemote.bind(b.engine);
+  b.engine.runRemote = (spec, changed) => { inbox = spec.approvals!; return run(spec, changed); };
+  const { events } = await orchestrate(a, async tool => {
+    const { id } = await tool('start_remote_worker', emptyTask);
+    const done = await tool('wait_worker', { id });
+    assert.equal(done.status, 'error'); assert.match(done.error, /No contact/);
+  }, undefined, () => { b.remote.timing.abandoned = 500; fake.intercept = () => []; });
+  const [card] = requests(events);
+  assert.equal(events.find(event => event.type === 'approval_resolved' && event.id === card!.id)?.status, 'cancelled');
+  await until(() => b.remote.view().tasks[0]?.status === 'cancelled', 'the orphaned task to stop');
+  assert.equal(inbox.waiting, false); assert.deepEqual(installs, []);
 });

@@ -207,11 +207,11 @@ export class Orchestrator {
   updateNetwork(raw: unknown) { return this.runtimes.updateNetwork(raw); }
 
   // Chats
-  async createChat(path?: string, modelId = orchestratorSelection, mode?: OrchestratorMode, scratchFolders = true): Promise<Chat> {
+  async createChat(path?: string, modelId = orchestratorSelection, mode?: OrchestratorMode, scratchFolders = true, remoteKey?: string): Promise<Chat> {
     if (mode) this.models.checkOrchestratorMode(modelId, mode);
     const model = this.models.selectedModel(modelId);
     if (!this.providers[model.provider].capabilities.canOrchestrate) throw new HttpError(400, `Provider ${model.provider} cannot orchestrate with the enforced tool boundary`);
-    const { canonical, kind } = await this.prepareChatWorkspace(path, scratchFolders);
+    const { canonical, kind } = await this.prepareChatWorkspace(path, scratchFolders, remoteKey);
     return this.store.createChat(canonical, modelId, kind, mode);
   }
   private async scratchRoot(): Promise<string> {
@@ -221,16 +221,18 @@ export class Orchestrator {
     await protectWorkspace(root, this.config, dirname(this.store.path));
     return root;
   }
-  async prepareChatWorkspace(path?: string, scratchFolders = true): Promise<{ canonical: string; kind: Chat['workspace_kind'] }> {
+  async prepareChatWorkspace(path?: string, scratchFolders = true, remoteKey?: string): Promise<{ canonical: string; kind: Chat['workspace_kind'] }> {
     let canonical: string, kind: Chat['workspace_kind'] = 'scratch';
     if (path) {
       // The client makes the folder of a "No project" chat itself. Only a folder inside the scratch
       // root counts: the root itself would show one chat the files of all the others.
       const scratch = await realpath(this.config.scratch_root).catch(() => null), target = await realpath(path);
+      if (!scratchFolders && scratch !== null && (target === scratch || target.startsWith(scratch + '/'))) throw new HttpError(403, 'Workspace is outside configured roots');
       if (scratchFolders && scratch !== null && target !== scratch && target.startsWith(`${scratch}/`)) canonical = await workspace(target, [scratch]);
       else { canonical = await workspace(target, this.config.workspace_roots); kind = 'project'; }
     } else {
-      canonical = await mkdtemp(join(await this.scratchRoot(), 'chat-'));
+      if (remoteKey && !/^remote-(copy|task)-[0-9a-f]{64}$/.test(remoteKey)) throw new Error('Invalid remote workspace key');
+      canonical = await mkdtemp(join(await this.scratchRoot(), remoteKey ? remoteKey + '-' : 'chat-'));
       await chmod(canonical, 0o770);
       if (process.getuid?.() === 0) await chown(canonical, 0, this.config.spawner.gid);
     }

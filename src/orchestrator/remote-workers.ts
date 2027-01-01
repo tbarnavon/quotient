@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Config, Model } from '../config.js';
@@ -12,6 +12,7 @@ import type { Store } from '../store.js';
 import { brief, copyNote } from '../prompts.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RemoteRefusal, type RemoteKind, type RemoteReport, type RemoteRun, type RemoteSpec } from '../remote.js';
+import { sandboxDetail, type SandboxAnswer } from '../sandbox-approvals.js';
 import { workerTitle } from '../worker-view.js';
 import type { Taken } from '../copies.js';
 import type { RunWorker } from '../orchestrator-run.js';
@@ -19,7 +20,7 @@ import type { Effort, Event, PromptImage, Provider } from '../types.js';
 import { readsImages } from '../images.js';
 import { modelName, type Worker, type RemoteTurn, type TurnImages, type Turn, type Context, type Host } from './types.js';
 import { TurnLog } from './turn-log.js';
-import { Approvals, Budgets } from './approvals.js';
+import { ApprovalRefused, Approvals, Budgets } from './approvals.js';
 import { ModelCatalog } from './catalog.js';
 import { QuotaRouting } from './quota-room.js';
 import { Workers } from './workers.js';
@@ -29,6 +30,51 @@ const stoppedMs = 120_000;
 const megabytes = (bytes: number) => `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 /** What the orchestrator is told about a copy it gave to a worker. */
 export const copyInfo = ({ files, bytes, leftOut }: Taken) => ({ files, size: megabytes(bytes), ...(leftOut.count ? { left_out: leftOut.count, left_out_examples: leftOut.examples } : {}) });
+/** A status is a snapshot, not an event. Keep the card and then its reply until the
+ * running computer stops listing the question, even if a poll or its response is lost. */
+class ApprovalCards {
+  private readonly cards = new Map<string, { controller: AbortController; request: string; answer?: SandboxAnswer }>();
+  private release?: (() => void) | undefined;
+  constructor(private readonly permissions: Approvals, private readonly workers: Workers, private readonly turn: Turn,
+    private readonly worker: Worker, private readonly wake: () => void) {}
+  replies(): SandboxAnswer[] { return [...this.cards.values()].flatMap(card => card.answer ? [card.answer] : []); }
+  sync(report: RemoteReport, signal: AbortSignal): void {
+    const remote = this.worker.remote!, { start } = remote;
+    const requests = report.approvals?.requests ?? [];
+    const seen = remote.approvalIds ??= new Set<string>();
+    const ids = new Set(requests.map(item => item.id));
+    if (ids.size !== requests.length) throw new RemoteRefusal('Duplicate sandbox approval');
+    for (const [id, card] of this.cards) if (!ids.has(id)) { this.cards.delete(id); card.controller.abort(); }
+    if (!requests.length) { this.close(); return; }
+    this.release ??= this.workers.keepAlive({ turn: this.turn, worker: this.worker });
+    for (const { id, request } of requests) {
+      const previous = this.cards.get(id), encoded = JSON.stringify(request);
+      if (previous?.request === encoded) continue;
+      if (seen.has(id)) throw new RemoteRefusal('Reused sandbox approval');
+      seen.add(id);
+      const controller = new AbortController();
+      this.cards.set(id, { controller, request: encoded });
+      const project = start.copy ? 'A copy of this project' : start.project ?? 'Empty workspace';
+      const detail = sandboxDetail(request, project, remote.environment, !start.copy && !start.project);
+      const reply = (outcome: SandboxAnswer['outcome']) => {
+        const card = this.cards.get(id);
+        if (!card || signal.aborted) return;
+        card.answer = { id, outcome };
+        this.wake();
+      };
+      void this.permissions.request(this.turn, 'tool', detail, AbortSignal.any([signal, controller.signal]), this.worker.snapshot.id)
+        .then(() => reply('approved'), error => {
+          const outcome = error instanceof ApprovalRefused ? error.outcome : undefined;
+          reply(outcome === 'expired' || outcome === 'denied' ? outcome : 'cancelled');
+        });
+    }
+  }
+  close(): void {
+    for (const card of this.cards.values()) card.controller.abort();
+    this.cards.clear(); this.release?.(); this.release = undefined;
+  }
+}
+
 /** Workers on paired environments, and work received from them. */
 export class RemoteWorkers {
   constructor(private readonly config: Config, private readonly providers: Record<string, Provider>,
@@ -95,7 +141,7 @@ export class RemoteWorkers {
     if (checkpoint && t.run) { t.run.workers.push(checkpoint); this.log.saveRun(t); }
     t.delegations++;
     const w: Worker = { model, ...(checkpoint ? { checkpoint } : {}), ...(args.reason ? { reason: args.reason } : {}), snapshot: { id, model: offered.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...effort }, controller: new AbortController(), done: Promise.resolve(), queue: [], messages: 0, taskType: args.task_type, budgetThreshold: 0,
-      remote: { address: peer.address, environment: peer.name, start: { task: id, project: args.project, model: offered.id, title, ...effort, ...(taken ? { copy: taken.hash } : {}), brief: brief(t.original, args.task, args.context, note) + (unsent ? `\n\n[Quotient: ${unsent} Do not guess their content.]` : ''),
+      remote: { address: peer.address, environment: peer.name, start: { task: id, sandboxApprovals: true, project: args.project, model: offered.id, title, ...effort, ...(taken ? { copy: taken.hash, copyProject: createHash('sha256').update(t.chat.workspace).digest('hex') } : {}), brief: brief(t.original, args.task, args.context, note) + (unsent ? `\n\n[Quotient: ${unsent} Do not guess their content.]` : ''),
         ...(sent.length ? { images: sent.map(image => image.mimeType) } : {}), ...(offer.images && omitted ? { omitted } : {}) }, ...(taken ? { copy: { hash: taken.hash, sent: false, tries: 0 } } : {}), images: sent, sent: { pieces: 0 }, started: false, revision: 0, tokens: 0, messageImages: Boolean(offer.messageImages), vision: offered.vision !== false },
       given: { images: [...images], omitted } };
     if (taken) this.host.copies.sent({ id, chatId: t.chat.id, title }, t.chat.workspace, taken.hash);
@@ -113,6 +159,7 @@ export class RemoteWorkers {
     signal.addEventListener('abort', stop, { once: true });
     const release = remote.follow(r.address, reason => w.controller.abort(new Error(reason)));
     let contact = Date.now(), poll: Promise<RemoteReport> | undefined;
+    const cards = new ApprovalCards(this.permissions, this.workers, t, w, () => { poll = undefined; r.wake?.(); });
     try {
       for (;;) {
         signal.throwIfAborted();
@@ -142,10 +189,12 @@ export class RemoteWorkers {
             poll = undefined;
             this.log.emit(t, { type: 'worker_message_delivered', workerId: w.snapshot.id, messageId: message.id, kind: message.kind, text: message.text });
           }
-          if (!poll) { poll = remote.status(r.address, task, r.revision, signal); poll.catch(() => undefined); }
+          if (!poll) { poll = remote.status(r.address, task, r.revision, signal, cards.replies()); poll.catch(() => undefined); }
           const report = await Promise.race([poll, new Promise<undefined>(resolve => { r.wake = () => resolve(undefined); })]);
           if (!report) continue;
           poll = undefined; contact = Date.now();
+          signal.throwIfAborted();
+          cards.sync(report, signal);
           this.mirror(t, w, report, signal);
           if (report.status !== 'running' && (!w.queue.length || report.status !== 'ok')) {
             w.snapshot.status = report.status; w.error = report.error;
@@ -164,7 +213,7 @@ export class RemoteWorkers {
           await delay(remote.timing.retry, undefined, { signal }).catch(() => signal.throwIfAborted());
         }
       }
-    } finally { signal.removeEventListener('abort', stop); release(); r.wake = undefined; }
+    } finally { cards.close(); signal.removeEventListener('abort', stop); release(); r.wake = undefined; }
   }
   /** The project as it is now, before the approval names it, so that exactly this is sent. */
   private async takeProject(ctx: Context, environment: string, accepted: boolean | undefined): Promise<Taken> {
@@ -245,7 +294,7 @@ export class RemoteWorkers {
     const model = this.checkModel(spec.model);
     if (await this.models.loggedIn(model.provider, false, model.account) === false) throw new HttpError(409, `${model.provider} is not logged in`);
     // Another environment may name a project here, but not the folder of someone's chat.
-    const chat = await this.host.createChat(spec.project ?? undefined, model.id, undefined, false);
+    const chat = await this.host.createChat(spec.project ?? undefined, model.id, undefined, false, spec.remoteKey);
     const { copy } = spec, { copies } = this.host, files = copy && copies.filesOf(copy.store), id = randomUUID();
     if (copy) {
       copies.received(chat.id, chat.workspace);
@@ -254,7 +303,9 @@ export class RemoteWorkers {
     }
     // close() has already stopped the running turns, so a new one would outlive it.
     if (this.host.closing) throw new HttpError(503, 'This environment is shutting down');
-    const state: RemoteTurn = { queue: [], started: false, snapshot: { id, model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...(spec.effort ? { effort: spec.effort } : {}) } };
+    const state: RemoteTurn = { ...(spec.approvals ? { approvals: spec.approvals } : {}),
+      ...(spec.remoteKey?.startsWith('remote-task-') ? { temporary: { project: spec.remoteKey, domains: [] } } : {}),
+      queue: [], started: false, snapshot: { id, model: model.id, status: 'running', step: 'recon', done: '', next: '', summary: '', tokens: 0, startedAt: Date.now(), lastProgressAt: Date.now(), failures: 0, recentTools: [], changedFiles: [], ...(spec.effort ? { effort: spec.effort } : {}) } };
     let controller = new AbortController(), running = false, messages = 0, steps = 0;
     const drive = (prompt: string, attached?: TurnImages) => {
       running = true; controller = new AbortController();
@@ -270,6 +321,7 @@ export class RemoteWorkers {
           else if (!state.snapshot.status.startsWith('escalated')) state.snapshot.status = status;
         }, error => { state.snapshot.status = 'error'; state.error = (error as Error).message; })
         .finally(() => {
+          state.approvals?.cancel();
           if (state.queue.length && state.snapshot.status === 'ok' && !this.host.closing && !controller.signal.aborted) return drive(state.queue[0]!.text);
           state.queue.length = 0; running = false; changed();
         });

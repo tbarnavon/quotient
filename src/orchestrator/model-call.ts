@@ -68,9 +68,10 @@ export class ModelCalls {
    * rebuilds the prompt cache. A session with nothing stored keeps the full list.
    */
   async withheld(t: Turn, session: string | undefined): Promise<string[]> {
+    if (t.remote) return t.remote.approvals ? this.runtimes.unsupported() : [];
     if (!tokenFeature(this.config, t, 'task_tools')) return [];
     if (session) return this.store.withheldTools(session);
-    if (t.operation || t.research || t.remote || t.evaluation) return [];
+    if (t.operation || t.research || t.evaluation) return [];
     const signedIn = await this.host.githubSignedIn?.().catch(() => true) ?? true;
     return [...(signedIn ? [] : githubTools), ...await this.runtimes.unsupported()];
   }

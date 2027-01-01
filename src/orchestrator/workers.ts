@@ -149,7 +149,7 @@ export class Workers {
     return worker;
   }
   /** A long call is not silence: neither the turn nor the worker may look idle meanwhile. */
-  keepAlive(ctx: Context): () => void {
+  keepAlive(ctx: Pick<Context, 'turn' | 'worker'>): () => void {
     const t = ctx.turn;
     const every = Math.max(20, Math.min(20_000, t.budget.timeout_ms / 3, this.config.workers.idle_timeout_ms / 3));
     const timer = setInterval(() => { t.silence?.refresh(); if (ctx.worker) this.progress(t, ctx.worker); }, every);

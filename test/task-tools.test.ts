@@ -108,5 +108,6 @@ test('no description points to a tool that was left out', async () => {
   const without = await listed(['exec', 'install_packages', '-request_network']);
   assert.deepEqual(without.map(tool => tool.name), ['exec', 'install_packages']);
   for (const tool of without) assert.doesNotMatch(tool.description!, /request_network/);
-  for (const tool of await listed(['exec', 'install_packages'])) assert.match(tool.description!, /request_network/);
+  for (const tool of await listed(['exec', 'install_packages'])) assert.doesNotMatch(tool.description!, /request_network/);
+  for (const tool of await listed(['exec', 'install_packages', 'request_network'])) if (tool.name !== 'request_network') assert.match(tool.description!, /request_network/);
 });

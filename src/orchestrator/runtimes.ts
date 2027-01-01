@@ -82,12 +82,18 @@ export class Runtimes {
     if (result.sandbox_replaced) await this.discard(ctx.turn, runtimeId);
     return renewed ? { ...result, sandbox_replaced: true } : result;
   }
+  /** Empty received workspaces keep grants in the task only, including across follow-up messages. */
+  readonly temporary = new Set<{ project: string; domains: string[] }>();
   private networkPush: Promise<unknown> = Promise.resolve();
   networkStale = false;
   /** Sends the current policy, one at a time so an older one cannot arrive last. False when no gateway answers. */
   pushNetwork(): Promise<boolean> {
     if (!this.sandbox.network) return Promise.resolve(false);
-    const next = this.networkPush.then(() => this.sandbox.network!(this.network.policy()));
+    const next = this.networkPush.then(() => {
+      const policy = this.network.policy();
+      for (const { project, domains } of this.temporary) if (domains.length) policy.projects[project] = domains;
+      return this.sandbox.network!(policy);
+    });
     this.networkPush = next.then(() => { this.networkStale = false; }, () => { this.networkStale = true; });
     return next.then(result => result.available, () => false);
   }

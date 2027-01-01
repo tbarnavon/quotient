@@ -774,7 +774,9 @@ test('network access asks every time, even with full access, is kept per project
     assert.equal((await ask({ sources: ['python'], domains: ['*.example.com'] })).status, 'allowed');
     assert.equal((await ask({ domains: ['pypi.org', 'docs.example.com'] })).status, 'allowed');
     assert.equal(asked.length, 1);
-    assert.deepEqual((await tool('exec', { command: 'curl' })).blocked_domains, ['docs.example.com']);
+    const refused = await tool('exec', { command: 'curl' });
+    assert.deepEqual(refused.blocked_domains, ['docs.example.com']);
+    assert.match(refused.blocked_hint, /request_network/);
     allow = false;
     await assert.rejects(ask({ domains: ['example.com'] }), /denied/);
     yield { type: 'done' };

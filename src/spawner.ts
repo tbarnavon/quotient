@@ -14,6 +14,18 @@ import { gatewayControl, type GatewayControl } from './gateway.js';
 import { GatewayOnDemand } from './gateway-on-demand.js';
 import type { NetworkPolicy } from './network-rules.js';
 
+/** Shared by image selection and the gateway. Only a whole, direct child of the scratch root
+ * allocated for received work has a separate key. The last six characters come from mkdtemp. */
+export async function projectKey(path: string, config: Config): Promise<string> {
+  try {
+    const rel = relative(await realpath(config.scratch_root), path);
+    if (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) {
+      return /^(remote-(?:copy|task)-[0-9a-f]{64})-[A-Za-z0-9]{6}$/.exec(rel)?.[1] ?? 'scratch';
+    }
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  return path;
+}
+
 export async function workspace(path: string, roots: string[]): Promise<string> {
   const canonical = await realpath(path);
   if (!(await stat(canonical)).isDirectory()) throw new HttpError(400, 'Workspace is not a directory');
@@ -372,16 +384,8 @@ export class DockerSpawner {
     const host = z.object({ cpus: z.number().int().min(1), memory: z.number().positive() }).parse(JSON.parse(result.stdout));
     return { cpus: Math.min(requested.cpus, host.cpus), memory_gb: Math.min(requested.memory_gb, Math.max(1, Math.floor(host.memory / 1024 ** 3))) };
   }
-  /** Each project has its own image. Scratch chats, which have no project, share one. */
-  private async projectKey(path: string): Promise<string> {
-    try {
-      const rel = relative(await realpath(this.config.scratch_root), path);
-      if (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) return 'scratch';
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    return path;
-  }
   private async projectImage(path: string): Promise<string> {
-    const key = await this.projectKey(path);
+    const key = await projectKey(path, this.config);
     return `quotient-project:${createHash('sha256').update(JSON.stringify([this.installation, key])).digest('hex').slice(0, 40)}`;
   }
   private async install(tag: string, requested: string[]): Promise<InstallResult> {
@@ -459,7 +463,7 @@ export class DockerSpawner {
         if (this.volumeContainer && !this.workspaceVolumes) throw new Error('Workspace volumes have not been initialized');
         // Before the checks below: nothing may wait between them and claiming the slot, or two creations could both pass.
         const origin = r.project === undefined ? path : await workspace(r.project, [...this.config.workspace_roots, this.config.scratch_root]);
-        const project = await this.projectKey(origin);
+        const project = await projectKey(origin, this.config);
         const existing = this.containers.get(r.id);
         if (existing) {
           if (existing.path !== path || existing.chatId !== r.chat_id || existing.role !== r.role || existing.uid !== r.uid) throw new HttpError(409, 'Sandbox belongs to another conversation');

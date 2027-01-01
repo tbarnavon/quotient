@@ -1,6 +1,6 @@
 // Remote workers between paired environments: settings, pairing and the protocol on top of the encrypted link.
 // The peer is authenticated, but everything it sends is still untrusted input.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -8,6 +8,7 @@ import { BackupInbox, defaultReceiveLimit } from './backup-inbox.js';
 import type { BlobStore } from './blob-store.js';
 import { copyMethods, CopyReceiver, type CopyAnswer, type CopyResult } from './copy-link.js';
 import type { Manifest } from './copy-paths.js';
+import { answers, questions, SandboxApprovals, type SandboxAnswer } from './sandbox-approvals.js';
 import { HttpError } from './http.js';
 import { imageType } from './images.js';
 import { forgetStoredEnvironment, Link, MAX_PLAINTEXT, relayUrl, storedEnvironments, type LinkTiming, type PairedEnvironment } from './link.js';
@@ -18,7 +19,7 @@ const maxMessage = 1024 * 1024, maxRequests = 16, maxRunningPerPeer = 2, keptTas
 // A message holds 1 MiB and a relay keeps only 4 MiB waiting, so images go ahead of their task in pieces, one at a time.
 const imageChunk = 256 * 1024;
 
-export type RemoteSpec = { project: string | null; model: string; title: string; brief: string; images?: PromptImage[]; omitted?: number; effort?: Effort; /** The project that was sent, for a folder of its own. */ copy?: { manifest: Manifest; store: BlobStore } };
+export type RemoteSpec = { approvals?: SandboxApprovals; remoteKey?: string; project: string | null; model: string; title: string; brief: string; images?: PromptImage[]; omitted?: number; effort?: Effort; /** The project that was sent, for a folder of its own. */ copy?: { manifest: Manifest; store: BlobStore } };
 export type RemoteKind = 'question' | 'redirect';
 /** `images` is missing from environments that cannot receive them, `messageImages` from those that only take them at the start. */
 export type RemoteDescription = { name: string; acceptsWork: boolean; images?: boolean | undefined; messageImages?: boolean | undefined; /** It takes a copy of a project. */ copies?: boolean | undefined; backups?: boolean | undefined; projects: { path: string; name: string }[]; models: { id: string; name: string; provider: string; vision?: boolean | undefined }[] };
@@ -39,7 +40,7 @@ export interface RemoteHost {
   copyStore?(address: string): BlobStore;
 }
 
-const printable = (text: string) => text.replace(/\p{Cc}/gu, ' ').trim();
+const printable = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim();
 /** A name from a peer: one line of bounded length. */
 export const peerName = (text: string) => printable(text).slice(0, 100) || 'Unnamed environment';
 
@@ -50,11 +51,12 @@ const methods = {
   describe: z.object({}),
   image: z.object({ task: uuid, message: uuid.optional(), index: z.number().int().min(0).max(imageLimits.count - 1), offset: z.number().int().min(0).max(imageLimits.each),
     size: z.number().int().min(1).max(imageLimits.each), data: text(imageChunk).regex(/^[A-Za-z0-9+/=]+$/) }),
-  start: z.object({ task: uuid, project: text(4096).nullable(), model: text(200).min(1), title: text(80), brief: text(600_000).min(1),
+  start: z.object({ task: uuid, project: text(4096).min(1).nullable(), model: text(200).min(1), title: text(80), brief: text(600_000).min(1),
     images: z.array(z.enum(imageTypes)).max(imageLimits.count).optional(), omitted: z.number().int().min(0).max(1_000_000).optional(),
     // Older environments drop fields they do not know, so they run at their default.
+    sandboxApprovals: z.boolean().optional(), copyProject: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     effort: z.enum(efforts).optional(), copy: z.string().regex(/^[0-9a-f]{64}$/).optional() }),
-  status: z.object({ task: uuid, since: z.number().int().nonnegative() }),
+  status: z.object({ task: uuid, answers: answers.optional(), since: z.number().int().nonnegative() }),
   message: z.object({ task: uuid, id: uuid, kind: z.enum(['question', 'redirect']), text: text(16_000).min(1), images: z.array(z.enum(imageTypes)).max(imageLimits.count).optional() }),
   stop: z.object({ task: uuid }),
   backup_begin: z.object({ id: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) }),
@@ -72,6 +74,7 @@ const description = z.object({
   models: z.array(z.object({ id: text(200), name: text(200), provider: z.enum(['claude', 'codex', 'qoder', 'kimi']), vision: z.boolean().optional() })).max(256),
 });
 const report = z.object({
+  approvals: questions.optional(),
   revision: z.number().int().nonnegative(),
   status: z.string().regex(/^(running|ok|error|cancelled|interrupted|timed_out|quota_hit|budget_exhausted|escalated:(blocked|needs_decision|scope_too_large))$/),
   step: text(2000), done: text(4000), next: text(4000), summary: text(100_000),
@@ -113,7 +116,7 @@ const defaults: RemoteTiming = { poll: 25_000, retry: 3000, lost: 600_000, aband
 
 type Task = {
   id: string; address: string; remoteId: string; title: string; project: string | null; model: string; startedAt: number; finishedAt: number | null;
-  run?: RemoteRun; starting?: Promise<void>; stopped?: string; revision: number; seen: number; waiters: Set<() => void>; messages: Set<string>;
+  approvals?: SandboxApprovals; run?: RemoteRun; starting?: Promise<void>; stopped?: string; revision: number; seen: number; waiters: Set<() => void>; messages: Set<string>;
   /** What it left in its copy, from the first question about it until it works again. */
   result?: Promise<CopyResult>;
 };
@@ -335,9 +338,9 @@ export class RemoteEnvironments {
       models: value.data.models.filter(model => !/\p{Cc}/u.test(model.id)).map(model => ({ ...model, name: line(model.name) })),
     };
   }
-  async status(address: string, task: string, since: number, signal: AbortSignal): Promise<RemoteReport> {
-    const value = report.safeParse(await this.request(address, 'status', { task, since }, signal, this.timing.poll + this.timing.request));
-    if (!value.success) throw new RemoteRefusal('The other environment sent a malformed status');
+  async status(address: string, task: string, since: number, signal: AbortSignal, replies: SandboxAnswer[] = []): Promise<RemoteReport> {
+    const value = report.safeParse(await this.request(address, 'status', { task, since, ...(replies.length ? { answers: replies } : {}) }, signal, this.timing.poll + this.timing.request));
+    if (!value.success || (value.data.approvals && (value.data.approvals.task !== task || value.data.status !== 'running'))) throw new RemoteRefusal('The other environment sent a malformed status');
     return value.data;
   }
   /**
@@ -502,7 +505,11 @@ export class RemoteEnvironments {
       this.bump(task);
       return {};
     }
-    const { since } = params as z.infer<typeof methods.status>;
+    const { since, answers } = params as z.infer<typeof methods.status>;
+    // The lookup above binds the task to the authenticated caller. Late and repeated answers do nothing.
+    if (answers && task.approvals && !task.stopped && this.running(task)) {
+      for (const answer of answers) task.approvals.answer(answer);
+    }
     if (task.revision <= since) {
       const stop = new AbortController(), wake = () => stop.abort();
       task.waiters.add(wake);
@@ -510,7 +517,8 @@ export class RemoteEnvironments {
       task.waiters.delete(wake);
       task.seen = Date.now();
     }
-    return { revision: task.revision, ...task.run!.report() };
+    return { revision: task.revision, ...task.run!.report(),
+      ...(task.approvals?.waiting && this.running(task) ? { approvals: task.approvals.report() } : {}) };
   }
   /** Comparing a large copy takes longer than a request may, so the other side asks again. */
   private async copyResult(task: Task): Promise<CopyAnswer> {
@@ -580,7 +588,14 @@ export class RemoteEnvironments {
       startedAt: Date.now(), finishedAt: null, revision: 1, seen: Date.now(), waiters: new Set(), messages: new Set() };
     this.tasks.set(key, task);
     for (const [old, entry] of this.tasks) { if (this.tasks.size <= keptTasks) break; if (!this.running(entry)) this.tasks.delete(old); }
-    task.starting = this.host.runRemote({ project: spec.project, model: spec.model, title: task.title, brief: spec.brief,
+    // A copy's content changes. Its namespace belongs to this authenticated sender and project.
+    // Without both identifiers the sandbox belongs only to this task.
+    const remoteKey = spec.project !== null ? undefined : copy && spec.copyProject
+      ? 'remote-copy-' + createHash('sha256').update(JSON.stringify([address, spec.copyProject])).digest('hex')
+      : 'remote-task-' + createHash('sha256').update(task.id).digest('hex');
+    if (spec.sandboxApprovals) task.approvals = new SandboxApprovals(spec.task, () => this.bump(task));
+    task.starting = this.host.runRemote({ ...(remoteKey ? { remoteKey } : {}), ...(task.approvals ? { approvals: task.approvals } : {}),
+      project: spec.project, model: spec.model, title: task.title, brief: spec.brief,
       ...(images.length ? { images } : {}), ...(spec.omitted ? { omitted: spec.omitted } : {}), ...(spec.effort ? { effort: spec.effort } : {}), ...(copy ? { copy } : {}) }, () => this.bump(task)).then(run => {
       task.run = run;
       // Consent can be withdrawn while the task is being prepared.
@@ -604,6 +619,7 @@ export class RemoteEnvironments {
   private cancelTask(task: Task, reason: string): void {
     if (!this.running(task)) return;
     task.stopped = reason;
+    task.approvals?.cancel();
     task.run?.stop(reason);
   }
   private cancelFrom(address: string, reason: string): void {

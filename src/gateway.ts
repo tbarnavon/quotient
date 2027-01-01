@@ -62,7 +62,7 @@ export const waitingForwarderScript = forwarder(`  let connected = false;
     client.once('data', head => {
       const host = /^CONNECT ([a-z0-9._-]+):\\d+ /i.exec(head.toString('latin1'))?.[1].toLowerCase();
       if (host) console.log('quotient-refused ' + host);
-      const text = 'Quotient: ' + (host ? host + ' is not allowed for this sandbox. Ask for access with the request_network tool, then retry.' : 'plain HTTP is refused. Use an https:// URL.') + '\\n';
+      const text = 'Quotient: ' + (host ? host + ' is not allowed for this sandbox.' : 'plain HTTP is refused. Use an https:// URL.') + '\\n';
       client.end('HTTP/1.1 403 Forbidden\\r\\nContent-Type: text/plain; charset=utf-8\\r\\nContent-Length: ' + text.length + '\\r\\nConnection: close\\r\\n\\r\\n' + text);
     });
   });`);
@@ -163,7 +163,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const refuse = (status: number, message: string) => { report(sandbox, host, method, status, 0); text(res, status, `Quotient gateway: ${message}\n`); };
     if (!allowed(sandbox, host)) {
       record(sandbox, host);
-      return refuse(403, `${host} is not allowed for this sandbox. Ask for access with the request_network tool (domains: ["${host}"]), then retry.`);
+      return refuse(403, `${host} is not allowed for this sandbox.`);
     }
     if (method !== 'GET' && method !== 'HEAD') return refuse(405, `${method} is refused. Network access is download-only (GET and HEAD).`);
     if (req.headers.upgrade !== undefined) return refuse(403, 'Protocol upgrades are refused.');

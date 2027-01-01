@@ -49,7 +49,7 @@ const descriptions: Record<string, string> = {
 /** Without a gateway there is no request_network to point to. */
 function describe(name: string, names: readonly string[]): string {
   const text = descriptions[name]!;
-  return names.includes('-request_network')
+  return !names.includes('request_network')
     ? text.replace(', see request_network', '').replace(': for npm, pip and other registries use request_network and then their own tools in exec', '') : text;
 }
 export function makeToolServer(names: readonly string[], call: (name: string, args: unknown) => Promise<unknown>, plainExec = false): Server {

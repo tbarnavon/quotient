@@ -93,5 +93,5 @@ export function approvalView(kind: unknown, detail: unknown): { title: string; k
     const text = plain(value), block = text.includes('\n') || (markdown && key === 'command');
     return `${label(key)}:${block ? `\n${markdown ? fenced(text) : text}` : ` ${text}`}`;
   }).join('\n');
-  return { title, kind: ['Write', 'Edit', 'NotebookEdit'].includes(operation) ? 'edit' : 'other', text: `${title}\n\n${lines(false)}`, content: lines(true) };
+  return { title, kind: ['Write', 'Edit', 'NotebookEdit'].includes(operation) ? 'edit' : 'other', text: `${title}\n\n${lines(false)}`, content: (operation === 'install_packages' || operation === 'request_network') && record(data.detail).environment !== undefined ? fenced(lines(false)) : lines(true) };
 }

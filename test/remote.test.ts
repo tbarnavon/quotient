@@ -115,7 +115,7 @@ test('a worker runs on the paired environment: approval once, progress, report, 
   const prompts: string[] = [], efforts: (string | undefined)[] = [];
   const { a, b } = await paired(t, async function* (request, self) {
     assert.equal(request.role, 'worker');
-    assert.deepEqual(request.toolNames, remoteTools);
+    assert.deepEqual(request.toolNames, [...remoteTools, '-request_network']);
     efforts.push(request.effort);
     prompts.push(request.prompt);
     yield { type: 'session', id: 'session-1' };
@@ -293,7 +293,7 @@ test('a task never waits for a budget approval', async t => {
     yield { type: 'done' };
   }, { budget: { max_tool_calls: 1 } });
   await allow(b, a);
-  const report = await finished(a, b, await start(a, b));
+  const report = await finished(a, b, await start(a, b, { sandboxApprovals: true }));
   assert.equal(report.status, 'budget_exhausted');
   assert.match(report.error!, /Remote task .*budget exhausted/);
   assert.deepEqual(b.commands, ['one']);
@@ -578,7 +578,13 @@ test('an older environment gets the work without the images, and the result says
   const host = b.remote as any, serve = host.serve.bind(host), methods: string[] = [];
   host.serve = async (address: string, method: string, params: object) => {
     methods.push(method);
-    if (method === 'start') assert.deepEqual(Object.keys(params).sort(), ['brief', 'model', 'project', 'task', 'title']);
+    if (method === 'start') {
+      // The older start schema drops the new capability before handling the request.
+      const { sandboxApprovals, ...old } = params as { sandboxApprovals?: boolean };
+      assert.equal(sandboxApprovals, true);
+      assert.deepEqual(Object.keys(old).sort(), ['brief', 'model', 'project', 'task', 'title']);
+      params = old;
+    }
     const result = await serve(address, method, params);
     if (method === 'describe') delete result.images;
     return result;

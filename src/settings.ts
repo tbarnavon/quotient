@@ -1,10 +1,9 @@
-import { realpath } from 'node:fs/promises';
-import { isAbsolute, relative } from 'node:path';
 import { z } from 'zod';
 import type { Config } from './config.js';
 import { HttpError } from './http.js';
 import type { Store } from './store.js';
-import { workspace } from './spawner.js';
+import { projectKey, workspace } from './spawner.js';
+export { projectKey } from './spawner.js';
 import { accessDomains, domainError, networkSources, type NetworkAccess, type NetworkPolicy } from './network-rules.js';
 
 /**
@@ -109,15 +108,6 @@ const accessFields = { sources: z.array(networkSourceId).max(20), domains: z.arr
 const savedAccess = z.object(accessFields).strict();
 const savedNetwork = z.object({ global: savedAccess, projects: z.record(z.string(), savedAccess) }).strict();
 const accessUpdate = z.object({ project: z.string().min(1).max(4096).nullable(), ...accessFields }).strict();
-
-/** All scratch chats share one entry, like their project image. The spawner keys sandboxes the same way. */
-export async function projectKey(path: string, config: Config): Promise<string> {
-  try {
-    const rel = relative(await realpath(config.scratch_root), path);
-    if (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)) return 'scratch';
-  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-  return path;
-}
 
 /** Which hosts sandboxes may download from. Nothing is allowed until the user says so. */
 export class NetworkStore {

@@ -1,3 +1,4 @@
+import { sandboxDetail, type SandboxRequest } from '../sandbox-approvals.js';
 import type { Config } from '../config.js';
 import { budgetAnswerMs, HttpError } from '../http.js';
 import { Store, QuotaNotes, type Approval } from '../store.js';
@@ -12,12 +13,22 @@ const budgetNames: Record<BudgetKey, { label: string; unit: string; setting: str
   max_tool_calls: { label: 'Tool-call', unit: 'tool calls', setting: 'Tool calls per turn' },
   max_delegations: { label: 'Delegation', unit: 'delegations', setting: 'Delegations per turn' },
 };
+export class ApprovalRefused extends Error {
+  constructor(readonly outcome: string) { super('Approval ' + outcome); }
+}
 /** Questions to the user, and what may run without one. */
 export class Approvals {
   private readonly pending = new Map<string, PendingApproval>();
   constructor(private readonly config: Config, private readonly store: Store, private readonly log: TurnLog, private readonly host: Host) {}
   /** Whether the turn is waiting for the user's answer. */
-  waiting(t: Turn): boolean { return [...this.pending.values()].some(approval => approval.turn === t); }
+  waiting(t: Turn): boolean { return Boolean(t.remote?.approvals?.waiting) || [...this.pending.values()].some(approval => approval.turn === t); }
+  /** The only approvals a received task may send back. All other requests still go through request(). */
+  async sandbox(ctx: Context, input: SandboxRequest, project: string): Promise<void> {
+    const remote = ctx.turn.remote?.approvals;
+    if (remote) await remote.ask(input, ctx.signal);
+    else await this.ask(ctx, sandboxDetail(input, project));
+    ctx.signal.throwIfAborted();
+  }
   /** Asks the user to allow a tool call, and says how long the answer took. */
   async ask(ctx: Context, detail: unknown): Promise<number> {
     const started = Date.now();
@@ -27,7 +38,7 @@ export class Approvals {
   }
   request(t: Turn, kind: Approval['kind'], detail: unknown, signal: AbortSignal, workerId?: string): Promise<void> {
     signal.throwIfAborted();
-    // Nobody at this computer is watching a remote task, so it cannot wait for an answer.
+    // Received work must never open a local approval.
     if (t.remote) return Promise.reject(new HttpError(403, 'This needs an approval, and a task from another environment cannot ask for one'));
     const approval = this.store.createApproval(t.chat.id, t.id, kind, detail);
     const checkpoint = { id: approval.id, kind, ...(workerId ? { workerId } : {}), status: 'pending' };
@@ -49,7 +60,7 @@ export class Approvals {
           this.log.saveRun(t);
         }
         this.log.emit(t, { type: 'approval_resolved', id: approval.id, status: reason });
-        if (allowed) resolve(); else reject(new Error(`Approval ${reason}`));
+        if (allowed) resolve(); else reject(new ApprovalRefused(reason));
       };
       const abort = () => finish(false, 'cancelled');
       const timer = setTimeout(() => finish(false, 'expired'), kind === 'budget' ? budgetAnswerMs : this.config.permissions.approval_timeout_ms);

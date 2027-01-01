@@ -2,10 +2,10 @@ import { taskListSchema } from '../task-list.js';
 import { githubGitSchema, githubSchema, secretSchema, waitRunSchema } from '../github.js';
 import { z } from 'zod';
 import { cheatSheetLimits, noteKinds, proposedItem } from '../cheat-sheet.js';
-import { networkDomain, networkSourceId } from '../settings.js';
+import { installArgs, networkArgs } from '../sandbox-approvals.js';
 import { noteText } from '../memory.js';
 import { proposedGuide, proposedGuideChange } from '../prompting.js';
-import { maxExecMs, packageList } from '../spawner.js';
+import { maxExecMs } from '../spawner.js';
 import { efforts, taskTypes } from '../types.js';
 import type { Turn, Context } from './types.js';
 
@@ -15,8 +15,8 @@ export const toolSchemas = {
   update_tasks: taskListSchema,
   // The description only titles the chat row, so no length of it may refuse the command.
   exec: z.object({ command: z.string().min(1).max(65536), timeout_ms: z.number().int().min(100).max(maxExecMs).default(30000).describe('30000 by default, at most 600000. Run a long build or test with a long timeout instead of polling it in the background'), description: z.string().optional().describe('A few words saying what the command does') }).strict(),
-  install_packages: z.object({ packages: packageList, reason: z.string().trim().min(1).max(500) }).strict(),
-  request_network: z.object({ sources: z.array(networkSourceId).max(20).optional(), domains: z.array(networkDomain).max(20).optional(), reason: z.string().trim().min(1).max(500) }).strict(),
+  install_packages: installArgs,
+  request_network: networkArgs,
   github: githubSchema,
   github_git: githubGitSchema,
   wait_github_run: waitRunSchema,
@@ -66,7 +66,7 @@ const evaluationTools = (names: string[]) => names.filter(name => !['update_task
 export const githubTools = ['github', 'wait_github_run', 'set_github_secret'];
 /** Work the orchestrator may only start once it has written its task list for the turn. */
 export const listedWork = ['start_worker', 'resume_worker', 'start_remote_worker', 'exec', 'install_packages', 'github', 'github_git', 'set_github_secret', 'publish_artifact', 'generate_image', 'accept_changes'];
-/** Work from another environment stays in its sandbox and workspace: nothing that reaches further or asks the user. */
+/** The base tools, also available when the sender cannot answer sandbox approvals. */
 export const remoteTools = ['exec', 'read_output', 'report_progress', 'escalate'];
 /** Only offered while there is an environment to reach, so nobody else pays for them in their prompts. */
 export const environmentTools = ['list_environments', 'start_remote_worker'];
@@ -91,7 +91,7 @@ export function allowedTools(ctx: Context, available: { images(): boolean; envir
 }
 function roleTools(ctx: Context, available: { images(): boolean; environments(turn: Turn): boolean }): string[] {
   if (ctx.turn.operation) return [];
-  if (ctx.turn.remote) return remoteTools;
+  if (ctx.turn.remote) return ctx.turn.remote.approvals ? [...remoteTools, 'install_packages', 'request_network'] : remoteTools;
   if (ctx.turn.research) return ctx.role === 'worker' ? researchWorkerTools : researchOrchestratorTools;
   const images = !ctx.turn.evaluation && available.images() ? imageTools : [];
   if (ctx.role === 'worker') return [...workerTools, ...images];

@@ -3,8 +3,9 @@ import { parseSurface, surfaceFence, updateSurface, updateTarget } from '../../.
 import { checkGithubArgs, githubGitSchema, githubSchema, waitRunSchema, type RunReport, readSecretFile, randomSecret, type secretSchema } from '../../github.js';
 import { z } from 'zod';
 import { HttpError } from '../../http.js';
+import type { SandboxRequest } from '../../sandbox-approvals.js';
 import { projectKey } from '../../settings.js';
-import { accessDomains, networkSources, patternCovered } from '../../network-rules.js';
+import { accessDomains, patternCovered } from '../../network-rules.js';
 import { Artifacts } from '../../artifacts.js';
 import { type Sandbox } from '../../spawner.js';
 import { workspaceOf, yieldToSteer, type Context } from '../types.js';
@@ -17,6 +18,9 @@ import { rawSizes, type ToolHandler, type ToolDeps } from './handler.js';
 /** Workers hand a repeated failure back after three; the orchestrator has nobody to hand it to, so it is warned first. */
 const orchestratorFailureLimit = 8;
 const replacedNotice = 'The sandbox was replaced: /tmp and background processes are gone. The workspace and $HOME are kept, with everything installed there, so do not install it again ($HOME is empty only if it is below /tmp).';
+/** Only for a model that was given the tool: the gateway cannot know, so its refusal does not name it. */
+const blockedHint = ({ turn: t, withheld }: Context) => t.evaluation || t.research || (t.remote && !t.remote.approvals) || withheld?.includes('request_network')
+  ? {} : { blocked_hint: 'Ask for access with request_network, then retry.' };
 /** Originals belong to the chat, whichever of its agents ran the tool. */
 const keeper = (deps: ToolDeps, ctx: Context) => (original: string): string => deps.store.keepOutput(ctx.turn.chat.id, original);
 /** Command results that are sent as plain text, to be measured as such. */
@@ -43,6 +47,11 @@ async function waitForRun(deps: ToolDeps, ctx: Context, args: z.output<typeof wa
   if (ctx.worker) deps.workers.progress(t, ctx.worker, 'wait_github_run');
   return measured(report, report, extra);
 }
+async function askSandbox(deps: ToolDeps, ctx: Context, input: SandboxRequest, project: string): Promise<void> {
+  const release = deps.workers.keepAlive(ctx);
+  try { await deps.approvals.sandbox(ctx, input, project); }
+  finally { release(); ctx.turn.silence?.refresh(); }
+}
 /** Asks every time, even with full access: installs are the one sandbox operation with network access. */
 async function installPackages(deps: ToolDeps, ctx: Context, packages: string[], reason: string): Promise<unknown> {
   const t = ctx.turn, path = t.chat.workspace;
@@ -52,7 +61,7 @@ async function installPackages(deps: ToolDeps, ctx: Context, packages: string[],
     // Repeating the call while an approved install runs only waits for its result.
     const approved = state.pending?.length === packages.length && packages.every(name => state.pending!.includes(name));
     if (!approved) {
-      await deps.approvals.ask(ctx, { operation: 'install_packages', detail: { packages, reason, project: path } });
+      await askSandbox(deps, ctx, { operation: 'install_packages', args: { packages, reason } }, path);
     }
     const alive = deps.workers.keepAlive(ctx);
     let result;
@@ -77,15 +86,12 @@ async function requestNetwork(deps: ToolDeps, ctx: Context, sources: string[], d
   if (!sources.length && !domains.length) throw new HttpError(400, 'Name at least one source or domain');
   if (!await deps.runtimes.pushNetwork()) throw new HttpError(503, 'Network access is unavailable: no gateway is configured or reachable');
   const project = await projectKey(t.chat.workspace, deps.config), all = accessDomains({ sources, domains });
-  const granted = deps.runtimes.network.domains(project);
+  const temporary = t.remote?.temporary;
+  const granted = [...deps.runtimes.network.domains(project), ...(temporary?.domains ?? [])];
   if (!all.every(domain => patternCovered(domain, granted))) {
-    const named = networkSources.filter(source => sources.includes(source.id)).map(source => `${source.name}: ${source.domains.join(', ')}`);
-    await deps.approvals.ask(ctx, { operation: 'request_network', detail: {
-      domains: all, ...(named.length ? { sources: named.join('\n') } : {}), reason,
-      access: 'Download only (GET and HEAD over HTTPS). These domains see the requested URLs.',
-      kept: 'Kept for this project until removed in Settings', project: project === 'scratch' ? 'All scratch chats' : project,
-    } });
-    deps.runtimes.network.add(project, { sources, domains });
+    await askSandbox(deps, ctx, { operation: 'request_network', args: { sources, domains, reason } }, project === 'scratch' ? 'All scratch chats' : project);
+    if (temporary) temporary.domains = [...new Set([...temporary.domains, ...all])];
+    else deps.runtimes.network.add(project, { sources, domains });
     if (!await deps.runtimes.pushNetwork()) return { status: 'saved', domains: all, note: 'Approved and saved, but the gateway did not answer. It applies once the gateway is reachable.' };
   }
   if (ctx.worker) deps.workers.progress(t, ctx.worker, 'request_network');
@@ -203,7 +209,7 @@ export function workspaceTools(deps: ToolDeps): Record<string, ToolHandler> {
     deps.log.markEffect(ctx, undefined, result.exitCode !== 0 || result.timedOut || ctx.signal.aborted);
     const plain = tokenFeature(deps.config, t, 'plain_exec');
     // A field of its own, so that it stays beside any notice added below.
-    const full = result.sandbox_replaced ? { ...result, sandbox_replaced: replacedNotice } : result;
+    const full = { ...result, ...(result.sandbox_replaced ? { sandbox_replaced: replacedNotice } : {}), ...(result.blocked_domains?.length ? blockedHint(ctx) : {}) };
     if (plain) plainResults.add(full);
     const shaped = shapeOutput(full, keeper(deps, ctx), commandFilter(command), plain);
     // A silent exit 1 is how grep, diff and test answer "no".

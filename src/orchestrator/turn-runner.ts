@@ -180,6 +180,7 @@ export class TurnRunner {
       let coordinator = selected;
       t.steerable = !operation && !evaluation && !research && !remote;
       if (switched) this.log.emit(t, { type: 'text', role: 'orchestrator', text: `${switched}\n\n` });
+      if (remote?.temporary) this.runtimes.temporary.add(remote.temporary);
       if (remote) await this.remotes.work(t, remote, coordinator);
       else await this.calls.call(t, coordinator, request, 'orchestrator', controller.signal);
       while (!remote) {
@@ -239,6 +240,7 @@ export class TurnRunner {
       clearTimeout(timer); signal?.removeEventListener('abort', forward);
       controller.abort();
       await Promise.all([...t.workers.values()].map(w => w.done));
+      if (remote?.temporary && this.runtimes.temporary.delete(remote.temporary) && remote.temporary.domains.length) await this.runtimes.pushNetwork();
       // The note is in the session once the model answered; one resumed here has nothing left to be told.
       if (t.work.text || t.work.calls.length || t.status === 'ok') {
         this.host.copies.changes.noted(chatId, undecided, t.chat.session_id ?? t.id);
