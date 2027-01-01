@@ -12,6 +12,7 @@ import type { Chat } from './store.js';
 import { emptyUsage, type ExecOutput, imageLimits, imageTypes, loginRejected, totalUsage, orchestratorModes, orchestratorSelection, type Event, type OrchestratorSummary, type PromptImage, type Usage } from './types.js';
 import { formatOrchestratorSummary } from './orchestrator-summary.js';
 import type { orchestratorRunActivity } from './orchestrator-run.js';
+import { workerCard, type WorkerResume } from './orchestrator/worker-records.js';
 import { approvalView, ownToolName, toolKind, toolTitle, workerStats, workerTitle } from './worker-view.js';
 
 // T3 sends up to 80 MiB of images as base64 on one line; promptParts() keeps what fits imageLimits.
@@ -42,7 +43,7 @@ const promptBlocks = z.array(z.discriminatedUnion('type', [
 ])).min(1);
 type AttachedFile = { path: string; name: string };
 /** A worker as T3 shows it: a card in the chat, and its text and tools in a session of their own named by `card`. */
-type WorkerView = { sequence: number; action: string; instruction?: string | undefined; report?: string | undefined; card: string; first: string; title: string; model: string; prompt: string; tokens: number; steps: number; current: string; text: string; message: number; round: number; done: boolean; sentAt: number; timer?: NodeJS.Timeout | undefined };
+type WorkerView = { sequence: number; action: string; instruction?: string | undefined; report?: string | undefined; card: string; first: string; title: string; model: string; prompt: string; resume?: WorkerResume | undefined; tokens: number; steps: number; current: string; text: string; message: number; round: number; done: boolean; sentAt: number; timer?: NodeJS.Timeout | undefined };
 const workerCardMs = 1500;
 /** A progress report as its chat row shows it; the row of the tool call in the worker's own thread has the full text. */
 function progressText(e: Event): string {
@@ -392,7 +393,7 @@ export class AcpBridge {
           moment: { sequence: view.sequence, action: view.action, tokens: view.tokens || null, model: view.model,
             ...(view.instruction ? { instruction: view.instruction } : {}), ...(view.report ? { report: view.report } : {}) },
           progress: view.current ? `${stats} · ${view.current}` : stats,
-          ...(extra.initial ? { prompt: view.prompt } : {}), ...(extra.result === undefined ? {} : { result: extra.result }) } },
+          ...(extra.initial ? { prompt: view.prompt, ...(view.resume ? { resume: view.resume } : {}) } : {}), ...(extra.result === undefined ? {} : { result: extra.result }) } },
       });
     };
     const refreshCard = (view: WorkerView) => {
@@ -452,7 +453,7 @@ export class AcpBridge {
           if (e.type === 'worker_message_delivered' && view.done) {
             view.sequence = 0; view.action = e.kind === 'question' ? 'question' : 'redirect';
             // A client ignores further updates of a finished card, so follow-up work gets a new one.
-            view.round++; view.card = `${view.first}:${view.round}`; view.prompt = String(e.text ?? ''); view.current = ''; view.text = ''; view.message = 0;
+            view.round++; view.card = `${view.first}:${view.round}`; view.prompt = String(e.text ?? ''); view.resume = undefined; view.current = ''; view.text = ''; view.message = 0;
             if (view.round === 2) view.title += ' · follow-up';
             card(view, 'running', { initial: true });
           }
@@ -481,10 +482,10 @@ export class AcpBridge {
         }
         if (e.type === 'worker_started' && this.workerSessions) {
           const worker = String(e.id), { task, context } = (e.brief ?? {}) as { task?: unknown; context?: unknown };
-          // A resumed worker gets a new card: a client ignores further updates of the finished one.
-          const first = e.resumed ? `${worker}:resumed-${Number(e.resumed)}` : worker;
+          // A resumed worker gets a new card: a client ignores further updates of the finished one. `resume` names the card whose thread it goes on in.
+          const first = workerCard(worker, Number(e.resumed ?? 0));
           const started: WorkerView = { sequence: 0, action: 'started', card: first, first, title: `${workerTitle(e.title, task)}${e.resumed ? ' · resumed' : ''}`, model: String(e.model_name ?? e.model),
-            prompt: `${String(task ?? '')}${context ? `\n\nContext\n${String(context)}` : ''}`, tokens: 0, steps: 0, current: '', text: '', message: 0, round: 1, done: false, sentAt: 0 };
+            prompt: `${String(task ?? '')}${context ? `\n\nContext\n${String(context)}` : ''}`, resume: e.resume as WorkerResume | undefined, tokens: 0, steps: 0, current: '', text: '', message: 0, round: 1, done: false, sentAt: 0 };
           views.set(worker, started); card(started, 'running', { initial: true });
         } else if (e.type === 'worker_started') {
           const worker = String(e.id); workers.set(worker, '');

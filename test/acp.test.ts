@@ -607,9 +607,16 @@ test('a resumed worker gets a card of its own, apart from the finished one', asy
     sink(start);
     sink({ type: 'worker_done', id: worker, status: 'cancelled', error: 'Worker stopped' });
     sink({ type: 'tool', role: 'orchestrator', conversationId: 'c', name: 'mcp__quotient__resume_worker', input: { id: worker }, call: 'again' });
-    sink({ ...start, resumed: 1 });
+    sink({ ...start, resumed: 1, resume: { card: worker, reason: 'restart', instruction: 'Skip the last' } });
     sink({ type: 'tool_result', role: 'orchestrator', conversationId: 'c', call: 'again', error: false });
     sink({ type: 'text', role: 'worker', workerId: worker, text: 'Carrying on.' });
+    sink({ type: 'worker_done', id: worker, status: 'ok' });
+    sink({ type: 'worker_message_delivered', workerId: worker, kind: 'question', text: 'Which files?' });
+    sink({ type: 'worker_done', id: worker, status: 'cancelled' });
+    // Two at once, each with its own earlier thread.
+    sink({ ...start, resumed: 2, resume: { card: `${worker}:resumed-1:2` } });
+    sink({ ...start, id: 'other', resumed: 1, resume: { card: 'other' } });
+    sink({ type: 'worker_done', id: 'other', status: 'ok' });
     sink({ type: 'worker_done', id: worker, status: 'ok' });
     sink({ type: 'done', status: 'ok' });
   }) as any;
@@ -619,6 +626,9 @@ test('a resumed worker gets a card of its own, apart from the finished one', asy
   const updates = f.messages.slice(from).filter(m => m.method === 'session/update').map(m => m.params);
   const card = updates.filter(item => item.sessionId === f.id && item.update.toolCallId === `${worker}:resumed-1`).map(item => item.update);
   assert.equal(card[0]._meta['quotient/worker'].title, 'Port the arenas · resumed');
+  const resumes = updates.flatMap(({ update }) => update.sessionUpdate === 'tool_call' && update._meta?.['quotient/worker'] ? [[update.toolCallId, update._meta['quotient/worker'].resume]] : []);
+  assert.deepEqual(resumes, [[worker, undefined], [`${worker}:resumed-1`, { card: worker, reason: 'restart', instruction: 'Skip the last' }], [`${worker}:resumed-1:2`, undefined],
+    [`${worker}:resumed-2`, { card: `${worker}:resumed-1:2` }], ['other:resumed-1', { card: 'other' }]]);
   assert.equal(card.at(-1).status, 'completed');
   assert.equal(updates.find(item => item.sessionId === `${worker}:resumed-1`)?.update.content.text, 'Carrying on.');
   assert.equal(updates.some(item => item.update.title?.startsWith('Resume worker')), false, 'the card stands for the call');

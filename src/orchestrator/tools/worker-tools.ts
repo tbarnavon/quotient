@@ -7,7 +7,7 @@ import { brief } from '../../prompts.js';
 import { futureReset } from '../../provider-limits.js';
 import type { RunWorker } from '../../orchestrator-run.js';
 import { yieldToSteer, subscriptionOf, type Context, type WorkerMessage, type Worker } from '../types.js';
-import { cannotResume, resumeMessage, savedInfo } from '../worker-records.js';
+import { cannotResume, resumeMessage, savedInfo, workerResume } from '../worker-records.js';
 import { sessionIdentity } from '../../sessions.js';
 import type { Model } from '../../config.js';
 import type { ToolHandler, ToolDeps } from './handler.js';
@@ -148,7 +148,9 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
     const prompt = resumeMessage(saved, instruction, since, saved.held ? undefined : brief(saved.original, saved.task, saved.context));
     // In the same prompt it already has that prompt's images.
     const attached = previous?.given ? { images: newImages(previous.given.images, t.attached.images).images, omitted: 0 } : t.attached;
-    delete saved.stopped; delete saved.noted;
+    const continued = workerResume(saved, instruction);
+    saved.card = continued.card;
+    delete saved.stopped; delete saved.noted; delete saved.closed; delete saved.followUps;
     saved.resumes++;
     t.delegations++;
     if (t.quotaBlocks.size && !t.quotaBlocks.has(model.id)) t.run.decision = `Continued with ${model.id} after a quota block.`;
@@ -156,7 +158,7 @@ export function workerToolHandlers(deps: ToolDeps): Record<string, ToolHandler> 
     t.workers.set(id, w);
     deps.log.given(t, w);
     deps.workers.drive(t, w, model, prompt, attached, compact);
-    deps.log.emit(t, { type: 'worker_started', ...w.snapshot, resumed: saved.resumes, model_name: model.name ?? model.model, ...(saved.title ? { title: saved.title } : {}), brief: { task: saved.task.slice(0, 16000), context: (instruction ? `${saved.context}\n\nResumed with: ${instruction}` : saved.context).slice(0, 16000), ...(saved.reason ? { reason: saved.reason } : {}) } });
+    deps.log.emit(t, { type: 'worker_started', ...w.snapshot, resumed: saved.resumes, resume: continued, model_name: model.name ?? model.model, ...(saved.title ? { title: saved.title } : {}), brief: { task: saved.task.slice(0, 16000), context: (instruction ? `${saved.context}\n\nResumed with: ${instruction}` : saved.context).slice(0, 16000), ...(saved.reason ? { reason: saved.reason } : {}) } });
     return { ...w.snapshot, summary: '', resumed: true, ...(deps.models.isBroken(subscriptionOf(model)) ? { warning: `${model.id} recently could not use its tools.` } : {}) };
   };
   /** Ids being resumed, so that two calls cannot both take the same session. */

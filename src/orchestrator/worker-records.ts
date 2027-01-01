@@ -23,8 +23,30 @@ export type SavedWorker = {
   stopped?: boolean | undefined;
   /** The orchestrator session that was told it can be resumed. */
   noted?: string | undefined;
+  /** The server was closing when its turn ended. */
+  closed?: boolean | undefined;
+  /** The card whose thread it worked in last, when that is not its first one. */
+  card?: string | undefined;
+  /** Its follow-up work since it started or was last resumed. */
+  followUps?: number | undefined;
   resumes: number;
 };
+
+/** The reason a turn ends with when the server closes. */
+export const serverClosing = new Error('Server shutting down');
+
+/** Names a worker's card: each resume and each follow-up gets one of its own. */
+export function workerCard(id: string, resumes: number, followUps = 0): string {
+  const first = resumes ? `${id}:resumed-${resumes}` : id;
+  return followUps ? `${first}:${followUps + 1}` : first;
+}
+
+/** What a client needs to show a resumed worker in the thread it already has. `reason` is left out unless it is certain. */
+export type WorkerResume = { card: string; reason?: 'restart' | 'quota'; instruction?: string };
+export function workerResume(saved: SavedWorker, instruction: string | undefined): WorkerResume {
+  const reason = saved.closed || cutOffStatus(saved.status) !== saved.status ? 'restart' : saved.status === 'quota_hit' ? 'quota' : undefined;
+  return { card: saved.card ?? workerCard(saved.id, saved.resumes), ...(reason ? { reason } : {}), ...(instruction ? { instruction: instruction.slice(0, 16000) } : {}) };
+}
 
 /** It finished, or ended with a report of its own: nothing was cut off. */
 export const endedItself = (status: string): boolean => status === 'ok' || status === 'provider_broken' || status.startsWith('escalated');

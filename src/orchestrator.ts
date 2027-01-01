@@ -17,6 +17,7 @@ import { Store, QuotaNotes, type Chat, type RuntimeMode } from './store.js';
 import { emptyUsage, orchestratorSelection, type OrchestratorMode, type Usage, type Event, type Provider, type TaskType, type GenerationOperation } from './types.js';
 import { mergeImages, evaluationInstructions, type EvaluationTurn, type RemoteTurn, type TurnImages, type ResearchTurn, type Turn, type Context } from './orchestrator/types.js';
 import { TurnLog } from './orchestrator/turn-log.js';
+import { serverClosing } from './orchestrator/worker-records.js';
 import { Approvals, Budgets } from './orchestrator/approvals.js';
 import { Runtimes } from './orchestrator/runtimes.js';
 import { ModelCatalog } from './orchestrator/catalog.js';
@@ -316,7 +317,7 @@ export class Orchestrator {
     await this.models.settle();
     for (const t of this.turns.values()) {
       if (t.run && t.status === 'ok') t.status = 'interrupted';
-      t.controller.abort(new Error('Server shutting down'));
+      t.controller.abort(serverClosing);
     }
     while (this.turns.size) await new Promise<void>(resolve => setImmediate(resolve));
     this.runtimes.stopKeeping();

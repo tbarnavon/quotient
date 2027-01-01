@@ -1012,6 +1012,12 @@ export type AcpSubagentSessionEvent =
 export interface AcpAdapterSubagentUpdate {
   readonly workerMoment?: WorkerMoment & { readonly instruction?: string };
   readonly nativeTaskId: string;
+  /** This new task goes on in the child thread of an earlier one, below a notice. */
+  readonly continues?: {
+    readonly nativeTaskId: string;
+    readonly notice: string;
+    readonly instruction?: string;
+  };
   readonly prompt: string;
   readonly title: string | null;
   readonly model: string | null;
@@ -5657,7 +5663,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             idAllocator.derive.subagentThread({
               driver,
               providerInstanceId: context.input.modelSelection.instanceId,
-              nativeThreadId: `${context.nativeThreadId}:task:${nativeTaskId}`,
+              nativeThreadId: `${context.nativeThreadId}:task:${update.continues?.nativeTaskId ?? nativeTaskId}`,
             });
           const childRootNodeId =
             existing?.childRootNodeId ?? providerNodeId(`${nativeTaskId}:child-root`);
@@ -5751,6 +5757,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver,
+              // The earlier task's thread stays as it is.
+              ...(update.continues === undefined ? {} : { createOnly: true }),
               appThread: makeSubagentChildThread({
                 parentThread: context.input.appThread,
                 childThreadId,
@@ -5772,31 +5780,62 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 creationSource: "provider",
               }),
             });
-            const promptNativeItemId = `${nativeTaskId}:prompt`;
-            const promptArtifacts = makeSubagentConversationArtifacts({
-              senderThreadId: context.input.threadId,
-              messageId: providerMessageId(promptNativeItemId),
-              turnItemId: providerTurnItemId(promptNativeItemId),
-              threadId: childThreadId,
-              rootNodeId: childRootNodeId,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: { driver, nativeId: promptNativeItemId, strength: "weak" },
-              role: "user",
-              text: update.prompt,
-              ordinal: 100,
-              now,
-            });
-            yield* emitProviderEvent({
-              type: "message.updated",
-              driver,
-              message: promptArtifacts.message,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver,
-              turnItem: promptArtifacts.turnItem,
-            });
+            if (update.continues !== undefined) {
+              const noticeNativeItemId = `${nativeTaskId}:resumed`;
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: providerTurnItemId(noticeNativeItemId),
+                  threadId: childThreadId,
+                  runId: null,
+                  nodeId: childRootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: { driver, nativeId: noticeNativeItemId, strength: "weak" },
+                  parentItemId: null,
+                  ordinal: 99,
+                  type: "system_notice",
+                  status: "completed",
+                  level: "info",
+                  title: null,
+                  message: update.continues.notice,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              });
+            }
+            // A thread that goes on already has the brief.
+            const prompt =
+              update.continues === undefined ? update.prompt : update.continues.instruction;
+            if (prompt !== undefined) {
+              const promptNativeItemId = `${nativeTaskId}:prompt`;
+              const promptArtifacts = makeSubagentConversationArtifacts({
+                senderThreadId: context.input.threadId,
+                messageId: providerMessageId(promptNativeItemId),
+                turnItemId: providerTurnItemId(promptNativeItemId),
+                threadId: childThreadId,
+                rootNodeId: childRootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: { driver, nativeId: promptNativeItemId, strength: "weak" },
+                role: "user",
+                text: prompt,
+                ordinal: 100,
+                now,
+              });
+              yield* emitProviderEvent({
+                type: "message.updated",
+                driver,
+                message: promptArtifacts.message,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: promptArtifacts.turnItem,
+              });
+            }
           }
 
           const childSessionId = update.childSessionId;

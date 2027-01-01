@@ -5,7 +5,7 @@ import { PromptingGuides } from '../prompting.js';
 import type { Worker, Turn, Context, TurnImages } from './types.js';
 import { compactAboveTokens } from './chat-record.js';
 import { summaryProblem } from './idle-compaction.js';
-import { compactedStart, compactRequest } from './worker-records.js';
+import { compactedStart, compactRequest, serverClosing, workerCard } from './worker-records.js';
 import { TurnLog } from './turn-log.js';
 import { Runtimes } from './runtimes.js';
 import { ModelCalls } from './model-call.js';
@@ -85,6 +85,12 @@ export class Workers {
       signal.throwIfAborted();
       if (!w.sessionId) throw new Error('Provider did not return a resumable worker session');
       const message = w.queue.shift()!;
+      // The client shows work after the report in a thread of its own.
+      if (w.reported && w.saved) {
+        w.saved.followUps = (w.saved.followUps ?? 0) + 1;
+        w.saved.card = workerCard(w.saved.id, w.saved.resumes, w.saved.followUps);
+      }
+      w.reported = false;
       w.snapshot.status = 'running'; this.progress(t, w); this.log.saveWorker(t, w);
       this.log.emit(t, { type: 'worker_message_delivered', workerId: w.snapshot.id, messageId: message.id, kind: message.kind, text: message.text });
       // The session holds the request from its brief. A received task's request is that brief.
@@ -108,7 +114,8 @@ export class Workers {
         // A message that reached a received task as it finished starts its next turn.
         for (const message of t.remote && w.snapshot.status === 'ok' ? [] : w.queue.splice(0)) this.log.emit(t, { type: 'worker_message_cancelled', workerId: w.snapshot.id, messageId: message.id });
         if (w.snapshot.status === 'cancelled' && ['interrupted', 'quota_hit'].includes(t.status)) w.snapshot.status = 'interrupted';
-        t.active.delete(w); this.log.saveWorker(t, w);
+        if (w.saved && ['cancelled', 'interrupted'].includes(w.snapshot.status) && t.controller.signal.reason === serverClosing) w.saved.closed = true;
+        t.active.delete(w); w.reported = true; this.log.saveWorker(t, w);
         if (!t.research && !w.remote) this.prompting.finishBrief(w.snapshot.id, w.snapshot.status, w.snapshot.failures, (w.spent ?? 0) + (t.routeUsage.get(w.snapshot.id)?.tokens ?? 0));
         this.log.emit(t, { type: 'worker_done', ...w.snapshot, error: w.error, worker_tokens: w.remote ? w.snapshot.tokens : this.tokens(t, w) });
       });

@@ -125,6 +125,8 @@ test('after a user stop, the next ordinary message resumes the worker in its own
 
   const started = second.events.find(event => event.type === 'worker_started')!;
   assert.deepEqual([started.id, started.title, started.resumed], [worker.id, 'Fix the parser', 1]);
+  // Nothing says for certain why it was cut off.
+  assert.deepEqual(started.resume, { card: worker.id, instruction: 'KEEP-GOING' });
   assert.ok(second.events.some(event => event.type === 'worker_done' && event.id === worker.id && event.status === 'ok'));
   assert.equal(second.events.find(event => event.type === 'done')!.delegations, 1);
   assert.equal(s.store.orchestratorRuns(s.chat.id).at(-1)!.workers[0].status, 'ok');
@@ -171,12 +173,47 @@ test('a new process resumes a worker that was running when the old one died', as
   }, restarted.engine);
   assert.equal(second.status, 'ok');
   assert.match(second.prompt, /"status":"interrupted"/);
+  assert.deepEqual(second.events.find(event => event.type === 'worker_started')!.resume, { card: id, reason: 'restart' });
   assert.equal(resumed.sessionId, 'worker-session');
   assert.match(resumed.prompt, /may or may not have taken effect/);
   // The session may not hold the brief yet, so it goes again.
   assert.match(resumed.prompt, /BRIEF-TASK/);
   assert.match(resumed.prompt, /FIRST-REQUEST/);
   s.engine.stop(s.chat.id); await lost;
+});
+
+test('a resume names the thread the worker was in last, and a restart when the server closed', async t => {
+  const s = setup(t);
+  const ready = deferred(); let id = '';
+  const resumeOf = (events: Event[]) => events.find(event => event.type === 'worker_started')!.resume;
+  s.scripts.worker = async function* (_engine, r) {
+    yield { type: 'session', id: 'worker-session' };
+    yield { type: 'text', text: 'working' };
+    if (/FOLLOW-UP/.test(r.prompt)) { ready.resolve(); await hang(r.signal); }
+  };
+  s.scripts.main = async function* (engine, r) {
+    yield { type: 'session', id: 'orchestrator-session' };
+    id = (await start(engine, r)).id;
+    await engine.tool(r.mcpToken, 'wait_worker', { id });
+    // Work after the report has a card and a thread of its own.
+    await engine.tool(r.mcpToken, 'redirect_worker', { id, instruction: 'FOLLOW-UP' });
+    await engine.tool(r.mcpToken, 'wait_worker', { id });
+  };
+  const turn = s.engine.turn(s.chat.id, 'FIRST-REQUEST', () => {});
+  await ready.promise;
+  await s.engine.close();
+  await turn;
+
+  const again = s.open();
+  const halt = async (engine: Orchestrator, r: RunRequest) => {
+    await engine.tool(r.mcpToken, 'resume_worker', { id });
+    await engine.tool(r.mcpToken, 'stop_worker', { id });
+  };
+  s.scripts.worker = async function* (_engine, r) { await hang(r.signal); };
+  assert.deepEqual(resumeOf((await next(s, 'Second', halt, again.engine)).events), { card: `${id}:2`, reason: 'restart' });
+  assert.deepEqual(resumeOf((await next(s, 'Third', halt, again.engine)).events), { card: `${id}:2` });
+  again.store.saveWorkerRecord({ ...again.store.workerRecord(id)!, status: 'quota_hit' });
+  assert.deepEqual(resumeOf((await next(s, 'Fourth', halt, again.engine)).events), { card: `${id}:2`, reason: 'quota' });
 });
 
 test('what cannot be resumed is refused with what a new worker needs', async t => {

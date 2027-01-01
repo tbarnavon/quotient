@@ -178,6 +178,14 @@ const decodeWorkerCard = Schema.decodeUnknownOption(
       status: Schema.Literals(["running", "completed", "failed", "cancelled"]),
       progress: Schema.String,
       prompt: Schema.optionalKey(Schema.String),
+      // Sent with the first card of a resumed worker. An unknown reason must not hide the card.
+      resume: Schema.optionalKey(
+        Schema.Struct({
+          card: Schema.String,
+          reason: Schema.optionalKey(Schema.String),
+          instruction: Schema.optionalKey(Schema.String),
+        }),
+      ),
       result: Schema.optionalKey(Schema.String),
     }),
   }),
@@ -396,15 +404,31 @@ export function quotientUsageLimits(
   return { checkedAt, windows };
 }
 
+function resumeNotice(reason: string | undefined): string {
+  if (reason === "restart") return "Interrupted by a restart, resumed";
+  if (reason === "quota") return "Interrupted by a usage limit, resumed";
+  return "Interrupted, resumed";
+}
+
 /** The bridge describes each worker on its card and sends the worker's own activity to a session named by the card. */
 export function extractQuotientWorker(
   tool: AcpToolCallState,
 ): AcpAdapterSubagentUpdate | undefined {
   const card = decodeWorkerCard(tool.data.meta);
   if (Option.isNone(card)) return undefined;
-  const { title, model, status, progress, prompt, result, moment } = card.value["quotient/worker"];
+  const { title, model, status, progress, prompt, resume, result, moment } =
+    card.value["quotient/worker"];
   return {
     ...(moment ? { workerMoment: moment } : {}),
+    ...(resume
+      ? {
+          continues: {
+            nativeTaskId: resume.card,
+            notice: resumeNotice(resume.reason),
+            ...(resume.instruction ? { instruction: resume.instruction } : {}),
+          },
+        }
+      : {}),
     nativeTaskId: tool.toolCallId,
     childSessionId: tool.toolCallId,
     prompt: prompt ?? "",

@@ -1028,6 +1028,35 @@ it("reads a worker card and leaves ordinary tools alone", () => {
   expect(extractQuotientWorker({ toolCallId: "tool-2", data: {} })).toBeUndefined();
 });
 
+it("reads which thread a resumed worker goes on in", () => {
+  const continues = (resume?: object) =>
+    extractQuotientWorker({
+      toolCallId: "worker:resumed-1",
+      data: {
+        meta: {
+          "quotient/worker": {
+            title: "Port · resumed",
+            model: "Fixture",
+            status: "running",
+            progress: "0 steps",
+            ...(resume ? { resume } : {}),
+          },
+        },
+      },
+    })?.continues;
+  expect(continues()).toBeUndefined();
+  expect(continues({ card: "worker", reason: "restart", instruction: "Skip b" })).toEqual({
+    nativeTaskId: "worker",
+    notice: "Interrupted by a restart, resumed",
+    instruction: "Skip b",
+  });
+  expect(continues({ card: "worker", reason: "quota" })?.notice).toBe(
+    "Interrupted by a usage limit, resumed",
+  );
+  // A reason of a newer core.
+  expect(continues({ card: "worker", reason: "moved" })?.notice).toBe("Interrupted, resumed");
+});
+
 const fixtureDriver = (
   onPrompt?: FakeAcpRuntimeOptions["onPrompt"],
   onRequest?: FakeAcpRuntimeOptions["onRequest"],
