@@ -293,6 +293,9 @@ export function apiServer(engine: Orchestrator, token: string, usageLookup?: Usa
     } catch (e) { failure(res, e); }
   });
   server.requestTimeout = 150000;
+  // Codex keeps an idle connection for 90 seconds. Node's 5 second default closes it first, so Codex could send a tool
+  // call into a closed connection and lose it.
+  server.keepAliveTimeout = 95_000;
   return server;
 }
 export async function listen(server: Server, port: number, host: string): Promise<void> {

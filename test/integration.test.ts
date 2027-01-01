@@ -19,7 +19,7 @@ import { post } from '../src/http.js';
 import { lines } from '../src/process.js';
 import { UsageLookup } from '../src/usage-lookup.js';
 import { sessionEnv, type SessionRuntime } from '../src/sessions.js';
-import { Artifacts } from '../src/artifacts.js';
+import { Artifacts, isSessionUid } from '../src/artifacts.js';
 import { evaluate, evaluationCases } from '../src/evaluation.js';
 import { chmod, mkdir, realpath, symlink } from 'node:fs/promises';
 import { cliToolMs } from '../src/http.js';
@@ -389,6 +389,15 @@ test('explicit evaluation isolates cases, enforces modes and aggregate budgets, 
   assert.deepEqual(store.db.prepare('SELECT status,quality FROM evaluation_samples WHERE run_id=? ORDER BY rowid').all(cancelled.runId).map(row => ({...row})), [
     {status:'ok',quality:'passed'}, {status:'cancelled',quality:'not_run'},
   ]);
+});
+
+test('the tool server keeps an idle connection longer than Codex does', () => {
+  const server = apiServer({} as Orchestrator, token);
+  assert.ok(server.keepAliveTimeout > 90_000);
+});
+
+test('a file of any CLI session can be published, but not one of the server or the host', () => {
+  assert.deepEqual([0, 1000, 200000, 200001, 265535, 265536].map(isSessionUid), [false, false, false, true, true, false]);
 });
 
 test('artifacts are immutable, scoped, authenticated and sandboxed for preview', async t => {

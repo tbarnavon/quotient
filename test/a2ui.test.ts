@@ -23,6 +23,15 @@ test('strict component tree, inert strings and bounded catalog', () => {
   assert.deepEqual(splitSurfaces('```a2ui\nbad\n```'), ['```a2ui\nbad\n```']);
 });
 
+test('identifiers may hold hyphens, and a refused one is named', () => {
+  const surface = (id: string, field: string) => JSON.stringify({ version: '1.0', createSurface: { surfaceId: id, catalogId: basic, dataModel: { [field]: 'x' },
+    components: [{ id: 'root', component: 'TextField', label: 'Name', value: { '@path': `/${field}` } }] } });
+  const parsed = parseSurface(surface('server-map', 'first-name'));
+  assert.equal(parsed.surfaceId, 'server-map'); assert.deepEqual(parsed.initial, { 'first-name': 'x' });
+  for (const bad of ['1st', 'server map', '-a', 'a'.repeat(49), 'constructor'])
+    assert.throws(() => parseSurface(surface(bad, 'name')), (error: Error) => error.message.startsWith(`Identifier "${bad}" is refused`));
+});
+
 const path = (name: string) => ({ '@path': '/' + name });
 const button = { id: 'go', component: 'Button', child: 'caption', action: { event: { name: 'go' } } };
 const caption = { id: 'caption', component: 'Text', text: 'Go' };

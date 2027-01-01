@@ -19,7 +19,7 @@ export class Runtimes {
     this.closures.set(id, closing); await closing;
   }
   private keeping?: NodeJS.Timeout;
-  /** The spawner deletes a home that no sandbox used for an hour, and cannot see that its worker is still at work. */
+  /** The spawner deletes a home that no sandbox used for a day, and cannot see that its worker is still at work. */
   keepHomes(working: () => string[], every = 60_000): void {
     this.keeping = setInterval(() => {
       const ids = working();

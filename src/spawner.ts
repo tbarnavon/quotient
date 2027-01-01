@@ -261,7 +261,7 @@ export class DockerSpawner {
   private resync?: NodeJS.Timeout;
   private busy = new Set<string>();
   /** How long a home stays after its sandbox, for a worker or chat that is called back. */
-  homeMs = 60 * 60_000;
+  homeMs = 24 * 60 * 60_000;
   /** Homes that no sandbox uses, each with the timer that deletes it. */
   private homes = new Map<string, NodeJS.Timeout>();
   private deletions = new Map<string, Promise<void>>();
@@ -583,9 +583,9 @@ export class DockerSpawner {
 export interface Sandbox {
   create(id: string, path: string, owner: SandboxOwner, signal?: AbortSignal): Promise<void>;
   exec(id: string, command: string, timeout: number, signal?: AbortSignal): Promise<CommandResult>;
-  /** Removes the sandbox. Its `$HOME` stays for an hour, for the same id and uid. */
+  /** Removes the sandbox. Its `$HOME` stays for a day, for the same id and uid. */
   stop(id: string): Promise<void>;
-  /** Restarts that hour for those of these that have no sandbox now. */
+  /** Restarts that day for those of these that have no sandbox now. */
   keep?(ids: string[]): Promise<void>;
   packages?(path: string, signal?: AbortSignal): Promise<PackageStatus>;
   install?(path: string, packages: string[], signal?: AbortSignal): Promise<InstallResult>;

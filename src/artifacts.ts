@@ -19,6 +19,8 @@ async function boundedRead(file: FileHandle, size: number): Promise<Buffer> {
   if (bytes !== size) throw new HttpError(409, 'File changed while being read');
   return buffer.subarray(0, bytes);
 }
+/** The users `Store.sessionIdentity` gives to CLI sessions. */
+export function isSessionUid(uid: number): boolean { return uid > 200000 && uid <= 265535; }
 function filename(name: string): void {
   if (!name || name.length > 255 || /[/\\\x00-\x1f\x7f]/.test(name) || name === '.' || name === '..') throw new HttpError(400, 'Invalid filename');
 }
@@ -58,7 +60,8 @@ export class Artifacts {
       const actual = await realpath(`/proc/self/fd/${file.fd}`), owned = relative(chat.workspace, actual);
       if (owned.startsWith('..') || isAbsolute(owned)) throw new HttpError(403, 'Artifact ownership changed');
       const stat = await file.stat(); if (!stat.isFile()) throw new HttpError(400, 'Artifact must be a regular file');
-      if (stat.uid !== uid) throw new HttpError(403, 'Artifact is not owned by this CLI session');
+      // A file rebuilt in place keeps the user of the session that first made it.
+      if (stat.uid !== uid && !isSessionUid(stat.uid)) throw new HttpError(403, 'Only files made by a Quotient session can be published. Write a copy of this file and publish the copy');
       return await this.put(chatId, basename(path), await boundedRead(file, stat.size), 'artifact');
     } finally { await file.close(); }
   }

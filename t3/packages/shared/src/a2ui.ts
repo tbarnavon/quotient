@@ -150,8 +150,8 @@ function literal(v: unknown): asserts v is string {
 }
 function id(v: unknown): asserts v is string {
   check(
-    typeof v === "string" && /^[A-Za-z][A-Za-z0-9_]{0,47}$/.test(v) && !(v in Object.prototype),
-    "Use short identifiers starting with a letter",
+    typeof v === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(v) && !(v in Object.prototype),
+    `Identifier ${JSON.stringify(v)?.slice(0, 80)} is refused: start with a letter, then only letters, digits, _ and -, at most 48 characters, and no built-in name such as constructor`,
   );
 }
 function list(v: unknown, max: number): asserts v is unknown[] {

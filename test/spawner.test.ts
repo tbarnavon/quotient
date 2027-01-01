@@ -522,6 +522,7 @@ async function homeSpawner(t: TestContext, answer: (args: string[]) => CommandRe
   const dir = await root(t), id = randomUUID(); let calls: string[][] = [];
   const config = configSchema.parse({ workspace_roots: [dir], gateway: { directory: '/gateway' } });
   const spawner = new DockerSpawner(config, async args => { calls.push(args); return await answer(args) ?? (args[0] === 'image' ? noImage : ok); }, 'test', undefined, fakeGateway().control);
+  assert.equal(spawner.homeMs, 24 * 60 * 60_000); spawner.homeMs = 60 * 60_000;
   t.after(() => spawner.close());
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const create = (more: object = {}) => spawner.action({ action: 'create', uid: 200001, id, chat_id: id, role: 'worker', workspace: dir, ...more });
@@ -530,7 +531,7 @@ async function homeSpawner(t: TestContext, answer: (args: string[]) => CommandRe
   return { spawner, id, create, take, minutes, stop: () => spawner.action({ action: 'stop', id }) };
 }
 
-test('a home stays for an hour after its sandbox stops, and is never deleted while one uses it', async t => {
+test('a home stays for its time after its sandbox stops, and is never deleted while one uses it', async t => {
   const { id, spawner, create, take, minutes, stop } = await homeSpawner(t);
   await create();
   const [first] = take(), mount = homeMount(first!), volume = homeName(first!);
@@ -540,7 +541,7 @@ test('a home stays for an hour after its sandbox stops, and is never deleted whi
   assert.deepEqual(take().map(args => [args[0], args.includes(mount)]), [['rm', false], ['run', true]]);
   await assert.rejects(create({ renew: true, uid: 200002 }), /another conversation/);
   await minutes(600); assert.deepEqual(take(), []);
-  // Called back in time: the same home, and the old hour no longer counts.
+  // Called back in time: the same home, and the old time no longer counts.
   await stop(); await minutes(59); await create();
   assert.deepEqual(take().map(args => [args[0], args.includes(mount)]), [['rm', false], ['run', true]]);
   await minutes(600); assert.deepEqual(take(), []);
@@ -583,7 +584,7 @@ test('a home that cannot be deleted is tried again, and a new sandbox waits for 
   await minutes(600); assert.deepEqual(take(), []);
 });
 
-test('a restarted spawner keeps the homes it finds for an hour, and touches no other volume', async t => {
+test('a restarted spawner keeps the homes it finds for their time, and touches no other volume', async t => {
   let found = '';
   const { spawner, create, take, minutes } = await homeSpawner(t, args => args[1] === 'ls' ? { ...ok, stdout: `${found}\nprojects\n` } : args[0] === 'ps' ? { ...ok, stdout: '' } : undefined);
   await create(); const used = homeName(take()[0]!), unused = `quotient-${randomUUID()}-0123456789abcdef-home-200009`;
