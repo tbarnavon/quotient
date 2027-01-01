@@ -429,6 +429,8 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
       return { ios: "eye", android: "visibility" };
     case "globe":
       return { ios: "globe", android: "public" };
+    case "image":
+      return "photo";
     case "search":
       return "magnifyingglass";
     case "stop":

@@ -11,6 +11,7 @@ import {
   CircleAlertIcon,
   EyeIcon,
   GlobeIcon,
+  ImageIcon,
   ListTodoIcon,
   MessageCircleIcon,
   SearchIcon,
@@ -46,6 +47,7 @@ export type WorkEntryIconName =
   | "eye"
   | "globe"
   | "hammer"
+  | "image"
   | "message-circle"
   | "search"
   | "square-pen"
@@ -259,6 +261,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <GlobeIcon className={className} aria-hidden />;
     case "hammer":
       return <HammerIcon className={className} aria-hidden />;
+    case "image":
+      return <ImageIcon className={className} aria-hidden />;
     case "search":
       return <SearchIcon className={className} aria-hidden />;
     case "message-circle":

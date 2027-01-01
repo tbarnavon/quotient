@@ -122,6 +122,30 @@ function render(item: ReturnType<typeof storedItem>, { open }: { open: boolean }
 
 const picture = 'src="https://host/api/assets/shot.png"';
 
+describe("the icon of a Read", () => {
+  it.each([
+    ["a worker's image", workerRead(), "image"],
+    ["a running image", workerRead(PATH, { status: "running" }), "image"],
+    ["a failed image", workerRead(PATH, { status: "failed" }), "image"],
+    [
+      "an image of a worker without its own card",
+      workerRead(PATH, { toolName: `Worker: Read ${PATH}` }),
+      "image",
+    ],
+    ["the orchestrator's image", orchestratorRead, "image"],
+    ["a worker's other file", workerRead("/repo/notes.md"), "eye"],
+    ["the orchestrator's other file", workerRead("/repo/notes.md", { toolName: "Read" }), "eye"],
+    ["another tool", workerRead(PATH, { toolName: "Delete /repo/work/back.png" }), "wrench"],
+    [
+      "a tool that reads no file",
+      workerRead(PATH, { toolName: "Read stored output", input: {} }),
+      "wrench",
+    ],
+  ])("fits %s", (_, item, icon) => {
+    expect(render(item, { open: false })).toContain(`lucide-${icon}`);
+  });
+});
+
 describe("an opened image Read", () => {
   it.each([
     ["a worker", workerRead()],

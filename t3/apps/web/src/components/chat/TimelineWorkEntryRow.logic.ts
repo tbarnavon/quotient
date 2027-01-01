@@ -3,6 +3,7 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntryReadIcon,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
@@ -194,6 +195,8 @@ export function workEntryIconName(workEntry: TimelineWorkEntry, m: M): WorkEntry
     return "code";
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, m);
   if (toolPresentation) return toolPresentation.icon;
+  const readIcon = workEntryReadIcon(workEntry);
+  if (readIcon) return readIcon;
   const action = toolGroupAction(workEntry);
   if (action !== "other") return toolGroupSummaryIconName(action);
 

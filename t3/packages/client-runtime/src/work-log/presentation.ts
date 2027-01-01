@@ -646,19 +646,31 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
 export function workEntryOpenedImagePath(entry: WorkLogPresentationEntry): string | null {
   const viewed = workEntryViewedImagePath(entry);
   if (viewed !== null) return viewed;
+  if (entry.toolLifecycleStatus !== "completed") return null;
+  return viewedImagePreviewPath(genericReadPath(entry)) ?? null;
+}
+
+/** The file of a Read stored as a generic tool row. */
+function genericReadPath(entry: WorkLogPresentationEntry): unknown {
   const item = entry.structuredPayload;
   // The tool is named `Read`, or by its title, such as `Read /repo/shot.png`.
-  if (
-    item?.type !== "dynamic_tool" ||
-    entry.toolLifecycleStatus !== "completed" ||
-    !/^(?:Worker: )?Read(?: |$)/.test(item.toolName ?? "") ||
-    typeof item.input !== "object" ||
-    item.input === null ||
-    !("file_path" in item.input)
-  ) {
-    return null;
+  return item?.type === "dynamic_tool" &&
+    /^(?:Worker: )?Read(?: |$)/.test(item.toolName ?? "") &&
+    typeof item.input === "object" &&
+    item.input !== null &&
+    "file_path" in item.input
+    ? item.input.file_path
+    : undefined;
+}
+
+/** The icon of a tool row that reads a file, also while it runs or after it failed. */
+export function workEntryReadIcon(entry: WorkLogPresentationEntry): "image" | "eye" | null {
+  if (entry.structuredPayload?.type !== "dynamic_tool") return null;
+  const path = genericReadPath(entry);
+  if (viewedImagePathOf(entry) !== null || viewedImagePreviewPath(path) !== undefined) {
+    return "image";
   }
-  return viewedImagePreviewPath(item.input.file_path) ?? null;
+  return path !== undefined || toolGroupAction(entry) === "read" ? "eye" : null;
 }
 
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {

@@ -41,6 +41,7 @@ import {
   toolGroupAction,
   workEntryFileAction,
   workEntryFileLabel,
+  workEntryReadIcon,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupSummaryKind,
@@ -133,6 +134,7 @@ export interface ThreadFeedActivity {
     | "edit"
     | "eye"
     | "globe"
+    | "image"
     | "search"
     | "stop"
     | "hammer"
@@ -1212,7 +1214,7 @@ function toFeedActivity(
     fetchesDetail: turnItemNeedsDetailFetch(item),
     getFullDetail,
     getCopyText,
-    icon: workEntry.toolSurface ?? itemIcon(item),
+    icon: workEntry.toolSurface ?? workEntryReadIcon(workEntry) ?? itemIcon(item),
     logo: toolPresentation?.logo ?? null,
     toolLike: itemIsToolLike(item),
     prominent: itemIsProminent(item) || (item.type === "error" && item.status === "failed"),

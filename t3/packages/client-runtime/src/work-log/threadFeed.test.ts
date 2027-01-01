@@ -827,6 +827,26 @@ describe("buildThreadFeed", () => {
     },
   );
 
+  it("shows a picture or an eye for a file that is read", () => {
+    const tool = (ordinal: number, toolName: string, file_path: string) => ({
+      ...base(`read-${ordinal}`, "2026-06-20T00:00:03.000Z", ordinal),
+      type: "dynamic_tool" as const,
+      toolName,
+      input: { file_path },
+    });
+    const items: OrchestrationV2TurnItem[] = [
+      tool(1, "Read /repo/shot.png", "/repo/shot.png"),
+      { ...tool(2, "View image", ""), input: {}, viewedImagePath: "/repo/shot.png" },
+      tool(3, "Read /repo/notes.md", "/repo/notes.md"),
+      tool(4, "Delete /repo/shot.png", "/repo/shot.png"),
+    ];
+    const icons = buildThreadFeed(items.map((item, index) => projected(item, index))).flatMap(
+      (entry) =>
+        entry.type === "activity-group" ? entry.activities.map((activity) => activity.icon) : [],
+    );
+    expect(icons).toEqual(["image", "image", "eye", "wrench"]);
+  });
+
   it("omits cached tool output and patch bodies from expanded and copied activity", () => {
     const rawOutput = "RAW_TOOL_OUTPUT";
     const items: OrchestrationV2TurnItem[] = [
